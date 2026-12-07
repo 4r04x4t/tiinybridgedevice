@@ -69,3 +69,11 @@ export OLLAMA_HOST="http://<BRIDGE_HOST>:11435/ollama"
   Enable `TIINYOS_COMPAT="true"` (`--tiinyos-compat`) on `tiiny-bridge` (make sure `uhttpd` is stopped so port `80` is free, and set `TIINY_DEVICE_IP="172.29.41.121"`). The bridge relays UDP `39217` discovery, TCP `39218 /device.json` (rewriting IP metadata to the router IP), TCP `80` virtual hosts + WebSockets, and TCP `5555` upgrades. Optionally run `sudo ./scripts/setup-direct-lan-pc.sh --router-ip 192.168.1.250 --tiinyos-hosts --apply-hosts`.
 - **Over WireGuard (L3 VPN):** Add forwarding between `wg0` and `usb0` on the router, and add the Tiiny USB subnet (e.g. `172.29.41.0/24`) to client `AllowedIPs`.
 - **Over Tailscale (L3 VPN):** Run `tailscale up --hostname=tiiny-router --advertise-routes=172.29.41.0/24 --accept-dns=false` and approve the route in the Tailscale admin console.
+
+---
+
+## 6. MCP Clients (Antigravity, Cursor, Claude Desktop)
+Use MCP when your AI coding tool wants to invoke Tiiny **as an MCP tool** (`tiiny_chat`, `tiiny_list_models`, `tiiny_model_control`, `tiiny_health`, `tiiny_stats`), rather than replacing its primary LLM provider:
+- **Stdio (`--mcp-stdio`):** Run `/path/to/tiiny-bridge --mcp-stdio --mcp-url http://<BRIDGE_HOST>:11435` (or `--device-ip 172.29.41.121` for direct USB).
+- **HTTP (`POST /mcp`):** Point to `http://<BRIDGE_HOST>:11435/mcp` (with `Authorization: Bearer <BRIDGE_AUTH_TOKEN>` if enabled).
+See [go-bridge/mcp-setup.md](../../go-bridge/mcp-setup.md) for copy-pasteable `mcpServers` JSON.

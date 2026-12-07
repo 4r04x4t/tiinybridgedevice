@@ -43,3 +43,9 @@ For MCP clients supporting HTTP JSON-RPC endpoints, point directly to:
 - **URL:** `http://<bridge-host>:11435/mcp`
 - **Auth header (if `--bridge-token` is set):** `Authorization: Bearer <BRIDGE_AUTH_TOKEN>`
 
+---
+
+## When to Use MCP vs. Model Provider Endpoints
+- **Use MCP (`/mcp` or `--mcp-stdio`)** when an IDE or agent (such as **Antigravity**, Cursor, or Claude Desktop) wants to call Tiiny **as a tool** (`tiiny_chat`, `tiiny_list_models`, `tiiny_model_control`, `tiiny_health`, `tiiny_stats`).
+- **Use OpenAI / Anthropic / Ollama endpoints** (`http://<bridge-host>:11435/v1`, `/anthropic`, `/ollama`) when a coding CLI or harness (such as Codex CLI, OpenCode, Cline, or KiloCode) uses the local Tiiny model **as its primary LLM provider**.
+
