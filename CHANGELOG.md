@@ -7,7 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
 ### Added
+- UPX-compressed MIPS release binaries (`tiiny-bridge-linux-mips-upx` shrinking `6.88 MB` → `1.56 MiB` and `tiiny-bridge-linux-mipsle-upx`) and automated GitHub Release publishing on `v*` tags in [ci.yml](.github/workflows/ci.yml).
+- Automated stripped OpenWrt 22.03.5 (`ath79/generic`) ImageBuilder script for TP-Link TL-WR1043ND v1 in [build-openwrt-wr1043nd-v1.sh](go-bridge/build-openwrt-wr1043nd-v1.sh).
 - Dual-link transport manager (`--device-ip` USB primary + `--wifi-ip` Wi-Fi failover/alternative) in [watchdog.go](go-bridge/watchdog.go) with live `active_transport`, `usb_reachable`, and `wifi_reachable` reporting on `/health`.
 - Model Pinning Watchdog (`--pinned-model`, `--pin-interval`, `--pin-force-reload`) in [watchdog.go](go-bridge/watchdog.go) to keep a target model loaded on Tiiny and automatically recover via `start` (or `unload_all` followed by `start`) if unloaded.
 - Zero-dependency built-in Telegram Bot (`--tg-token`, `--tg-allowed-users`, `--tg-model`) in [telegram.go](go-bridge/telegram.go) supporting `/status`, `/models`, `/load`, `/unload`, `/interrupt`, `/web`, `/ask`, and direct chat with strict numeric user ID allowlisting.
@@ -43,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tiiny device control-plane routing (`/api/v1/*`, `/manage/auth/*`, `/manage/wifi/*`, `/device.json`, `/health`) with automatic virtual `Host:` header injection via `--device-ip`.
 - Service definitions and VPN documentation: [tiiny-bridge.service](go-bridge/tiiny-bridge.service), [tiiny-bridge.openwrt](go-bridge/tiiny-bridge.openwrt), and [wireguard-setup.md](go-bridge/wireguard-setup.md).
 
-[Unreleased]: https://github.com/local/tiinylocalbridge/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/local/tiinylocalbridge/releases/tag/v0.1.0
+[Unreleased]: https://github.com/4r04x4t/tiinybridgedevice/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/4r04x4t/tiinybridgedevice/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/4r04x4t/tiinybridgedevice/releases/tag/v0.1.0
 

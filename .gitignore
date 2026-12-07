@@ -4,4 +4,6 @@ __pycache__/
 *.env
 go-bridge/tiiny-bridge
 go-bridge/tiiny-bridge-*
+go-bridge/dist/
+go-bridge/openwrt-build/
 

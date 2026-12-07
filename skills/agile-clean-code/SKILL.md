@@ -37,3 +37,4 @@ Before finishing any code change, verify:
 2. Every new function has a single responsibility and shallow nesting.
 3. Error paths return early and normalize errors cleanly.
 4. Build and smoke checks pass (`go build` via `podman` or `go`, `python3 -m py_compile`, `bash -n`).
+

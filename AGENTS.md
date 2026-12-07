@@ -14,6 +14,7 @@ Use this table to jump straight to the exact file you need:
 - `go-bridge/webtools.go` — Router-side `web_search` (DuckDuckGo Lite) and `web_fetch` (HTML-stripped, 6000-char cap) for `--web-tools`.
 - `go-bridge/tokens.go` — `/stats` token counter and `--max-output-tokens` / `--max-context-chars` guardrails.
 - `go-bridge/tiiny-bridge.openwrt` — OpenWrt `procd` service script.
+- `go-bridge/build-openwrt-wr1043nd-v1.sh` — Automated OpenWrt 22.03.5 (`ath79/generic`) ImageBuilder script for TL-WR1043ND v1.
 - `go-bridge/tiiny-bridge.service` — Linux `systemd` unit.
 - `bridge.py` — Zero-dependency Python 3 reference prototype.
 - `test_bridge.sh` — Live `curl` smoke tests.

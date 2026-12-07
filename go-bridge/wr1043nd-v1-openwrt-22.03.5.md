@@ -14,8 +14,9 @@ Target hardware:
 ```sh
 cd go-bridge
 CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -ldflags="-s -w" -o tiiny-bridge-mips .
+upx -q --best --lzma tiiny-bridge-mips
 ```
-*(Optional: compress with `upx --best --lzma tiiny-bridge-mips` to shrink the `~6.6 MB` binary down to `~2.0 MB` for 8 MB flash.)*
+Verified UPX 5.2.0 result on `GOARCH=mips GOMIPS=softfloat`: `6,881,463` bytes → **`1,636,028` bytes (`1.56 MiB`, `23.77%`)**.
 
 ---
 
@@ -70,13 +71,23 @@ Apply network changes:
 
 ---
 
-## 4. Deploy `tiiny-bridge`
+## 4. Deployment Options on 8 MB Flash / 32 MB RAM
 
-If your stripped overlay has enough space (e.g. with UPX or OpenWrt ImageBuilder), copy to `/usr/bin/tiiny-bridge`:
-```sh
-scp tiiny-bridge-mips root@192.168.1.250:/usr/bin/tiiny-bridge
-scp go-bridge/tiiny-bridge.openwrt root@192.168.1.250:/etc/init.d/tiiny-bridge
-ssh root@192.168.1.250 "chmod +x /usr/bin/tiiny-bridge /etc/init.d/tiiny-bridge && /etc/init.d/tiiny-bridge enable && /etc/init.d/tiiny-bridge start"
-```
+Stock OpenWrt `22.03.5` `squashfs-sysupgrade.bin` is `~5.89 MB`, leaving only `~1.85 MiB` in overlay, and UPX unpacks `6.88 MB` into RAM at startup. Choose one of the three deployment options:
 
-> **If 8 MB Flash is still too tight:** Place `tiiny-bridge-mips` on a small USB flash drive (via a passive/powered USB hub alongside Tiiny) or fetch it into `/tmp/tiiny-bridge` at boot (`32 MB` RAM). Keep `TIINY_MAX_CONTEXT_CHARS="32000"` and `TIINY_MAX_OUTPUT_TOKENS="2048"` to stay light on router memory.
+- **Option A (Recommended — Stripped SquashFS ImageBuilder):**
+  Run [build-openwrt-wr1043nd-v1.sh](build-openwrt-wr1043nd-v1.sh) on an `x86_64` Linux host to strip `ppp`/`dnsmasq`/`odhcpd`/`firewall4` from SquashFS and embed `tiiny-bridge` directly (SquashFS XZ compresses the binary and Linux demand-pages it without UPX's 6.8 MB RAM unpack cost):
+  ```sh
+  cd go-bridge
+  ./build-openwrt-wr1043nd-v1.sh
+  ```
+- **Option B (`tiiny-bridge-linux-mips-upx` from GitHub Releases):**
+  Download the `1.56 MiB` UPX-packed binary from GitHub Releases (`v0.2.0+`) for a stripped overlay or USB flash drive:
+  ```sh
+  scp tiiny-bridge-linux-mips-upx root@192.168.1.250:/usr/bin/tiiny-bridge
+  scp go-bridge/tiiny-bridge.openwrt root@192.168.1.250:/etc/init.d/tiiny-bridge
+  ssh root@192.168.1.250 "chmod +x /usr/bin/tiiny-bridge /etc/init.d/tiiny-bridge && /etc/init.d/tiiny-bridge enable && /etc/init.d/tiiny-bridge start"
+  ```
+- **Option C (Zero-Flash `/tmp` RAM Fetch at Boot):**
+  Download `tiiny-bridge-linux-mips-upx` (`1.56 MiB`) into `/tmp/tiiny-bridge` (`tmpfs` RAM) at boot from your LAN or GitHub Releases so zero flash overlay space is consumed. Keep `TIINY_MAX_CONTEXT_CHARS="32000"` and `TIINY_MAX_OUTPUT_TOKENS="2048"` to stay light on 32 MB router RAM.
+

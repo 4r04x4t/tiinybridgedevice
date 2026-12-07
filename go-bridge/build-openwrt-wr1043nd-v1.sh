@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Build a stripped OpenWrt 22.03.5 (ath79/generic) sysupgrade image for TP-Link TL-WR1043ND v1
+# with tiiny-bridge pre-embedded in SquashFS.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OPENWRT_VER="${OPENWRT_VER:-22.03.5}"
+IB_ARCHIVE="openwrt-imagebuilder-${OPENWRT_VER}-ath79-generic.Linux-x86_64.tar.xz"
+IB_URL="https://downloads.openwrt.org/releases/${OPENWRT_VER}/targets/ath79/generic/${IB_ARCHIVE}"
+IB_SHA256="${IB_SHA256:-2ee4f0c0cb547e01e0b53a8cc991ca7d3070cdc8efb1f77b346a1bc76c7387fb}"
+WORK_DIR="${WORK_DIR:-${SCRIPT_DIR}/openwrt-build}"
+USE_UPX="${USE_UPX:-0}"
+KEEP_WIFI="${KEEP_WIFI:-1}"
+
+DRY_RUN=0
+if [[ "${1:-}" == "--dry-run" ]]; then
+  DRY_RUN=1
+fi
+
+EXTRA_PKGS=""
+if [[ "${KEEP_WIFI}" == "0" ]]; then
+  EXTRA_PKGS="-wpad-basic-wolfssl -kmod-ath9k -hostapd-common"
+fi
+
+PACKAGES="-ppp -ppp-mod-pppoe -dnsmasq -odhcpd-ipv6only -odhcp6c -nftables -firewall4 -kmod-nft-offload kmod-usb-net-rndis kmod-usb-net-cdc-ether ca-bundle ${EXTRA_PKGS}"
+PACKAGES="$(echo "${PACKAGES}" | xargs)"
+
+if [[ "${DRY_RUN}" == "1" ]]; then
+  echo "[dry-run] OPENWRT_VER=${OPENWRT_VER}"
+  echo "[dry-run] IB_URL=${IB_URL}"
+  echo "[dry-run] USE_UPX=${USE_UPX}"
+  echo "[dry-run] KEEP_WIFI=${KEEP_WIFI}"
+  echo "[dry-run] PACKAGES=${PACKAGES}"
+  exit 0
+fi
+
+mkdir -p "${WORK_DIR}/files/usr/bin" "${WORK_DIR}/files/etc/init.d"
+
+echo "==> Building tiiny-bridge-mips (GOARCH=mips GOMIPS=softfloat)..."
+if command -v go >/dev/null 2>&1; then
+  (cd "${SCRIPT_DIR}" && CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -ldflags="-s -w" -o "${WORK_DIR}/files/usr/bin/tiiny-bridge" .)
+elif command -v podman >/dev/null 2>&1; then
+  podman run --rm -v "${SCRIPT_DIR}:/src:Z" -w /src docker.io/library/golang:1.22-alpine \
+    sh -c 'CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -ldflags="-s -w" -o /src/openwrt-build/files/usr/bin/tiiny-bridge .'
+elif command -v docker >/dev/null 2>&1; then
+  docker run --rm -v "${SCRIPT_DIR}:/src" -w /src golang:1.22-alpine \
+    sh -c 'CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -ldflags="-s -w" -o /src/openwrt-build/files/usr/bin/tiiny-bridge .'
+else
+  echo "Error: neither go, podman, nor docker found." >&2
+  exit 1
+fi
+
+if [[ "${USE_UPX}" == "1" ]]; then
+  if ! command -v upx >/dev/null 2>&1; then
+    echo "Error: USE_UPX=1 requested, but upx is not installed." >&2
+    exit 1
+  fi
+  echo "==> Packing binary with UPX (--best --lzma)..."
+  upx -q --best --lzma "${WORK_DIR}/files/usr/bin/tiiny-bridge"
+fi
+
+chmod 0755 "${WORK_DIR}/files/usr/bin/tiiny-bridge"
+cp "${SCRIPT_DIR}/tiiny-bridge.openwrt" "${WORK_DIR}/files/etc/init.d/tiiny-bridge"
+chmod 0755 "${WORK_DIR}/files/etc/init.d/tiiny-bridge"
+
+IB_DIR="${WORK_DIR}/openwrt-imagebuilder-${OPENWRT_VER}-ath79-generic.Linux-x86_64"
+if [[ ! -d "${IB_DIR}" ]]; then
+  if [[ ! -f "${WORK_DIR}/${IB_ARCHIVE}" ]]; then
+    echo "==> Downloading OpenWrt ImageBuilder ${OPENWRT_VER}..."
+    curl -fSL -o "${WORK_DIR}/${IB_ARCHIVE}" "${IB_URL}"
+  fi
+  echo "==> Verifying SHA256..."
+  (cd "${WORK_DIR}" && echo "${IB_SHA256}  ${IB_ARCHIVE}" | sha256sum -c -)
+  echo "==> Extracting ImageBuilder..."
+  tar -xf "${WORK_DIR}/${IB_ARCHIVE}" -C "${WORK_DIR}"
+fi
+
+echo "==> Building sysupgrade image for tplink_tl-wr1043nd-v1..."
+make -C "${IB_DIR}" image \
+  PROFILE="tplink_tl-wr1043nd-v1" \
+  PACKAGES="${PACKAGES}" \
+  FILES="${WORK_DIR}/files"
+
+BIN_PATH="$(find "${IB_DIR}/bin/targets/ath79/generic" -maxdepth 1 -name '*tl-wr1043nd-v1*sysupgrade.bin' | head -n 1)"
+if [[ -z "${BIN_PATH}" ]]; then
+  echo "Error: sysupgrade.bin not found after build." >&2
+  exit 1
+fi
+echo "==> Built image: ${BIN_PATH}"
+ls -lh "${BIN_PATH}"
+
