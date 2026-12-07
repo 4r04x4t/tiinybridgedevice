@@ -78,6 +78,10 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
 - **Network**:
   - `lan`: static IP on the main router subnet (e.g. `192.168.1.250/24`) with `gateway` and `dns` pointing to the main router (`192.168.1.1`).
   - `tiinyusb` (`usb0`): `proto 'dhcp'` with **`option defaultroute '0'`** so router internet traffic stays on the main router.
+- **Direct PC-to-Router LAN Mode (Point-to-Point / Offline)**:
+  - The router can also be plugged **directly into a PC's Ethernet port** (no main router, no DHCP server, no internet required).
+  - Configure `lan` on the router with a static IP (e.g. `192.168.1.250/24`) and set a matching static IP on the PC's Ethernet interface (e.g. `192.168.1.10/24`).
+  - All inference (`/v1/*`, `/anthropic/*`, `/ollama/*`), control-plane (`/api/v1/*`, `/manage/*`), `/health`, `/stats`, and `--pinned-model` Watchdog traffic flows directly over the Ethernet cable to `http://192.168.1.250:11435/v1` (while internet-dependent features like Telegram and `--web-tools` remain disabled/idle).
 
 ---
 
