@@ -1,0 +1,226 @@
+package main
+
+import (
+	"context"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"strings"
+	"time"
+)
+
+func isWebSocketUpgrade(r *http.Request) bool {
+	return strings.EqualFold(r.Header.Get("Upgrade"), "websocket") &&
+		strings.Contains(strings.ToLower(r.Header.Get("Connection")), "upgrade")
+}
+
+func (b *Bridge) proxyTransparent(w http.ResponseWriter, r *http.Request, targetHostPort string, overrideHost string) {
+	rp := &httputil.ReverseProxy{
+		Transport:     b.httpClient.Transport,
+		FlushInterval: -1,
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.Out.URL.Scheme = "http"
+			pr.Out.URL.Host = targetHostPort
+			pr.Out.URL.Path = pr.In.URL.Path
+			pr.Out.URL.RawQuery = pr.In.URL.RawQuery
+			if overrideHost != "" {
+				pr.Out.Host = overrideHost
+			} else {
+				pr.Out.Host = pr.In.Host
+			}
+			// Inject TiinyAPIKey only if the client (e.g. TiinyOS) sent no auth headers of its own.
+			if pr.In.Header.Get("Authorization") == "" &&
+				pr.In.Header.Get("x-api-key") == "" &&
+				pr.In.Header.Get("Sec-WebSocket-Protocol") == "" &&
+				b.cfg.TiinyAPIKey != "" {
+				pr.Out.Header.Set("Authorization", "Bearer "+b.cfg.TiinyAPIKey)
+			}
+		},
+		ErrorHandler: func(rw http.ResponseWriter, req *http.Request, err error) {
+			rw.Header().Set("Content-Type", "application/json")
+			rw.WriteHeader(http.StatusBadGateway)
+			_, _ = rw.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
+		},
+	}
+	rp.ServeHTTP(w, r)
+}
+
+func (b *Bridge) resolveUpstreamTarget(upstreamPort string) (string, bool) {
+	active := b.activeDeviceURL()
+	if active == nil {
+		return "", false
+	}
+	if upstreamPort != "" && upstreamPort != "80" {
+		return net.JoinHostPort(active.Hostname(), upstreamPort), true
+	}
+	if upstreamPort == "" && active.Port() != "" {
+		return active.Host, true
+	}
+	return net.JoinHostPort(active.Hostname(), "80"), true
+}
+
+func (b *Bridge) newTiinyOSVHostHandler(upstreamPort string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetHostPort, ok := b.resolveUpstreamTarget(upstreamPort)
+		if !ok {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write(normalizeErrorBytes(http.StatusServiceUnavailable, []byte(`{"error":"device_unconfigured","message":"TiinyOS compat requires --device-ip or --wifi-ip"}`)))
+			return
+		}
+		b.proxyTransparent(w, r, targetHostPort, "")
+	})
+}
+
+func (b *Bridge) newTiinyOSDiscoveryHandler(upstreamDiscoveryPort string) http.Handler {
+	if upstreamDiscoveryPort == "" {
+		upstreamDiscoveryPort = "39218"
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		active := b.activeDeviceURL()
+		if active == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write(normalizeErrorBytes(http.StatusServiceUnavailable, []byte(`{"error":"device_unconfigured","message":"Discovery requires --device-ip or --wifi-ip"}`)))
+			return
+		}
+		targetHostPort := net.JoinHostPort(active.Hostname(), upstreamDiscoveryPort)
+		targetURL := "http://" + targetHostPort + r.URL.RequestURI()
+
+		upReq, err := http.NewRequestWithContext(r.Context(), r.Method, targetURL, r.Body)
+		if err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
+			return
+		}
+		resp, err := b.httpClient.Do(upReq)
+		if err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
+			return
+		}
+		defer resp.Body.Close()
+
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+		if err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
+			return
+		}
+		if resp.StatusCode < 400 {
+			routerHost := extractHostname(r.Host)
+			boxIP := active.Hostname()
+			if routerHost != "" && routerHost != boxIP {
+				raw = []byte(strings.ReplaceAll(string(raw), boxIP, routerHost))
+			}
+		}
+		if ct := resp.Header.Get("Content-Type"); ct != "" {
+			w.Header().Set("Content-Type", ct)
+		}
+		w.WriteHeader(resp.StatusCode)
+		_, _ = w.Write(raw)
+	})
+}
+
+func relayUDPDiscoveryPacket(upstreamUDPAddr string, payload []byte, timeout time.Duration) ([]byte, error) {
+	conn, err := net.DialTimeout("udp4", upstreamUDPAddr, timeout)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(timeout))
+	if _, err := conn.Write(payload); err != nil {
+		return nil, err
+	}
+	buf := make([]byte, 4096)
+	n, err := conn.Read(buf)
+	if err != nil {
+		return nil, err
+	}
+	return buf[:n], nil
+}
+
+func (b *Bridge) startTiinyOSUDPRelay(ctx context.Context) {
+	if b.cfg.TiinyOSUDPAddr == "" {
+		return
+	}
+	pc, err := net.ListenPacket("udp4", b.cfg.TiinyOSUDPAddr)
+	if err != nil {
+		log.Printf("[tiinyos] UDP discovery relay listen failed on %s: %v", b.cfg.TiinyOSUDPAddr, err)
+		return
+	}
+	go func() {
+		<-ctx.Done()
+		_ = pc.Close()
+	}()
+	log.Printf("[tiinyos] UDP discovery relay listening on %s", b.cfg.TiinyOSUDPAddr)
+
+	buf := make([]byte, 2048)
+	for {
+		n, clientAddr, err := pc.ReadFrom(buf)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			continue
+		}
+		if n == 0 {
+			continue
+		}
+		active := b.activeDeviceURL()
+		if active == nil {
+			continue
+		}
+		if udpAddr, ok := clientAddr.(*net.UDPAddr); ok && udpAddr.IP.String() == active.Hostname() {
+			continue
+		}
+		payload := append([]byte(nil), buf[:n]...)
+		targetUDP := net.JoinHostPort(active.Hostname(), "39217")
+		go func(addr net.Addr, reqData []byte, dst string) {
+			reply, err := relayUDPDiscoveryPacket(dst, reqData, 1500*time.Millisecond)
+			if err == nil && len(reply) > 0 {
+				_, _ = pc.WriteTo(reply, addr)
+			}
+		}(clientAddr, payload, targetUDP)
+	}
+}
+
+func (b *Bridge) startTiinyOSCompat(ctx context.Context) []*http.Server {
+	go b.startTiinyOSUDPRelay(ctx)
+
+	listeners := []struct {
+		name    string
+		addr    string
+		handler http.Handler
+	}{
+		{"discovery", b.cfg.TiinyOSDiscoveryAddr, b.newTiinyOSDiscoveryHandler("39218")},
+		{"vhost-http", b.cfg.TiinyOSHTTPAddr, b.newTiinyOSVHostHandler("80")},
+		{"upgrade", b.cfg.TiinyOSUpgradeAddr, b.newTiinyOSVHostHandler("5555")},
+	}
+
+	var srvs []*http.Server
+	for _, l := range listeners {
+		if l.addr == "" {
+			continue
+		}
+		s := &http.Server{
+			Addr:              l.addr,
+			Handler:           l.handler,
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+		srvs = append(srvs, s)
+		go func(name, addr string, srv *http.Server) {
+			log.Printf("[tiinyos] %s listener starting on %s", name, addr)
+			if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				log.Printf("[tiinyos] %s listener failed on %s: %v", name, addr, err)
+			}
+		}(l.name, l.addr, s)
+	}
+	return srvs
+}
+

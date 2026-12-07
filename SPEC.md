@@ -95,7 +95,7 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
 1. **LAN / WireGuard / Tailscale (`--bridge-token` + optional TLS)**:
    - `--bridge-token` (`BRIDGE_AUTH_TOKEN`) authenticates remote clients independently of `TIINY_API_KEY`.
    - **WireGuard split-tunnel** (`10.66.66.0/24`) or **Tailscale** (`--tailscale-only` auto-binding to `tailscale0` + `--advertise-routes` for the USB subnet).
-   - Supports `codex` CLI, DeepSeek/OpenAI/Anthropic/Ollama harnesses, and community clients (`tiiny-remote`, `tiiny-control-panel`, `tiinyos-linux`) when L3 forwarding/subnet routing is enabled.
+   - Supports `codex` CLI, DeepSeek/OpenAI/Anthropic/Ollama harnesses, and native **TiinyOS Desktop / `tiinyos-linux`** (`--tiinyos-compat` relaying `UDP 39217`, `TCP 39218 /device.json`, `TCP 80` 18 virtual hosts + WebSockets, and `TCP 5555` box OS upgrades) as well as community clients (`tiiny-remote`, `tiiny-control-panel`).
 2. **Built-in Telegram Bot (`--tg-token`, `--tg-allowed-users`)**:
    - Outbound HTTPS long polling (works behind double NAT / CGNAT with zero open ports).
    - **Strict User Whitelisting (Default-Deny)**: `--tg-allowed-users` (`TELEGRAM_ALLOWED_USERS`, comma-separated numeric `user.id`s). If empty, **all** users are blocked; unauthorized users never reach Tiiny inference or control-plane endpoints.
@@ -115,7 +115,8 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
 - [codex-config.example.toml](codex-config.example.toml) — Codex CLI configuration
 - [test_bridge.sh](test_bridge.sh) — Live `curl` smoke-test script
 - [go-bridge/main.go](go-bridge/main.go) — Go HTTP/SSE bridge, control-plane router, `529` retry, streaming uploads
-- [go-bridge/domains.go](go-bridge/domains.go) — `Host:`-based subdomain protocol dispatch (`openai.*`, `anthropic.*`, `ollama.*`, `auth.*`, `wifi.*`, `vault.*`, `connector.*`)
+- [go-bridge/domains.go](go-bridge/domains.go) — `Host:`-based subdomain protocol dispatch (`openai.*`, `anthropic.*`, `ollama.*`, `auth.*`, `wifi.*`, `vault.*`, `connector.*`, `agents.*`, `p8800.*`)
+- [go-bridge/tiinyos.go](go-bridge/tiinyos.go) — TiinyOS desktop / `tiinyos-linux` relay (`--tiinyos-compat`: UDP `39217`, TCP `39218`/`80`/`5555`, WebSocket tunneling)
 - [go-bridge/watchdog.go](go-bridge/watchdog.go) — USB/Wi-Fi failover and Model Pinning Watchdog
 - [go-bridge/telegram.go](go-bridge/telegram.go) — Built-in Telegram Bot (`polling` and `webhook` modes)
 - [go-bridge/telegram_async.go](go-bridge/telegram_async.go) — Detached async inference delivery to Telegram (`X-Tiiny-Telegram-Chat-ID`)
@@ -128,5 +129,6 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
 - [go-bridge/tailscale-setup.md](go-bridge/tailscale-setup.md) — OpenWrt Tailscale setup guide
 - [go-bridge/dumb-ap-router-setup.md](go-bridge/dumb-ap-router-setup.md) — Secondary no-DHCP OpenWrt router guide
 - [go-bridge/direct-pc-lan-and-domains.md](go-bridge/direct-pc-lan-and-domains.md) — Direct PC-to-Router offline LAN & local domain guide
+- [go-bridge/tiinyos-compatibility.md](go-bridge/tiinyos-compatibility.md) — TiinyOS desktop & `tiinyos-linux` compatibility guide (`--tiinyos-compat`)
 - [scripts/setup-direct-lan-pc.sh](scripts/setup-direct-lan-pc.sh) — Linux workstation static Ethernet & `/etc/hosts` helper
 - [skills/](skills/) — Reusable agent skills (`tiiny-bridge-ops`, `tiiny-token-budget`, `tiiny-client-setup`)

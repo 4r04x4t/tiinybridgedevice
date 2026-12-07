@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Implemented native TiinyOS desktop & `tiinyos-linux` compatibility mode (`--tiinyos-compat`) in [tiinyos.go](go-bridge/tiinyos.go) and [main.go](go-bridge/main.go): UDP `39217` discovery relay, TCP `39218` `/device.json` IP rewrite, transparent TCP `80` / `5555` virtual-host & WebSocket (`101 Switching Protocols`) reverse proxy via `httputil.ReverseProxy`, plus `agents.*` / `p8800.*` host dispatch in [domains.go](go-bridge/domains.go).
+- Added `TIINYOS_COMPAT` and default USB IP `172.29.41.121` to [tiiny-bridge.openwrt](go-bridge/tiiny-bridge.openwrt), `--tiinyos-hosts` flag to [setup-direct-lan-pc.sh](scripts/setup-direct-lan-pc.sh), and guide [tiinyos-compatibility.md](go-bridge/tiinyos-compatibility.md).
+- Added unit tests `TestTiinyOSDiscoveryRewrite`, `TestTiinyOSVHostAndWebSocket`, and `TestTiinyOSUDPRelay` in [main_test.go](go-bridge/main_test.go).
 - Implemented `Host:`-based subdomain protocol dispatch (`openai.*`, `anthropic.*`, `ollama.*`, `auth.*`, `wifi.*`, `vault.*`/`kb.*`, `connector.*`) in [domains.go](go-bridge/domains.go).
 - Implemented `--local-domain` (`BRIDGE_LOCAL_DOMAIN`) and `--offline` (`BRIDGE_OFFLINE`) Direct PC-to-Router offline LAN mode in [main.go](go-bridge/main.go) and [tiiny-bridge.openwrt](go-bridge/tiiny-bridge.openwrt) (disabling outbound Telegram polling and `--web-tools` while advertising `local_domain` and `offline_mode` on `/health`).
 - Added OpenWrt `umdns` (`WITH_MDNS=1`) and hostname `uci-defaults` configuration to [build-openwrt-wr1043nd-v1.sh](go-bridge/build-openwrt-wr1043nd-v1.sh).

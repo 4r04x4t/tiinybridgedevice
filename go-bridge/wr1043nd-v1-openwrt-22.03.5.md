@@ -89,5 +89,5 @@ Stock OpenWrt `22.03.5` `squashfs-sysupgrade.bin` is `~5.89 MB`, leaving only `~
   ssh root@192.168.1.250 "chmod +x /usr/bin/tiiny-bridge /etc/init.d/tiiny-bridge && /etc/init.d/tiiny-bridge enable && /etc/init.d/tiiny-bridge start"
   ```
 - **Option C (Zero-Flash `/tmp` RAM Fetch at Boot):**
-  Download `tiiny-bridge-linux-mips-upx` (`1.56 MiB`) into `/tmp/tiiny-bridge` (`tmpfs` RAM) at boot from your LAN or GitHub Releases so zero flash overlay space is consumed. Keep `TIINY_MAX_CONTEXT_CHARS="32000"` and `TIINY_MAX_OUTPUT_TOKENS="2048"` to stay light on 32 MB router RAM.
+  Download `tiiny-bridge-linux-mips-upx` (`1.56 MiB`) into `/tmp/tiiny-bridge` (`tmpfs` RAM) at boot from your LAN or GitHub Releases so zero flash overlay space is consumed. Keep `TIINY_MAX_CONTEXT_CHARS="32000"` and `TIINY_MAX_OUTPUT_TOKENS="2048"` to stay light on 32 MB router RAM. Note: Tiiny's default USB gadget IP is `172.29.41.121`.
 

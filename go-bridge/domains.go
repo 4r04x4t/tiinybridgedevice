@@ -16,6 +16,8 @@ var hostLabelProtocols = map[string]string{
 	"kb":        "vault",
 	"vault":     "vault",
 	"connector": "connector",
+	"agents":    "agents",
+	"p8800":     "p8800",
 }
 
 func extractHostname(hostPort string) string {
@@ -64,6 +66,12 @@ func (b *Bridge) tryDispatchByHost(w http.ResponseWriter, r *http.Request, start
 		return true
 	case "connector":
 		b.proxyDevice(w, r, "connector.api.tiiny", r.URL.Path, start)
+		return true
+	case "agents":
+		b.proxyDevice(w, r, "agents.api.tiiny", r.URL.Path, start)
+		return true
+	case "p8800":
+		b.proxyDevice(w, r, "p8800.api.tiiny", r.URL.Path, start)
 		return true
 	default:
 		return false

@@ -11,8 +11,9 @@ LISTEN_ADDR="0.0.0.0:11435"      # For WireGuard-only, e.g. "10.66.66.1:11435"
 BRIDGE_LOCAL_DOMAIN="tiiny-bridge.local" # Advertised local mDNS/LAN domain in /health
 BRIDGE_OFFLINE="false"           # Set "true" for Direct PC-to-Router offline Ethernet mode
 BRIDGE_TAILSCALE_ONLY="false"    # "true" = auto-bind only to tailscale0 IP
-TIINY_DEVICE_IP="192.168.42.1"   # USB interface Tiiny IP (primary)
+TIINY_DEVICE_IP="172.29.41.121"  # Default Tiiny USB gadget IP (172.29.41.121)
 TIINY_WIFI_IP=""                 # Optional: Wi-Fi Tiiny IP (failover or Wi-Fi-only)
+TIINYOS_COMPAT="false"           # Set "true" for TiinyOS desktop / tiinyos-linux relay on UDP 39217 + TCP 39218/80/5555 (requires uhttpd stopped)
 TIINY_PINNED_MODEL=""            # Optional: e.g. "Qwen/Qwen3-Coder-Next"
 TIINY_PIN_FORCE_RELOAD="true"    # If start fails, unload_all -> start
 TIINY_WEB_TOOLS="true"           # Enable built-in web_search/web_fetch tools
@@ -40,6 +41,7 @@ start_service() {
     [ -n "$BRIDGE_OFFLINE" ] && procd_append_param env "BRIDGE_OFFLINE=$BRIDGE_OFFLINE"
     [ -n "$BRIDGE_TAILSCALE_ONLY" ] && procd_append_param env "BRIDGE_TAILSCALE_ONLY=$BRIDGE_TAILSCALE_ONLY"
     [ -n "$TIINY_WIFI_IP" ] && procd_append_param env "TIINY_WIFI_IP=$TIINY_WIFI_IP"
+    [ -n "$TIINYOS_COMPAT" ] && procd_append_param env "TIINYOS_COMPAT=$TIINYOS_COMPAT"
     [ -n "$TIINY_PINNED_MODEL" ] && procd_append_param env "TIINY_PINNED_MODEL=$TIINY_PINNED_MODEL"
     [ -n "$TIINY_PIN_FORCE_RELOAD" ] && procd_append_param env "TIINY_PIN_FORCE_RELOAD=$TIINY_PIN_FORCE_RELOAD"
     [ -n "$TIINY_WEB_TOOLS" ] && procd_append_param env "TIINY_WEB_TOOLS=$TIINY_WEB_TOOLS"

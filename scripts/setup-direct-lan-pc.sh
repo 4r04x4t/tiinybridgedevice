@@ -7,6 +7,7 @@ PC_IP="192.168.1.10/24"
 IFACE=""
 DOMAIN="tiiny.local"
 HOSTS_FILE="/etc/hosts"
+TIINYOS_HOSTS=0
 APPLY_HOSTS=0
 APPLY_NET=0
 DRY_RUN=0
@@ -19,6 +20,7 @@ Usage: setup-direct-lan-pc.sh [options]
   --iface <eth_iface>    PC Ethernet interface (required with --apply-net)
   --domain <base_domain> Base domain for Host-based dispatch (default: tiiny.local)
   --hosts-file <path>    Target hosts file (default: /etc/hosts)
+  --tiinyos-hosts        Also add openai.api.tiiny / anthropic.api.tiiny / ollama.api.tiiny
   --apply-hosts          Idempotently update # BEGIN tiiny-bridge block in --hosts-file
   --apply-net            Apply --pc-ip to --iface using iproute2
   --dry-run              Print planned configuration and exit without changes
@@ -32,6 +34,7 @@ while [[ $# -gt 0 ]]; do
     --iface) IFACE="$2"; shift 2 ;;
     --domain) DOMAIN="$2"; shift 2 ;;
     --hosts-file) HOSTS_FILE="$2"; shift 2 ;;
+    --tiinyos-hosts) TIINYOS_HOSTS=1; shift ;;
     --apply-hosts) APPLY_HOSTS=1; shift ;;
     --apply-net) APPLY_NET=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
@@ -40,8 +43,13 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+EXTRA_TIINYOS_HOSTS=""
+if [[ "${TIINYOS_HOSTS}" == "1" ]]; then
+  EXTRA_TIINYOS_HOSTS=" openai.api.tiiny anthropic.api.tiiny ollama.api.tiiny"
+fi
+
 HOSTS_BLOCK="# BEGIN tiiny-bridge
-${ROUTER_IP} tiiny-bridge.local tiiny-bridge.lan openai.${DOMAIN} anthropic.${DOMAIN} ollama.${DOMAIN} auth.${DOMAIN} wifi.${DOMAIN} vault.${DOMAIN} connector.${DOMAIN}
+${ROUTER_IP} tiiny-bridge.local tiiny-bridge.lan openai.${DOMAIN} anthropic.${DOMAIN} ollama.${DOMAIN} auth.${DOMAIN} wifi.${DOMAIN} vault.${DOMAIN} connector.${DOMAIN}${EXTRA_TIINYOS_HOSTS}
 # END tiiny-bridge"
 
 if [[ "${DRY_RUN}" == "1" ]] || { [[ "${APPLY_HOSTS}" == "0" ]] && [[ "${APPLY_NET}" == "0" ]]; }; then

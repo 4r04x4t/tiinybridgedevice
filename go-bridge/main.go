@@ -48,9 +48,14 @@ type Config struct {
 	TGToken         string
 	TGAllowedUsers  string
 	TGModel         string
-	TGMode          string
-	TGWebhookSecret string
-	Debug           bool
+	TGMode              string
+	TGWebhookSecret     string
+	TiinyOSCompat       bool
+	TiinyOSUDPAddr      string
+	TiinyOSDiscoveryAddr string
+	TiinyOSHTTPAddr     string
+	TiinyOSUpgradeAddr  string
+	Debug               bool
 }
 
 type Bridge struct {
@@ -407,6 +412,7 @@ func (b *Bridge) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"status":           "ok",
 		"local_domain":     b.cfg.LocalDomain,
 		"offline_mode":     b.cfg.OfflineMode,
+		"tiinyos_compat":   b.cfg.TiinyOSCompat,
 		"active_transport": active,
 		"usb_ip":           b.cfg.DeviceIP,
 		"usb_reachable":    usbOK,
@@ -520,6 +526,12 @@ func parseRetryAfter(val string) time.Duration {
 }
 
 func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader string, targetURL string, isModels bool, start time.Time) {
+	if isWebSocketUpgrade(r) {
+		if u, err := url.Parse(targetURL); err == nil {
+			b.proxyTransparent(w, r, u.Host, hostHeader)
+			return
+		}
+	}
 	isLargeUpload := strings.HasPrefix(r.URL.Path, "/v1/files") || strings.HasPrefix(r.URL.Path, "/manage/vault/")
 
 	var rawReq []byte
@@ -1036,6 +1048,11 @@ func main() {
 	flag.StringVar(&cfg.TGModel, "tg-model", os.Getenv("TELEGRAM_MODEL"), "Default model ID for Telegram chat (auto-detected if empty)")
 	flag.StringVar(&cfg.TGMode, "tg-mode", envOr("TELEGRAM_MODE", "polling"), "Telegram update mode: polling | webhook")
 	flag.StringVar(&cfg.TGWebhookSecret, "tg-webhook-secret", os.Getenv("TELEGRAM_WEBHOOK_SECRET"), "Secret token for X-Telegram-Bot-Api-Secret-Token verification in webhook mode")
+	flag.BoolVar(&cfg.TiinyOSCompat, "tiinyos-compat", os.Getenv("TIINYOS_COMPAT") == "true", "Enable TiinyOS desktop / tiinyos-linux discovery & vhost/WebSocket relay (UDP 39217 + TCP 39218/80/5555)")
+	flag.StringVar(&cfg.TiinyOSUDPAddr, "tiinyos-udp-addr", envOr("TIINYOS_UDP_ADDR", "0.0.0.0:39217"), "UDP listen address for TiinyOS discovery relay")
+	flag.StringVar(&cfg.TiinyOSDiscoveryAddr, "tiinyos-discovery-addr", envOr("TIINYOS_DISCOVERY_ADDR", "0.0.0.0:39218"), "TCP listen address for TiinyOS /device.json discovery relay")
+	flag.StringVar(&cfg.TiinyOSHTTPAddr, "tiinyos-http-addr", envOr("TIINYOS_HTTP_ADDR", "0.0.0.0:80"), "TCP listen address for TiinyOS virtual-host & WebSocket relay")
+	flag.StringVar(&cfg.TiinyOSUpgradeAddr, "tiinyos-upgrade-addr", envOr("TIINYOS_UPGRADE_ADDR", "0.0.0.0:5555"), "TCP listen address for TiinyOS firmware upgrade relay")
 	flag.BoolVar(&cfg.Debug, "debug", false, "Enable request/latency debug logging")
 	flag.Parse()
 
@@ -1062,6 +1079,10 @@ func main() {
 	go b.startMonitorLoop(botCtx)
 	if cfg.TGToken != "" && cfg.TGMode != "webhook" && !cfg.OfflineMode {
 		go b.startTelegramBot(botCtx)
+	}
+	var extraSrvs []*http.Server
+	if cfg.TiinyOSCompat {
+		extraSrvs = b.startTiinyOSCompat(botCtx)
 	}
 
 	srv := &http.Server{
@@ -1091,6 +1112,9 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(ctx)
+	for _, s := range extraSrvs {
+		_ = s.Shutdown(ctx)
+	}
 	log.Println("tiiny-bridge stopped.")
 }
 

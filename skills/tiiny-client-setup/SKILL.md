@@ -64,7 +64,8 @@ export OLLAMA_HOST="http://<BRIDGE_HOST>:11435/ollama"
 
 ---
 
-## 5. Community Tiiny Apps (`tiiny-remote`, `tiiny-control-panel`, `tiinyos-linux`)
-These apps talk directly to Tiiny's USB IP (ports `80` and `39218`) rather than the `:11435` bridge:
-- **Over WireGuard:** Add forwarding between `wg0` and `usb0` on the router, and add the Tiiny USB subnet (e.g. `192.168.42.0/24`) to client `AllowedIPs`.
-- **Over Tailscale:** Run `tailscale up --hostname=tiiny-router --advertise-routes=192.168.42.0/24 --accept-dns=false` and approve the route in the Tailscale admin console.
+## 5. Community Tiiny Apps & TiinyOS Desktop (`tiinyos-linux`, `tiiny-remote`, `tiiny-control-panel`)
+- **For `tiinyos-linux` / TiinyOS Desktop over LAN or Direct PC-to-Router Ethernet:**
+  Enable `TIINYOS_COMPAT="true"` (`--tiinyos-compat`) on `tiiny-bridge` (make sure `uhttpd` is stopped so port `80` is free, and set `TIINY_DEVICE_IP="172.29.41.121"`). The bridge relays UDP `39217` discovery, TCP `39218 /device.json` (rewriting IP metadata to the router IP), TCP `80` virtual hosts + WebSockets, and TCP `5555` upgrades. Optionally run `sudo ./scripts/setup-direct-lan-pc.sh --router-ip 192.168.1.250 --tiinyos-hosts --apply-hosts`.
+- **Over WireGuard (L3 VPN):** Add forwarding between `wg0` and `usb0` on the router, and add the Tiiny USB subnet (e.g. `172.29.41.0/24`) to client `AllowedIPs`.
+- **Over Tailscale (L3 VPN):** Run `tailscale up --hostname=tiiny-router --advertise-routes=172.29.41.0/24 --accept-dns=false` and approve the route in the Tailscale admin console.

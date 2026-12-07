@@ -7,7 +7,8 @@ Read this file **first** before running any command or editing any file in this 
 ## 1. Repository Map (Do Not Scan Blindly)
 Use this table to jump straight to the exact file you need:
 - `go-bridge/main.go` — HTTP server, CLI flags, virtual `Host:` routing (`/v1/*`, `/anthropic/*`, `/ollama/*`, `/api/v1/*`, `/manage/*`), `/v1/responses` ↔ `/v1/chat/completions` adapter, `529` retry, streaming upload pass-through, `--tailscale-only`, `--offline`, `--local-domain`.
-- `go-bridge/domains.go` — Table-driven `Host:`-based subdomain protocol dispatch (`openai.*`, `anthropic.*`, `ollama.*`, `auth.*`, `wifi.*`, `vault.*`, `connector.*`).
+- `go-bridge/domains.go` — Table-driven `Host:`-based subdomain protocol dispatch (`openai.*`, `anthropic.*`, `ollama.*`, `auth.*`, `wifi.*`, `vault.*`, `connector.*`, `agents.*`, `p8800.*`).
+- `go-bridge/tiinyos.go` — Transparent `httputil.ReverseProxy` (WebSocket + SSE) and TiinyOS desktop/`tiinyos-linux` relay (`--tiinyos-compat`: UDP `39217`, TCP `39218`/`80`/`5555`).
 - `go-bridge/watchdog.go` — Dual USB (`--device-ip`) + Wi-Fi (`--wifi-ip`) failover probing and `--pinned-model` watchdog (`start` / `unload_all` → `start`).
 - `go-bridge/telegram.go` — Zero-dependency Telegram Bot (`polling` + `webhook` modes, `/status`, `/models`, `/usage`, `/load`, `/unload`, `/interrupt`, `/web`, `/ask`).
 - `go-bridge/telegram_async.go` — Detached async inference delivery to Telegram (`X-Tiiny-Telegram-Chat-ID`).

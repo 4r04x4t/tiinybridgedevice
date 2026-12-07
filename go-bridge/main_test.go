@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -326,6 +329,143 @@ func TestOfflineModeDisablesWebTools(t *testing.T) {
 	}
 	if health["offline_mode"] != true || health["local_domain"] != "tiiny-bridge.local" {
 		t.Fatalf("unexpected health fields: %+v", health)
+	}
+}
+
+func TestTiinyOSDiscoveryRewrite(t *testing.T) {
+	mockBox := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"tiiny-1","ip":"127.0.0.1","preferred_usb_metadata_url":"http://127.0.0.1:39218/device.json"}`))
+	}))
+	defer mockBox.Close()
+
+	u, _ := url.Parse(mockBox.URL)
+	b, err := newBridge(Config{
+		DeviceIP:       u.Host,
+		OpenAIUpstream: "http://openai.api.tiiny/v1",
+		AnthropicUp:    "http://anthropic.api.tiiny",
+		OllamaUp:       "http://ollama.api.tiiny",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/device.json", nil)
+	req.Host = "192.168.1.250:39218"
+	rec := httptest.NewRecorder()
+	b.newTiinyOSDiscoveryHandler(u.Port()).ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `"ip":"192.168.1.250"`) || !strings.Contains(body, "http://192.168.1.250:39218/device.json") {
+		t.Fatalf("expected IP rewrite to router IP, got %s", body)
+	}
+}
+
+func TestTiinyOSVHostAndWebSocket(t *testing.T) {
+	mockBox := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isWebSocketUpgrade(r) {
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				http.Error(w, "hijack unsupported", http.StatusInternalServerError)
+				return
+			}
+			conn, rw, err := hj.Hijack()
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+			_ = rw.Flush()
+			line, _ := rw.ReadString('\n')
+			_, _ = rw.WriteString("pong:" + r.Host + ":" + strings.TrimSpace(line) + "\n")
+			_ = rw.Flush()
+			return
+		}
+		_, _ = w.Write([]byte("host:" + r.Host))
+	}))
+	defer mockBox.Close()
+
+	u, _ := url.Parse(mockBox.URL)
+	b, err := newBridge(Config{
+		DeviceIP:       u.Hostname(),
+		OpenAIUpstream: "http://openai.api.tiiny/v1",
+		AnthropicUp:    "http://anthropic.api.tiiny",
+		OllamaUp:       "http://ollama.api.tiiny",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	relay := httptest.NewServer(b.newTiinyOSVHostHandler(u.Port()))
+	defer relay.Close()
+
+	// 1) Normal HTTP vhost preservation
+	req, _ := http.NewRequest(http.MethodGet, relay.URL+"/kb/status", nil)
+	req.Host = "kb.api.tiiny"
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("HTTP request failed: %v", err)
+	}
+	defer resp.Body.Close()
+	buf := make([]byte, 128)
+	n, _ := resp.Body.Read(buf)
+	if string(buf[:n]) != "host:kb.api.tiiny" {
+		t.Fatalf("unexpected HTTP vhost response: %q", string(buf[:n]))
+	}
+
+	// 2) WebSocket 101 tunnel
+	relayAddr := strings.TrimPrefix(relay.URL, "http://")
+	conn, err := net.DialTimeout("tcp", relayAddr, 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial relay failed: %v", err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+	_, _ = conn.Write([]byte("GET /ws HTTP/1.1\r\nHost: p8800.api.tiiny\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"))
+
+	br := bufio.NewReader(conn)
+	statusLine, err := br.ReadString('\n')
+	if err != nil || !strings.Contains(statusLine, "101") {
+		t.Fatalf("expected 101 Switching Protocols, got %q err=%v", statusLine, err)
+	}
+	for {
+		hdr, err := br.ReadString('\n')
+		if err != nil || hdr == "\r\n" || hdr == "\n" {
+			break
+		}
+	}
+	_, _ = conn.Write([]byte("ping\n"))
+	echo, err := br.ReadString('\n')
+	if err != nil || strings.TrimSpace(echo) != "pong:p8800.api.tiiny:ping" {
+		t.Fatalf("unexpected websocket tunnel reply: %q err=%v", echo, err)
+	}
+}
+
+func TestTiinyOSUDPRelay(t *testing.T) {
+	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("ListenPacket failed: %v", err)
+	}
+	defer pc.Close()
+
+	go func() {
+		buf := make([]byte, 512)
+		n, addr, err := pc.ReadFrom(buf)
+		if err == nil && n > 0 {
+			_, _ = pc.WriteTo([]byte("GADGET_ACK:"+string(buf[:n])), addr)
+		}
+	}()
+
+	reply, err := relayUDPDiscoveryPacket(pc.LocalAddr().String(), []byte("GADGET_DISCOVER_V1"), time.Second)
+	if err != nil {
+		t.Fatalf("relayUDPDiscoveryPacket failed: %v", err)
+	}
+	if string(reply) != "GADGET_ACK:GADGET_DISCOVER_V1" {
+		t.Fatalf("unexpected UDP reply: %q", string(reply))
 	}
 }
 
