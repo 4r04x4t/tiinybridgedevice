@@ -1,0 +1,144 @@
+package main
+
+import (
+	"encoding/json"
+	"sync"
+)
+
+type TokenStats struct {
+	mu               sync.Mutex
+	RequestsTotal    int64 `json:"requests_total"`
+	PromptTokens     int64 `json:"prompt_tokens"`
+	CompletionTokens int64 `json:"completion_tokens"`
+	TotalTokens      int64 `json:"total_tokens"`
+	TrimmedRequests  int64 `json:"trimmed_requests"`
+}
+
+func (s *TokenStats) Snapshot() map[string]int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return map[string]int64{
+		"requests_total":    s.RequestsTotal,
+		"prompt_tokens":     s.PromptTokens,
+		"completion_tokens": s.CompletionTokens,
+		"total_tokens":      s.TotalTokens,
+		"trimmed_requests":  s.TrimmedRequests,
+	}
+}
+
+func (s *TokenStats) RecordTrim() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.TrimmedRequests++
+}
+
+func (s *TokenStats) RecordUsageFromBytes(raw []byte) {
+	var parsed map[string]any
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return
+	}
+	usage, ok := parsed["usage"].(map[string]any)
+	if !ok {
+		return
+	}
+	prompt := int64FromAny(usage["prompt_tokens"])
+	if prompt == 0 {
+		prompt = int64FromAny(usage["input_tokens"])
+	}
+	comp := int64FromAny(usage["completion_tokens"])
+	if comp == 0 {
+		comp = int64FromAny(usage["output_tokens"])
+	}
+	total := int64FromAny(usage["total_tokens"])
+	if total == 0 {
+		total = prompt + comp
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.RequestsTotal++
+	s.PromptTokens += prompt
+	s.CompletionTokens += comp
+	s.TotalTokens += total
+}
+
+func int64FromAny(v any) int64 {
+	switch x := v.(type) {
+	case float64:
+		return int64(x)
+	case int64:
+		return x
+	case int:
+		return int64(x)
+	default:
+		return 0
+	}
+}
+
+// applyTokenGuardrails caps output tokens and trims oldest non-system turns when maxContextChars > 0.
+func applyTokenGuardrails(reqMap map[string]any, maxOutputTokens, maxContextChars int) bool {
+	changed := false
+	trimmed := false
+
+	if maxOutputTokens > 0 {
+		for _, key := range []string{"max_tokens", "max_output_tokens"} {
+			if val, exists := reqMap[key]; exists {
+				if cur := int(int64FromAny(val)); cur <= 0 || cur > maxOutputTokens {
+					reqMap[key] = maxOutputTokens
+					changed = true
+				}
+			}
+		}
+		if _, hasMT := reqMap["max_tokens"]; !hasMT {
+			if _, hasMOT := reqMap["max_output_tokens"]; !hasMOT {
+				if _, isChat := reqMap["messages"]; isChat {
+					reqMap["max_tokens"] = maxOutputTokens
+					changed = true
+				} else if _, isResp := reqMap["input"]; isResp {
+					reqMap["max_output_tokens"] = maxOutputTokens
+					changed = true
+				}
+			}
+		}
+	}
+
+	if maxContextChars > 0 {
+		if msgs, ok := reqMap["messages"].([]any); ok && len(msgs) > 2 {
+			totalChars := estimateMessagesChars(msgs)
+			if totalChars > maxContextChars {
+				var head []any
+				var tail []any
+				for _, m := range msgs {
+					mm, isMap := m.(map[string]any)
+					role, _ := mm["role"].(string)
+					if isMap && (role == "system" || role == "developer") && len(tail) == 0 {
+						head = append(head, m)
+					} else {
+						tail = append(tail, m)
+					}
+				}
+				for len(tail) > 1 && estimateMessagesChars(append(append([]any{}, head...), tail...)) > maxContextChars {
+					tail = tail[1:]
+					trimmed = true
+					changed = true
+				}
+				if trimmed {
+					reqMap["messages"] = append(head, tail...)
+				}
+			}
+		}
+	}
+
+	return changed && trimmed
+}
+
+func estimateMessagesChars(msgs []any) int {
+	total := 0
+	for _, m := range msgs {
+		b, err := json.Marshal(m)
+		if err == nil {
+			total += len(b)
+		}
+	}
+	return total
+}

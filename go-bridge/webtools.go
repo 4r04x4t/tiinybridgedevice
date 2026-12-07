@@ -182,6 +182,11 @@ func (b *Bridge) handleChatWithWebTools(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
+	if b.cfg.MaxOutputTokens > 0 || b.cfg.MaxContextChars > 0 {
+		if applyTokenGuardrails(reqMap, b.cfg.MaxOutputTokens, b.cfg.MaxContextChars) {
+			b.tokens.RecordTrim()
+		}
+	}
 	reqMap["tools"] = bridgeWebToolDefinitions()
 	targetURL, hostHeader := b.effectiveTarget(b.openaiURL, "/v1/chat/completions", "")
 

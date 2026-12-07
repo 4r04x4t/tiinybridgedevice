@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Built-in internet browsing for Tiiny models in [webtools.go](go-bridge/webtools.go): `--web-tools` (`TIINY_WEB_TOOLS=true`) injects `web_search` (DuckDuckGo Lite) and `web_fetch` tools into `/v1/chat/completions` when no client tools are provided, plus `/web <query>` in Telegram.
 - Transparent `529` (`Retry-After`) retry during model loading, `X-Tiiny-Model-Instance` header forwarding, zero-buffer streaming for `/v1/files` and `/manage/vault/*`, and `/manage/vault/*` (`kb.tiiny.local`) + `/manage/connector/*` (`connector.api.tiiny`) routing in [main.go](go-bridge/main.go).
 - Tailscale support: `--tailscale-only` (`BRIDGE_TAILSCALE_ONLY=true`) auto-binding to `tailscale0` IPv4, `tailscale_ip` reporting in `/health`, and OpenWrt setup guide in [tailscale-setup.md](go-bridge/tailscale-setup.md).
+- Token usage tracking (`/stats` endpoint and Telegram `/usage` command) and context/output guardrails (`--max-output-tokens`, `--max-context-chars`) in [tokens.go](go-bridge/tokens.go) to prevent over-context `HTTP 500` errors.
+- Reusable agent skills in `skills/`: [tiiny-bridge-ops](skills/tiiny-bridge-ops/SKILL.md), [tiiny-token-budget](skills/tiiny-token-budget/SKILL.md), and [tiiny-client-setup](skills/tiiny-client-setup/SKILL.md).
+
+### Changed
+- Translated all documentation (`SPEC.md`, `dumb-ap-router-setup.md`, `wireguard-setup.md`, `tailscale-setup.md`) and OpenWrt service comments to English.
 - Secondary no-DHCP OpenWrt router setup guide in [dumb-ap-router-setup.md](go-bridge/dumb-ap-router-setup.md) (static LAN IP, `dnsmasq` disabled, `usb0` with `defaultroute '0'`).
 - Full project specification in [SPEC.md](SPEC.md) covering protocol gaps, stripped-down OpenWrt profile, dual USB/Wi-Fi routing, WireGuard, Telegram Bot, and Model Watchdog.
 

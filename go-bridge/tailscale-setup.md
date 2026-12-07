@@ -1,8 +1,8 @@
-# Tailscale beállítás OpenWrt routerre (CGNAT / Port-Forward nélkül)
+# Tailscale Setup on OpenWrt Router (No Port-Forwarding / CGNAT Friendly)
 
-A Tailscale ideális a másodlagos, DHCP nélküli OpenWrt routerre, mert **nem igényel port-forwardot** a fő routeren (dupla NAT / CGNAT mögött is azonnal működik), és MagicDNS-sel név szerint elérhetővé teszi a bridge-et.
+Tailscale is ideal for a secondary no-DHCP OpenWrt router because it requires **zero port-forwarding** on your main router (works behind double NAT / CGNAT) and provides MagicDNS hostnames for your bridge.
 
-## 1. Tailscale telepítése OpenWrt-n
+## 1. Install Tailscale on OpenWrt
 
 ```sh
 opkg update
@@ -11,36 +11,37 @@ opkg install tailscale
 /etc/init.d/tailscale start
 ```
 
-*(Ha kevés a RAM/flash a routeren, vagy nincs `kmod-tun` támogatás, a `tailscaled` userspace módban is futtatható.)*
+*(On routers with limited RAM/flash or without `kmod-tun`, `tailscaled` can run in userspace networking mode.)*
 
-## 2. Csatlakozás a Tailnethez (+ opcionális USB alhálózat hirdetés)
+## 2. Join Your Tailnet (+ Optional USB Subnet Routing)
 
-### A) Csak a `tiiny-bridge` elérése Tailscale-en:
+### A) Access `tiiny-bridge` over Tailscale:
 ```sh
 tailscale up --hostname=tiiny-router --accept-dns=false
 ```
-Ezután minden eszközödről elérhető a bridge: `http://tiiny-router:11435/v1` (vagy a `100.x.y.z` Tailscale IP-n).
+All devices on your tailnet can now reach the bridge at `http://tiiny-router:11435/v1` (or via its `100.x.y.z` Tailscale IP).
 
-### B) Teljes Tiiny USB alhálózat elérése (`tiiny-remote`, `tiiny-control-panel`, `tiinyos-linux` számára is):
-Ha meghirdeted a Tiiny USB alhálózatát (pl. `192.168.42.0/24`):
+### B) Expose the Full Tiiny USB Subnet (`tiiny-remote`, `tiiny-control-panel`, `tiinyos-linux`):
+Advertise the Tiiny USB subnet (e.g. `192.168.42.0/24`):
 ```sh
 tailscale up --hostname=tiiny-router --advertise-routes=192.168.42.0/24 --accept-dns=false
 ```
-*(A Tailscale admin felületén engedélyezd a meghirdetett subnet route-ot!)*
+*(Approve the advertised subnet route in your Tailscale admin console.)*
 
-## 3. Bridge kötése csak Tailscale-re (opcionális)
+## 3. Optional: Bind Bridge Strictly to Tailscale
 
-A [tiiny-bridge.openwrt](file:///home/ot4/Documents/tiinylocalbridge/go-bridge/tiiny-bridge.openwrt) fájlban állítsd be:
+In [tiiny-bridge.openwrt](tiiny-bridge.openwrt):
 ```sh
 BRIDGE_TAILSCALE_ONLY="true"
 ```
-Induláskor a `tiiny-bridge` automatikusan megkeresi a `tailscale0` interfész `100.x.y.z` IP-címét, és **kizárólag** arra köt rá (a `/health` végpont pedig jelzi a `"tailscale_ip"` mezőt).
+At startup, `tiiny-bridge` automatically detects the `tailscale0` IPv4 address (`100.x.y.z`) and binds **only** to that interface. `/health` also reports `"tailscale_ip"`.
 
-## 4. Ellenőrzés távolról
+## 4. Remote Verification
+
 ```bash
 curl http://tiiny-router:11435/health
 ```
-Codex CLI (`~/.codex/config.toml`):
+Codex `~/.codex/config.toml`:
 ```toml
 base_url = "http://tiiny-router:11435/v1"
 ```

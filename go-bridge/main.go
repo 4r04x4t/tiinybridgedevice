@@ -32,11 +32,13 @@ type Config struct {
 	TiinyAPIKey    string
 	BridgeToken    string
 	ResponsesMode  string
-	PinnedModel    string
-	PinInterval    time.Duration
-	PinForceReload bool
-	WebTools       bool
-	Timeout        time.Duration
+	PinnedModel     string
+	PinInterval     time.Duration
+	PinForceReload  bool
+	WebTools        bool
+	MaxOutputTokens int
+	MaxContextChars int
+	Timeout         time.Duration
 	TLSCert        string
 	TLSKey         string
 	TGToken        string
@@ -53,6 +55,7 @@ type Bridge struct {
 	deviceURL  *url.URL
 	wifiURL    *url.URL
 	state      *TransportState
+	tokens     *TokenStats
 	httpClient *http.Client
 }
 
@@ -104,6 +107,7 @@ func newBridge(cfg Config) (*Bridge, error) {
 		deviceURL:  du,
 		wifiURL:    wu,
 		state:      &TransportState{activeTransport: "default"},
+		tokens:     &TokenStats{},
 		httpClient: &http.Client{Transport: transport},
 	}, nil
 }
@@ -294,6 +298,10 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if r.URL.Path == "/health" {
 		b.handleHealth(w, r)
+		return
+	}
+	if r.URL.Path == "/stats" {
+		writeJSON(w, http.StatusOK, b.tokens.Snapshot())
 		return
 	}
 
@@ -502,6 +510,17 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 			_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(err.Error())))
 			return
 		}
+		if (b.cfg.MaxOutputTokens > 0 || b.cfg.MaxContextChars > 0) && r.Method == http.MethodPost && strings.Contains(r.URL.Path, "chat/completions") {
+			var reqMap map[string]any
+			if json.Unmarshal(rawReq, &reqMap) == nil {
+				if applyTokenGuardrails(reqMap, b.cfg.MaxOutputTokens, b.cfg.MaxContextChars) {
+					b.tokens.RecordTrim()
+				}
+				if updated, mErr := json.Marshal(reqMap); mErr == nil {
+					rawReq = updated
+				}
+			}
+		}
 	}
 
 	maxAttempts := 3
@@ -618,6 +637,8 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 			rawResp = norm
 			ctype = "application/json"
 		}
+	} else if strings.Contains(ctype, "application/json") {
+		b.tokens.RecordUsageFromBytes(rawResp)
 	}
 
 	if ctype != "" {
@@ -691,6 +712,7 @@ func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, 
 			_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
 			return
 		}
+		b.tokens.RecordUsageFromBytes(rawResp)
 		writeJSON(w, http.StatusOK, chatToResponsesResponse(chatResp, model))
 		if b.cfg.Debug {
 			log.Printf("POST /v1/responses(->chat) -> 200 (%s)", time.Since(start).Round(time.Millisecond))
@@ -969,6 +991,8 @@ func main() {
 	flag.IntVar(&pinIntervalSec, "pin-interval", 20, "Model watchdog check interval in seconds")
 	flag.BoolVar(&cfg.PinForceReload, "pin-force-reload", os.Getenv("TIINY_PIN_FORCE_RELOAD") == "true", "If start fails, call unload_all then start again")
 	flag.BoolVar(&cfg.WebTools, "web-tools", os.Getenv("TIINY_WEB_TOOLS") == "true", "Inject web_search/web_fetch tools for non-streaming chat without client tools")
+	flag.IntVar(&cfg.MaxOutputTokens, "max-output-tokens", 0, "Optional cap on max_tokens / max_output_tokens (0 = unlimited)")
+	flag.IntVar(&cfg.MaxContextChars, "max-context-chars", 0, "Optional max prompt/messages char budget before trimming oldest turns (0 = disabled)")
 	flag.IntVar(&timeoutSec, "timeout", 240, "Upstream response header timeout in seconds")
 	flag.StringVar(&cfg.TLSCert, "tls-cert", os.Getenv("BRIDGE_TLS_CERT"), "Optional TLS cert file")
 	flag.StringVar(&cfg.TLSKey, "tls-key", os.Getenv("BRIDGE_TLS_KEY"), "Optional TLS key file")

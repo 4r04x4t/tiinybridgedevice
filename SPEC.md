@@ -1,108 +1,112 @@
-# Tiiny Local Bridge — Technikai Specifikáció
+# Tiiny Local Bridge — Technical Specification
 
-## 1. Cél és áttekintés
-A **Tiiny Local Bridge (`tiiny-bridge`)** egy könnyűsúlyú, külső függőségektől mentes **Go** alapú lokális adapter és hálózati gateway, amely egységesíti a Tiiny AI Pocket Lab végpontok és a külső kliensek (OpenAI Codex CLI, DeepSeek/OpenAI/Anthropic/Ollama harnesszek, `tiiny-remote`, `tiiny-control-panel`, `tiinyos-linux`, valamint Telegram) közötti kommunikációt.
+## 1. Overview and Goals
+**Tiiny Local Bridge (`tiiny-bridge`)** is a lightweight, zero-dependency **Go** local adapter and network gateway (with a Python 3 reference prototype) that unifies communication between Tiiny AI Pocket Lab endpoints and external clients (OpenAI Codex CLI, DeepSeek/OpenAI/Anthropic/Ollama harnesses, `tiiny-remote`, `tiiny-control-panel`, `tiinyos-linux`, and Telegram).
 
-A célhardver egy **lecsupaszított OpenWrt router**, amely:
-- **USB-kábellel és/vagy Wi-Fi-vel** kapcsolódik a Tiiny eszközhöz,
-- **DHCP-szerver nélkül** csatlakozik egy meglévő fő router LAN-jára (dumb AP / USB-to-LAN appliance módban),
-- opcionálisan **WireGuard split-tunnel** és beépített **Telegram Bot** segítségével bárhonnan, távolról is kezelhetővé teszi a Tiiny-t,
-- **Model Pinning Watchdog** segítségével folyamatosan figyeli és szükség esetén kényszerített újraindítással (`unload_all` → `start`) fixen tartja a kiválasztott modellt.
-
----
-
-## 2. Azonosított Tiiny protokoll- és kompatibilitási problémák (`dev.tiiny.ai`)
-
-| Terület | Tapasztalt / dokumentált eltérés | Bridge megoldás |
-|---|---|---|
-| **Codex TUI `model/list`** | `modelProviderNotConfigured` (`-32600`), `codex exec` fallback figyelmeztetéssel | Explicit `[model_providers.tiiny_bridge]` konfig + normalizált `/v1/models` |
-| **`/v1/responses`** | A `dev.tiiny.ai` nem dokumentálja a Responses API-t (csak `/v1/chat/completions`-t) | `translate` mód: `/v1/responses` ↔ `/v1/chat/completions` + SSE eseményfordítás |
-| **`/v1/models` séma** | A Tiiny SDK doksi szerint sem kompatibilis a szabvány sémával | Szigorú OpenAI `{"object":"list","data":[...]}` normalizálás |
-| **Gateway hibák (`401`)** | Lapos JSON (`{"error":"unauthorized","reason":...}`) nested objektum helyett | Egységes OpenAI `{"error":{"message","type","code"}}` hibaformátum |
-| **Virtuális `Host:` routing** | Ugyanazon IP-n eltérő `Host:` fejlécek (`openai.api.tiiny`, `auth.api.tiiny.local`, `wifi.api.tiiny`, `kb.tiiny.local`, `connector.api.tiiny`) | `--device-ip` / `--wifi-ip` mellett automatikus `Host:` injektálás `/etc/hosts` nélkül |
-| **240s NPU timeout** | Hosszú inferencia / SSE stream megszakadhat kliens/proxy timeout miatt | Nincs globális `Client.Timeout`; `ResponseHeaderTimeout: 240s` + soronkénti `Flusher` |
+The primary deployment target is a **stripped-down OpenWrt router** that:
+- Connects to the Tiiny device over **USB-C and/or Wi-Fi**,
+- Operates **without a DHCP server** as a secondary device plugged into a main router's LAN (dumb AP / USB-to-LAN appliance),
+- Exposes secure remote access via **WireGuard split-tunnel**, **Tailscale** (no port-forwarding required), and a built-in **Telegram Bot**,
+- Runs a **Model Pinning Watchdog** to keep a chosen model loaded on Tiiny with automatic forced recovery (`unload_all` → `start`),
+- Enforces **token usage tracking and context/output guardrails** (`--max-output-tokens`, `--max-context-chars`, `/stats`).
 
 ---
 
-## 3. Rendszerarchitektúra és szállítási rétegek
+## 2. Identified Tiiny Protocol & Schema Gaps (`dev.tiiny.ai`)
 
-### 3.1. Kettős kapcsolat a Tiiny felé (USB + Wi-Fi failover)
-- **Elsődleges link (`--device-ip` / `TIINY_DEVICE_IP`)**: USB-C hálózati interfész (`usb0`, RNDIS / CDC-ECM). *(Megjegyzés: az USB kapcsolat csak lokális hálózati elérést ad a Tiiny és a router között; a Tiiny saját eszközszintű interneteléréséhez — pl. modell-letöltés, Connectors, firmware-frissítés — a `dev.tiiny.ai` szerint is a Tiiny Wi-Fi kapcsolata szükséges.)*
-- **Másodlagos / alternatív link (`--wifi-ip` / `TIINY_WIFI_IP`)**: Wi-Fi kapcsolat (ha a router Wi-Fi STA-ként vagy közös LAN-on keresztül éri el a Tiiny-t).
-- **Automatikus figyelés és átváltás**: a bridge periodikusan ellenőrzi mindkét végpont elérhetőségét (`/v1/models` próba, 2s timeout). Ha az USB elérhető, az az aktív (`active_transport: "usb"`); ha megszakad, automatikusan átvált a Wi-Fi linkre (`"wifi"`).
-- **Webes böngészés USB-only módban is**: mivel a `--web-tools` (`web_search` / `web_fetch`) és a Telegram Bot a **router saját vezetékes internetkapcsolatát** használja, a Tiiny-n futó modell akkor is tud élőben keresni a neten, ha a Tiiny kizárólag USB-n csatlakozik és nincs rajta aktív Wi-Fi.
-
-### 3.2. Útvonalak (egyetlen porton: `:11435`)
-| Útvonal | Cél (Host fejléc) | Funkció |
+| Area | Observed / Documented Gap | Bridge Solution |
 |---|---|---|
-| `/v1/*` | `openai.api.tiiny` | OpenAI inferencia (`/v1/models`, `/v1/chat/completions`, `/v1/responses` adapter, `/v1/embeddings`, `/v1/files`, stb.) |
+| **Codex TUI `model/list`** | `modelProviderNotConfigured` (`-32600`), while `codex exec` starts with fallback metadata warnings | Explicit `[model_providers.tiiny_bridge]` config + normalized `/v1/models` |
+| **`/v1/responses`** | `dev.tiiny.ai` documents `/v1/chat/completions` only, not `/v1/responses` | `translate` mode: `/v1/responses` ↔ `/v1/chat/completions` + SSE event translation |
+| **`/v1/models` schema** | Tiiny SDK docs explicitly note `models()` is incompatible with device `/v1/models` | Strict OpenAI `{"object":"list","data":[...]}` normalization |
+| **Gateway errors (`401`)** | Flat JSON (`{"error":"unauthorized","reason":...}`) instead of nested object | Normalized OpenAI `{"error":{"message","type","code"}}` format |
+| **Virtual `Host:` routing** | Multiple subsystems share one IP via `Host:` headers (`openai.api.tiiny`, `auth.api.tiiny.local`, `wifi.api.tiiny`, `kb.tiiny.local`, `connector.api.tiiny`) | Automatic `Host:` injection via `--device-ip` / `--wifi-ip` without `/etc/hosts` hacks |
+| **240s NPU timeout & `529`** | Long inference / SSE streams can hit timeouts; model loading returns `529` + `Retry-After` | No global `Client.Timeout`; `ResponseHeaderTimeout: 240s`, SSE `Flusher`, transparent `529` retry |
+| **Over-context `500`** | Tiiny returns HTTP `500` when input exceeds the model context window | Optional `--max-context-chars` message trimming & `--max-output-tokens` cap |
+
+---
+
+## 3. System Architecture & Transport
+
+### 3.1. Dual Link to Tiiny (USB + Wi-Fi Failover)
+- **Primary link (`--device-ip` / `TIINY_DEVICE_IP`)**: USB-C network interface (`usb0`, RNDIS / CDC-ECM). *(Note: USB provides local device-to-host networking only; per `dev.tiiny.ai`, Tiiny requires its own Wi-Fi connection for model downloads, Connectors, and system updates.)*
+- **Secondary / alternative link (`--wifi-ip` / `TIINY_WIFI_IP`)**: Wi-Fi link (when the router reaches Tiiny over Wi-Fi STA or shared LAN).
+- **Automatic health-aware failover**: the bridge probes both endpoints (`/v1/models`, 2s timeout). When USB is reachable it is active (`active_transport: "usb"`); if USB drops, traffic fails over to Wi-Fi (`"wifi"`).
+- **Web browsing in USB-only mode**: because `--web-tools` (`web_search` / `web_fetch`) and the Telegram Bot use the **router's own wired internet connection**, models on Tiiny can search the live web even when Tiiny's Wi-Fi is disabled.
+
+### 3.2. Unified Routes (Single Port `:11435`)
+| Route | Target (`Host` header) | Purpose |
+|---|---|---|
+| `/v1/*` | `openai.api.tiiny` | OpenAI inference (`/v1/models`, `/v1/chat/completions`, `/v1/responses` adapter, `/v1/embeddings`, `/v1/files`, etc.) |
 | `/anthropic/*` | `anthropic.api.tiiny` | Anthropic Messages API (`/v1/messages`) |
 | `/ollama/*` | `ollama.api.tiiny` | Ollama API (`/api/chat`) |
-| `/api/v1/*` | közvetlen eszköz-IP | Modellek (`download`, `start`, `stop`, `unload_all`), NPU státusz, feladatok, rendszer (`reboot`, `shutdown`) |
-| `/manage/auth/*` | `auth.api.tiiny.local` | Eszközaktiválás, fiók és jelszókezelés |
-| `/manage/wifi/*` | `wifi.api.tiiny` | Tiiny Wi-Fi ki/be, szkennelés, csatlakozás |
-| `/manage/vault/*` | `kb.tiiny.local` | Vault fájlok, indexelés, szemantikus keresés, Profil (`/kb/user-context`) |
-| `/manage/connector/*` | `connector.api.tiiny` | Külső connectorok és MCP beállítások |
-| `/device.json` | `<active-ip>:39218` | Eszköz discovery metaadat |
-| `/health` | belső + próba | Aktív transport (`usb`/`wifi`), elérhetőség és Watchdog állapot |
+| `/api/v1/*` | active device IP | Models (`download`, `start`, `stop`, `unload_all`, `interrupt_all`), NPU status, tasks, reboot/shutdown |
+| `/manage/auth/*` | `auth.api.tiiny.local` | Device activation, account & password management |
+| `/manage/wifi/*` | `wifi.api.tiiny` | Tiiny Wi-Fi toggle, scan, connect/disconnect |
+| `/manage/vault/*` | `kb.tiiny.local` | Vault files, semantic search, Profile (`/kb/user-context`) |
+| `/manage/connector/*` | `connector.api.tiiny` | External connectors & custom MCP configuration |
+| `/device.json` | `<active-ip>:39218` | Device discovery metadata |
+| `/health` | local + probe | Active transport (`usb`/`wifi`), Tailscale IP, and Watchdog status |
+| `/stats` | local | Cumulative token usage (`prompt_tokens`, `completion_tokens`, `total_tokens`) and request counts |
 
 ---
 
 ## 4. Model Pinning Watchdog (`--pinned-model`)
-A bridge folyamatosan figyeli, hogy a kiválasztott modell betöltve maradjon a Tiiny-n:
-1. `--pin-interval` (alapértelmezés: `20s`) időközönként lekéri a `/api/v1/models/running` végpontot.
-2. Ellenőrzi, hogy a `--pinned-model` (pl. `Qwen/Qwen3-Coder-Next`) szerepel-e a futó modellek között.
-3. Ha a modell leállt vagy kiürült:
-   - Azonnal meghívja a `POST /api/v1/models/<model_id>/start` végpontot.
-   - Ha a `start` sikertelen (pl. betelt NPU memória más modell miatt) és `--pin-force-reload=true` aktív, végrehajt egy kényszerített oda-vissza kapcsolást: `POST /api/v1/models/unload_all` → `2s` várakozás → `POST /api/v1/models/<model_id>/start`.
-4. A visszatöltések számát (`recoveries`), utolsó ellenőrzést és hibákat a `/health` JSON `watchdog` objektuma publikálja.
+1. Every `--pin-interval` (default `20s`), the bridge queries `/api/v1/models/running`.
+2. It verifies whether `--pinned-model` (e.g. `Qwen/Qwen3-Coder-Next`) is loaded.
+3. If the model is not running, the bridge issues `POST /api/v1/models/<model_id>/start`.
+4. If `start` fails (e.g. NPU memory occupied by another model) and `--pin-force-reload=true` is enabled, it performs a forced reload cycle: `POST /api/v1/models/unload_all` → `2s` wait → `POST /api/v1/models/<model_id>/start`.
+5. Recovery counts and last check status are exposed under `watchdog` in `/health`.
 
 ---
 
-## 5. Lecsupaszított OpenWrt router profil (DHCP nélkül)
-
-### 5.1. Alapelv
-A másodlagos router kizárólag **USB/Wi-Fi ↔ LAN/WireGuard bridge** szerepet tölt be:
-- **Kikapcsolt szolgáltatások**: `dnsmasq` (DHCP/DNS szerver), `odhcpd`, opcionálisan a `uhttpd`/LuCI webes felület is elhagyható a flash/RAM spórolásához.
-- **Szükséges minimális csomagok**:
-  - `kmod-usb-net-rndis` / `kmod-usb-net-cdc-ether` (Tiiny USB-hálózathoz)
-  - `wpad-basic-mbedtls` (ha Wi-Fi kliens/STA kapcsolatra is használjuk a routert)
-  - `ca-bundle` (a Telegram Bot `https://api.telegram.org` TLS ellenőrzéséhez)
-  - `wireguard-tools`, `kmod-wireguard` (opcionális VPN távoli eléréshez)
-- **Hálózat**:
-  - `lan`: fix IP a fő router alhálózatán (pl. `192.168.1.250/24`), `gateway` és `dns` a fő routerre (`192.168.1.1`) mutat.
-  - `tiinyusb` (`usb0`): `proto 'dhcp'`, **`option defaultroute '0'`** (hogy a router kimenő internetforgalma ne az USB kábel felé menjen).
+## 5. Token Usage & Context Guardrails
+- **Usage Tracking (`/stats` & Telegram `/usage`)**: parses `usage` fields from OpenAI completions and Responses API payloads to track cumulative prompt, completion, and total tokens.
+- **Output Cap (`--max-output-tokens`)**: caps `max_tokens` / `max_output_tokens` on incoming requests when unset or above the configured limit.
+- **Context Trim (`--max-context-chars`)**: when enabled (`> 0`), preserves system/developer instructions and trims oldest conversation turns to stay within the character budget and prevent Tiiny over-context `HTTP 500` errors.
+- **Zero-Buffer Streaming Uploads**: `/v1/files` and `/manage/vault/*` stream request bodies directly to Tiiny without buffering in router RAM.
 
 ---
 
-## 6. Távoli elérés és biztonság
-1. **LAN / WireGuard / Tailscale (`--bridge-token` + opcionális TLS)**:
-   - A `--bridge-token` (`BRIDGE_AUTH_TOKEN`) külön hitelesíti a távoli klienseket, miközben a `--tiiny-key` (`TIINY_API_KEY`) csak helyben injektálódik a Tiiny felé.
-   - **WireGuard split-tunnel** (`10.66.66.0/24`) vagy **Tailscale** (`--tailscale-only` automatikus `tailscale0` kötés + `--advertise-routes` az USB alhálózat felé, port-forward nélkül).
-   - Közösségi kliensek támogatása:
-     - `codex` CLI / DeepSeek-kompatibilis harnesszek → `http://<router-vagy-vpn-ip>:11435/v1`
-     - `tiiny-remote` (Android), `tiiny-control-panel` (Web), `tiinyos-linux` (Desktop) → WireGuard `wg0` ↔ `usb0` L3 forwardinggal vagy Tailscale subnet route-on át.
-2. **Beépített Telegram Bot (`--tg-token`, `--tg-allowed-users`)**:
-   - Kimenő HTTPS `long polling` (port-forward és publikus IP nélkül is működik dupla NAT mögül).
-   - Szigorú numerikus user ID whitelist (`--tg-allowed-users`).
-   - Parancsok: `/status`, `/models`, `/load <id>`, `/unload <id>`, `/interrupt`, `/web <kérdés>`, `/ask <szöveg>`, `/help`.
-3. **Élő internetelérés a modellnek (`--web-tools` + `/web` + router NAT)**:
-   - **Routeres Web Tool Loop (`--web-tools` / `TIINY_WEB_TOOLS=true`)**: ha a kliens nem küld saját `tools`-t és a kérés non-streaming `/v1/chat/completions`, a bridge automatikusan injektálja a `web_search` (DuckDuckGo Lite) és `web_fetch` (HTTP GET + HTML tisztítás) toolokat, lefuttatja a keresést/letöltést a router internetkapcsolatán, majd visszaadja a Tiiny modellnek a végső válaszhoz (max. 4 kör).
-   - **Telegram `/web <kérdés>`**: közvetlen internetes keresés + Tiiny összefoglaló (akkor is működik, ha az adott modell nem támogatja a JSON tool callingot).
-   - **Tiiny eszköz saját netelérése**: Wi-Fi kapcsolaton vagy a router `usb0` → `lan` NAT/forwarding szabályán keresztül.
+## 6. Stripped-Down OpenWrt Router Profile (No DHCP)
+- **Disabled services**: `dnsmasq` (DHCP/DNS server), `odhcpd`, and optionally `uhttpd`/LuCI to minimize RAM and flash footprint.
+- **Minimal packages**:
+  - `kmod-usb-net-rndis` / `kmod-usb-net-cdc-ether` (Tiiny USB networking)
+  - `wpad-basic-mbedtls` (optional, for Wi-Fi STA mode)
+  - `ca-bundle` (for Telegram `https://api.telegram.org` TLS verification)
+  - `wireguard-tools` + `kmod-wireguard` and/or `tailscale` (remote VPN access)
+- **Network**:
+  - `lan`: static IP on the main router subnet (e.g. `192.168.1.250/24`) with `gateway` and `dns` pointing to the main router (`192.168.1.1`).
+  - `tiinyusb` (`usb0`): `proto 'dhcp'` with **`option defaultroute '0'`** so router internet traffic stays on the main router.
 
 ---
 
-## 7. Munkakönyvtár fájljai
-- [bridge.py](file:///home/ot4/Documents/tiinylocalbridge/bridge.py) — Python 3 prototípus (referencia / gyors helyi teszt)
-- [codex-config.example.toml](file:///home/ot4/Documents/tiinylocalbridge/codex-config.example.toml) — Codex CLI konfiguráció
-- [test_bridge.sh](file:///home/ot4/Documents/tiinylocalbridge/test_bridge.sh) — `curl` füstteszt szkript
-- [go-bridge/main.go](file:///home/ot4/Documents/tiinylocalbridge/go-bridge/main.go) — Go HTTP/SSE bridge és vezérlősík router
-- [go-bridge/watchdog.go](file:///home/ot4/Documents/tiinylocalbridge/go-bridge/watchdog.go) — USB/Wi-Fi failover és Model Pinning Watchdog
-- [go-bridge/telegram.go](file:///home/ot4/Documents/tiinylocalbridge/go-bridge/telegram.go) — Beépített Telegram Bot
-- [go-bridge/tiiny-bridge.service](file:///home/ot4/Documents/tiinylocalbridge/go-bridge/tiiny-bridge.service) — `systemd` unit általános Linux hostra
-- [go-bridge/tiiny-bridge.openwrt](file:///home/ot4/Documents/tiinylocalbridge/go-bridge/tiiny-bridge.openwrt) — OpenWrt `procd` init szkript
-- [go-bridge/wireguard-setup.md](file:///home/ot4/Documents/tiinylocalbridge/go-bridge/wireguard-setup.md) — OpenWrt WireGuard split-tunnel útmutató
-- [go-bridge/tailscale-setup.md](file:///home/ot4/Documents/tiinylocalbridge/go-bridge/tailscale-setup.md) — OpenWrt Tailscale (port-forward nélküli) útmutató
-- [go-bridge/dumb-ap-router-setup.md](file:///home/ot4/Documents/tiinylocalbridge/go-bridge/dumb-ap-router-setup.md) — DHCP nélküli másodlagos router útmutató
+## 7. Remote Access, Security & Web Tools
+1. **LAN / WireGuard / Tailscale (`--bridge-token` + optional TLS)**:
+   - `--bridge-token` (`BRIDGE_AUTH_TOKEN`) authenticates remote clients independently of `TIINY_API_KEY`.
+   - **WireGuard split-tunnel** (`10.66.66.0/24`) or **Tailscale** (`--tailscale-only` auto-binding to `tailscale0` + `--advertise-routes` for the USB subnet).
+   - Supports `codex` CLI, DeepSeek/OpenAI/Anthropic/Ollama harnesses, and community clients (`tiiny-remote`, `tiiny-control-panel`, `tiinyos-linux`) when L3 forwarding/subnet routing is enabled.
+2. **Built-in Telegram Bot (`--tg-token`, `--tg-allowed-users`)**:
+   - Outbound HTTPS long polling (works behind double NAT / CGNAT with zero open ports).
+   - Strict numeric user ID allowlist (`--tg-allowed-users`).
+   - Commands: `/status`, `/models`, `/usage`, `/load <id>`, `/unload <id>`, `/interrupt`, `/web <query>`, `/ask <text>`, `/help`.
+3. **Router-Side Web Tools (`--web-tools` / `TIINY_WEB_TOOLS=true`)**:
+   - Injects `web_search` (DuckDuckGo Lite) and `web_fetch` (HTTP GET + HTML stripping) into non-streaming `/v1/chat/completions` calls that do not already define `tools` (up to 4 tool rounds).
 
+---
+
+## 8. Repository Files
+- [bridge.py](bridge.py) — Python 3 reference prototype
+- [codex-config.example.toml](codex-config.example.toml) — Codex CLI configuration
+- [test_bridge.sh](test_bridge.sh) — Live `curl` smoke-test script
+- [go-bridge/main.go](go-bridge/main.go) — Go HTTP/SSE bridge, control-plane router, `529` retry, streaming uploads
+- [go-bridge/watchdog.go](go-bridge/watchdog.go) — USB/Wi-Fi failover and Model Pinning Watchdog
+- [go-bridge/telegram.go](go-bridge/telegram.go) — Built-in Telegram Bot
+- [go-bridge/webtools.go](go-bridge/webtools.go) — Router-side `web_search` and `web_fetch`
+- [go-bridge/tokens.go](go-bridge/tokens.go) — Token usage tracking and context/output guardrails
+- [go-bridge/tiiny-bridge.service](go-bridge/tiiny-bridge.service) — `systemd` unit for Linux hosts
+- [go-bridge/tiiny-bridge.openwrt](go-bridge/tiiny-bridge.openwrt) — OpenWrt `procd` init script
+- [go-bridge/wireguard-setup.md](go-bridge/wireguard-setup.md) — OpenWrt WireGuard split-tunnel guide
+- [go-bridge/tailscale-setup.md](go-bridge/tailscale-setup.md) — OpenWrt Tailscale setup guide
+- [go-bridge/dumb-ap-router-setup.md](go-bridge/dumb-ap-router-setup.md) — Secondary no-DHCP OpenWrt router guide
+- [skills/](skills/) — Reusable agent skills (`tiiny-bridge-ops`, `tiiny-token-budget`, `tiiny-client-setup`)

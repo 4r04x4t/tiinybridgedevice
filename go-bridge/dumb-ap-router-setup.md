@@ -1,11 +1,11 @@
-# Másodlagos router (DHCP nélkül, fő routerre dugva) + Telegram Bot
+# Secondary OpenWrt Router (No DHCP, Plugged into Main Router) + Telegram Bot
 
-Ez a felállás a másodlagos OpenWrt routert egy tiszta **USB-to-LAN + Telegram gateway** eszközként használja a fő routered alhálózatán, DHCP-ütközés nélkül.
+This setup turns a secondary OpenWrt router into a dedicated **USB-to-LAN + Telegram gateway** on your main router's subnet, with zero DHCP conflicts.
 
-## 1. Hálózati bekötés és fix LAN IP (OpenWrt)
+## 1. Physical Wiring and Static LAN IP (OpenWrt)
 
-1. Dugd a másodlagos router **LAN** portját (vagy ha a WAN port át van téve LAN bridge-be, azt) a **fő routered LAN portjába**.
-2. Állíts be a másodlagos routeren egy **fix IP-t** a fő router tartományában (a fő router DHCP-poolján kívül, pl. ha a fő router `192.168.1.1`, akkor legyen `192.168.1.250`).
+1. Connect a **LAN** port on the secondary router to a **LAN** port on your main router.
+2. Assign a **static IP** to the secondary router inside the main router's subnet (outside the main router's DHCP pool, e.g. `192.168.1.250` if your main router is `192.168.1.1`).
 
 `/etc/config/network`:
 ```text
@@ -18,9 +18,9 @@ config interface 'lan'
     list dns '192.168.1.1'
 ```
 
-*(A `gateway` és `dns` kötelező, hogy a routeren futó Telegram bot elérje kifelé az `api.telegram.org`-ot!)*
+*(Setting `gateway` and `dns` is required so the Telegram Bot and `--web-tools` can reach the internet through the main router.)*
 
-## 2. DHCP szerver kikapcsolása a másodlagos routeren
+## 2. Disable DHCP Server on the Secondary Router
 
 `/etc/config/dhcp`:
 ```text
@@ -28,7 +28,7 @@ config dhcp 'lan'
     option interface 'lan'
     option ignore '1'
 ```
-Vagy teljesen állítsd le, ha nincs rá szükség:
+Or disable `dnsmasq` / `odhcpd` completely for a stripped-down router:
 ```sh
 /etc/init.d/dnsmasq disable
 /etc/init.d/dnsmasq stop
@@ -36,9 +36,9 @@ Vagy teljesen állítsd le, ha nincs rá szükség:
 /etc/init.d/odhcpd stop
 ```
 
-## 3. Tiiny USB interfész beállítása
+## 3. Configure the Tiiny USB Interface
 
-Telepítsd a routerre az USB hálózati drivert (`kmod-usb-net-rndis` / `kmod-usb-net-cdc-ether`), majd vedd fel az `usb0` interfészt (általában `dhcp` kliensként kap IP-t a Tiiny-től, vagy fix USB IP):
+Install the USB networking kernel module (`kmod-usb-net-rndis` or `kmod-usb-net-cdc-ether`), then add the `usb0` interface:
 
 `/etc/config/network`:
 ```text
@@ -47,25 +47,27 @@ config interface 'tiinyusb'
     option proto 'dhcp'
     option defaultroute '0'
 ```
-*(Fontos az `option defaultroute '0'`, hogy a router internetforgalma ne az USB kábel felé akarjon menni, hanem maradjon a fő router `192.168.1.1` felé!)*
+*(Important: `option defaultroute '0'` ensures the router's outbound internet traffic stays on the main router `192.168.1.1` instead of routing toward the USB cable.)*
 
-## 4. `tiiny-bridge` + Telegram Bot bekapcsolása
+## 4. Enable `tiiny-bridge` + Telegram Bot
 
-A [tiiny-bridge.openwrt](file:///home/ot4/Documents/tiinylocalbridge/go-bridge/tiiny-bridge.openwrt) fájlban:
-- `LISTEN_ADDR="192.168.1.250:11435"` (vagy `"0.0.0.0:11435"`)
-- `TIINY_DEVICE_IP="<a Tiiny USB IP-je>"`
+In [tiiny-bridge.openwrt](tiiny-bridge.openwrt):
+- `LISTEN_ADDR="192.168.1.250:11435"` (or `"0.0.0.0:11435"`)
+- `TIINY_DEVICE_IP="<Tiiny USB IP>"`
 - `TELEGRAM_BOT_TOKEN="<BotFather token>"`
-- `TELEGRAM_ALLOWED_USERS="<a saját numerikus Telegram user ID-d>"` (kötelező a biztonság miatt — enélkül a bot mindenkit blokkol!)
+- `TELEGRAM_ALLOWED_USERS="<your numeric Telegram user ID>"` (required for security — if empty, all users are blocked)
 
-### Miért jó ebben a felállásban a beépített Telegram Bot?
-- **Nem kell port-forward a fő routeren**: a bot kifelé pollingol (`https://api.telegram.org`), így dupla NAT mögül is azonnal működik.
-- **Parancsok Telegramon:**
-  - `/status` — Tiiny USB elérhetőség és NPU állapot
-  - `/models` — elérhető modellek listázása
-  - `/load <model_id>` / `/unload <model_id>` — modell betöltése/leállítása
-  - `/ask <kérdés>` (vagy sima szöveges üzenet) — közvetlen chat a Tiiny-n futó modellel
+### Why the Built-in Telegram Bot Works Here
+- **No port-forwarding needed**: the bot uses outbound HTTPS long polling (`https://api.telegram.org`), so it works even behind double NAT or CGNAT.
+- **Telegram commands**:
+  - `/status` — Tiiny USB/Wi-Fi reachability and NPU status
+  - `/models` — list available models
+  - `/usage` — cumulative token usage statistics
+  - `/load <model_id>` / `/unload <model_id>` — load or unload a model
+  - `/interrupt` — abort stuck NPU inference tasks
+  - `/web <query>` — live web search + Tiiny answer
+  - `/ask <prompt>` (or plain text) — chat with the active Tiiny model
 
-## 5. Kliensek csatlakozása a fő hálózatról (és távolról)
-- **Otthoni LAN-ról:** `http://192.168.1.250:11435/v1` (Codex, DeepSeek harness, curl, stb.)
-- **Távolról:** ha a **fő routereden** van WireGuard/VPN, ugyanúgy eléred a `192.168.1.250:11435`-öt (ha a fő routeren nincs WireGuard, akkor csak port-forwardold az UDP `51820`-at a `192.168.1.250`-re, és a másodlagos routeren futtatott WireGuard is működik!).
-
+## 5. Connecting Clients
+- **From home LAN:** `http://192.168.1.250:11435/v1` (Codex CLI, DeepSeek harnesses, `curl`, etc.)
+- **Remotely:** use WireGuard on your main router (or port-forward UDP `51820` to `192.168.1.250`), or run **Tailscale** directly on the secondary router with zero port-forwarding.

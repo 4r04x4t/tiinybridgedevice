@@ -170,13 +170,14 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 	case text == "/help" || text == "/menu":
 		b.tgSendMessage(ctx, tgClient, chatID, strings.Join([]string{
 			"Tiiny Bridge Bot parancsok:",
-			"/status - USB & NPU állapot",
-			"/models - Elérhető és futó modellek",
-			"/load <model_id> - Modell indítása",
-			"/unload <model_id> - Modell leállítása",
-			"/interrupt - Futó NPU feladatok azonnali megszakítása",
-			"/web <kérdés> - Élő internetes keresés + Tiiny válasz",
-			"/ask <kérdés> - Chat a Tiiny-vel (sima szöveg is működik)",
+			"/status - USB & NPU status",
+			"/models - Available models",
+			"/usage - Cumulative token usage",
+			"/load <model_id> - Start model",
+			"/unload <model_id> - Stop model",
+			"/interrupt - Abort running NPU tasks",
+			"/web <query> - Live web search + Tiiny answer",
+			"/ask <prompt> - Chat with Tiiny (plain text also works)",
 		}, "\n"))
 
 	case text == "/status":
@@ -184,6 +185,13 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 
 	case text == "/models":
 		b.tgSendMessage(ctx, tgClient, chatID, b.tgFetchModels(ctx))
+
+	case text == "/usage":
+		snap := b.tokens.Snapshot()
+		b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf(
+			"Token usage:\n- requests: %d\n- prompt_tokens: %d\n- completion_tokens: %d\n- total_tokens: %d\n- trimmed_requests: %d",
+			snap["requests_total"], snap["prompt_tokens"], snap["completion_tokens"], snap["total_tokens"], snap["trimmed_requests"],
+		))
 
 	case strings.HasPrefix(text, "/load "):
 		modelID := strings.TrimSpace(strings.TrimPrefix(text, "/load "))
