@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tailscale support: `--tailscale-only` (`BRIDGE_TAILSCALE_ONLY=true`) auto-binding to `tailscale0` IPv4, `tailscale_ip` reporting in `/health`, and OpenWrt setup guide in [tailscale-setup.md](go-bridge/tailscale-setup.md).
 - Token usage tracking (`/stats` endpoint and Telegram `/usage` command) and context/output guardrails (`--max-output-tokens`, `--max-context-chars`) in [tokens.go](go-bridge/tokens.go) to prevent over-context `HTTP 500` errors.
 - Reusable agent skills in `skills/`: [tiiny-bridge-ops](skills/tiiny-bridge-ops/SKILL.md), [tiiny-token-budget](skills/tiiny-token-budget/SKILL.md), and [tiiny-client-setup](skills/tiiny-client-setup/SKILL.md).
+- Repository-level coding-agent token-efficiency rules in [AGENTS.md](AGENTS.md).
 
 ### Changed
 - Translated all documentation (`SPEC.md`, `dumb-ap-router-setup.md`, `wireguard-setup.md`, `tailscale-setup.md`) and OpenWrt service comments to English.
