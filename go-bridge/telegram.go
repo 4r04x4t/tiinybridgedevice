@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -51,6 +52,57 @@ func parseAllowedUsers(raw string) map[int64]bool {
 		}
 	}
 	return allowed
+}
+
+func verifyWebhookSecret(expected, actual string) bool {
+	if expected == "" || len(expected) != len(actual) {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(expected), []byte(actual)) == 1
+}
+
+func (b *Bridge) handleTelegramWebhook(w http.ResponseWriter, r *http.Request) {
+	if b.cfg.TGToken == "" || !verifyWebhookSecret(b.cfg.TGWebhookSecret, r.Header.Get("X-Telegram-Bot-Api-Secret-Token")) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write(normalizeErrorBytes(http.StatusUnauthorized, []byte(`{"error":"unauthorized","message":"Invalid or missing webhook secret"}`)))
+		return
+	}
+
+	var u tgUpdate
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&u); err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte("Invalid JSON: "+err.Error())))
+		return
+	}
+
+	if u.Message == nil || strings.TrimSpace(u.Message.Text) == "" {
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
+
+	userID := int64(0)
+	if u.Message.From != nil {
+		userID = u.Message.From.ID
+	}
+	allowed := parseAllowedUsers(b.cfg.TGAllowedUsers)
+	if !allowed[userID] {
+		if b.cfg.Debug {
+			log.Printf("[telegram] webhook blocked unauthorized user_id=%d", userID)
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
+
+	go func(msg *tgMessage) {
+		ctx, cancel := context.WithTimeout(context.Background(), b.cfg.Timeout)
+		defer cancel()
+		tgClient := &http.Client{Timeout: 45 * time.Second}
+		b.handleTGMessage(ctx, tgClient, msg)
+	}(u.Message)
+
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (b *Bridge) startTelegramBot(ctx context.Context) {

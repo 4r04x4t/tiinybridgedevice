@@ -11,6 +11,7 @@ Unifies OpenAI (`/v1/models`, `/v1/chat/completions`, `/v1/responses` adapter), 
 - **[go-bridge/wr1043nd-v1-openwrt-22.03.5.md](go-bridge/wr1043nd-v1-openwrt-22.03.5.md)** — TP-Link TL-WR1043ND v1 (OpenWrt 22.03.5 `ath79/generic`) stripped setup
 - **[go-bridge/wireguard-setup.md](go-bridge/wireguard-setup.md)** — Optional WireGuard split-tunnel guide
 - **[go-bridge/tailscale-setup.md](go-bridge/tailscale-setup.md)** — Optional Tailscale guide (no port-forwarding required)
+- **[tgcloud-bot/README.md](tgcloud-bot/README.md)** — Optional Telegram Serverless (`tgcloud`) bot & Mini App frontend
 - **[skills/](skills/)** — Reusable agent skills (`agile-clean-code`, `tiiny-bridge-ops`, `tiiny-token-budget`, `tiiny-client-setup`)
 
 ## Quick Build (Go)

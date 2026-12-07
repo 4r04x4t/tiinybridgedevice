@@ -43,10 +43,12 @@ type Config struct {
 	Timeout         time.Duration
 	TLSCert        string
 	TLSKey         string
-	TGToken        string
-	TGAllowedUsers string
-	TGModel        string
-	Debug          bool
+	TGToken         string
+	TGAllowedUsers  string
+	TGModel         string
+	TGMode          string
+	TGWebhookSecret string
+	Debug           bool
 }
 
 type Bridge struct {
@@ -306,11 +308,21 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, b.tokens.Snapshot())
 		return
 	}
+	if r.URL.Path == "/telegram/webhook" && r.Method == http.MethodPost {
+		b.handleTelegramWebhook(w, r)
+		return
+	}
 
 	if !b.checkBridgeAuth(r) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write(normalizeErrorBytes(http.StatusUnauthorized, []byte(`{"error":"unauthorized","message":"Invalid or missing bridge token"}`)))
+		return
+	}
+
+	if r.Method == http.MethodPost && r.Header.Get("X-Tiiny-Telegram-Chat-ID") != "" &&
+		(r.URL.Path == "/v1/chat/completions" || r.URL.Path == "/v1/responses") {
+		b.handleAsyncTelegramInference(w, r, r.URL.Path == "/v1/responses")
 		return
 	}
 
@@ -1012,6 +1024,8 @@ func main() {
 	flag.StringVar(&cfg.TGToken, "tg-token", os.Getenv("TELEGRAM_BOT_TOKEN"), "Optional Telegram Bot API token")
 	flag.StringVar(&cfg.TGAllowedUsers, "tg-allowed-users", os.Getenv("TELEGRAM_ALLOWED_USERS"), "Comma-separated allowed Telegram numeric user IDs")
 	flag.StringVar(&cfg.TGModel, "tg-model", os.Getenv("TELEGRAM_MODEL"), "Default model ID for Telegram chat (auto-detected if empty)")
+	flag.StringVar(&cfg.TGMode, "tg-mode", envOr("TELEGRAM_MODE", "polling"), "Telegram update mode: polling | webhook")
+	flag.StringVar(&cfg.TGWebhookSecret, "tg-webhook-secret", os.Getenv("TELEGRAM_WEBHOOK_SECRET"), "Secret token for X-Telegram-Bot-Api-Secret-Token verification in webhook mode")
 	flag.BoolVar(&cfg.Debug, "debug", false, "Enable request/latency debug logging")
 	flag.Parse()
 
@@ -1036,7 +1050,7 @@ func main() {
 	botCtx, botCancel := context.WithCancel(context.Background())
 	defer botCancel()
 	go b.startMonitorLoop(botCtx)
-	if cfg.TGToken != "" {
+	if cfg.TGToken != "" && cfg.TGMode != "webhook" {
 		go b.startTelegramBot(botCtx)
 	}
 

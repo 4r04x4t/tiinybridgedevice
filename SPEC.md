@@ -90,14 +90,11 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
    - Outbound HTTPS long polling (works behind double NAT / CGNAT with zero open ports).
    - **Strict User Whitelisting (Default-Deny)**: `--tg-allowed-users` (`TELEGRAM_ALLOWED_USERS`, comma-separated numeric `user.id`s). If empty, **all** users are blocked; unauthorized users never reach Tiiny inference or control-plane endpoints.
    - Commands: `/status`, `/models`, `/usage`, `/load <id>`, `/unload <id>`, `/interrupt`, `/web <query>`, `/ask <text>`, `/help`.
-   - **Planned — Telegram Serverless (`tgcloud`) & Async Delivery (`core.telegram.org/bots/serverless`)**:
-     - **Telegram Serverless (`tgcloud`) Integration**: Telegram Serverless runs JavaScript modules (`tgcloud/schema.js`, `handlers/message.js`, `endpoints/`, `lib/`) inside Telegram's V8 isolate with a built-in SQLite database (`sdk/db`), Mini App hosting (`https://app<app_id>.tgcloud.ai/`), and outbound `sdk/fetch`.
-     - **Serverless Whitelisting (Mandatory)**: Both `handlers/*` (checking `message.from.id` against `ALLOWED_USER_IDS` / `allowed_users` table in `sdk/db`) and Mini App `endpoints/*` (verifying Telegram `initData` + `user.id` allowlist) MUST enforce default-deny whitelisting before calling `tiiny-bridge`, ensuring unauthorized users cannot access Tiiny resources without explicit approval.
-     - **How it pairs with `tiiny-bridge`**: Because `tgcloud` runs in Telegram's cloud, it cannot reach a private LAN/Tailscale IP directly unless `tiiny-bridge` is exposed via a secure HTTPS tunnel (e.g. Cloudflare Tunnel / Tailscale Funnel) protected by `--bridge-token` (`BRIDGE_AUTH_TOKEN`). With that tunnel in place:
-       - `tgcloud` acts as an always-on frontend + SQLite queue/history store even when the user's workstation or home connection is unstable.
-       - A Telegram Mini App (`Telegram.WebApp.Serverless.call` → `endpoints/`) can serve as a mobile control panel calling `/health`, `/stats`, `/api/v1/models/*`, and `/v1/chat/completions` on `tiiny-bridge`.
-       - Note: Enabling Telegram Serverless (`@BotFather` → Serverless) takes over the bot's updates; for a single bot token, choose either **router-side `getUpdates` polling** (zero cloud, zero tunnels) or **Telegram Serverless (`tgcloud`) + HTTPS tunnel**.
-     - **Webhook & Detached Async Reply**: Support `POST /telegram/webhook` (validating `X-Telegram-Bot-Api-Secret-Token`, `1–256` chars `[A-Za-z0-9_-]`, ports `443`/`80`/`88`/`8443`) and an async callback header (`X-Tiiny-Telegram-Chat-ID`) so long-running Tiiny generations complete on the router and push results to Telegram even if the client's connection drops mid-stream.
+   - **Telegram Serverless (`tgcloud-bot/`) & Webhook / Async Delivery (`core.telegram.org/bots/serverless`)**:
+     - **Webhook Mode (`--tg-mode webhook`, `--tg-webhook-secret`)**: `POST /telegram/webhook` verifies `X-Telegram-Bot-Api-Secret-Token` (constant-time comparison), enforces the `--tg-allowed-users` default-deny whitelist, and disables `getUpdates` polling automatically (since Telegram Bot API makes `setWebhook` and `getUpdates` mutually exclusive).
+     - **Detached Async Reply to Telegram (`X-Tiiny-Telegram-Chat-ID`)**: `POST /v1/chat/completions` and `POST /v1/responses` with `X-Tiiny-Telegram-Chat-ID` verify the chat ID against `--tg-allowed-users`, return `202 Accepted` immediately with a job ID, run inference to completion using a detached context on the router, and push the result to Telegram via `sendMessage` even if the client's connection drops.
+     - **Telegram Serverless (`tgcloud-bot/`)**: Implements `tgcloud/schema.js` (`sdk/db`), `tgcloud/lib/bridge.js` (`sdk/fetch`), `tgcloud/handlers/message.js`, and Mini App `tgcloud/endpoints/{status,ask}.js` with mandatory default-deny whitelisting (`ALLOWED_USER_IDS` / `allowed_users` table) before calling `tiiny-bridge` over an HTTPS tunnel (`--bridge-token`).
+     - Note: Enabling Telegram Serverless (`@BotFather` → Serverless) takes over the bot's updates; for a single bot token, choose either **router-side `getUpdates` polling**, **router-side `webhook`**, or **Telegram Serverless (`tgcloud-bot/`) + HTTPS tunnel**.
 3. **Router-Side Web Tools (`--web-tools` / `TIINY_WEB_TOOLS=true`)**:
    - Injects `web_search` (DuckDuckGo Lite) and `web_fetch` (HTTP GET + HTML stripping) into non-streaming `/v1/chat/completions` calls that do not already define `tools` (up to 4 tool rounds).
 
@@ -109,7 +106,9 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
 - [test_bridge.sh](test_bridge.sh) — Live `curl` smoke-test script
 - [go-bridge/main.go](go-bridge/main.go) — Go HTTP/SSE bridge, control-plane router, `529` retry, streaming uploads
 - [go-bridge/watchdog.go](go-bridge/watchdog.go) — USB/Wi-Fi failover and Model Pinning Watchdog
-- [go-bridge/telegram.go](go-bridge/telegram.go) — Built-in Telegram Bot
+- [go-bridge/telegram.go](go-bridge/telegram.go) — Built-in Telegram Bot (`polling` and `webhook` modes)
+- [go-bridge/telegram_async.go](go-bridge/telegram_async.go) — Detached async inference delivery to Telegram (`X-Tiiny-Telegram-Chat-ID`)
+- [tgcloud-bot/](tgcloud-bot/README.md) — Telegram Serverless (`tgcloud`) bot and Mini App endpoints
 - [go-bridge/webtools.go](go-bridge/webtools.go) — Router-side `web_search` and `web_fetch`
 - [go-bridge/tokens.go](go-bridge/tokens.go) — Token usage tracking and context/output guardrails
 - [go-bridge/tiiny-bridge.service](go-bridge/tiiny-bridge.service) — `systemd` unit for Linux hosts

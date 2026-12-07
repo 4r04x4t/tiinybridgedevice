@@ -20,7 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `--model-map` (`TIINY_MODEL_MAP`) and `--default-model` (`TIINY_DEFAULT_MODEL`) model rewriting in [main.go](go-bridge/main.go) and [tokens.go](go-bridge/tokens.go).
 - Added Go unit tests in [main_test.go](go-bridge/main_test.go) and GitHub Actions CI workflow in [ci.yml](.github/workflows/ci.yml) (`go test` + `amd64`/`arm64`/`mips` builds).
 - Added stripped OpenWrt 22.03.5 (`ath79/generic`) guide for TP-Link TL-WR1043ND v1 (`GOARCH=mips GOMIPS=softfloat`) in [wr1043nd-v1-openwrt-22.03.5.md](go-bridge/wr1043nd-v1-openwrt-22.03.5.md).
-- Planned specification in [SPEC.md](SPEC.md) for Telegram Serverless (`tgcloud` V8 modules, `sdk/db`, `sdk/fetch`, Mini App `endpoints/` via HTTPS tunnel + `--bridge-token`), `setWebhook` (`X-Telegram-Bot-Api-Secret-Token`), detached async Telegram result delivery, and mandatory default-deny user whitelisting (`--tg-allowed-users`, `ALLOWED_USER_IDS`, Mini App `initData` verification).
+- Implemented Telegram webhook mode (`--tg-mode webhook`, `--tg-webhook-secret`, `POST /telegram/webhook` with `X-Telegram-Bot-Api-Secret-Token` verification) in [telegram.go](go-bridge/telegram.go) and [main.go](go-bridge/main.go).
+- Implemented detached async Telegram result delivery (`X-Tiiny-Telegram-Chat-ID` returning `202 Accepted` and pushing completions via `sendMessage`) in [telegram_async.go](go-bridge/telegram_async.go).
+- Added Telegram Serverless (`tgcloud`) scaffold in [tgcloud-bot/](tgcloud-bot/README.md) (`schema.js`, `lib/bridge.js`, `handlers/message.js`, `endpoints/{status,ask}.js`) with mandatory default-deny user whitelisting.
+- Added unit tests `TestVerifyWebhookSecret`, `TestTelegramWebhookSecurity`, and `TestAsyncTelegramWhitelist` in [main_test.go](go-bridge/main_test.go), plus `TELEGRAM_MODE` and `TELEGRAM_WEBHOOK_SECRET` in [tiiny-bridge.openwrt](go-bridge/tiiny-bridge.openwrt).
 
 ### Changed
 - Translated all documentation (`SPEC.md`, `dumb-ap-router-setup.md`, `wireguard-setup.md`, `tailscale-setup.md`) and OpenWrt service comments to English.

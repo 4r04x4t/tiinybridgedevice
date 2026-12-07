@@ -8,7 +8,9 @@ Read this file **first** before running any command or editing any file in this 
 Use this table to jump straight to the exact file you need:
 - `go-bridge/main.go` — HTTP server, CLI flags, virtual `Host:` routing (`/v1/*`, `/anthropic/*`, `/ollama/*`, `/api/v1/*`, `/manage/*`), `/v1/responses` ↔ `/v1/chat/completions` adapter, `529` retry, streaming upload pass-through, `--tailscale-only`.
 - `go-bridge/watchdog.go` — Dual USB (`--device-ip`) + Wi-Fi (`--wifi-ip`) failover probing and `--pinned-model` watchdog (`start` / `unload_all` → `start`).
-- `go-bridge/telegram.go` — Zero-dependency Telegram Bot long polling (`/status`, `/models`, `/usage`, `/load`, `/unload`, `/interrupt`, `/web`, `/ask`).
+- `go-bridge/telegram.go` — Zero-dependency Telegram Bot (`polling` + `webhook` modes, `/status`, `/models`, `/usage`, `/load`, `/unload`, `/interrupt`, `/web`, `/ask`).
+- `go-bridge/telegram_async.go` — Detached async inference delivery to Telegram (`X-Tiiny-Telegram-Chat-ID`).
+- `tgcloud-bot/` — Telegram Serverless (`tgcloud`) bot handlers, `sdk/db` schema, and Mini App endpoints with default-deny whitelisting.
 - `go-bridge/webtools.go` — Router-side `web_search` (DuckDuckGo Lite) and `web_fetch` (HTML-stripped, 6000-char cap) for `--web-tools`.
 - `go-bridge/tokens.go` — `/stats` token counter and `--max-output-tokens` / `--max-context-chars` guardrails.
 - `go-bridge/tiiny-bridge.openwrt` — OpenWrt `procd` service script.

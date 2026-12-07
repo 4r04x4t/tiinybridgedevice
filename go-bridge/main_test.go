@@ -2,7 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestNormalizeErrorBytes(t *testing.T) {
@@ -109,3 +113,95 @@ func TestIsModelRunning(t *testing.T) {
 		t.Fatalf("did not expect other-model to be detected")
 	}
 }
+
+func TestVerifyWebhookSecret(t *testing.T) {
+	if verifyWebhookSecret("", "abc") {
+		t.Fatalf("expected false when expected secret is empty")
+	}
+	if verifyWebhookSecret("my-secret", "wrong") {
+		t.Fatalf("expected false on secret mismatch")
+	}
+	if !verifyWebhookSecret("my-secret", "my-secret") {
+		t.Fatalf("expected true on matching secret")
+	}
+}
+
+func TestTelegramWebhookSecurity(t *testing.T) {
+	b, err := newBridge(Config{
+		OpenAIUpstream:  "http://127.0.0.1:1/v1",
+		AnthropicUp:     "http://127.0.0.1:1",
+		OllamaUp:        "http://127.0.0.1:1",
+		TGToken:         "dummy-token",
+		TGAllowedUsers:  "11111",
+		TGMode:          "webhook",
+		TGWebhookSecret: "sec_123",
+		Timeout:         5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	reqBad := httptest.NewRequest(http.MethodPost, "/telegram/webhook", strings.NewReader(`{"update_id":1}`))
+	reqBad.Header.Set("X-Telegram-Bot-Api-Secret-Token", "bad")
+	recBad := httptest.NewRecorder()
+	b.ServeHTTP(recBad, reqBad)
+	if recBad.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on bad webhook secret, got %d", recBad.Code)
+	}
+
+	reqUnauthUser := httptest.NewRequest(http.MethodPost, "/telegram/webhook", strings.NewReader(`{"update_id":2,"message":{"message_id":1,"from":{"id":99999},"chat":{"id":99999},"text":"/status"}}`))
+	reqUnauthUser.Header.Set("X-Telegram-Bot-Api-Secret-Token", "sec_123")
+	recUnauthUser := httptest.NewRecorder()
+	b.ServeHTTP(recUnauthUser, reqUnauthUser)
+	if recUnauthUser.Code != http.StatusOK {
+		t.Fatalf("expected 200 ok ack for non-whitelisted user, got %d", recUnauthUser.Code)
+	}
+}
+
+func TestAsyncTelegramWhitelist(t *testing.T) {
+	called := make(chan struct{}, 1)
+	mockUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case called <- struct{}{}:
+		default:
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}]}`))
+	}))
+	defer mockUpstream.Close()
+
+	b, err := newBridge(Config{
+		OpenAIUpstream: mockUpstream.URL + "/v1",
+		AnthropicUp:    mockUpstream.URL,
+		OllamaUp:       mockUpstream.URL,
+		TGToken:        "dummy-token",
+		TGAllowedUsers: "12345",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	reqForbidden := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`))
+	reqForbidden.Header.Set("X-Tiiny-Telegram-Chat-ID", "99999")
+	recForbidden := httptest.NewRecorder()
+	b.ServeHTTP(recForbidden, reqForbidden)
+	if recForbidden.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-whitelisted chat_id, got %d", recForbidden.Code)
+	}
+
+	reqOK := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`))
+	reqOK.Header.Set("X-Tiiny-Telegram-Chat-ID", "12345")
+	recOK := httptest.NewRecorder()
+	b.ServeHTTP(recOK, reqOK)
+	if recOK.Code != http.StatusAccepted {
+		t.Fatalf("expected 202 for whitelisted chat_id, got %d", recOK.Code)
+	}
+
+	select {
+	case <-called:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("expected detached job to hit mock upstream")
+	}
+}
+
