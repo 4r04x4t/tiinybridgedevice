@@ -205,3 +205,127 @@ func TestAsyncTelegramWhitelist(t *testing.T) {
 	}
 }
 
+func TestClassifyHostProtocol(t *testing.T) {
+	cases := []struct {
+		host string
+		want string
+	}{
+		{"openai.tiiny.local:11435", "openai"},
+		{"anthropic.tiiny.local:11435", "anthropic"},
+		{"ollama.api.tiiny", "ollama"},
+		{"wifi.tiiny.local", "wifi"},
+		{"vault.tiiny.local", "vault"},
+		{"tiiny-bridge.local:11435", ""},
+		{"192.168.1.250:11435", ""},
+	}
+	for _, tc := range cases {
+		if got := classifyHostProtocol(tc.host); got != tc.want {
+			t.Fatalf("classifyHostProtocol(%q) = %q, want %q", tc.host, got, tc.want)
+		}
+	}
+}
+
+func TestHostBasedRouting(t *testing.T) {
+	type hit struct {
+		host string
+		path string
+	}
+	var hits []hit
+	mockUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits = append(hits, hit{host: r.Host, path: r.URL.Path})
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer mockUpstream.Close()
+
+	deviceAddr := strings.TrimPrefix(mockUpstream.URL, "http://")
+	b, err := newBridge(Config{
+		DeviceIP:       deviceAddr,
+		OpenAIUpstream: "http://openai.api.tiiny/v1",
+		AnthropicUp:    "http://anthropic.api.tiiny",
+		OllamaUp:       "http://ollama.api.tiiny",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	reqs := []struct {
+		host     string
+		path     string
+		wantHost string
+		wantPath string
+	}{
+		{"anthropic.tiiny.local:11435", "/v1/messages", "anthropic.api.tiiny", "/v1/messages"},
+		{"ollama.tiiny.local:11435", "/api/chat", "ollama.api.tiiny", "/api/chat"},
+		{"vault.tiiny.local:11435", "/kb/user-context", "kb.tiiny.local", "/kb/user-context"},
+	}
+
+	for _, tc := range reqs {
+		req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(`{}`))
+		req.Host = tc.host
+		rec := httptest.NewRecorder()
+		b.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("host %s path %s: expected 200, got %d", tc.host, tc.path, rec.Code)
+		}
+	}
+
+	if len(hits) != len(reqs) {
+		t.Fatalf("expected %d upstream hits, got %d", len(reqs), len(hits))
+	}
+	for i, tc := range reqs {
+		if hits[i].host != tc.wantHost || hits[i].path != tc.wantPath {
+			t.Fatalf("hit %d = %+v, want host=%s path=%s", i, hits[i], tc.wantHost, tc.wantPath)
+		}
+	}
+}
+
+func TestOfflineModeDisablesWebTools(t *testing.T) {
+	var sawTools bool
+	mockUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if _, exists := body["tools"]; exists {
+			sawTools = true
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"offline ok"}}]}`))
+	}))
+	defer mockUpstream.Close()
+
+	b, err := newBridge(Config{
+		OpenAIUpstream: mockUpstream.URL + "/v1",
+		AnthropicUp:    mockUpstream.URL,
+		OllamaUp:       mockUpstream.URL,
+		LocalDomain:    "tiiny-bridge.local",
+		OfflineMode:    true,
+		WebTools:       true,
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`))
+	rec := httptest.NewRecorder()
+	b.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	if sawTools {
+		t.Fatalf("expected web tools NOT to be injected in offline mode")
+	}
+
+	hReq := httptest.NewRequest(http.MethodGet, "/health", nil)
+	hRec := httptest.NewRecorder()
+	b.ServeHTTP(hRec, hReq)
+	var health map[string]any
+	if err := json.Unmarshal(hRec.Body.Bytes(), &health); err != nil {
+		t.Fatalf("health unmarshal failed: %v", err)
+	}
+	if health["offline_mode"] != true || health["local_domain"] != "tiiny-bridge.local" {
+		t.Fatalf("unexpected health fields: %+v", health)
+	}
+}
+

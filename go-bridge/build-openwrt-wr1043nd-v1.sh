@@ -11,6 +11,8 @@ IB_SHA256="${IB_SHA256:-2ee4f0c0cb547e01e0b53a8cc991ca7d3070cdc8efb1f77b346a1bc7
 WORK_DIR="${WORK_DIR:-${SCRIPT_DIR}/openwrt-build}"
 USE_UPX="${USE_UPX:-0}"
 KEEP_WIFI="${KEEP_WIFI:-1}"
+WITH_MDNS="${WITH_MDNS:-1}"
+UCI_HOSTNAME="${UCI_HOSTNAME:-tiiny-bridge}"
 
 DRY_RUN=0
 if [[ "${1:-}" == "--dry-run" ]]; then
@@ -21,6 +23,9 @@ EXTRA_PKGS=""
 if [[ "${KEEP_WIFI}" == "0" ]]; then
   EXTRA_PKGS="-wpad-basic-wolfssl -kmod-ath9k -hostapd-common"
 fi
+if [[ "${WITH_MDNS}" == "1" ]]; then
+  EXTRA_PKGS="${EXTRA_PKGS} umdns"
+fi
 
 PACKAGES="-ppp -ppp-mod-pppoe -dnsmasq -odhcpd-ipv6only -odhcp6c -nftables -firewall4 -kmod-nft-offload kmod-usb-net-rndis kmod-usb-net-cdc-ether ca-bundle ${EXTRA_PKGS}"
 PACKAGES="$(echo "${PACKAGES}" | xargs)"
@@ -30,11 +35,13 @@ if [[ "${DRY_RUN}" == "1" ]]; then
   echo "[dry-run] IB_URL=${IB_URL}"
   echo "[dry-run] USE_UPX=${USE_UPX}"
   echo "[dry-run] KEEP_WIFI=${KEEP_WIFI}"
+  echo "[dry-run] WITH_MDNS=${WITH_MDNS}"
+  echo "[dry-run] UCI_HOSTNAME=${UCI_HOSTNAME}"
   echo "[dry-run] PACKAGES=${PACKAGES}"
   exit 0
 fi
 
-mkdir -p "${WORK_DIR}/files/usr/bin" "${WORK_DIR}/files/etc/init.d"
+mkdir -p "${WORK_DIR}/files/usr/bin" "${WORK_DIR}/files/etc/init.d" "${WORK_DIR}/files/etc/uci-defaults"
 
 echo "==> Building tiiny-bridge-mips (GOARCH=mips GOMIPS=softfloat)..."
 if command -v go >/dev/null 2>&1; then
@@ -62,6 +69,15 @@ fi
 chmod 0755 "${WORK_DIR}/files/usr/bin/tiiny-bridge"
 cp "${SCRIPT_DIR}/tiiny-bridge.openwrt" "${WORK_DIR}/files/etc/init.d/tiiny-bridge"
 chmod 0755 "${WORK_DIR}/files/etc/init.d/tiiny-bridge"
+cat > "${WORK_DIR}/files/etc/uci-defaults/99-tiiny-bridge-hostname" <<EOF
+#!/bin/sh
+uci set system.@system[0].hostname='${UCI_HOSTNAME}'
+uci set dhcp.lan.ignore='1'
+uci commit system
+uci commit dhcp
+exit 0
+EOF
+chmod 0755 "${WORK_DIR}/files/etc/uci-defaults/99-tiiny-bridge-hostname"
 
 IB_DIR="${WORK_DIR}/openwrt-imagebuilder-${OPENWRT_VER}-ath79-generic.Linux-x86_64"
 if [[ ! -d "${IB_DIR}" ]]; then

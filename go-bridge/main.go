@@ -23,6 +23,8 @@ import (
 
 type Config struct {
 	ListenAddr     string
+	LocalDomain    string
+	OfflineMode    bool
 	TailscaleOnly  bool
 	DeviceIP       string
 	WifiIP         string
@@ -326,6 +328,10 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if b.tryDispatchByHost(w, r, start) {
+		return
+	}
+
 	// Route control-plane & multi-protocol endpoints:
 	// - /manage/auth/*      -> device-ip/api/v1/* (Host: auth.api.tiiny.local)
 	// - /manage/wifi/*      -> device-ip/api/v1/* (Host: wifi.api.tiiny)
@@ -361,7 +367,7 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b.proxyWithHost(w, r, b.ollamaURL, b.ollamaURL.Host, trimmed, start)
 	case r.URL.Path == "/v1/responses" && r.Method == http.MethodPost && b.cfg.ResponsesMode == "translate":
 		b.handleResponsesViaChat(w, r, start)
-	case r.URL.Path == "/v1/chat/completions" && r.Method == http.MethodPost && b.cfg.WebTools:
+	case r.URL.Path == "/v1/chat/completions" && r.Method == http.MethodPost && b.cfg.WebTools && !b.cfg.OfflineMode:
 		b.handleChatWithWebTools(w, r, start)
 	default:
 		b.proxyOpenAI(w, r, start)
@@ -399,6 +405,8 @@ func (b *Bridge) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":           "ok",
+		"local_domain":     b.cfg.LocalDomain,
+		"offline_mode":     b.cfg.OfflineMode,
 		"active_transport": active,
 		"usb_ip":           b.cfg.DeviceIP,
 		"usb_reachable":    usbOK,
@@ -1001,6 +1009,8 @@ func main() {
 	var pinIntervalSec int
 
 	flag.StringVar(&cfg.ListenAddr, "listen", envOr("BRIDGE_LISTEN", "127.0.0.1:11435"), "Listen address (use 0.0.0.0:11435 on router)")
+	flag.StringVar(&cfg.LocalDomain, "local-domain", envOr("BRIDGE_LOCAL_DOMAIN", "tiiny-bridge.local"), "Local mDNS/LAN domain name advertised in /health")
+	flag.BoolVar(&cfg.OfflineMode, "offline", os.Getenv("BRIDGE_OFFLINE") == "true", "Direct PC-to-Router offline LAN mode (disables outbound Telegram polling and web tools)")
 	flag.BoolVar(&cfg.TailscaleOnly, "tailscale-only", os.Getenv("BRIDGE_TAILSCALE_ONLY") == "true", "Bind only to tailscale0 IPv4 address (port from --listen)")
 	flag.StringVar(&cfg.DeviceIP, "device-ip", os.Getenv("TIINY_DEVICE_IP"), "Tiiny USB IP (primary link)")
 	flag.StringVar(&cfg.WifiIP, "wifi-ip", os.Getenv("TIINY_WIFI_IP"), "Tiiny Wi-Fi IP (secondary/failover or Wi-Fi-only link)")
@@ -1050,7 +1060,7 @@ func main() {
 	botCtx, botCancel := context.WithCancel(context.Background())
 	defer botCancel()
 	go b.startMonitorLoop(botCtx)
-	if cfg.TGToken != "" && cfg.TGMode != "webhook" {
+	if cfg.TGToken != "" && cfg.TGMode != "webhook" && !cfg.OfflineMode {
 		go b.startTelegramBot(botCtx)
 	}
 

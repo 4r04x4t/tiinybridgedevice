@@ -8,7 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- Documented Direct PC-to-Router LAN mode (point-to-point Ethernet cable without a main router or internet) and local domain usage (`tiiny-bridge.local` via mDNS/`umdns`, `tiiny-bridge.lan` via main router DNS/`/etc/hosts`, MagicDNS, and planned `Host:`-based protocol dispatch) in [SPEC.md](SPEC.md).
+- Implemented `Host:`-based subdomain protocol dispatch (`openai.*`, `anthropic.*`, `ollama.*`, `auth.*`, `wifi.*`, `vault.*`/`kb.*`, `connector.*`) in [domains.go](go-bridge/domains.go).
+- Implemented `--local-domain` (`BRIDGE_LOCAL_DOMAIN`) and `--offline` (`BRIDGE_OFFLINE`) Direct PC-to-Router offline LAN mode in [main.go](go-bridge/main.go) and [tiiny-bridge.openwrt](go-bridge/tiiny-bridge.openwrt) (disabling outbound Telegram polling and `--web-tools` while advertising `local_domain` and `offline_mode` on `/health`).
+- Added OpenWrt `umdns` (`WITH_MDNS=1`) and hostname `uci-defaults` configuration to [build-openwrt-wr1043nd-v1.sh](go-bridge/build-openwrt-wr1043nd-v1.sh).
+- Added Linux workstation helper [setup-direct-lan-pc.sh](scripts/setup-direct-lan-pc.sh) and guide [direct-pc-lan-and-domains.md](go-bridge/direct-pc-lan-and-domains.md).
+- Added unit tests `TestClassifyHostProtocol`, `TestHostBasedRouting`, and `TestOfflineModeDisablesWebTools` in [main_test.go](go-bridge/main_test.go).
 
 ## [0.2.0] - 2026-12-07
 

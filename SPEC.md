@@ -80,14 +80,14 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
   - `tiinyusb` (`usb0`): `proto 'dhcp'` with **`option defaultroute '0'`** so router internet traffic stays on the main router.
 - **Direct PC-to-Router LAN Mode (Point-to-Point / Offline)**:
   - The router can also be plugged **directly into a PC's Ethernet port** (no main router, no DHCP server, no internet required).
-  - Configure `lan` on the router with a static IP (e.g. `192.168.1.250/24`) and set a matching static IP on the PC's Ethernet interface (e.g. `192.168.1.10/24`).
-  - All inference (`/v1/*`, `/anthropic/*`, `/ollama/*`), control-plane (`/api/v1/*`, `/manage/*`), `/health`, `/stats`, and `--pinned-model` Watchdog traffic flows directly over the Ethernet cable to `http://192.168.1.250:11435/v1` (while internet-dependent features like Telegram and `--web-tools` remain disabled/idle).
+  - Configure `lan` on the router with a static IP (e.g. `192.168.1.250/24`) and set a matching static IP on the PC's Ethernet interface (e.g. `192.168.1.10/24`), using [scripts/setup-direct-lan-pc.sh](scripts/setup-direct-lan-pc.sh) on Linux workstations.
+  - Enable `--offline` (`BRIDGE_OFFLINE="true"`) so internet-dependent features (`--web-tools` and outbound Telegram polling) remain cleanly disabled while all local inference (`/v1/*`, `/anthropic/*`, `/ollama/*`), control-plane (`/api/v1/*`, `/manage/*`), `/health`, `/stats`, and `--pinned-model` Watchdog traffic flows over Ethernet to `http://192.168.1.250:11435/v1`.
 - **Local Domain Usage (`tiiny-bridge.local` / `tiiny.lan`)**:
   - Clients can connect via a friendly local domain instead of a raw IP:
-    - **mDNS (`.local`)**: announce `tiiny-bridge.local` via OpenWrt `umdns` (works even in Direct PC-to-Router offline mode without a DNS server).
-    - **Main Router DNS / `/etc/hosts`**: map `tiiny-bridge.lan` (or `tiiny.local`) → `192.168.1.250` on the main router's `dnsmasq` or in the client's `/etc/hosts`.
+    - **mDNS (`.local`)**: announce `tiiny-bridge.local` (`--local-domain`) via OpenWrt `umdns` (included by default in [build-openwrt-wr1043nd-v1.sh](go-bridge/build-openwrt-wr1043nd-v1.sh); works even in Direct PC-to-Router offline mode without a DNS server).
+    - **Main Router DNS / `/etc/hosts`**: map `tiiny-bridge.lan` / `*.tiiny.local` → `192.168.1.250` on the main router's `dnsmasq` or via `scripts/setup-direct-lan-pc.sh --apply-hosts`.
     - **Tailscale MagicDNS**: use `http://tiiny-router:11435/v1` remotely.
-  - **Planned — Hostname-Based Protocol Dispatch**: optionally route by incoming `Host:` header (`openai.*` → OpenAI, `anthropic.*` → Anthropic, `ollama.*` → Ollama) in addition to path prefixes.
+  - **Hostname-Based Protocol Dispatch (`go-bridge/domains.go`)**: routes requests by the incoming `Host:` header's first DNS label (`openai.*` → OpenAI, `anthropic.*` → Anthropic, `ollama.*` → Ollama, `auth.*` → Auth, `wifi.*` → Wi-Fi, `vault.*`/`kb.*` → Vault, `connector.*` → Connector) in addition to path prefixes.
 
 ---
 
@@ -115,6 +115,7 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
 - [codex-config.example.toml](codex-config.example.toml) — Codex CLI configuration
 - [test_bridge.sh](test_bridge.sh) — Live `curl` smoke-test script
 - [go-bridge/main.go](go-bridge/main.go) — Go HTTP/SSE bridge, control-plane router, `529` retry, streaming uploads
+- [go-bridge/domains.go](go-bridge/domains.go) — `Host:`-based subdomain protocol dispatch (`openai.*`, `anthropic.*`, `ollama.*`, `auth.*`, `wifi.*`, `vault.*`, `connector.*`)
 - [go-bridge/watchdog.go](go-bridge/watchdog.go) — USB/Wi-Fi failover and Model Pinning Watchdog
 - [go-bridge/telegram.go](go-bridge/telegram.go) — Built-in Telegram Bot (`polling` and `webhook` modes)
 - [go-bridge/telegram_async.go](go-bridge/telegram_async.go) — Detached async inference delivery to Telegram (`X-Tiiny-Telegram-Chat-ID`)
@@ -126,4 +127,6 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
 - [go-bridge/wireguard-setup.md](go-bridge/wireguard-setup.md) — OpenWrt WireGuard split-tunnel guide
 - [go-bridge/tailscale-setup.md](go-bridge/tailscale-setup.md) — OpenWrt Tailscale setup guide
 - [go-bridge/dumb-ap-router-setup.md](go-bridge/dumb-ap-router-setup.md) — Secondary no-DHCP OpenWrt router guide
+- [go-bridge/direct-pc-lan-and-domains.md](go-bridge/direct-pc-lan-and-domains.md) — Direct PC-to-Router offline LAN & local domain guide
+- [scripts/setup-direct-lan-pc.sh](scripts/setup-direct-lan-pc.sh) — Linux workstation static Ethernet & `/etc/hosts` helper
 - [skills/](skills/) — Reusable agent skills (`tiiny-bridge-ops`, `tiiny-token-budget`, `tiiny-client-setup`)
