@@ -88,10 +88,11 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
    - Supports `codex` CLI, DeepSeek/OpenAI/Anthropic/Ollama harnesses, and community clients (`tiiny-remote`, `tiiny-control-panel`, `tiinyos-linux`) when L3 forwarding/subnet routing is enabled.
 2. **Built-in Telegram Bot (`--tg-token`, `--tg-allowed-users`)**:
    - Outbound HTTPS long polling (works behind double NAT / CGNAT with zero open ports).
-   - Strict numeric user ID allowlist (`--tg-allowed-users`).
+   - **Strict User Whitelisting (Default-Deny)**: `--tg-allowed-users` (`TELEGRAM_ALLOWED_USERS`, comma-separated numeric `user.id`s). If empty, **all** users are blocked; unauthorized users never reach Tiiny inference or control-plane endpoints.
    - Commands: `/status`, `/models`, `/usage`, `/load <id>`, `/unload <id>`, `/interrupt`, `/web <query>`, `/ask <text>`, `/help`.
    - **Planned — Telegram Serverless (`tgcloud`) & Async Delivery (`core.telegram.org/bots/serverless`)**:
      - **Telegram Serverless (`tgcloud`) Integration**: Telegram Serverless runs JavaScript modules (`tgcloud/schema.js`, `handlers/message.js`, `endpoints/`, `lib/`) inside Telegram's V8 isolate with a built-in SQLite database (`sdk/db`), Mini App hosting (`https://app<app_id>.tgcloud.ai/`), and outbound `sdk/fetch`.
+     - **Serverless Whitelisting (Mandatory)**: Both `handlers/*` (checking `message.from.id` against `ALLOWED_USER_IDS` / `allowed_users` table in `sdk/db`) and Mini App `endpoints/*` (verifying Telegram `initData` + `user.id` allowlist) MUST enforce default-deny whitelisting before calling `tiiny-bridge`, ensuring unauthorized users cannot access Tiiny resources without explicit approval.
      - **How it pairs with `tiiny-bridge`**: Because `tgcloud` runs in Telegram's cloud, it cannot reach a private LAN/Tailscale IP directly unless `tiiny-bridge` is exposed via a secure HTTPS tunnel (e.g. Cloudflare Tunnel / Tailscale Funnel) protected by `--bridge-token` (`BRIDGE_AUTH_TOKEN`). With that tunnel in place:
        - `tgcloud` acts as an always-on frontend + SQLite queue/history store even when the user's workstation or home connection is unstable.
        - A Telegram Mini App (`Telegram.WebApp.Serverless.call` → `endpoints/`) can serve as a mobile control panel calling `/health`, `/stats`, `/api/v1/models/*`, and `/v1/chat/completions` on `tiiny-bridge`.
