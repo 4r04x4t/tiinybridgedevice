@@ -8,6 +8,7 @@ USE_PROCD=1
 
 PROG=/usr/bin/tiiny-bridge
 LISTEN_ADDR="0.0.0.0:11435"      # WireGuard-onlyhoz pl. "10.66.66.1:11435"
+BRIDGE_TAILSCALE_ONLY="false"    # "true" = automatikus kötés csak a tailscale0 IP-re
 TIINY_DEVICE_IP="192.168.42.1"   # USB interface Tiiny IP (primary)
 TIINY_WIFI_IP=""                 # Optional: Wi-Fi Tiiny IP (failover or Wi-Fi-only)
 TIINY_PINNED_MODEL=""            # Optional: pl. "Qwen/Qwen3-Coder-Next"
@@ -27,6 +28,7 @@ start_service() {
         --responses-mode "translate" \
         --pin-interval 20 \
         --debug
+    [ -n "$BRIDGE_TAILSCALE_ONLY" ] && procd_append_param env "BRIDGE_TAILSCALE_ONLY=$BRIDGE_TAILSCALE_ONLY"
     [ -n "$TIINY_WIFI_IP" ] && procd_append_param env "TIINY_WIFI_IP=$TIINY_WIFI_IP"
     [ -n "$TIINY_PINNED_MODEL" ] && procd_append_param env "TIINY_PINNED_MODEL=$TIINY_PINNED_MODEL"
     [ -n "$TIINY_PIN_FORCE_RELOAD" ] && procd_append_param env "TIINY_PIN_FORCE_RELOAD=$TIINY_PIN_FORCE_RELOAD"

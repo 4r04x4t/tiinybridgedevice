@@ -23,6 +23,7 @@ import (
 
 type Config struct {
 	ListenAddr     string
+	TailscaleOnly  bool
 	DeviceIP       string
 	WifiIP         string
 	OpenAIUpstream string
@@ -345,6 +346,25 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func detectTailscaleIP() string {
+	iface, err := net.InterfaceByName("tailscale0")
+	if err != nil {
+		return ""
+	}
+	addrs, err := iface.Addrs()
+	if err != nil {
+		return ""
+	}
+	for _, a := range addrs {
+		if ipNet, ok := a.(*net.IPNet); ok {
+			if ip4 := ipNet.IP.To4(); ip4 != nil {
+				return ip4.String()
+			}
+		}
+	}
+	return ""
+}
+
 func (b *Bridge) handleHealth(w http.ResponseWriter, r *http.Request) {
 	b.refreshTransport(r.Context())
 
@@ -362,6 +382,7 @@ func (b *Bridge) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"usb_reachable":    usbOK,
 		"wifi_ip":          b.cfg.WifiIP,
 		"wifi_reachable":   wifiOK,
+		"tailscale_ip":     detectTailscaleIP(),
 		"openai_upstream":  b.cfg.OpenAIUpstream,
 		"responses_mode":   b.cfg.ResponsesMode,
 		"watchdog":         wd,
@@ -935,6 +956,7 @@ func main() {
 	var pinIntervalSec int
 
 	flag.StringVar(&cfg.ListenAddr, "listen", envOr("BRIDGE_LISTEN", "127.0.0.1:11435"), "Listen address (use 0.0.0.0:11435 on router)")
+	flag.BoolVar(&cfg.TailscaleOnly, "tailscale-only", os.Getenv("BRIDGE_TAILSCALE_ONLY") == "true", "Bind only to tailscale0 IPv4 address (port from --listen)")
 	flag.StringVar(&cfg.DeviceIP, "device-ip", os.Getenv("TIINY_DEVICE_IP"), "Tiiny USB IP (primary link)")
 	flag.StringVar(&cfg.WifiIP, "wifi-ip", os.Getenv("TIINY_WIFI_IP"), "Tiiny Wi-Fi IP (secondary/failover or Wi-Fi-only link)")
 	flag.StringVar(&cfg.OpenAIUpstream, "openai-upstream", envOr("TIINY_OPENAI_UPSTREAM", "http://openai.api.tiiny/v1"), "Tiiny OpenAI upstream URL")
@@ -958,6 +980,17 @@ func main() {
 
 	cfg.Timeout = time.Duration(timeoutSec) * time.Second
 	cfg.PinInterval = time.Duration(pinIntervalSec) * time.Second
+	if cfg.TailscaleOnly {
+		tsIP := detectTailscaleIP()
+		if tsIP == "" {
+			log.Fatalf("--tailscale-only set, but tailscale0 IPv4 address not found")
+		}
+		_, port, err := net.SplitHostPort(cfg.ListenAddr)
+		if err != nil || port == "" {
+			port = "11435"
+		}
+		cfg.ListenAddr = net.JoinHostPort(tsIP, port)
+	}
 	b, err := newBridge(cfg)
 	if err != nil {
 		log.Fatalf("init error: %v", err)

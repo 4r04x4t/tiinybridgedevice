@@ -76,12 +76,12 @@ A másodlagos router kizárólag **USB/Wi-Fi ↔ LAN/WireGuard bridge** szerepet
 ---
 
 ## 6. Távoli elérés és biztonság
-1. **LAN / WireGuard (`--bridge-token` + opcionális TLS)**:
+1. **LAN / WireGuard / Tailscale (`--bridge-token` + opcionális TLS)**:
    - A `--bridge-token` (`BRIDGE_AUTH_TOKEN`) külön hitelesíti a távoli klienseket, miközben a `--tiiny-key` (`TIINY_API_KEY`) csak helyben injektálódik a Tiiny felé.
-   - Split-tunnel WireGuard (`10.66.66.0/24`): csak a bridge (és opcionálisan L3 forwardinggal az USB alhálózat) forgalma megy át a routeren.
+   - **WireGuard split-tunnel** (`10.66.66.0/24`) vagy **Tailscale** (`--tailscale-only` automatikus `tailscale0` kötés + `--advertise-routes` az USB alhálózat felé, port-forward nélkül).
    - Közösségi kliensek támogatása:
-     - `codex` CLI / DeepSeek-kompatibilis harnesszek → `http://<router-vagy-wg-ip>:11435/v1`
-     - `tiiny-remote` (Android), `tiiny-control-panel` (Web), `tiinyos-linux` (Desktop) → WireGuard `wg0` ↔ `usb0` L3 forwardinggal vagy bridge-en át.
+     - `codex` CLI / DeepSeek-kompatibilis harnesszek → `http://<router-vagy-vpn-ip>:11435/v1`
+     - `tiiny-remote` (Android), `tiiny-control-panel` (Web), `tiinyos-linux` (Desktop) → WireGuard `wg0` ↔ `usb0` L3 forwardinggal vagy Tailscale subnet route-on át.
 2. **Beépített Telegram Bot (`--tg-token`, `--tg-allowed-users`)**:
    - Kimenő HTTPS `long polling` (port-forward és publikus IP nélkül is működik dupla NAT mögül).
    - Szigorú numerikus user ID whitelist (`--tg-allowed-users`).
@@ -103,5 +103,6 @@ A másodlagos router kizárólag **USB/Wi-Fi ↔ LAN/WireGuard bridge** szerepet
 - [go-bridge/tiiny-bridge.service](file:///home/ot4/Documents/tiinylocalbridge/go-bridge/tiiny-bridge.service) — `systemd` unit általános Linux hostra
 - [go-bridge/tiiny-bridge.openwrt](file:///home/ot4/Documents/tiinylocalbridge/go-bridge/tiiny-bridge.openwrt) — OpenWrt `procd` init szkript
 - [go-bridge/wireguard-setup.md](file:///home/ot4/Documents/tiinylocalbridge/go-bridge/wireguard-setup.md) — OpenWrt WireGuard split-tunnel útmutató
+- [go-bridge/tailscale-setup.md](file:///home/ot4/Documents/tiinylocalbridge/go-bridge/tailscale-setup.md) — OpenWrt Tailscale (port-forward nélküli) útmutató
 - [go-bridge/dumb-ap-router-setup.md](file:///home/ot4/Documents/tiinylocalbridge/go-bridge/dumb-ap-router-setup.md) — DHCP nélküli másodlagos router útmutató
 

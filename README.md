@@ -9,6 +9,7 @@ Unifies OpenAI (`/v1/models`, `/v1/chat/completions`, `/v1/responses` adapter), 
 - **[CHANGELOG.md](CHANGELOG.md)** — Keep a Changelog 1.1.0 history
 - **[go-bridge/dumb-ap-router-setup.md](go-bridge/dumb-ap-router-setup.md)** — Secondary no-DHCP OpenWrt router setup
 - **[go-bridge/wireguard-setup.md](go-bridge/wireguard-setup.md)** — Optional WireGuard split-tunnel guide
+- **[go-bridge/tailscale-setup.md](go-bridge/tailscale-setup.md)** — Optional Tailscale guide (no port-forwarding required)
 
 ## Quick Build (Go)
 ```bash
@@ -25,3 +26,4 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -ldflags="-s -w" -o tiiny-b
 # MIPS (e.g. MT7621)
 CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat go build -ldflags="-s -w" -o tiiny-bridge-mipsle .
 ```
+
