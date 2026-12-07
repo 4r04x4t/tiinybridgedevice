@@ -513,3 +513,66 @@ func TestLanPassthroughMode(t *testing.T) {
 	}
 }
 
+func TestMCPInitializeAndListTools(t *testing.T) {
+	b, err := newBridge(Config{
+		OpenAIUpstream: "http://127.0.0.1:1/v1",
+		AnthropicUp:    "http://127.0.0.1:1",
+		OllamaUp:       "http://127.0.0.1:1",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	initReq := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`))
+	initRec := httptest.NewRecorder()
+	b.ServeHTTP(initRec, initReq)
+	if initRec.Code != http.StatusOK || !strings.Contains(initRec.Body.String(), `"protocolVersion"`) {
+		t.Fatalf("unexpected initialize response (%d): %s", initRec.Code, initRec.Body.String())
+	}
+
+	listReq := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`))
+	listRec := httptest.NewRecorder()
+	b.ServeHTTP(listRec, listReq)
+	if listRec.Code != http.StatusOK || !strings.Contains(listRec.Body.String(), `"tiiny_chat"`) {
+		t.Fatalf("expected tiiny_chat in tools/list (%d): %s", listRec.Code, listRec.Body.String())
+	}
+}
+
+func TestMCPCallTools(t *testing.T) {
+	mockUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/v1/models") {
+			_, _ = w.Write([]byte(`[{"id":"Qwen/Qwen3-Coder-Next"}]`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"mcp ok"}}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}`))
+	}))
+	defer mockUpstream.Close()
+
+	b, err := newBridge(Config{
+		OpenAIUpstream: mockUpstream.URL + "/v1",
+		AnthropicUp:    mockUpstream.URL,
+		OllamaUp:       mockUpstream.URL,
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	callBody := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"tiiny_chat","arguments":{"prompt":"hi"}}}`
+	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(callBody))
+	rec := httptest.NewRecorder()
+	b.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"mcp ok"`) {
+		t.Fatalf("unexpected tiiny_chat MCP response (%d): %s", rec.Code, rec.Body.String())
+	}
+
+	statsReq := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"tiiny_stats"}}`))
+	statsRec := httptest.NewRecorder()
+	b.ServeHTTP(statsRec, statsReq)
+	if statsRec.Code != http.StatusOK || !strings.Contains(statsRec.Body.String(), `\"total_tokens\": 5`) {
+		t.Fatalf("unexpected tiiny_stats MCP response (%d): %s", statsRec.Code, statsRec.Body.String())
+	}
+}
+

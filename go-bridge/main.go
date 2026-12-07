@@ -56,6 +56,8 @@ type Config struct {
 	TiinyOSDiscoveryAddr string
 	TiinyOSHTTPAddr     string
 	TiinyOSUpgradeAddr  string
+	MCPStdio            bool
+	MCPURL              string
 	Debug               bool
 }
 
@@ -331,6 +333,10 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost && r.Header.Get("X-Tiiny-Telegram-Chat-ID") != "" &&
 		(r.URL.Path == "/v1/chat/completions" || r.URL.Path == "/v1/responses") {
 		b.handleAsyncTelegramInference(w, r, r.URL.Path == "/v1/responses")
+		return
+	}
+	if r.URL.Path == "/mcp" {
+		b.handleMCPHTTP(w, r)
 		return
 	}
 
@@ -1065,6 +1071,8 @@ func main() {
 	flag.StringVar(&cfg.TiinyOSDiscoveryAddr, "tiinyos-discovery-addr", envOr("TIINYOS_DISCOVERY_ADDR", "0.0.0.0:39218"), "TCP listen address for TiinyOS /device.json discovery relay")
 	flag.StringVar(&cfg.TiinyOSHTTPAddr, "tiinyos-http-addr", envOr("TIINYOS_HTTP_ADDR", "0.0.0.0:80"), "TCP listen address for TiinyOS virtual-host & WebSocket relay")
 	flag.StringVar(&cfg.TiinyOSUpgradeAddr, "tiinyos-upgrade-addr", envOr("TIINYOS_UPGRADE_ADDR", "0.0.0.0:5555"), "TCP listen address for TiinyOS firmware upgrade relay")
+	flag.BoolVar(&cfg.MCPStdio, "mcp-stdio", false, "Run as an MCP (Model Context Protocol) JSON-RPC 2.0 stdio server")
+	flag.StringVar(&cfg.MCPURL, "mcp-url", os.Getenv("TIINY_MCP_URL"), "Optional remote bridge URL when using --mcp-stdio (e.g. http://192.168.1.250:11435)")
 	flag.BoolVar(&cfg.Debug, "debug", false, "Enable request/latency debug logging")
 	flag.Parse()
 
@@ -1084,6 +1092,11 @@ func main() {
 	b, err := newBridge(cfg)
 	if err != nil {
 		log.Fatalf("init error: %v", err)
+	}
+
+	if cfg.MCPStdio {
+		runMCPStdio(b, cfg.MCPURL, cfg.BridgeToken)
+		return
 	}
 
 	botCtx, botCancel := context.WithCancel(context.Background())

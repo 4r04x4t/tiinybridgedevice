@@ -86,6 +86,8 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
   - **L2 Switch Passthrough**: Bridge the WAN port into `br-lan` on OpenWrt so all 5 Ethernet ports act as a wire-speed transparent switch.
   - **L3 USB Subnet Passthrough**: Forward `lan` → `tiinyusb` (`usb0`) so LAN clients can reach `172.29.41.121` directly.
   - **L7 Bridge Passthrough (`--lan-passthrough` / `BRIDGE_LAN_PASSTHROUGH="true"`)**: Relays `:11435` traffic transparently via `httputil.ReverseProxy` without JSON rewriting/normalization, while keeping `/health`, `/stats`, `--bridge-token`, and `--pinned-model` Watchdog active.
+- **Restore Paths ([go-bridge/router-restore.md](go-bridge/router-restore.md), [scripts/router-restore.sh](scripts/router-restore.sh))**:
+  - Supports factory reset (`firstboot -y`), clean reflash to stock OpenWrt `22.03.5` (`sysupgrade -n`), and TP-Link stock firmware restore (automatic `0x20200` bootloader header stripping + `mtd -r write`).
 - **Local Domain Usage (`tiiny-bridge.local` / `tiiny.lan`)**:
   - Clients can connect via a friendly local domain instead of a raw IP:
     - **mDNS (`.local`)**: announce `tiiny-bridge.local` (`--local-domain`) via OpenWrt `umdns` (included by default in [build-openwrt-wr1043nd-v1.sh](go-bridge/build-openwrt-wr1043nd-v1.sh); works even in Direct PC-to-Router offline mode without a DNS server).
@@ -99,7 +101,7 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
 1. **LAN / WireGuard / Tailscale (`--bridge-token` + optional TLS)**:
    - `--bridge-token` (`BRIDGE_AUTH_TOKEN`) authenticates remote clients independently of `TIINY_API_KEY`.
    - **WireGuard split-tunnel** (`10.66.66.0/24`) or **Tailscale** (`--tailscale-only` auto-binding to `tailscale0` + `--advertise-routes` for the USB subnet).
-   - Supports `codex` CLI, DeepSeek/OpenAI/Anthropic/Ollama harnesses, and native **TiinyOS Desktop / `tiinyos-linux`** (`--tiinyos-compat` relaying `UDP 39217`, `TCP 39218 /device.json`, `TCP 80` 18 virtual hosts + WebSockets, and `TCP 5555` box OS upgrades) as well as community clients (`tiiny-remote`, `tiiny-control-panel`).
+   - Supports `codex` CLI, DeepSeek/OpenAI/Anthropic/Ollama harnesses, **MCP** (`POST /mcp` and `--mcp-stdio` for Antigravity, Cursor, Claude Desktop), and native **TiinyOS Desktop / `tiinyos-linux`** (`--tiinyos-compat` relaying `UDP 39217`, `TCP 39218 /device.json`, `TCP 80` 18 virtual hosts + WebSockets, and `TCP 5555` box OS upgrades) as well as community clients (`tiiny-remote`, `tiiny-control-panel`).
 2. **Built-in Telegram Bot (`--tg-token`, `--tg-allowed-users`)**:
    - Outbound HTTPS long polling (works behind double NAT / CGNAT with zero open ports).
    - **Strict User Whitelisting (Default-Deny)**: `--tg-allowed-users` (`TELEGRAM_ALLOWED_USERS`, comma-separated numeric `user.id`s). If empty, **all** users are blocked; unauthorized users never reach Tiiny inference or control-plane endpoints.
@@ -121,6 +123,7 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
 - [go-bridge/main.go](go-bridge/main.go) — Go HTTP/SSE bridge, control-plane router, `529` retry, streaming uploads
 - [go-bridge/domains.go](go-bridge/domains.go) — `Host:`-based subdomain protocol dispatch (`openai.*`, `anthropic.*`, `ollama.*`, `auth.*`, `wifi.*`, `vault.*`, `connector.*`, `agents.*`, `p8800.*`)
 - [go-bridge/tiinyos.go](go-bridge/tiinyos.go) — TiinyOS desktop / `tiinyos-linux` relay (`--tiinyos-compat`: UDP `39217`, TCP `39218`/`80`/`5555`, WebSocket tunneling)
+- [go-bridge/mcp.go](go-bridge/mcp.go) — Zero-dependency MCP JSON-RPC 2.0 server (`POST /mcp` and `--mcp-stdio`)
 - [go-bridge/watchdog.go](go-bridge/watchdog.go) — USB/Wi-Fi failover and Model Pinning Watchdog
 - [go-bridge/telegram.go](go-bridge/telegram.go) — Built-in Telegram Bot (`polling` and `webhook` modes)
 - [go-bridge/telegram_async.go](go-bridge/telegram_async.go) — Detached async inference delivery to Telegram (`X-Tiiny-Telegram-Chat-ID`)
@@ -135,5 +138,8 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
 - [go-bridge/direct-pc-lan-and-domains.md](go-bridge/direct-pc-lan-and-domains.md) — Direct PC-to-Router offline LAN & local domain guide
 - [go-bridge/lan-passthrough.md](go-bridge/lan-passthrough.md) — L2 switch, L3 USB forwarding & L7 `--lan-passthrough` guide
 - [go-bridge/tiinyos-compatibility.md](go-bridge/tiinyos-compatibility.md) — TiinyOS desktop & `tiinyos-linux` compatibility guide (`--tiinyos-compat`)
+- [go-bridge/mcp-setup.md](go-bridge/mcp-setup.md) — MCP setup guide for Antigravity & coding agents
+- [go-bridge/router-restore.md](go-bridge/router-restore.md) — Router restore & rollback guide
 - [scripts/setup-direct-lan-pc.sh](scripts/setup-direct-lan-pc.sh) — Linux workstation static Ethernet & `/etc/hosts` helper
+- [scripts/router-restore.sh](scripts/router-restore.sh) — Safe router restore script (`factory-reset`, `stock-openwrt`, `tplink-stock`)
 - [skills/](skills/) — Reusable agent skills (`tiiny-bridge-ops`, `tiiny-token-budget`, `tiiny-client-setup`)

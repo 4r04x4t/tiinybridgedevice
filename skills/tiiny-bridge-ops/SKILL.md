@@ -59,3 +59,5 @@ Always inspect `curl -s http://<router-ip>:11435/health | jq .` first:
    - Check `logread | grep tiiny-bridge`. Verify `ca-bundle` is installed, `dns` is configured on `lan`, and your numeric user ID is in `TELEGRAM_ALLOWED_USERS`.
 5. **Hung NPU inference**
    - Run `curl -X POST http://<router-ip>:11435/api/v1/models/interrupt_all` or send `/interrupt` in Telegram.
+6. **Restore / rollback router**
+   - Use `./scripts/router-restore.sh --mode <factory-reset|stock-openwrt|tplink-stock>` (dry-run by default; pass `--yes` to execute) and see [go-bridge/router-restore.md](../../go-bridge/router-restore.md).
