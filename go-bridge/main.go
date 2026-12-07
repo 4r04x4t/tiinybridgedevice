@@ -25,6 +25,7 @@ type Config struct {
 	ListenAddr     string
 	LocalDomain    string
 	OfflineMode    bool
+	LanPassthrough bool
 	TailscaleOnly  bool
 	DeviceIP       string
 	WifiIP         string
@@ -333,6 +334,15 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if b.cfg.LanPassthrough {
+		if targetHostPort, ok := b.resolveUpstreamTarget(""); ok {
+			b.proxyTransparent(w, r, targetHostPort, "")
+			return
+		}
+		b.proxyTransparent(w, r, b.openaiURL.Host, b.openaiURL.Host)
+		return
+	}
+
 	if b.tryDispatchByHost(w, r, start) {
 		return
 	}
@@ -412,6 +422,7 @@ func (b *Bridge) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"status":           "ok",
 		"local_domain":     b.cfg.LocalDomain,
 		"offline_mode":     b.cfg.OfflineMode,
+		"lan_passthrough":  b.cfg.LanPassthrough,
 		"tiinyos_compat":   b.cfg.TiinyOSCompat,
 		"active_transport": active,
 		"usb_ip":           b.cfg.DeviceIP,
@@ -1023,6 +1034,7 @@ func main() {
 	flag.StringVar(&cfg.ListenAddr, "listen", envOr("BRIDGE_LISTEN", "127.0.0.1:11435"), "Listen address (use 0.0.0.0:11435 on router)")
 	flag.StringVar(&cfg.LocalDomain, "local-domain", envOr("BRIDGE_LOCAL_DOMAIN", "tiiny-bridge.local"), "Local mDNS/LAN domain name advertised in /health")
 	flag.BoolVar(&cfg.OfflineMode, "offline", os.Getenv("BRIDGE_OFFLINE") == "true", "Direct PC-to-Router offline LAN mode (disables outbound Telegram polling and web tools)")
+	flag.BoolVar(&cfg.LanPassthrough, "lan-passthrough", os.Getenv("BRIDGE_LAN_PASSTHROUGH") == "true", "Transparent L7 passthrough on :11435 (skips JSON rewriting/normalization)")
 	flag.BoolVar(&cfg.TailscaleOnly, "tailscale-only", os.Getenv("BRIDGE_TAILSCALE_ONLY") == "true", "Bind only to tailscale0 IPv4 address (port from --listen)")
 	flag.StringVar(&cfg.DeviceIP, "device-ip", os.Getenv("TIINY_DEVICE_IP"), "Tiiny USB IP (primary link)")
 	flag.StringVar(&cfg.WifiIP, "wifi-ip", os.Getenv("TIINY_WIFI_IP"), "Tiiny Wi-Fi IP (secondary/failover or Wi-Fi-only link)")

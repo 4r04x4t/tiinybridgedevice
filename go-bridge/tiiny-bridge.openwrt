@@ -10,6 +10,7 @@ PROG=/usr/bin/tiiny-bridge
 LISTEN_ADDR="0.0.0.0:11435"      # For WireGuard-only, e.g. "10.66.66.1:11435"
 BRIDGE_LOCAL_DOMAIN="tiiny-bridge.local" # Advertised local mDNS/LAN domain in /health
 BRIDGE_OFFLINE="false"           # Set "true" for Direct PC-to-Router offline Ethernet mode
+BRIDGE_LAN_PASSTHROUGH="false"   # Set "true" for transparent L7 passthrough (no JSON rewriting)
 BRIDGE_TAILSCALE_ONLY="false"    # "true" = auto-bind only to tailscale0 IP
 TIINY_DEVICE_IP="172.29.41.121"  # Default Tiiny USB gadget IP (172.29.41.121)
 TIINY_WIFI_IP=""                 # Optional: Wi-Fi Tiiny IP (failover or Wi-Fi-only)
@@ -39,6 +40,7 @@ start_service() {
         --debug
     [ -n "$BRIDGE_LOCAL_DOMAIN" ] && procd_append_param env "BRIDGE_LOCAL_DOMAIN=$BRIDGE_LOCAL_DOMAIN"
     [ -n "$BRIDGE_OFFLINE" ] && procd_append_param env "BRIDGE_OFFLINE=$BRIDGE_OFFLINE"
+    [ -n "$BRIDGE_LAN_PASSTHROUGH" ] && procd_append_param env "BRIDGE_LAN_PASSTHROUGH=$BRIDGE_LAN_PASSTHROUGH"
     [ -n "$BRIDGE_TAILSCALE_ONLY" ] && procd_append_param env "BRIDGE_TAILSCALE_ONLY=$BRIDGE_TAILSCALE_ONLY"
     [ -n "$TIINY_WIFI_IP" ] && procd_append_param env "TIINY_WIFI_IP=$TIINY_WIFI_IP"
     [ -n "$TIINYOS_COMPAT" ] && procd_append_param env "TIINYOS_COMPAT=$TIINYOS_COMPAT"

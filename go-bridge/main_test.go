@@ -469,3 +469,47 @@ func TestTiinyOSUDPRelay(t *testing.T) {
 	}
 }
 
+func TestLanPassthroughMode(t *testing.T) {
+	rawUpstream := `{"custom_models":["Qwen/Qwen3-Coder-Next"]}`
+	mockUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(rawUpstream))
+	}))
+	defer mockUpstream.Close()
+
+	u, _ := url.Parse(mockUpstream.URL)
+	b, err := newBridge(Config{
+		DeviceIP:       u.Host,
+		OpenAIUpstream: "http://openai.api.tiiny/v1",
+		AnthropicUp:    "http://anthropic.api.tiiny",
+		OllamaUp:       "http://ollama.api.tiiny",
+		LanPassthrough: true,
+		WebTools:       true,
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	rec := httptest.NewRecorder()
+	b.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	if strings.TrimSpace(rec.Body.String()) != rawUpstream {
+		t.Fatalf("expected raw passthrough body %q, got %q", rawUpstream, rec.Body.String())
+	}
+
+	hReq := httptest.NewRequest(http.MethodGet, "/health", nil)
+	hRec := httptest.NewRecorder()
+	b.ServeHTTP(hRec, hReq)
+	var health map[string]any
+	if err := json.Unmarshal(hRec.Body.Bytes(), &health); err != nil {
+		t.Fatalf("health unmarshal failed: %v", err)
+	}
+	if health["lan_passthrough"] != true {
+		t.Fatalf("expected lan_passthrough=true in /health, got %+v", health)
+	}
+}
+

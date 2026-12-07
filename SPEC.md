@@ -82,6 +82,10 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
   - The router can also be plugged **directly into a PC's Ethernet port** (no main router, no DHCP server, no internet required).
   - Configure `lan` on the router with a static IP (e.g. `192.168.1.250/24`) and set a matching static IP on the PC's Ethernet interface (e.g. `192.168.1.10/24`), using [scripts/setup-direct-lan-pc.sh](scripts/setup-direct-lan-pc.sh) on Linux workstations.
   - Enable `--offline` (`BRIDGE_OFFLINE="true"`) so internet-dependent features (`--web-tools` and outbound Telegram polling) remain cleanly disabled while all local inference (`/v1/*`, `/anthropic/*`, `/ollama/*`), control-plane (`/api/v1/*`, `/manage/*`), `/health`, `/stats`, and `--pinned-model` Watchdog traffic flows over Ethernet to `http://192.168.1.250:11435/v1`.
+- **LAN Passthrough ([go-bridge/lan-passthrough.md](go-bridge/lan-passthrough.md))**:
+  - **L2 Switch Passthrough**: Bridge the WAN port into `br-lan` on OpenWrt so all 5 Ethernet ports act as a wire-speed transparent switch.
+  - **L3 USB Subnet Passthrough**: Forward `lan` → `tiinyusb` (`usb0`) so LAN clients can reach `172.29.41.121` directly.
+  - **L7 Bridge Passthrough (`--lan-passthrough` / `BRIDGE_LAN_PASSTHROUGH="true"`)**: Relays `:11435` traffic transparently via `httputil.ReverseProxy` without JSON rewriting/normalization, while keeping `/health`, `/stats`, `--bridge-token`, and `--pinned-model` Watchdog active.
 - **Local Domain Usage (`tiiny-bridge.local` / `tiiny.lan`)**:
   - Clients can connect via a friendly local domain instead of a raw IP:
     - **mDNS (`.local`)**: announce `tiiny-bridge.local` (`--local-domain`) via OpenWrt `umdns` (included by default in [build-openwrt-wr1043nd-v1.sh](go-bridge/build-openwrt-wr1043nd-v1.sh); works even in Direct PC-to-Router offline mode without a DNS server).
@@ -129,6 +133,7 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
 - [go-bridge/tailscale-setup.md](go-bridge/tailscale-setup.md) — OpenWrt Tailscale setup guide
 - [go-bridge/dumb-ap-router-setup.md](go-bridge/dumb-ap-router-setup.md) — Secondary no-DHCP OpenWrt router guide
 - [go-bridge/direct-pc-lan-and-domains.md](go-bridge/direct-pc-lan-and-domains.md) — Direct PC-to-Router offline LAN & local domain guide
+- [go-bridge/lan-passthrough.md](go-bridge/lan-passthrough.md) — L2 switch, L3 USB forwarding & L7 `--lan-passthrough` guide
 - [go-bridge/tiinyos-compatibility.md](go-bridge/tiinyos-compatibility.md) — TiinyOS desktop & `tiinyos-linux` compatibility guide (`--tiinyos-compat`)
 - [scripts/setup-direct-lan-pc.sh](scripts/setup-direct-lan-pc.sh) — Linux workstation static Ethernet & `/etc/hosts` helper
 - [skills/](skills/) — Reusable agent skills (`tiiny-bridge-ops`, `tiiny-token-budget`, `tiiny-client-setup`)
