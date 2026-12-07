@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Translated all documentation (`SPEC.md`, `dumb-ap-router-setup.md`, `wireguard-setup.md`, `tailscale-setup.md`) and OpenWrt service comments to English.
+- Expanded [AGENTS.md](AGENTS.md) and all three skills in `skills/` with explicit step-by-step playbooks, repository maps, architecture invariants, and copy-pasteable verification commands for coding LLMs.
 - Secondary no-DHCP OpenWrt router setup guide in [dumb-ap-router-setup.md](go-bridge/dumb-ap-router-setup.md) (static LAN IP, `dnsmasq` disabled, `usb0` with `defaultroute '0'`).
 - Full project specification in [SPEC.md](SPEC.md) covering protocol gaps, stripped-down OpenWrt profile, dual USB/Wi-Fi routing, WireGuard, Telegram Bot, and Model Watchdog.
 

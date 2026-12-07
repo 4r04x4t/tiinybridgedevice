@@ -1,24 +1,45 @@
 ---
 name: tiiny-token-budget
-description: Manage token usage, context-window limits, and output caps when running local LLMs on Tiiny through tiiny-bridge. Use to prevent over-context HTTP 500 errors and track token consumption.
+description: Explicit token-saving workflow for coding LLMs working in this repo AND runtime context/output guardrails for local Tiiny models (--max-output-tokens, --max-context-chars, /stats, /usage).
 ---
 
 # Tiiny Token Budget & Context Guardrails
 
-## 1. Why Guardrails Matter on Tiiny
-- Per `dev.tiiny.ai`, exceeding a local model's context window returns **HTTP `500`** (which many SDKs retry unnecessarily).
-- Local NPU prefill and decode speeds make bloated prompts and uncapped outputs slow and wasteful.
+## Part A: For Coding LLMs Working on This Codebase
+1. **Locate before reading:**
+   ```sh
+   rg -n "pattern" go-bridge/
+   sed -n '100,180p' go-bridge/main.go
+   ```
+   Never read a 400+ line file in full when you only need one function.
+2. **Filter command output:**
+   Always pipe builds/tests/logs through `| tail -n 30` or `| grep -E "error|PASS|FAIL"`.
+3. **Batch tool calls:**
+   Read/edit independent files in parallel in the same turn instead of serial 1-file-per-turn round-trips.
+4. **Never re-read files you just edited** unless a command failed or another tool modified them.
 
-## 2. Bridge Guardrail Flags
-Configure these on `tiiny-bridge` (or in `tiiny-bridge.openwrt`):
-- `--max-output-tokens 4096` (`TIINY_MAX_OUTPUT_TOKENS`): caps `max_tokens` / `max_output_tokens` on every request.
-- `--max-context-chars 48000` (`TIINY_MAX_CONTEXT_CHARS`): preserves `system`/`developer` instructions and trims oldest conversation turns before forwarding when prompt size exceeds the budget.
+---
 
-## 3. Monitoring Token Consumption
-- Query `GET http://<bridge-host>:11435/stats` for `requests_total`, `prompt_tokens`, `completion_tokens`, `total_tokens`, and `trimmed_requests`.
-- In Telegram, send `/usage` to inspect live cumulative token usage.
+## Part B: For Local Models Running on Tiiny
+### 1. Why Guardrails Are Mandatory on Tiiny
+- Per `dev.tiiny.ai`, exceeding a Tiiny model's context window returns **HTTP `500`** (which many client SDKs retry blindly, wasting time and tokens).
+- Uncapped generations on a local NPU can stall the queue and cause `240s` timeouts (`504`).
 
-## 4. Agent Best Practices
-1. Keep `--web-tools` fetches bounded (built-in 6000-char cap per page).
-2. Read only targeted line ranges instead of pasting entire files into prompts.
-3. Prefer `/v1/chat/completions` or `/v1/responses` (`translate` mode) with explicit `max_tokens` when running automated loops.
+### 2. Recommended Bridge Flags
+Set these in `go-bridge/tiiny-bridge.openwrt` or on the CLI:
+```sh
+--max-output-tokens 4096 \
+--max-context-chars 48000
+```
+What they do (`go-bridge/tokens.go`):
+- **`--max-output-tokens`**: Caps `max_tokens` (chat) and `max_output_tokens` (responses) on every request, and injects the cap if the client omitted it.
+- **`--max-context-chars`**: Preserves `system` and `developer` messages at the front, then trims the oldest user/assistant/tool turns until the serialized `messages` payload fits under the character budget. Increments `trimmed_requests`.
+
+### 3. Monitoring Live Consumption
+- **HTTP:** `curl -s http://<bridge-host>:11435/stats | jq .`
+  Returns `requests_total`, `prompt_tokens`, `completion_tokens`, `total_tokens`, `trimmed_requests`.
+- **Telegram:** Send `/usage` to the bridge bot for an instant summary.
+
+### 4. Web Tools Budget (`--web-tools`)
+- `web_fetch` in `go-bridge/webtools.go` automatically strips `<script>/<style>/HTML` and caps extracted text at `6000` chars.
+- `web_search` returns at most `6` DuckDuckGo Lite results (title + URL only).

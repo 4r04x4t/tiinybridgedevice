@@ -1,22 +1,70 @@
 ---
 name: tiiny-client-setup
-description: Configure OpenAI Codex CLI, DeepSeek/OpenAI/Anthropic/Ollama harnesses, and community Tiiny tools (tiiny-remote, tiiny-control-panel, tiinyos-linux) to work through tiiny-bridge.
+description: Exact copy-paste configurations to connect OpenAI Codex CLI, DeepSeek/OpenAI/Anthropic/Ollama harnesses, and community Tiiny apps (tiiny-remote, tiiny-control-panel, tiinyos-linux) to tiiny-bridge.
 ---
 
-# Tiiny Client & Harness Setup
+# Tiiny Client & Harness Setup (Step-by-Step)
 
-## 1. OpenAI Codex CLI
-Avoid `modelProviderNotConfigured` (`-32600`) in Codex TUI `model/list` by registering `[model_providers.tiiny_bridge]` in `~/.codex/config.toml` (see `codex-config.example.toml`):
-- Set `base_url = "http://<bridge-host>:11435/v1"`
-- Set `wire_api = "responses"` (handled by the bridge's `translate` adapter)
-- Set `stream_idle_timeout_ms = 240000` to match Tiiny's 240s inference timeout.
+Replace `<BRIDGE_HOST>` with:
+- `127.0.0.1` (local)
+- `192.168.1.250` (secondary router on LAN)
+- `10.66.66.1` (WireGuard)
+- `tiiny-router` (Tailscale MagicDNS)
 
-## 2. DeepSeek / OpenAI / Anthropic / Ollama Harnesses
-- **OpenAI / DeepSeek-compatible**: point `OPENAI_BASE_URL` to `http://<bridge-host>:11435/v1` and set `model` to a loaded Tiiny model (e.g. `Qwen/Qwen3-Coder-Next`).
-- **Anthropic-compatible**: point `ANTHROPIC_BASE_URL` to `http://<bridge-host>:11435/anthropic`.
-- **Ollama-compatible**: point `OLLAMA_HOST` to `http://<bridge-host>:11435/ollama`.
+---
 
-## 3. Community Tiiny Apps (`tiiny-remote`, `tiiny-control-panel`, `tiinyos-linux`)
-These apps expect direct L3 reachability to Tiiny's USB IP (ports `80` and `39218`):
-- **WireGuard**: enable forwarding between `wg0` and `usb0` on the router.
-- **Tailscale**: run `tailscale up --advertise-routes=<usb-subnet> --accept-dns=false` and approve the subnet route.
+## 1. OpenAI Codex CLI (Fixes `-32600 modelProviderNotConfigured`)
+Why it fails without this: Codex TUI `model/list` requires an explicit `[model_providers.<id>]` block in `~/.codex/config.toml`; setting `OPENAI_BASE_URL` alone triggers `modelProviderNotConfigured`.
+
+Copy `codex-config.example.toml` into `~/.codex/config.toml`:
+```toml
+model = "Qwen/Qwen3-Coder-Next"
+model_provider = "tiiny_bridge"
+
+[model_providers.tiiny_bridge]
+name = "Tiiny Local Bridge"
+base_url = "http://<BRIDGE_HOST>:11435/v1"
+env_key = "TIINY_API_KEY"
+wire_api = "responses"
+request_max_retries = 2
+stream_max_retries = 2
+stream_idle_timeout_ms = 240000
+```
+Verify:
+```sh
+export TIINY_API_KEY="<your_token_or_bridge_token>"
+codex exec -m Qwen/Qwen3-Coder-Next "Reply with OK"
+codex
+```
+
+---
+
+## 2. DeepSeek / OpenAI-Compatible Harnesses
+```sh
+export OPENAI_BASE_URL="http://<BRIDGE_HOST>:11435/v1"
+export OPENAI_API_KEY="<your_token_or_bridge_token>"
+```
+Important: Always set the harness model name to an **actually loaded Tiiny model ID** (check `curl http://<BRIDGE_HOST>:11435/v1/models`). Sending `"deepseek-chat"` or `"gpt-4o"` returns `404` unless that exact ID exists on Tiiny.
+
+---
+
+## 3. Anthropic-Compatible Harnesses (e.g. Claude Code)
+```sh
+export ANTHROPIC_BASE_URL="http://<BRIDGE_HOST>:11435/anthropic"
+export ANTHROPIC_AUTH_TOKEN="<your_token_or_bridge_token>"
+```
+*(Tip: To disable reasoning/thinking blocks on Tiiny's Anthropic endpoint, pass `"thinking": {"type": "disabled"}` in the request body.)*
+
+---
+
+## 4. Ollama-Compatible Clients
+```sh
+export OLLAMA_HOST="http://<BRIDGE_HOST>:11435/ollama"
+```
+
+---
+
+## 5. Community Tiiny Apps (`tiiny-remote`, `tiiny-control-panel`, `tiinyos-linux`)
+These apps talk directly to Tiiny's USB IP (ports `80` and `39218`) rather than the `:11435` bridge:
+- **Over WireGuard:** Add forwarding between `wg0` and `usb0` on the router, and add the Tiiny USB subnet (e.g. `192.168.42.0/24`) to client `AllowedIPs`.
+- **Over Tailscale:** Run `tailscale up --hostname=tiiny-router --advertise-routes=192.168.42.0/24 --accept-dns=false` and approve the route in the Tailscale admin console.
