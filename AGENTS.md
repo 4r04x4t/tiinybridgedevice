@@ -46,7 +46,18 @@ Use this table to jump straight to the exact file you need:
 
 ---
 
-## 3. Non-Negotiable Architecture Invariants
+## 3. Mandatory Agile Clean Code Directive (NO Spaghetti Code)
+Every coding LLM MUST follow `skills/agile-clean-code/SKILL.md` on every edit:
+1. **Small, single-purpose functions (~30–50 lines max):** Split parsing, validation, retries, and HTTP writing into focused helpers.
+2. **Shallow nesting & early returns:** Handle errors and edge cases upfront with guard clauses; keep nesting `<= 3` levels.
+3. **Zero copy-paste duplication:** Reuse existing helpers (`callDevice`, `writeJSON`, `normalizeErrorBytes`, `applyTokenGuardrails`) or extract a shared helper.
+4. **Table/map-driven variants:** Never pile up repetitive `if/else if` chains for routes, headers, or error codes.
+5. **Agile incremental slices:** Make small, clean, verifiable changes; never mix unrelated refactors into a feature/fix diff.
+6. **Self-documenting names + "why" comments:** Comment non-obvious invariants (e.g., why SSE clients omit `Client.Timeout`), not obvious syntax.
+
+---
+
+## 4. Non-Negotiable Architecture Invariants
 Never violate these when modifying code:
 1. **Zero external Go dependencies:** `go-bridge/go.mod` must remain stdlib-only. Do **not** add third-party packages (`go get`) unless explicitly asked.
 2. **No global `http.Client.Timeout` on streaming clients:** Only use `Transport.ResponseHeaderTimeout` (default `240s`). A global `Client.Timeout` kills long SSE streams.
@@ -58,7 +69,7 @@ Never violate these when modifying code:
 
 ---
 
-## 4. Mandatory Verification Checklist Before Finishing
+## 5. Mandatory Verification Checklist Before Finishing
 Run the relevant checks for the files you touched:
 1. **If you edited `go-bridge/*.go`:**
    ```sh
