@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Token usage tracking (`/stats` endpoint and Telegram `/usage` command) and context/output guardrails (`--max-output-tokens`, `--max-context-chars`) in [tokens.go](go-bridge/tokens.go) to prevent over-context `HTTP 500` errors.
 - Reusable agent skills in `skills/`: [agile-clean-code](skills/agile-clean-code/SKILL.md), [tiiny-bridge-ops](skills/tiiny-bridge-ops/SKILL.md), [tiiny-token-budget](skills/tiiny-token-budget/SKILL.md), and [tiiny-client-setup](skills/tiiny-client-setup/SKILL.md).
 - Mandatory Agile Clean Code / anti-spaghetti directive and repository-level coding-agent token-efficiency rules in [AGENTS.md](AGENTS.md).
+- Added `--model-map` (`TIINY_MODEL_MAP`) and `--default-model` (`TIINY_DEFAULT_MODEL`) model rewriting in [main.go](go-bridge/main.go) and [tokens.go](go-bridge/tokens.go).
+- Added Go unit tests in [main_test.go](go-bridge/main_test.go) and GitHub Actions CI workflow in [ci.yml](.github/workflows/ci.yml) (`go test` + `amd64`/`arm64`/`mips` builds).
 - Added stripped OpenWrt 22.03.5 (`ath79/generic`) guide for TP-Link TL-WR1043ND v1 (`GOARCH=mips GOMIPS=softfloat`) in [wr1043nd-v1-openwrt-22.03.5.md](go-bridge/wr1043nd-v1-openwrt-22.03.5.md).
 - Planned specification in [SPEC.md](SPEC.md) for Telegram Serverless (`tgcloud` V8 modules, `sdk/db`, `sdk/fetch`, Mini App `endpoints/` via HTTPS tunnel + `--bridge-token`), `setWebhook` (`X-Telegram-Bot-Api-Secret-Token`), detached async Telegram result delivery, and mandatory default-deny user whitelisting (`--tg-allowed-users`, `ALLOWED_USER_IDS`, Mini App `initData` verification).
 

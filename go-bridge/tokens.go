@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"strings"
 	"sync"
 )
 
@@ -142,3 +143,35 @@ func estimateMessagesChars(msgs []any) int {
 	}
 	return total
 }
+
+// rewriteModelInMap rewrites reqMap["model"] using modelMap (e.g. "a=b,*=c") or defaultModel.
+func rewriteModelInMap(reqMap map[string]any, modelMap, defaultModel string) bool {
+	cur, _ := reqMap["model"].(string)
+	if cur == "" && defaultModel != "" {
+		reqMap["model"] = defaultModel
+		return true
+	}
+	if modelMap == "" {
+		return false
+	}
+	wildcard := ""
+	for _, pair := range strings.Split(modelMap, ",") {
+		kv := strings.SplitN(strings.TrimSpace(pair), "=", 2)
+		if len(kv) != 2 {
+			continue
+		}
+		k, v := strings.TrimSpace(kv[0]), strings.TrimSpace(kv[1])
+		if k == "*" {
+			wildcard = v
+		} else if k == cur && v != "" {
+			reqMap["model"] = v
+			return true
+		}
+	}
+	if wildcard != "" && cur != wildcard {
+		reqMap["model"] = wildcard
+		return true
+	}
+	return false
+}
+

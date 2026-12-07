@@ -38,6 +38,8 @@ type Config struct {
 	WebTools        bool
 	MaxOutputTokens int
 	MaxContextChars int
+	ModelMap        string
+	DefaultModel    string
 	Timeout         time.Duration
 	TLSCert        string
 	TLSKey         string
@@ -510,14 +512,23 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 			_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(err.Error())))
 			return
 		}
-		if (b.cfg.MaxOutputTokens > 0 || b.cfg.MaxContextChars > 0) && r.Method == http.MethodPost && strings.Contains(r.URL.Path, "chat/completions") {
+		if r.Method == http.MethodPost && (strings.Contains(r.URL.Path, "chat/completions") || strings.Contains(r.URL.Path, "embeddings")) {
 			var reqMap map[string]any
 			if json.Unmarshal(rawReq, &reqMap) == nil {
-				if applyTokenGuardrails(reqMap, b.cfg.MaxOutputTokens, b.cfg.MaxContextChars) {
-					b.tokens.RecordTrim()
+				changed := false
+				if rewriteModelInMap(reqMap, b.cfg.ModelMap, b.cfg.DefaultModel) {
+					changed = true
 				}
-				if updated, mErr := json.Marshal(reqMap); mErr == nil {
-					rawReq = updated
+				if (b.cfg.MaxOutputTokens > 0 || b.cfg.MaxContextChars > 0) && strings.Contains(r.URL.Path, "chat/completions") {
+					if applyTokenGuardrails(reqMap, b.cfg.MaxOutputTokens, b.cfg.MaxContextChars) {
+						b.tokens.RecordTrim()
+					}
+					changed = true
+				}
+				if changed {
+					if updated, mErr := json.Marshal(reqMap); mErr == nil {
+						rawReq = updated
+					}
 				}
 			}
 		}
@@ -993,6 +1004,8 @@ func main() {
 	flag.BoolVar(&cfg.WebTools, "web-tools", os.Getenv("TIINY_WEB_TOOLS") == "true", "Inject web_search/web_fetch tools for non-streaming chat without client tools")
 	flag.IntVar(&cfg.MaxOutputTokens, "max-output-tokens", 0, "Optional cap on max_tokens / max_output_tokens (0 = unlimited)")
 	flag.IntVar(&cfg.MaxContextChars, "max-context-chars", 0, "Optional max prompt/messages char budget before trimming oldest turns (0 = disabled)")
+	flag.StringVar(&cfg.ModelMap, "model-map", os.Getenv("TIINY_MODEL_MAP"), "Comma-separated model rewrites (e.g. deepseek-chat=Qwen/Qwen3-Coder-Next,*=Qwen/Qwen3-Coder-Next)")
+	flag.StringVar(&cfg.DefaultModel, "default-model", os.Getenv("TIINY_DEFAULT_MODEL"), "Fallback model ID when request model is empty")
 	flag.IntVar(&timeoutSec, "timeout", 240, "Upstream response header timeout in seconds")
 	flag.StringVar(&cfg.TLSCert, "tls-cert", os.Getenv("BRIDGE_TLS_CERT"), "Optional TLS cert file")
 	flag.StringVar(&cfg.TLSKey, "tls-key", os.Getenv("BRIDGE_TLS_KEY"), "Optional TLS key file")
