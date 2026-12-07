@@ -90,6 +90,10 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
    - Outbound HTTPS long polling (works behind double NAT / CGNAT with zero open ports).
    - Strict numeric user ID allowlist (`--tg-allowed-users`).
    - Commands: `/status`, `/models`, `/usage`, `/load <id>`, `/unload <id>`, `/interrupt`, `/web <query>`, `/ask <text>`, `/help`.
+   - **Planned — Serverless Webhook & Async Delivery (`core.telegram.org/bots/api`)**:
+     - **Webhook Mode (`--tg-webhook-url`, `--tg-webhook-secret`)**: Add a `POST /telegram/webhook` handler alongside existing `getUpdates` long polling (mutually exclusive per Telegram Bot API; `setWebhook` disables `getUpdates` until `deleteWebhook` is called). Must verify `X-Telegram-Bot-Api-Secret-Token` (`1–256` chars `[A-Za-z0-9_-]`) and support HTTPS termination on Telegram-allowed ports (`443`, `80`, `88`, `8443`) via Cloudflare Tunnel, Tailscale Funnel, or reverse proxy.
+     - **Serverless Relay Compatibility (Cloudflare Worker / AWS Lambda / Queue)**: Because Telegram buffers undelivered updates for at most `24 hours`, a lightweight serverless webhook receiver can accept updates 24/7 (returning `200 OK` immediately so Telegram does not retry/drop) and forward or queue jobs for the router bridge even if the user's workstation or home link is temporarily offline.
+     - **Detached Async Reply to Telegram**: When the user's computer has an unstable internet connection (e.g., SSE stream drops mid-generation), the bridge can accept requests with an async Telegram target (e.g., `X-Tiiny-Telegram-Chat-ID` or `/async` queue), run the inference to completion on the router/Tiiny using a detached context, and push the final result directly to the user's Telegram chat via `sendMessage`.
 3. **Router-Side Web Tools (`--web-tools` / `TIINY_WEB_TOOLS=true`)**:
    - Injects `web_search` (DuckDuckGo Lite) and `web_fetch` (HTTP GET + HTML stripping) into non-streaming `/v1/chat/completions` calls that do not already define `tools` (up to 4 tool rounds).
 
