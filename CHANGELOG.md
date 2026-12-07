@@ -1,0 +1,33 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+- Dual-link transport manager (`--device-ip` USB primary + `--wifi-ip` Wi-Fi failover/alternative) in [watchdog.go](go-bridge/watchdog.go) with live `active_transport`, `usb_reachable`, and `wifi_reachable` reporting on `/health`.
+- Model Pinning Watchdog (`--pinned-model`, `--pin-interval`, `--pin-force-reload`) in [watchdog.go](go-bridge/watchdog.go) to keep a target model loaded on Tiiny and automatically recover via `start` (or `unload_all` followed by `start`) if unloaded.
+- Zero-dependency built-in Telegram Bot (`--tg-token`, `--tg-allowed-users`, `--tg-model`) in [telegram.go](go-bridge/telegram.go) supporting `/status`, `/models`, `/load`, `/unload`, `/interrupt`, `/web`, `/ask`, and direct chat with strict numeric user ID allowlisting.
+- Built-in internet browsing for Tiiny models in [webtools.go](go-bridge/webtools.go): `--web-tools` (`TIINY_WEB_TOOLS=true`) injects `web_search` (DuckDuckGo Lite) and `web_fetch` tools into `/v1/chat/completions` when no client tools are provided, plus `/web <query>` in Telegram.
+- Transparent `529` (`Retry-After`) retry during model loading, `X-Tiiny-Model-Instance` header forwarding, zero-buffer streaming for `/v1/files` and `/manage/vault/*`, and `/manage/vault/*` (`kb.tiiny.local`) + `/manage/connector/*` (`connector.api.tiiny`) routing in [main.go](go-bridge/main.go).
+- Secondary no-DHCP OpenWrt router setup guide in [dumb-ap-router-setup.md](go-bridge/dumb-ap-router-setup.md) (static LAN IP, `dnsmasq` disabled, `usb0` with `defaultroute '0'`).
+- Full project specification in [SPEC.md](SPEC.md) covering protocol gaps, stripped-down OpenWrt profile, dual USB/Wi-Fi routing, WireGuard, Telegram Bot, and Model Watchdog.
+
+### Changed
+- Updated [tiiny-bridge.openwrt](go-bridge/tiiny-bridge.openwrt) to support `LISTEN_ADDR`, `TIINY_WIFI_IP`, `TIINY_PINNED_MODEL`, `TIINY_PIN_FORCE_RELOAD`, and `TELEGRAM_*` configuration variables.
+- Updated [main.go](go-bridge/main.go) to route inference and control-plane requests through `activeDeviceURL()` and start the background monitor/watchdog loop.
+
+## [0.1.0] - 2026-12-07
+
+### Added
+- Zero-dependency Python 3 prototype ([bridge.py](bridge.py)), Codex CLI configuration ([codex-config.example.toml](codex-config.example.toml)), and live verification script ([test_bridge.sh](test_bridge.sh)).
+- Zero-dependency Go bridge ([go-bridge/main.go](go-bridge/main.go), [go-bridge/go.mod](go-bridge/go.mod)) with `/v1/models` schema normalization, OpenAI error normalization, `/v1/responses` to `/v1/chat/completions` translation (non-streaming and SSE), and multi-protocol routing (`/v1/*`, `/anthropic/*`, `/ollama/*`).
+- Tiiny device control-plane routing (`/api/v1/*`, `/manage/auth/*`, `/manage/wifi/*`, `/device.json`, `/health`) with automatic virtual `Host:` header injection via `--device-ip`.
+- Service definitions and VPN documentation: [tiiny-bridge.service](go-bridge/tiiny-bridge.service), [tiiny-bridge.openwrt](go-bridge/tiiny-bridge.openwrt), and [wireguard-setup.md](go-bridge/wireguard-setup.md).
+
+[Unreleased]: https://github.com/local/tiinylocalbridge/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/local/tiinylocalbridge/releases/tag/v0.1.0
+

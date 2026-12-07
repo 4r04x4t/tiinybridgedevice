@@ -1,0 +1,1002 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+)
+
+type Config struct {
+	ListenAddr     string
+	DeviceIP       string
+	WifiIP         string
+	OpenAIUpstream string
+	AnthropicUp    string
+	OllamaUp       string
+	TiinyAPIKey    string
+	BridgeToken    string
+	ResponsesMode  string
+	PinnedModel    string
+	PinInterval    time.Duration
+	PinForceReload bool
+	WebTools       bool
+	Timeout        time.Duration
+	TLSCert        string
+	TLSKey         string
+	TGToken        string
+	TGAllowedUsers string
+	TGModel        string
+	Debug          bool
+}
+
+type Bridge struct {
+	cfg        Config
+	openaiURL  *url.URL
+	anthroURL  *url.URL
+	ollamaURL  *url.URL
+	deviceURL  *url.URL
+	wifiURL    *url.URL
+	state      *TransportState
+	httpClient *http.Client
+}
+
+func newBridge(cfg Config) (*Bridge, error) {
+	ou, err := url.Parse(strings.TrimRight(cfg.OpenAIUpstream, "/"))
+	if err != nil {
+		return nil, fmt.Errorf("invalid openai upstream: %w", err)
+	}
+	au, err := url.Parse(strings.TrimRight(cfg.AnthropicUp, "/"))
+	if err != nil {
+		return nil, fmt.Errorf("invalid anthropic upstream: %w", err)
+	}
+	olu, err := url.Parse(strings.TrimRight(cfg.OllamaUp, "/"))
+	if err != nil {
+		return nil, fmt.Errorf("invalid ollama upstream: %w", err)
+	}
+
+	var du *url.URL
+	if cfg.DeviceIP != "" {
+		du, err = url.Parse("http://" + strings.TrimSpace(cfg.DeviceIP))
+		if err != nil {
+			return nil, fmt.Errorf("invalid device ip: %w", err)
+		}
+	}
+
+	var wu *url.URL
+	if cfg.WifiIP != "" {
+		wu, err = url.Parse("http://" + strings.TrimSpace(cfg.WifiIP))
+		if err != nil {
+			return nil, fmt.Errorf("invalid wifi ip: %w", err)
+		}
+	}
+
+	transport := &http.Transport{
+		DialContext: (&net.Dialer{
+			Timeout:   5 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		MaxIdleConns:          32,
+		IdleConnTimeout:       90 * time.Second,
+		ResponseHeaderTimeout: cfg.Timeout, // No total Client.Timeout so SSE streams are never killed mid-flight
+	}
+
+	return &Bridge{
+		cfg:        cfg,
+		openaiURL:  ou,
+		anthroURL:  au,
+		ollamaURL:  olu,
+		deviceURL:  du,
+		wifiURL:    wu,
+		state:      &TransportState{activeTransport: "default"},
+		httpClient: &http.Client{Transport: transport},
+	}, nil
+}
+
+func randID(prefix string) string {
+	b := make([]byte, 12)
+	_, _ = rand.Read(b)
+	return prefix + "_" + hex.EncodeToString(b)
+}
+
+func maskSecret(s string) string {
+	if s == "" {
+		return ""
+	}
+	if len(s) <= 10 {
+		return "***"
+	}
+	return s[:6] + "..." + s[len(s)-4:]
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func normalizeErrorBytes(status int, raw []byte) []byte {
+	var parsed map[string]any
+	if err := json.Unmarshal(raw, &parsed); err == nil {
+		if errObj, ok := parsed["error"].(map[string]any); ok {
+			if _, hasMsg := errObj["message"]; hasMsg {
+				return raw
+			}
+		}
+	}
+
+	msg := strings.TrimSpace(string(raw))
+	code := fmt.Sprintf("http_%d", status)
+	if parsed != nil {
+		if m, ok := parsed["message"].(string); ok && m != "" {
+			msg = m
+		} else if d, ok := parsed["detail"].(string); ok && d != "" {
+			msg = d
+		} else if e, ok := parsed["error"].(string); ok && e != "" {
+			msg = e
+		}
+		if r, ok := parsed["reason"].(string); ok && r != "" {
+			code = r
+		} else if c, ok := parsed["code"].(string); ok && c != "" {
+			code = c
+		} else if e, ok := parsed["error"].(string); ok && e != "" {
+			code = e
+		}
+	}
+	if msg == "" {
+		msg = fmt.Sprintf("Upstream HTTP %d", status)
+	}
+
+	errType := "invalid_request_error"
+	switch {
+	case status == 401:
+		errType = "authentication_error"
+	case status == 429:
+		errType = "rate_limit_error"
+	case status >= 500:
+		errType = "server_error"
+	}
+
+	out, _ := json.Marshal(map[string]any{
+		"error": map[string]any{
+			"message": msg,
+			"type":    errType,
+			"code":    code,
+		},
+	})
+	return out
+}
+
+func normalizeModelsBytes(raw []byte) ([]byte, error) {
+	var items []any
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err == nil {
+		if data, ok := obj["data"].([]any); ok {
+			items = data
+		} else if models, ok := obj["models"].([]any); ok {
+			items = models
+		}
+	} else {
+		var arr []any
+		if err2 := json.Unmarshal(raw, &arr); err2 != nil {
+			return nil, err
+		}
+		items = arr
+	}
+
+	now := time.Now().Unix()
+	normalized := make([]map[string]any, 0, len(items))
+	for _, it := range items {
+		switch v := it.(type) {
+		case string:
+			normalized = append(normalized, map[string]any{
+				"id":       v,
+				"object":   "model",
+				"created":  now,
+				"owned_by": "tiiny",
+			})
+		case map[string]any:
+			id, _ := v["id"].(string)
+			if id == "" {
+				id, _ = v["model"].(string)
+			}
+			if id == "" {
+				id, _ = v["name"].(string)
+			}
+			if id == "" {
+				id = "unknown"
+			}
+			entry := map[string]any{
+				"id":       id,
+				"object":   "model",
+				"created":  now,
+				"owned_by": "tiiny",
+			}
+			if c, ok := v["created"].(float64); ok {
+				entry["created"] = int64(c)
+			}
+			if ob, ok := v["owned_by"].(string); ok && ob != "" {
+				entry["owned_by"] = ob
+			}
+			for _, extra := range []string{"supports_chat", "context_length", "max_context_length", "type"} {
+				if val, ok := v[extra]; ok {
+					entry[extra] = val
+				}
+			}
+			normalized = append(normalized, entry)
+		}
+	}
+
+	return json.Marshal(map[string]any{
+		"object": "list",
+		"data":   normalized,
+	})
+}
+
+func (b *Bridge) checkBridgeAuth(r *http.Request) bool {
+	if b.cfg.BridgeToken == "" {
+		return true
+	}
+	auth := r.Header.Get("Authorization")
+	if strings.HasPrefix(auth, "Bearer ") && strings.TrimPrefix(auth, "Bearer ") == b.cfg.BridgeToken {
+		return true
+	}
+	if r.Header.Get("x-api-key") == b.cfg.BridgeToken {
+		return true
+	}
+	return false
+}
+
+func (b *Bridge) applyUpstreamAuth(dst *http.Request, src *http.Request) {
+	// If bridge has its own token AND TiinyAPIKey is configured, always inject TiinyAPIKey upstream.
+	if b.cfg.BridgeToken != "" && b.cfg.TiinyAPIKey != "" {
+		dst.Header.Set("Authorization", "Bearer "+b.cfg.TiinyAPIKey)
+		return
+	}
+	if auth := src.Header.Get("Authorization"); auth != "" {
+		dst.Header.Set("Authorization", auth)
+	} else if key := src.Header.Get("x-api-key"); key != "" {
+		dst.Header.Set("Authorization", "Bearer "+key)
+	} else if b.cfg.TiinyAPIKey != "" {
+		dst.Header.Set("Authorization", "Bearer "+b.cfg.TiinyAPIKey)
+	}
+}
+
+func joinUpstreamURL(base *url.URL, reqPath string, rawQuery string) string {
+	basePath := strings.TrimRight(base.Path, "/")
+	targetPath := reqPath
+	if basePath != "" && !strings.HasPrefix(reqPath, basePath+"/") && reqPath != basePath {
+		targetPath = basePath + reqPath
+	}
+	u := *base
+	u.Path = targetPath
+	u.RawQuery = rawQuery
+	return u.String()
+}
+
+func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+
+	if r.URL.Path == "/health" {
+		b.handleHealth(w, r)
+		return
+	}
+
+	if !b.checkBridgeAuth(r) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write(normalizeErrorBytes(http.StatusUnauthorized, []byte(`{"error":"unauthorized","message":"Invalid or missing bridge token"}`)))
+		return
+	}
+
+	// Route control-plane & multi-protocol endpoints:
+	// - /manage/auth/*      -> device-ip/api/v1/* (Host: auth.api.tiiny.local)
+	// - /manage/wifi/*      -> device-ip/api/v1/* (Host: wifi.api.tiiny)
+	// - /manage/vault/*     -> device-ip/*        (Host: kb.tiiny.local)
+	// - /manage/connector/* -> device-ip/*        (Host: connector.api.tiiny)
+	// - /api/v1/*           -> device-ip/api/v1/* (models, npu, tasks, reboot, shutdown)
+	// - /device.json        -> device-ip:39218/device.json
+	// - /anthropic/*        -> Anthropic upstream
+	// - /ollama/*           -> Ollama upstream
+	// - /v1/*               -> OpenAI upstream (+ /v1/responses adapter, --web-tools)
+	switch {
+	case strings.HasPrefix(r.URL.Path, "/manage/auth/"):
+		trimmed := "/api/v1/" + strings.TrimPrefix(r.URL.Path, "/manage/auth/")
+		b.proxyDevice(w, r, "auth.api.tiiny.local", trimmed, start)
+	case strings.HasPrefix(r.URL.Path, "/manage/wifi/"):
+		trimmed := "/api/v1/" + strings.TrimPrefix(r.URL.Path, "/manage/wifi/")
+		b.proxyDevice(w, r, "wifi.api.tiiny", trimmed, start)
+	case strings.HasPrefix(r.URL.Path, "/manage/vault/"):
+		trimmed := "/" + strings.TrimPrefix(r.URL.Path, "/manage/vault/")
+		b.proxyDevice(w, r, "kb.tiiny.local", trimmed, start)
+	case strings.HasPrefix(r.URL.Path, "/manage/connector/"):
+		trimmed := "/" + strings.TrimPrefix(r.URL.Path, "/manage/connector/")
+		b.proxyDevice(w, r, "connector.api.tiiny", trimmed, start)
+	case strings.HasPrefix(r.URL.Path, "/api/v1/"):
+		b.proxyDevice(w, r, "", r.URL.Path, start)
+	case r.URL.Path == "/device.json":
+		b.proxyDeviceDiscovery(w, r, start)
+	case strings.HasPrefix(r.URL.Path, "/anthropic/"):
+		trimmed := strings.TrimPrefix(r.URL.Path, "/anthropic")
+		b.proxyWithHost(w, r, b.anthroURL, b.anthroURL.Host, trimmed, start)
+	case strings.HasPrefix(r.URL.Path, "/ollama/"):
+		trimmed := strings.TrimPrefix(r.URL.Path, "/ollama")
+		b.proxyWithHost(w, r, b.ollamaURL, b.ollamaURL.Host, trimmed, start)
+	case r.URL.Path == "/v1/responses" && r.Method == http.MethodPost && b.cfg.ResponsesMode == "translate":
+		b.handleResponsesViaChat(w, r, start)
+	case r.URL.Path == "/v1/chat/completions" && r.Method == http.MethodPost && b.cfg.WebTools:
+		b.handleChatWithWebTools(w, r, start)
+	default:
+		b.proxyOpenAI(w, r, start)
+	}
+}
+
+func (b *Bridge) handleHealth(w http.ResponseWriter, r *http.Request) {
+	b.refreshTransport(r.Context())
+
+	b.state.mu.RLock()
+	active := b.state.activeTransport
+	usbOK := b.state.usbReachable
+	wifiOK := b.state.wifiReachable
+	wd := b.state.watchdog
+	b.state.mu.RUnlock()
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":           "ok",
+		"active_transport": active,
+		"usb_ip":           b.cfg.DeviceIP,
+		"usb_reachable":    usbOK,
+		"wifi_ip":          b.cfg.WifiIP,
+		"wifi_reachable":   wifiOK,
+		"openai_upstream":  b.cfg.OpenAIUpstream,
+		"responses_mode":   b.cfg.ResponsesMode,
+		"watchdog":         wd,
+	})
+}
+
+func (b *Bridge) callDevice(ctx context.Context, base *url.URL, method, path, hostHeader string, body []byte) (int, []byte, error) {
+	targetURL := joinUpstreamURL(base, path, "")
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, targetURL, reader)
+	if err != nil {
+		return 0, nil, err
+	}
+	if hostHeader != "" {
+		req.Host = hostHeader
+	} else {
+		req.Host = base.Host
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if b.cfg.TiinyAPIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+b.cfg.TiinyAPIKey)
+	}
+	resp, err := b.httpClient.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	return resp.StatusCode, raw, err
+}
+
+func (b *Bridge) effectiveTarget(logicalBase *url.URL, reqPath string, rawQuery string) (string, string) {
+	if active := b.activeDeviceURL(); active != nil {
+		return joinUpstreamURL(active, reqPath, rawQuery), logicalBase.Host
+	}
+	return joinUpstreamURL(logicalBase, reqPath, rawQuery), logicalBase.Host
+}
+
+func (b *Bridge) proxyOpenAI(w http.ResponseWriter, r *http.Request, start time.Time) {
+	targetURL, hostHeader := b.effectiveTarget(b.openaiURL, r.URL.Path, r.URL.RawQuery)
+	b.doProxy(w, r, hostHeader, targetURL, r.URL.Path == "/v1/models", start)
+}
+
+func (b *Bridge) proxyWithHost(w http.ResponseWriter, r *http.Request, base *url.URL, hostHeader string, path string, start time.Time) {
+	targetURL, effHost := b.effectiveTarget(base, path, r.URL.RawQuery)
+	if hostHeader != "" {
+		effHost = hostHeader
+	}
+	b.doProxy(w, r, effHost, targetURL, false, start)
+}
+
+func (b *Bridge) proxyDevice(w http.ResponseWriter, r *http.Request, hostHeader string, path string, start time.Time) {
+	active := b.activeDeviceURL()
+	if active == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"error": map[string]any{
+				"message": "Control plane requires --device-ip or --wifi-ip to be set on the bridge",
+				"type":    "invalid_request_error",
+				"code":    "device_ip_not_configured",
+			},
+		})
+		return
+	}
+	targetURL := joinUpstreamURL(active, path, r.URL.RawQuery)
+	if hostHeader == "" {
+		hostHeader = active.Host
+	}
+	b.doProxy(w, r, hostHeader, targetURL, false, start)
+}
+
+func (b *Bridge) proxyDeviceDiscovery(w http.ResponseWriter, r *http.Request, start time.Time) {
+	active := b.activeDeviceURL()
+	if active == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"error": map[string]any{
+				"message": "Discovery requires --device-ip or --wifi-ip",
+				"type":    "invalid_request_error",
+				"code":    "device_ip_not_configured",
+			},
+		})
+		return
+	}
+	targetURL := fmt.Sprintf("http://%s:39218/device.json", active.Hostname())
+	b.doProxy(w, r, active.Hostname()+":39218", targetURL, false, start)
+}
+
+func parseRetryAfter(val string) time.Duration {
+	val = strings.TrimSpace(val)
+	if val == "" {
+		return 2 * time.Second
+	}
+	var sec int
+	if _, err := fmt.Sscanf(val, "%d", &sec); err == nil && sec > 0 {
+		if sec > 15 {
+			sec = 15
+		}
+		return time.Duration(sec) * time.Second
+	}
+	return 2 * time.Second
+}
+
+func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader string, targetURL string, isModels bool, start time.Time) {
+	isLargeUpload := strings.HasPrefix(r.URL.Path, "/v1/files") || strings.HasPrefix(r.URL.Path, "/manage/vault/")
+
+	var rawReq []byte
+	if r.Body != nil && !isLargeUpload {
+		var err error
+		rawReq, err = io.ReadAll(r.Body)
+		if err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(err.Error())))
+			return
+		}
+	}
+
+	maxAttempts := 3
+	if isLargeUpload {
+		maxAttempts = 1
+	}
+
+	var resp *http.Response
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		var bodyReader io.Reader
+		if isLargeUpload {
+			bodyReader = r.Body
+		} else if rawReq != nil {
+			bodyReader = bytes.NewReader(rawReq)
+		}
+
+		upReq, err := http.NewRequestWithContext(r.Context(), r.Method, targetURL, bodyReader)
+		if err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
+			return
+		}
+		upReq.Host = hostHeader
+		if isLargeUpload && r.ContentLength > 0 {
+			upReq.ContentLength = r.ContentLength
+		}
+		if ct := r.Header.Get("Content-Type"); ct != "" {
+			upReq.Header.Set("Content-Type", ct)
+		}
+		if acc := r.Header.Get("Accept"); acc != "" {
+			upReq.Header.Set("Accept", acc)
+		}
+		if inst := r.Header.Get("X-Tiiny-Model-Instance"); inst != "" {
+			upReq.Header.Set("X-Tiiny-Model-Instance", inst)
+		}
+		b.applyUpstreamAuth(upReq, r)
+
+		resp, err = b.httpClient.Do(upReq)
+		if err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
+			return
+		}
+
+		// Tiiny returns 529 when the model is still loading; wait Retry-After and retry transparently.
+		if resp.StatusCode == 529 && attempt < maxAttempts {
+			wait := parseRetryAfter(resp.Header.Get("Retry-After"))
+			_ = resp.Body.Close()
+			if b.cfg.Debug {
+				log.Printf("%s %s -> 529 (model loading), retrying in %s (attempt %d/%d)", r.Method, r.URL.Path, wait, attempt, maxAttempts)
+			}
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(wait):
+			}
+			continue
+		}
+		break
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		rawErr, _ := io.ReadAll(resp.Body)
+		if b.cfg.Debug {
+			log.Printf("%s %s -> %d (%s)", r.Method, r.URL.Path, resp.StatusCode, time.Since(start).Round(time.Millisecond))
+		}
+		if ra := resp.Header.Get("Retry-After"); ra != "" {
+			w.Header().Set("Retry-After", ra)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(resp.StatusCode)
+		_, _ = w.Write(normalizeErrorBytes(resp.StatusCode, rawErr))
+		return
+	}
+
+	ctype := resp.Header.Get("Content-Type")
+	if strings.Contains(ctype, "text/event-stream") || strings.Contains(ctype, "application/x-ndjson") {
+		w.Header().Set("Content-Type", ctype)
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(resp.StatusCode)
+		flusher, _ := w.(http.Flusher)
+		reader := bufio.NewReader(resp.Body)
+		for {
+			line, err := reader.ReadBytes('\n')
+			if len(line) > 0 {
+				_, _ = w.Write(line)
+				if flusher != nil {
+					flusher.Flush()
+				}
+			}
+			if err != nil {
+				break
+			}
+		}
+		if b.cfg.Debug {
+			log.Printf("%s %s SSE -> %d (%s)", r.Method, r.URL.Path, resp.StatusCode, time.Since(start).Round(time.Millisecond))
+		}
+		return
+	}
+
+	rawResp, err := io.ReadAll(resp.Body)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
+		return
+	}
+
+	if isModels {
+		if norm, err := normalizeModelsBytes(rawResp); err == nil {
+			rawResp = norm
+			ctype = "application/json"
+		}
+	}
+
+	if ctype != "" {
+		w.Header().Set("Content-Type", ctype)
+	}
+	w.WriteHeader(resp.StatusCode)
+	_, _ = w.Write(rawResp)
+	if b.cfg.Debug {
+		log.Printf("%s %s -> %d (%s)", r.Method, r.URL.Path, resp.StatusCode, time.Since(start).Round(time.Millisecond))
+	}
+}
+
+func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, start time.Time) {
+	rawReq, err := io.ReadAll(r.Body)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(err.Error())))
+		return
+	}
+
+	var reqMap map[string]any
+	if err := json.Unmarshal(rawReq, &reqMap); err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte("Invalid JSON: "+err.Error())))
+		return
+	}
+
+	chatReq := responsesToChatRequest(reqMap)
+	chatBytes, _ := json.Marshal(chatReq)
+	targetURL, hostHeader := b.effectiveTarget(b.openaiURL, "/v1/chat/completions", "")
+
+	upReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(chatBytes))
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
+		return
+	}
+	upReq.Host = hostHeader
+	upReq.Header.Set("Content-Type", "application/json")
+	b.applyUpstreamAuth(upReq, r)
+
+	resp, err := b.httpClient.Do(upReq)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		rawErr, _ := io.ReadAll(resp.Body)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(resp.StatusCode)
+		_, _ = w.Write(normalizeErrorBytes(resp.StatusCode, rawErr))
+		return
+	}
+
+	stream, _ := chatReq["stream"].(bool)
+	model, _ := chatReq["model"].(string)
+
+	if !stream {
+		rawResp, _ := io.ReadAll(resp.Body)
+		var chatResp map[string]any
+		if err := json.Unmarshal(rawResp, &chatResp); err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
+			return
+		}
+		writeJSON(w, http.StatusOK, chatToResponsesResponse(chatResp, model))
+		if b.cfg.Debug {
+			log.Printf("POST /v1/responses(->chat) -> 200 (%s)", time.Since(start).Round(time.Millisecond))
+		}
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	flusher, _ := w.(http.Flusher)
+
+	respID := randID("resp")
+	msgID := randID("msg")
+	sendSSE := func(event string, data any) {
+		payload, _ := json.Marshal(data)
+		_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, payload)
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+
+	sendSSE("response.created", map[string]any{
+		"type":     "response.created",
+		"response": map[string]any{"id": respID, "object": "response", "status": "in_progress", "model": model},
+	})
+	sendSSE("response.output_item.added", map[string]any{
+		"type":         "response.output_item.added",
+		"output_index": 0,
+		"item":         map[string]any{"id": msgID, "type": "message", "status": "in_progress", "role": "assistant", "content": []any{}},
+	})
+
+	var fullText strings.Builder
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		dataStr := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if dataStr == "[DONE]" {
+			break
+		}
+		var chunk map[string]any
+		if err := json.Unmarshal([]byte(dataStr), &chunk); err != nil {
+			continue
+		}
+		choices, _ := chunk["choices"].([]any)
+		if len(choices) == 0 {
+			continue
+		}
+		c0, _ := choices[0].(map[string]any)
+		delta, _ := c0["delta"].(map[string]any)
+		if textDelta, ok := delta["content"].(string); ok && textDelta != "" {
+			fullText.WriteString(textDelta)
+			sendSSE("response.output_text.delta", map[string]any{
+				"type":          "response.output_text.delta",
+				"item_id":       msgID,
+				"output_index":  0,
+				"content_index": 0,
+				"delta":         textDelta,
+			})
+		}
+	}
+
+	joined := fullText.String()
+	sendSSE("response.output_text.done", map[string]any{
+		"type":          "response.output_text.done",
+		"item_id":       msgID,
+		"output_index":  0,
+		"content_index": 0,
+		"text":          joined,
+	})
+	sendSSE("response.completed", map[string]any{
+		"type": "response.completed",
+		"response": map[string]any{
+			"id":     respID,
+			"object": "response",
+			"status": "completed",
+			"model":  model,
+			"output": []any{
+				map[string]any{
+					"id":     msgID,
+					"type":   "message",
+					"status": "completed",
+					"role":   "assistant",
+					"content": []any{
+						map[string]any{"type": "output_text", "text": joined, "annotations": []any{}},
+					},
+				},
+			},
+		},
+	})
+	if b.cfg.Debug {
+		log.Printf("POST /v1/responses(->chat) SSE -> 200 (%s)", time.Since(start).Round(time.Millisecond))
+	}
+}
+
+func responsesToChatRequest(req map[string]any) map[string]any {
+	var messages []map[string]any
+	if inst, ok := req["instructions"].(string); ok && strings.TrimSpace(inst) != "" {
+		messages = append(messages, map[string]any{"role": "system", "content": inst})
+	}
+
+	switch inp := req["input"].(type) {
+	case string:
+		messages = append(messages, map[string]any{"role": "user", "content": inp})
+	case []any:
+		for _, item := range inp {
+			switch it := item.(type) {
+			case string:
+				messages = append(messages, map[string]any{"role": "user", "content": it})
+			case map[string]any:
+				if it["type"] == "function_call_output" {
+					messages = append(messages, map[string]any{
+						"role":         "tool",
+						"tool_call_id": it["call_id"],
+						"content":      it["output"],
+					})
+					continue
+				}
+				role, _ := it["role"].(string)
+				if role == "" {
+					role = "user"
+				} else if role == "developer" {
+					role = "system"
+				}
+				content := it["content"]
+				if parts, ok := content.([]any); ok {
+					var texts []string
+					for _, p := range parts {
+						if pm, ok := p.(map[string]any); ok {
+							if t, ok := pm["text"].(string); ok {
+								texts = append(texts, t)
+							}
+						} else if ps, ok := p.(string); ok {
+							texts = append(texts, ps)
+						}
+					}
+					content = strings.Join(texts, "\n")
+				}
+				messages = append(messages, map[string]any{"role": role, "content": content})
+			}
+		}
+	}
+
+	stream, _ := req["stream"].(bool)
+	out := map[string]any{
+		"model":    req["model"],
+		"messages": messages,
+		"stream":   stream,
+	}
+	if temp, ok := req["temperature"]; ok && temp != nil {
+		out["temperature"] = temp
+	}
+	if maxTok, ok := req["max_output_tokens"]; ok && maxTok != nil {
+		out["max_tokens"] = maxTok
+	}
+	if tools, ok := req["tools"].([]any); ok && len(tools) > 0 {
+		var chatTools []map[string]any
+		for _, t := range tools {
+			tm, ok := t.(map[string]any)
+			if !ok || tm["type"] != "function" {
+				continue
+			}
+			if fn, ok := tm["function"].(map[string]any); ok {
+				chatTools = append(chatTools, map[string]any{"type": "function", "function": fn})
+			} else {
+				chatTools = append(chatTools, map[string]any{
+					"type": "function",
+					"function": map[string]any{
+						"name":        tm["name"],
+						"description": tm["description"],
+						"parameters":  tm["parameters"],
+					},
+				})
+			}
+		}
+		if len(chatTools) > 0 {
+			out["tools"] = chatTools
+		}
+	}
+	return out
+}
+
+func chatToResponsesResponse(chatResp map[string]any, fallbackModel string) map[string]any {
+	var msg map[string]any
+	if choices, ok := chatResp["choices"].([]any); ok && len(choices) > 0 {
+		if c0, ok := choices[0].(map[string]any); ok {
+			msg, _ = c0["message"].(map[string]any)
+		}
+	}
+	text, _ := msg["content"].(string)
+	respID := randID("resp")
+	msgID := randID("msg")
+
+	var output []any
+	if text != "" {
+		output = append(output, map[string]any{
+			"id":     msgID,
+			"type":   "message",
+			"status": "completed",
+			"role":   "assistant",
+			"content": []any{
+				map[string]any{"type": "output_text", "text": text, "annotations": []any{}},
+			},
+		})
+	}
+	if tcs, ok := msg["tool_calls"].([]any); ok {
+		for _, tc := range tcs {
+			tcm, ok := tc.(map[string]any)
+			if !ok {
+				continue
+			}
+			fn, _ := tcm["function"].(map[string]any)
+			id, _ := tcm["id"].(string)
+			if id == "" {
+				id = randID("call")
+			}
+			output = append(output, map[string]any{
+				"id":        id,
+				"type":      "function_call",
+				"call_id":   id,
+				"name":      fn["name"],
+				"arguments": fn["arguments"],
+				"status":    "completed",
+			})
+		}
+	}
+
+	model, _ := chatResp["model"].(string)
+	if model == "" {
+		model = fallbackModel
+	}
+	usage, _ := chatResp["usage"].(map[string]any)
+	return map[string]any{
+		"id":          respID,
+		"object":      "response",
+		"created_at":  time.Now().Unix(),
+		"status":      "completed",
+		"model":       model,
+		"output":      output,
+		"output_text": text,
+		"usage": map[string]any{
+			"input_tokens":  usage["prompt_tokens"],
+			"output_tokens": usage["completion_tokens"],
+			"total_tokens":  usage["total_tokens"],
+		},
+	}
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func main() {
+	var cfg Config
+	var timeoutSec int
+	var pinIntervalSec int
+
+	flag.StringVar(&cfg.ListenAddr, "listen", envOr("BRIDGE_LISTEN", "127.0.0.1:11435"), "Listen address (use 0.0.0.0:11435 on router)")
+	flag.StringVar(&cfg.DeviceIP, "device-ip", os.Getenv("TIINY_DEVICE_IP"), "Tiiny USB IP (primary link)")
+	flag.StringVar(&cfg.WifiIP, "wifi-ip", os.Getenv("TIINY_WIFI_IP"), "Tiiny Wi-Fi IP (secondary/failover or Wi-Fi-only link)")
+	flag.StringVar(&cfg.OpenAIUpstream, "openai-upstream", envOr("TIINY_OPENAI_UPSTREAM", "http://openai.api.tiiny/v1"), "Tiiny OpenAI upstream URL")
+	flag.StringVar(&cfg.AnthropicUp, "anthropic-upstream", envOr("TIINY_ANTHROPIC_UPSTREAM", "http://anthropic.api.tiiny"), "Tiiny Anthropic upstream URL")
+	flag.StringVar(&cfg.OllamaUp, "ollama-upstream", envOr("TIINY_OLLAMA_UPSTREAM", "http://ollama.api.tiiny"), "Tiiny Ollama upstream URL")
+	flag.StringVar(&cfg.TiinyAPIKey, "tiiny-key", os.Getenv("TIINY_API_KEY"), "Tiiny API key (optional fallback/injection)")
+	flag.StringVar(&cfg.BridgeToken, "bridge-token", os.Getenv("BRIDGE_AUTH_TOKEN"), "Optional bearer token required from remote clients")
+	flag.StringVar(&cfg.ResponsesMode, "responses-mode", envOr("TIINY_RESPONSES_MODE", "translate"), "translate | passthrough")
+	flag.StringVar(&cfg.PinnedModel, "pinned-model", os.Getenv("TIINY_PINNED_MODEL"), "Model ID to keep pinned/running on Tiiny")
+	flag.IntVar(&pinIntervalSec, "pin-interval", 20, "Model watchdog check interval in seconds")
+	flag.BoolVar(&cfg.PinForceReload, "pin-force-reload", os.Getenv("TIINY_PIN_FORCE_RELOAD") == "true", "If start fails, call unload_all then start again")
+	flag.BoolVar(&cfg.WebTools, "web-tools", os.Getenv("TIINY_WEB_TOOLS") == "true", "Inject web_search/web_fetch tools for non-streaming chat without client tools")
+	flag.IntVar(&timeoutSec, "timeout", 240, "Upstream response header timeout in seconds")
+	flag.StringVar(&cfg.TLSCert, "tls-cert", os.Getenv("BRIDGE_TLS_CERT"), "Optional TLS cert file")
+	flag.StringVar(&cfg.TLSKey, "tls-key", os.Getenv("BRIDGE_TLS_KEY"), "Optional TLS key file")
+	flag.StringVar(&cfg.TGToken, "tg-token", os.Getenv("TELEGRAM_BOT_TOKEN"), "Optional Telegram Bot API token")
+	flag.StringVar(&cfg.TGAllowedUsers, "tg-allowed-users", os.Getenv("TELEGRAM_ALLOWED_USERS"), "Comma-separated allowed Telegram numeric user IDs")
+	flag.StringVar(&cfg.TGModel, "tg-model", os.Getenv("TELEGRAM_MODEL"), "Default model ID for Telegram chat (auto-detected if empty)")
+	flag.BoolVar(&cfg.Debug, "debug", false, "Enable request/latency debug logging")
+	flag.Parse()
+
+	cfg.Timeout = time.Duration(timeoutSec) * time.Second
+	cfg.PinInterval = time.Duration(pinIntervalSec) * time.Second
+	b, err := newBridge(cfg)
+	if err != nil {
+		log.Fatalf("init error: %v", err)
+	}
+
+	botCtx, botCancel := context.WithCancel(context.Background())
+	defer botCancel()
+	go b.startMonitorLoop(botCtx)
+	if cfg.TGToken != "" {
+		go b.startTelegramBot(botCtx)
+	}
+
+	srv := &http.Server{
+		Addr:              cfg.ListenAddr,
+		Handler:           b,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	go func() {
+		log.Printf("tiiny-bridge (Go) listening on %s -> openai=%s responses_mode=%s tiiny_key=%s bridge_auth=%v",
+			cfg.ListenAddr, cfg.OpenAIUpstream, cfg.ResponsesMode, maskSecret(cfg.TiinyAPIKey), cfg.BridgeToken != "")
+		var serveErr error
+		if cfg.TLSCert != "" && cfg.TLSKey != "" {
+			serveErr = srv.ListenAndServeTLS(cfg.TLSCert, cfg.TLSKey)
+		} else {
+			serveErr = srv.ListenAndServe()
+		}
+		if serveErr != nil && serveErr != http.ErrServerClosed {
+			log.Fatalf("server error: %v", serveErr)
+		}
+	}()
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	<-sigCh
+	botCancel()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(ctx)
+	log.Println("tiiny-bridge stopped.")
+}
+

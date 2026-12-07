@@ -1,0 +1,224 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+)
+
+type WatchdogStats struct {
+	PinnedModel  string `json:"pinned_model,omitempty"`
+	IsLoaded     bool   `json:"is_loaded"`
+	LastCheck    string `json:"last_check,omitempty"`
+	Recoveries   int64  `json:"recoveries"`
+	LastRecovery string `json:"last_recovery,omitempty"`
+	LastError    string `json:"last_error,omitempty"`
+}
+
+type TransportState struct {
+	mu              sync.RWMutex
+	activeTransport string // "usb" | "wifi" | "default"
+	usbReachable    bool
+	wifiReachable   bool
+	watchdog        WatchdogStats
+}
+
+func (b *Bridge) probeDeviceURL(ctx context.Context, u *url.URL) bool {
+	if u == nil {
+		return false
+	}
+	pCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(pCtx, http.MethodGet, joinUpstreamURL(u, "/v1/models", ""), nil)
+	if err != nil {
+		return false
+	}
+	req.Host = b.openaiURL.Host
+	if b.cfg.TiinyAPIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+b.cfg.TiinyAPIKey)
+	}
+	resp, err := b.httpClient.Do(req)
+	if err != nil {
+		return false
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode < 500
+}
+
+func (b *Bridge) refreshTransport(ctx context.Context) {
+	usbOK := b.probeDeviceURL(ctx, b.deviceURL)
+	wifiOK := b.probeDeviceURL(ctx, b.wifiURL)
+
+	b.state.mu.Lock()
+	defer b.state.mu.Unlock()
+	b.state.usbReachable = usbOK
+	b.state.wifiReachable = wifiOK
+
+	switch {
+	case usbOK:
+		b.state.activeTransport = "usb"
+	case wifiOK:
+		b.state.activeTransport = "wifi"
+	case b.deviceURL != nil:
+		b.state.activeTransport = "usb"
+	case b.wifiURL != nil:
+		b.state.activeTransport = "wifi"
+	default:
+		b.state.activeTransport = "default"
+	}
+}
+
+func (b *Bridge) activeDeviceURL() *url.URL {
+	b.state.mu.RLock()
+	active := b.state.activeTransport
+	b.state.mu.RUnlock()
+
+	if active == "wifi" && b.wifiURL != nil {
+		return b.wifiURL
+	}
+	if b.deviceURL != nil {
+		return b.deviceURL
+	}
+	if b.wifiURL != nil {
+		return b.wifiURL
+	}
+	return nil
+}
+
+func (b *Bridge) startMonitorLoop(ctx context.Context) {
+	interval := b.cfg.PinInterval
+	if interval <= 0 {
+		interval = 20 * time.Second
+	}
+
+	b.refreshTransport(ctx)
+	if b.cfg.PinnedModel != "" {
+		b.checkAndPinModel(ctx)
+	}
+
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			b.refreshTransport(ctx)
+			if b.cfg.PinnedModel != "" {
+				b.checkAndPinModel(ctx)
+			}
+		}
+	}
+}
+
+func (b *Bridge) checkAndPinModel(ctx context.Context) {
+	target := b.cfg.PinnedModel
+	base := b.activeDeviceURL()
+	if base == nil {
+		b.setWatchdogError("no device IP configured (--device-ip or --wifi-ip)")
+		return
+	}
+
+	code, raw, err := b.callDevice(ctx, base, http.MethodGet, "/api/v1/models/running", base.Host, nil)
+	nowStr := time.Now().Format(time.RFC3339)
+	if err != nil || code >= 400 {
+		b.setWatchdogStatus(false, nowStr, fmt.Sprintf("running check failed: http=%d err=%v", code, err))
+		return
+	}
+
+	if isModelRunning(raw, target) {
+		b.setWatchdogStatus(true, nowStr, "")
+		return
+	}
+
+	// Model is not running -> force start (and if configured, unload_all + start)
+	log.Printf("[watchdog] pinned model %q is NOT running; forcing start...", target)
+	startPath := fmt.Sprintf("/api/v1/models/%s/start", target)
+	sCode, sRaw, sErr := b.callDevice(ctx, base, http.MethodPost, startPath, base.Host, []byte("{}"))
+
+	if (sErr != nil || sCode >= 400) && b.cfg.PinForceReload {
+		log.Printf("[watchdog] start failed (http=%d err=%v); forcing unload_all -> start...", sCode, sErr)
+		_, _, _ = b.callDevice(ctx, base, http.MethodPost, "/api/v1/models/unload_all", base.Host, []byte("{}"))
+		time.Sleep(2 * time.Second)
+		sCode, sRaw, sErr = b.callDevice(ctx, base, http.MethodPost, startPath, base.Host, []byte("{}"))
+	}
+
+	b.state.mu.Lock()
+	b.state.watchdog.PinnedModel = target
+	b.state.watchdog.LastCheck = nowStr
+	if sErr == nil && sCode < 400 {
+		b.state.watchdog.IsLoaded = true
+		b.state.watchdog.Recoveries++
+		b.state.watchdog.LastRecovery = nowStr
+		b.state.watchdog.LastError = ""
+		log.Printf("[watchdog] recovered pinned model %q (total recoveries=%d)", target, b.state.watchdog.Recoveries)
+	} else {
+		b.state.watchdog.IsLoaded = false
+		b.state.watchdog.LastError = fmt.Sprintf("start failed: http=%d err=%v body=%s", sCode, sErr, strings.TrimSpace(string(sRaw)))
+		log.Printf("[watchdog] recovery FAILED for %q: %s", target, b.state.watchdog.LastError)
+	}
+	b.state.mu.Unlock()
+}
+
+func (b *Bridge) setWatchdogError(msg string) {
+	b.state.mu.Lock()
+	defer b.state.mu.Unlock()
+	b.state.watchdog.PinnedModel = b.cfg.PinnedModel
+	b.state.watchdog.LastCheck = time.Now().Format(time.RFC3339)
+	b.state.watchdog.IsLoaded = false
+	b.state.watchdog.LastError = msg
+}
+
+func (b *Bridge) setWatchdogStatus(loaded bool, checkTime, errMsg string) {
+	b.state.mu.Lock()
+	defer b.state.mu.Unlock()
+	b.state.watchdog.PinnedModel = b.cfg.PinnedModel
+	b.state.watchdog.LastCheck = checkTime
+	b.state.watchdog.IsLoaded = loaded
+	b.state.watchdog.LastError = errMsg
+}
+
+func isModelRunning(raw []byte, target string) bool {
+	s := string(raw)
+	if !strings.Contains(s, target) {
+		return false
+	}
+	var parsed any
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return strings.Contains(s, target)
+	}
+	return containsModelID(parsed, target)
+}
+
+func containsModelID(v any, target string) bool {
+	switch x := v.(type) {
+	case string:
+		return x == target
+	case []any:
+		for _, item := range x {
+			if containsModelID(item, target) {
+				return true
+			}
+		}
+	case map[string]any:
+		for _, key := range []string{"id", "model", "model_id", "name"} {
+			if val, ok := x[key].(string); ok && val == target {
+				return true
+			}
+		}
+		for _, val := range x {
+			if containsModelID(val, target) {
+				return true
+			}
+		}
+	}
+	return false
+}
+

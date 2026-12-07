@@ -1,0 +1,18 @@
+# Copy/merge into ~/.codex/config.toml
+# Fixes Codex TUI bootstrap `model/list` -> modelProviderNotConfigured (-32600)
+# by explicitly registering the provider and pointing it to tiiny-bridge.
+
+model = "Qwen/Qwen3-Coder-Next"
+model_provider = "tiiny_bridge"
+
+[model_providers.tiiny_bridge]
+name = "Tiiny Local Bridge"
+base_url = "http://127.0.0.1:11435/v1"
+env_key = "TIINY_API_KEY"
+# Use "responses" when tiiny-bridge runs with --responses-mode translate (default),
+# or "chat" to hit /v1/chat/completions directly.
+wire_api = "responses"
+request_max_retries = 2
+stream_max_retries = 2
+stream_idle_timeout_ms = 240000
+

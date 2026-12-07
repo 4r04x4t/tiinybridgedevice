@@ -1,0 +1,27 @@
+# tiiny-bridge (`tiinybridgedevice`)
+
+Lightweight, zero-dependency **Go** local adapter & router gateway (plus Python 3 reference prototype) for **Tiiny AI Pocket Lab**.
+
+Unifies OpenAI (`/v1/models`, `/v1/chat/completions`, `/v1/responses` adapter), Anthropic (`/anthropic/*`), Ollama (`/ollama/*`), and Tiiny device control-plane (`/api/v1/*`, `/manage/auth/*`, `/manage/wifi/*`, `/manage/vault/*`, `/manage/connector/*`) on a single port, designed for **stripped-down OpenWrt routers** (no DHCP, USB + Wi-Fi failover) with optional **WireGuard split-tunnel**, **built-in Telegram Bot**, **Model Pinning Watchdog**, and **router-side Web Tools** (`--web-tools`).
+
+## Documentation
+- **[SPEC.md](SPEC.md)** — Full technical specification & architecture
+- **[CHANGELOG.md](CHANGELOG.md)** — Keep a Changelog 1.1.0 history
+- **[go-bridge/dumb-ap-router-setup.md](go-bridge/dumb-ap-router-setup.md)** — Secondary no-DHCP OpenWrt router setup
+- **[go-bridge/wireguard-setup.md](go-bridge/wireguard-setup.md)** — Optional WireGuard split-tunnel guide
+
+## Quick Build (Go)
+```bash
+cd go-bridge
+CGO_ENABLED=0 go build -ldflags="-s -w" -o tiiny-bridge .
+```
+
+Cross-compile for OpenWrt routers:
+```bash
+# ARM64
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o tiiny-bridge-arm64 .
+# ARMv7
+CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -ldflags="-s -w" -o tiiny-bridge-armv7 .
+# MIPS (e.g. MT7621)
+CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat go build -ldflags="-s -w" -o tiiny-bridge-mipsle .
+```

@@ -1,0 +1,6 @@
+.directory
+__pycache__/
+*.pyc
+*.env
+go-bridge/tiiny-bridge
+go-bridge/tiiny-bridge-*

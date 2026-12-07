@@ -1,0 +1,44 @@
+#!/bin/sh /etc/rc.common
+# OpenWrt procd init script -> copy to /etc/init.d/tiiny-bridge
+# Enable: /etc/init.d/tiiny-bridge enable && /etc/init.d/tiiny-bridge start
+
+START=95
+STOP=10
+USE_PROCD=1
+
+PROG=/usr/bin/tiiny-bridge
+LISTEN_ADDR="0.0.0.0:11435"      # WireGuard-onlyhoz pl. "10.66.66.1:11435"
+TIINY_DEVICE_IP="192.168.42.1"   # USB interface Tiiny IP (primary)
+TIINY_WIFI_IP=""                 # Optional: Wi-Fi Tiiny IP (failover or Wi-Fi-only)
+TIINY_PINNED_MODEL=""            # Optional: pl. "Qwen/Qwen3-Coder-Next"
+TIINY_PIN_FORCE_RELOAD="true"    # If start fails, unload_all -> start
+TIINY_WEB_TOOLS="true"           # Enable built-in web_search/web_fetch tools
+TIINY_API_KEY=""                 # Optional: Tiiny API key
+BRIDGE_AUTH_TOKEN=""             # Optional: separate token for LAN/remote clients
+TELEGRAM_BOT_TOKEN=""            # Optional: Telegram bot token (@BotFather)
+TELEGRAM_ALLOWED_USERS=""        # Comma-separated numeric Telegram user IDs (@userinfobot)
+TELEGRAM_MODEL=""                # Optional: default model for Telegram chat
+
+start_service() {
+    procd_open_instance
+    procd_set_param command "$PROG" \
+        --listen "$LISTEN_ADDR" \
+        --device-ip "$TIINY_DEVICE_IP" \
+        --responses-mode "translate" \
+        --pin-interval 20 \
+        --debug
+    [ -n "$TIINY_WIFI_IP" ] && procd_append_param env "TIINY_WIFI_IP=$TIINY_WIFI_IP"
+    [ -n "$TIINY_PINNED_MODEL" ] && procd_append_param env "TIINY_PINNED_MODEL=$TIINY_PINNED_MODEL"
+    [ -n "$TIINY_PIN_FORCE_RELOAD" ] && procd_append_param env "TIINY_PIN_FORCE_RELOAD=$TIINY_PIN_FORCE_RELOAD"
+    [ -n "$TIINY_WEB_TOOLS" ] && procd_append_param env "TIINY_WEB_TOOLS=$TIINY_WEB_TOOLS"
+    [ -n "$TIINY_API_KEY" ] && procd_append_param env "TIINY_API_KEY=$TIINY_API_KEY"
+    [ -n "$BRIDGE_AUTH_TOKEN" ] && procd_append_param env "BRIDGE_AUTH_TOKEN=$BRIDGE_AUTH_TOKEN"
+    [ -n "$TELEGRAM_BOT_TOKEN" ] && procd_append_param env "TELEGRAM_BOT_TOKEN=$TELEGRAM_BOT_TOKEN"
+    [ -n "$TELEGRAM_ALLOWED_USERS" ] && procd_append_param env "TELEGRAM_ALLOWED_USERS=$TELEGRAM_ALLOWED_USERS"
+    [ -n "$TELEGRAM_MODEL" ] && procd_append_param env "TELEGRAM_MODEL=$TELEGRAM_MODEL"
+    procd_set_param respawn 3600 5 5
+    procd_set_param stdout 1
+    procd_set_param stderr 1
+    procd_close_instance
+}
+
