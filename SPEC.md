@@ -82,6 +82,12 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
   - The router can also be plugged **directly into a PC's Ethernet port** (no main router, no DHCP server, no internet required).
   - Configure `lan` on the router with a static IP (e.g. `192.168.1.250/24`) and set a matching static IP on the PC's Ethernet interface (e.g. `192.168.1.10/24`).
   - All inference (`/v1/*`, `/anthropic/*`, `/ollama/*`), control-plane (`/api/v1/*`, `/manage/*`), `/health`, `/stats`, and `--pinned-model` Watchdog traffic flows directly over the Ethernet cable to `http://192.168.1.250:11435/v1` (while internet-dependent features like Telegram and `--web-tools` remain disabled/idle).
+- **Local Domain Usage (`tiiny-bridge.local` / `tiiny.lan`)**:
+  - Clients can connect via a friendly local domain instead of a raw IP:
+    - **mDNS (`.local`)**: announce `tiiny-bridge.local` via OpenWrt `umdns` (works even in Direct PC-to-Router offline mode without a DNS server).
+    - **Main Router DNS / `/etc/hosts`**: map `tiiny-bridge.lan` (or `tiiny.local`) → `192.168.1.250` on the main router's `dnsmasq` or in the client's `/etc/hosts`.
+    - **Tailscale MagicDNS**: use `http://tiiny-router:11435/v1` remotely.
+  - **Planned — Hostname-Based Protocol Dispatch**: optionally route by incoming `Host:` header (`openai.*` → OpenAI, `anthropic.*` → Anthropic, `ollama.*` → Ollama) in addition to path prefixes.
 
 ---
 
