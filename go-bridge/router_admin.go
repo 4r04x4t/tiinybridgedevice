@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -192,11 +193,11 @@ func (b *Bridge) handleRouterDeviceSelect(w http.ResponseWriter, r *http.Request
 func (b *Bridge) handleRouterTelegram(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"enabled":       b.cfg.TGToken != "",
-			"token_set":     b.cfg.TGToken != "",
-			"allowed_users": b.cfg.TGAllowedUsers,
-			"model":         b.cfg.TGModel,
-			"mode":          b.cfg.TGMode,
+			"enabled":          b.cfg.TGToken != "",
+			"token_set":        b.cfg.TGToken != "",
+			"allowed_users":    b.cfg.TGAllowedUsers,
+			"model":            b.cfg.TGModel,
+			"mode":             b.cfg.TGMode,
 			"secret_set":       b.cfg.TGWebhookSecret != "",
 			"bridge_token_set": b.cfg.BridgeToken != "",
 			"offline_mode":     b.cfg.OfflineMode,
@@ -463,8 +464,35 @@ func (b *Bridge) handleRouterVPN(w http.ResponseWriter, r *http.Request) {
 		if clientPriv != "" {
 			privLine = clientPriv
 		}
-		conf := fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = %s\n\n[Peer]\nPublicKey = %s\nEndpoint = %s:51820\nAllowedIPs = 10.66.66.0/24, 192.168.1.0/24\nPersistentKeepalive = 25\n",
-			privLine, allowedIP, routerPub, ep)
+		wgPort := runCmdTrimmed("uci", "-q", "get", "network.wg0.listen_port")
+		if wgPort == "" {
+			wgPort = "51820"
+		}
+		allowedList := []string{}
+		if wgAddr := runCmdTrimmed("uci", "-q", "get", "network.wg0.addresses"); wgAddr != "" {
+			if ip, ipNet, pErr := net.ParseCIDR(strings.Fields(wgAddr)[0]); pErr == nil {
+				_ = ip
+				allowedList = append(allowedList, ipNet.String())
+			}
+		}
+		if len(allowedList) == 0 {
+			if ip, _, pErr := net.ParseCIDR(allowedIP); pErr == nil {
+				if v4 := ip.To4(); v4 != nil {
+					allowedList = append(allowedList, fmt.Sprintf("%d.%d.%d.0/24", v4[0], v4[1], v4[2]))
+				}
+			}
+		}
+		if lanIP := runCmdTrimmed("uci", "-q", "get", "network.lan.ipaddr"); lanIP != "" {
+			if ip := net.ParseIP(lanIP).To4(); ip != nil {
+				allowedList = append(allowedList, fmt.Sprintf("%d.%d.%d.0/24", ip[0], ip[1], ip[2]))
+			}
+		}
+		allowedCSV := strings.Join(allowedList, ", ")
+		if allowedCSV == "" {
+			allowedCSV = "0.0.0.0/0"
+		}
+		conf := fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = %s\n\n[Peer]\nPublicKey = %s\nEndpoint = %s:%s\nAllowedIPs = %s\nPersistentKeepalive = 25\n",
+			privLine, allowedIP, routerPub, ep, wgPort, allowedCSV)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "client_pubkey": clientPub, "allowed_ip": allowedIP, "client_conf": conf})
 
 	default:
@@ -479,6 +507,8 @@ func (b *Bridge) handleRouterSettings(w http.ResponseWriter, r *http.Request) {
 			"max_output_tokens":   b.cfg.MaxOutputTokens,
 			"max_context_chars":   b.cfg.MaxContextChars,
 			"default_model":       b.cfg.DefaultModel,
+			"helper_model":        b.cfg.HelperModel,
+			"client_tokens_set":   b.cfg.ClientTokens != "",
 			"responses_mode":      b.cfg.ResponsesMode,
 			"web_tools":           b.cfg.WebTools,
 			"tiinyos_compat":      b.cfg.TiinyOSCompat,
@@ -496,6 +526,8 @@ func (b *Bridge) handleRouterSettings(w http.ResponseWriter, r *http.Request) {
 		MaxOutputTokens   int    `json:"max_output_tokens"`
 		MaxContextChars   int    `json:"max_context_chars"`
 		DefaultModel      string `json:"default_model"`
+		HelperModel       string `json:"helper_model"`
+		ClientTokens      string `json:"client_tokens"`
 		ResponsesMode     string `json:"responses_mode"`
 		WebTools          bool   `json:"web_tools"`
 		TiinyOSCompat     bool   `json:"tiinyos_compat"`
@@ -511,6 +543,11 @@ func (b *Bridge) handleRouterSettings(w http.ResponseWriter, r *http.Request) {
 	b.cfg.MaxOutputTokens = req.MaxOutputTokens
 	b.cfg.MaxContextChars = req.MaxContextChars
 	b.cfg.DefaultModel = strings.TrimSpace(req.DefaultModel)
+	b.cfg.HelperModel = strings.TrimSpace(req.HelperModel)
+	if strings.TrimSpace(req.ClientTokens) != "" {
+		b.cfg.ClientTokens = strings.TrimSpace(req.ClientTokens)
+		globalClientTokens = b.cfg.ClientTokens
+	}
 	if req.ResponsesMode == "translate" || req.ResponsesMode == "passthrough" {
 		b.cfg.ResponsesMode = req.ResponsesMode
 	}
@@ -525,16 +562,21 @@ func (b *Bridge) handleRouterSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		return "false"
 	}
-	persisted, pErr := persistInitEnvVars(map[string]string{
+	envMap := map[string]string{
 		"TIINY_IDLE_UNLOAD_MINUTES": fmt.Sprintf("%d", req.IdleUnloadMinutes),
 		"TIINY_MAX_OUTPUT_TOKENS":   fmt.Sprintf("%d", req.MaxOutputTokens),
 		"TIINY_MAX_CONTEXT_CHARS":   fmt.Sprintf("%d", req.MaxContextChars),
 		"TIINY_DEFAULT_MODEL":       req.DefaultModel,
+		"TIINY_HELPER_MODEL":        req.HelperModel,
 		"TIINY_WEB_TOOLS":           boolStr(req.WebTools),
 		"TIINYOS_COMPAT":            boolStr(req.TiinyOSCompat),
 		"BRIDGE_LAN_PASSTHROUGH":    boolStr(req.LanPassthrough),
 		"BRIDGE_OFFLINE":            boolStr(req.OfflineMode),
-	})
+	}
+	if strings.TrimSpace(req.ClientTokens) != "" {
+		envMap["BRIDGE_CLIENT_TOKENS"] = strings.TrimSpace(req.ClientTokens)
+	}
+	persisted, pErr := persistInitEnvVars(envMap)
 	note := ""
 	if pErr != nil {
 		note = pErr.Error()
@@ -903,4 +945,323 @@ func (b *Bridge) handleRouterHFFiles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"repo": repo, "files": files})
 }
 
+type clientModelProfile struct {
+	ContextWindow    int    `json:"context_window"`
+	AutoCompactLimit int    `json:"auto_compact_token_limit"`
+	ToolOutputLimit  int    `json:"tool_output_token_limit"`
+	ReasoningEffort  string `json:"reasoning_effort"`
+	ReasoningSummary string `json:"reasoning_summary"`
+	MaxOutputTokens  int    `json:"max_output_tokens"`
+	Params           string `json:"params,omitempty"`
+	Thinking         bool   `json:"thinking_supported"`
+}
 
+func (b *Bridge) lookupLiveModelMetadata(ctx context.Context, requestedModel string) (string, clientModelProfile) {
+	prof := clientModelProfile{
+		ContextWindow:   b.cfg.MaxContextChars / 4,
+		ToolOutputLimit: 3500,
+		MaxOutputTokens: b.cfg.MaxOutputTokens,
+	}
+	if prof.ContextWindow <= 0 {
+		prof.ContextWindow = 131072
+	}
+	if prof.MaxOutputTokens <= 0 {
+		prof.MaxOutputTokens = 4096
+	}
+
+	model := strings.TrimSpace(requestedModel)
+	base := b.activeDeviceURL()
+	if base != nil {
+		if code, raw, err := b.callDevice(ctx, base, http.MethodGet, "/api/v1/models", base.Host, nil); err == nil && code < 400 {
+			var parsed struct {
+				Data []map[string]any `json:"data"`
+			}
+			if json.Unmarshal(raw, &parsed) == nil && len(parsed.Data) > 0 {
+				var chosen map[string]any
+				// 1. Exact match if requested
+				if model != "" {
+					for _, item := range parsed.Data {
+						id, _ := item["fullname"].(string)
+						if id == "" {
+							id, _ = item["name"].(string)
+						}
+						if id == model {
+							chosen = item
+							break
+						}
+					}
+				}
+				// 2. Otherwise prefer running model, then first chat/text model
+				if chosen == nil && model == "" {
+					for _, item := range parsed.Data {
+						if st, _ := item["status"].(string); st == "running" {
+							chosen = item
+							break
+						}
+					}
+					if chosen == nil {
+						for _, item := range parsed.Data {
+							tp, _ := item["type"].(string)
+							if strings.Contains(strings.ToLower(tp), "text generation") || strings.Contains(strings.ToLower(tp), "image-text") {
+								chosen = item
+								break
+							}
+						}
+					}
+					if chosen == nil {
+						chosen = parsed.Data[0]
+					}
+					if id, _ := chosen["fullname"].(string); id != "" {
+						model = id
+					} else if id, _ := chosen["name"].(string); id != "" {
+						model = id
+					}
+				}
+				if chosen != nil {
+					for _, k := range []string{"context_window", "context_length", "max_context_length", "max_model_len"} {
+						if v := int(int64FromAny(chosen[k])); v > 0 {
+							prof.ContextWindow = v
+							break
+						}
+					}
+					prof.Params, _ = chosen["params"].(string)
+					if th, ok := chosen["thinking"].(map[string]any); ok {
+						prof.Thinking, _ = th["supported"].(bool)
+						if defLvl, _ := th["default_level"].(string); defLvl != "" {
+							prof.ReasoningEffort = defLvl
+						}
+					}
+					if prof.ReasoningEffort == "" {
+						if lvls, ok := chosen["reasoning_levels"].([]any); ok && len(lvls) > 0 {
+							if s, ok := lvls[len(lvls)-1].(string); ok {
+								prof.ReasoningEffort = s
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if model == "" {
+		model = b.cfg.DefaultModel
+	}
+	if prof.ReasoningEffort == "" {
+		if prof.Thinking {
+			prof.ReasoningEffort = "high"
+		} else {
+			prof.ReasoningEffort = "medium"
+		}
+	}
+	prof.ReasoningSummary = "concise"
+	prof.AutoCompactLimit = (prof.ContextWindow * 68) / 100
+	return model, prof
+}
+
+type clientConfigOptions struct {
+	Client           string `json:"client"`
+	Model            string `json:"model"`
+	ContextWindow    int    `json:"context_window"`
+	AutoCompactLimit int    `json:"auto_compact_token_limit"`
+	ToolOutputLimit  int    `json:"tool_output_token_limit"`
+	ReasoningEffort  string `json:"reasoning_effort"`
+	ReasoningSummary string `json:"reasoning_summary"`
+	ApprovalPolicy   string `json:"approval_policy"`
+	SandboxMode      string `json:"sandbox_mode"`
+	ProviderID       string `json:"provider_id"`
+	ProviderName     string `json:"provider_name"`
+	EnvKey           string `json:"env_key"`
+	WireAPI          string `json:"wire_api"`
+	TrustedProjects  string `json:"trusted_projects"`
+	IncludeMCP       *bool  `json:"include_mcp"`
+	NetworkAccess    *bool  `json:"network_access"`
+}
+
+func (b *Bridge) handleRouterClientConfig(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var opts clientConfigOptions
+	if r.Method == http.MethodPost {
+		_ = json.NewDecoder(r.Body).Decode(&opts)
+	}
+	q := r.URL.Query()
+	pickStr := func(cur, qKey, fallback string) string {
+		if strings.TrimSpace(cur) != "" {
+			return strings.TrimSpace(cur)
+		}
+		if v := strings.TrimSpace(q.Get(qKey)); v != "" {
+			return v
+		}
+		return fallback
+	}
+	pickInt := func(cur int, qKey string, fallback int) int {
+		if cur > 0 {
+			return cur
+		}
+		if v := strings.TrimSpace(q.Get(qKey)); v != "" {
+			var n int
+			if _, err := fmt.Sscanf(v, "%d", &n); err == nil && n > 0 {
+				return n
+			}
+		}
+		return fallback
+	}
+
+	client := strings.ToLower(pickStr(opts.Client, "client", "codex"))
+	requestedModel := pickStr(opts.Model, "model", b.cfg.DefaultModel)
+	model, prof := b.lookupLiveModelMetadata(r.Context(), requestedModel)
+
+	prof.ContextWindow = pickInt(opts.ContextWindow, "context_window", prof.ContextWindow)
+	prof.AutoCompactLimit = pickInt(opts.AutoCompactLimit, "auto_compact_limit", (prof.ContextWindow*68)/100)
+	prof.ToolOutputLimit = pickInt(opts.ToolOutputLimit, "tool_output_limit", prof.ToolOutputLimit)
+	prof.ReasoningEffort = pickStr(opts.ReasoningEffort, "reasoning_effort", prof.ReasoningEffort)
+	prof.ReasoningSummary = pickStr(opts.ReasoningSummary, "reasoning_summary", prof.ReasoningSummary)
+
+	approvalPolicy := pickStr(opts.ApprovalPolicy, "approval_policy", "")
+	sandboxMode := pickStr(opts.SandboxMode, "sandbox_mode", "")
+	providerID := pickStr(opts.ProviderID, "provider_id", "tiiny")
+	providerName := pickStr(opts.ProviderName, "provider_name", "Tiiny Local Bridge")
+	defaultEnvKey := ""
+	if b.cfg.BridgeToken != "" || b.cfg.ClientTokens != "" {
+		defaultEnvKey = "TIINY_API_KEY"
+	}
+	envKey := pickStr(opts.EnvKey, "env_key", defaultEnvKey)
+	wireAPI := pickStr(opts.WireAPI, "wire_api", "responses")
+	trustedProjects := pickStr(opts.TrustedProjects, "trusted_projects", "")
+	includeMCP := true
+	if opts.IncludeMCP != nil {
+		includeMCP = *opts.IncludeMCP
+	} else if q.Get("include_mcp") == "false" {
+		includeMCP = false
+	}
+	netAccess := true
+	if opts.NetworkAccess != nil {
+		netAccess = *opts.NetworkAccess
+	} else if q.Get("network_access") == "false" {
+		netAccess = false
+	}
+
+	scheme := "http"
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	host := r.Host
+	if host == "" {
+		_, port, _ := net.SplitHostPort(b.cfg.ListenAddr)
+		if port == "" {
+			port = "11435"
+		}
+		localHost := "127.0.0.1"
+		for _, ip := range localCertIPs() {
+			if !ip.IsLoopback() {
+				localHost = ip.String()
+				break
+			}
+		}
+		host = net.JoinHostPort(localHost, port)
+	}
+	baseOrigin := scheme + "://" + host
+
+	var filename, cfgText string
+	switch client {
+	case "codex":
+		filename = "config.toml"
+		var sb strings.Builder
+		fmt.Fprintf(&sb, "model = %q\n", model)
+		fmt.Fprintf(&sb, "model_provider = %q\n", providerID)
+		fmt.Fprintf(&sb, "model_context_window = %d\n", prof.ContextWindow)
+		fmt.Fprintf(&sb, "model_auto_compact_token_limit = %d\n", prof.AutoCompactLimit)
+		fmt.Fprintf(&sb, "tool_output_token_limit = %d\n", prof.ToolOutputLimit)
+		if prof.ReasoningEffort != "" {
+			fmt.Fprintf(&sb, "model_reasoning_effort = %q\n", prof.ReasoningEffort)
+		}
+		if prof.ReasoningSummary != "" {
+			fmt.Fprintf(&sb, "model_reasoning_summary = %q\n", prof.ReasoningSummary)
+		}
+		if approvalPolicy != "" {
+			fmt.Fprintf(&sb, "approval_policy = %q\n", approvalPolicy)
+		}
+		if sandboxMode != "" {
+			fmt.Fprintf(&sb, "sandbox_mode = %q\n", sandboxMode)
+		}
+		fmt.Fprintf(&sb, "\n[model_providers.%s]\n", providerID)
+		fmt.Fprintf(&sb, "base_url = %q\n", baseOrigin+"/v1")
+		if envKey != "" {
+			fmt.Fprintf(&sb, "env_key = %q\n", envKey)
+		}
+		fmt.Fprintf(&sb, "name = %q\n", providerName)
+		fmt.Fprintf(&sb, "wire_api = %q\n", wireAPI)
+		for _, proj := range strings.Split(trustedProjects, ",") {
+			p := strings.TrimSpace(proj)
+			if p != "" {
+				fmt.Fprintf(&sb, "\n[projects.%q]\ntrust_level = \"trusted\"\n", p)
+			}
+		}
+		fmt.Fprintf(&sb, "\n[sandbox_workspace_write]\nnetwork_access = %v\n", netAccess)
+		if includeMCP {
+			fmt.Fprintf(&sb, "\n[mcp_servers.tiiny-bridge]\nurl = %q\n", baseOrigin+"/mcp")
+		}
+		cfgText = sb.String()
+	case "claude":
+		filename = "claude-tiiny.sh"
+		keyRef := "tiiny"
+		if envKey != "" {
+			keyRef = fmt.Sprintf("${%s:-tiiny}", envKey)
+		}
+		cfgText = fmt.Sprintf("export ANTHROPIC_BASE_URL=%q\nexport ANTHROPIC_API_KEY=%q\nexport ANTHROPIC_MODEL=%q\nexport CLAUDE_CODE_MAX_OUTPUT_TOKENS=%d\n",
+			baseOrigin+"/anthropic", keyRef, model, prof.MaxOutputTokens)
+	case "opencode":
+		filename = "opencode.json"
+		apiKeyVal := "tiiny"
+		if envKey != "" {
+			apiKeyVal = "{env:" + envKey + "}"
+		}
+		bObj, _ := json.MarshalIndent(map[string]any{
+			"$schema": "https://opencode.ai/config.json",
+			"provider": map[string]any{
+				providerID: map[string]any{
+					"npm":     "@ai-sdk/openai-compatible",
+					"name":    providerName,
+					"options": map[string]any{"baseURL": baseOrigin + "/v1", "apiKey": apiKeyVal},
+					"models": map[string]any{
+						model: map[string]any{
+							"name":  model,
+							"limit": map[string]any{"context": prof.ContextWindow, "output": prof.MaxOutputTokens},
+						},
+					},
+				},
+			},
+			"model": providerID + "/" + model,
+		}, "", "  ")
+		cfgText = string(bObj) + "\n"
+	case "mcp":
+		filename = "mcp_config.json"
+		bObj, _ := json.MarshalIndent(map[string]any{
+			"mcpServers": map[string]any{
+				"tiiny-bridge": map[string]any{"serverUrl": baseOrigin + "/mcp"},
+			},
+		}, "", "  ")
+		cfgText = string(bObj) + "\n"
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unsupported client (use codex|claude|opencode|mcp)"})
+		return
+	}
+
+	if q.Get("format") == "raw" {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(cfgText))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"client":   client,
+		"model":    model,
+		"filename": filename,
+		"base_url": baseOrigin,
+		"profile":  prof,
+		"config":   cfgText,
+	})
+}

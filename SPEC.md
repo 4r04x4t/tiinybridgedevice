@@ -166,21 +166,9 @@ Ideas distilled from community Tiiny tools (`0xStian/tiiny-control-panel`, `thez
 7. **Per-Client Usage Breakdown (`GET /stats`)** — tracks request and token usage per client (`X-Tiiny-Client` or `User-Agent`) under `clients`.
 8. **Helper Fast-Model Routing (`--helper-model` / `TIINY_HELPER_MODEL`)** — routes `X-Tiiny-Helper: true` or `model: "helper"` / `"fast"` requests to a fast secondary model.
 9. **Router Admin Concurrency Guard (`adminSem`)** — caps concurrent `/router/*` admin calls to protect 400 MHz single-core OpenWrt routers.
+10. **Tiiny OS `0.1.39` OpenAPI Integrations** — `/api/v1/sys/ac_power/`, `/api/v1/sys/status`, `/api/v1/sys/storage/agent`, `/api/v1/webapp/`, `/api/v1/chat/history/` across WebUI, Telegram (`/power`, `/sysstatus`), and MCP (`tiiny_sys_status`, `tiiny_webapp_control`, `tiiny_generate_image`, `tiiny_tts`).
+11. **Multipart ASR Auto-Load & `/v1/responses` Parity** — 4 KB `io.MultiReader` peek (`peekMultipartModel`) for `/v1/audio/*`, plus `prepareInferenceMap`, `acquireInferenceSlot`, and `529` retry in `handleResponsesViaChat`.
+12. **Scoped Client Tokens, Stream Usage, Persistent TLS & Streaming WebTools** — `--client-tokens`, SSE/NDJSON `RecordStreamLineUsage`, Anthropic/Ollama guardrails, `/etc/tiiny-bridge/` TLS persistence, `helper_model` UI/settings, TTS `Base` voice handling, and SSE `--web-tools`.
 
 ### Future Lightweight Enhancements (Planned Roadmap)
-1. **Tiiny OS `0.1.39` OpenAPI Integrations (WebUI + Telegram):**
-   - `GET`/`POST /api/v1/sys/ac_power/` — query and switch AC/power performance mode (`/power`).
-   - `GET /api/v1/sys/status` — floating-widget CPU, GPU, NPU, and memory telemetry.
-   - `GET /api/v1/sys/storage/agent`, `DELETE /api/v1/sys/storage/agent/{agent_name}`, `GET /api/v1/sys/storage/llm` — split LLM/Agent storage inspection and agent deletion.
-   - `GET /api/v1/webapp/`, `GET /api/v1/chat/history/`, `DELETE /api/v1/chat/history/{session_id}`, `POST /api/v1/sys/setting` — full WebApp listing, chat history view/delete, and device settings update.
-2. **Multipart ASR Auto-Load (`/v1/audio/transcriptions`):** peek only the first ~4 KB via `io.MultiReader(bytes.NewReader(head), r.Body)` to extract the `model` form field and call `ensureModelRunning` without buffering audio files in RAM.
-3. **Full `helper_model` Persistence & UI:** expose `helper_model` in `GET`/`POST /router/settings`, WebUI Settings, and `tiiny-bridge.openwrt`.
-4. **SSE Stream Token Counting + WebUI `clients` Table:** parse trailing `usage` blocks on `stream: true` responses and render the per-client breakdown in the WebUI.
-5. **TTS `Base` Model Compatibility:** omit `"voice"` on `Base` TTS models (e.g. `Qwen/Qwen3-TTS-12Hz-1.7B-Base`) in WebUI TTS to avoid upstream `500 custom_voice is not supported`.
-6. **Scoped Per-App API Keys (`--client-tokens` / `BRIDGE_CLIENT_TOKENS`):** support `codex=tok1,claude=tok2,cursor=tok3` client tokens for isolated auth and exact `/stats` attribution.
-7. **WireGuard Client QR Code in WebUI:** zero-dependency client-side QR rendering for generated WireGuard peer `.conf` files.
-8. **Extended Multimodal/System MCP Tools:** add `tiiny_generate_image`, `tiiny_tts`, `tiiny_sys_status`, and `tiiny_webapp_control` to `mcp.go`.
-9. **`/v1/responses` (`handleResponsesViaChat`) Feature Parity:** wire `HelperModel`, `rewriteModelInMap`, `applyTokenGuardrails`, `ensureModelRunning`, `acquireInferenceSlot`, and `529` retry into `handleResponsesViaChat` (currently bypassed in `translate` mode).
-10. **Persistent `--tls-auto` Certificates:** store auto-generated ECDSA cert/key under `/etc/tiiny-bridge/` (and `/etc/sysupgrade.conf`) instead of `/tmp/` so TLS certs survive router reboots.
-11. **Anthropic & Ollama Guardrails + Usage Accounting:** apply `applyTokenGuardrails` to `/anthropic/v1/messages` and `/ollama/api/chat`, and parse Ollama `prompt_eval_count` / `eval_count` into `/stats`.
-12. **Streaming `--web-tools` Support:** support `web_search` / `web_fetch` tool execution loop when clients request `stream: true` (currently skipped in `webtools.go`).
+- **WireGuard Client QR Code in WebUI:** zero-dependency client-side SVG/canvas QR rendering alongside the `.conf` download/copy controls.

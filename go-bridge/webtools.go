@@ -173,13 +173,17 @@ func (b *Bridge) handleChatWithWebTools(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	// Only inject bridge web tools when client didn't pass its own tools and request is non-streaming
+	// Only inject bridge web tools when client didn't pass its own tools
 	_, hasTools := reqMap["tools"]
-	stream, _ := reqMap["stream"].(bool)
-	if hasTools || stream {
+	clientStream, _ := reqMap["stream"].(bool)
+	if hasTools {
 		r.Body = io.NopCloser(bytes.NewReader(rawReq))
 		b.proxyOpenAI(w, r, start)
 		return
+	}
+	if clientStream {
+		// Probe tool calls non-streaming first; if tool calls execute, final answer streams or emits SSE.
+		reqMap["stream"] = false
 	}
 
 	if b.cfg.MaxOutputTokens > 0 || b.cfg.MaxContextChars > 0 {
@@ -244,6 +248,11 @@ func (b *Bridge) handleChatWithWebTools(w http.ResponseWriter, r *http.Request, 
 		msg, _ := c0["message"].(map[string]any)
 		toolCalls, _ := msg["tool_calls"].([]any)
 		if len(toolCalls) == 0 {
+			b.tokens.RecordClientUsageFromBytes(detectClientName(r), rawResp)
+			if clientStream {
+				writeChatResponseAsSSE(w, rawResp)
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write(rawResp)
@@ -281,3 +290,46 @@ func (b *Bridge) handleChatWithWebTools(w http.ResponseWriter, r *http.Request, 
 	})
 }
 
+func writeChatResponseAsSSE(w http.ResponseWriter, rawResp []byte) {
+	var parsed map[string]any
+	if err := json.Unmarshal(rawResp, &parsed); err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(rawResp)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+
+	id, _ := parsed["id"].(string)
+	model, _ := parsed["model"].(string)
+	content := ""
+	if choices, ok := parsed["choices"].([]any); ok && len(choices) > 0 {
+		if c0, ok := choices[0].(map[string]any); ok {
+			if msg, ok := c0["message"].(map[string]any); ok {
+				content, _ = msg["content"].(string)
+			}
+		}
+	}
+	chunk1, _ := json.Marshal(map[string]any{
+		"id":      id,
+		"object":  "chat.completion.chunk",
+		"model":   model,
+		"choices": []map[string]any{{"index": 0, "delta": map[string]any{"role": "assistant", "content": content}, "finish_reason": nil}},
+	})
+	chunk2Map := map[string]any{
+		"id":      id,
+		"object":  "chat.completion.chunk",
+		"model":   model,
+		"choices": []map[string]any{{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}},
+	}
+	if u, ok := parsed["usage"]; ok {
+		chunk2Map["usage"] = u
+	}
+	chunk2, _ := json.Marshal(chunk2Map)
+	_, _ = w.Write([]byte("data: " + string(chunk1) + "\n\ndata: " + string(chunk2) + "\n\ndata: [DONE]\n\n"))
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
+}

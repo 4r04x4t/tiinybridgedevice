@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 	"sync"
@@ -15,11 +16,11 @@ type ClientUsage struct {
 
 type TokenStats struct {
 	mu               sync.Mutex
-	RequestsTotal    int64                   `json:"requests_total"`
-	PromptTokens     int64                   `json:"prompt_tokens"`
-	CompletionTokens int64                   `json:"completion_tokens"`
-	TotalTokens      int64                   `json:"total_tokens"`
-	TrimmedRequests  int64                   `json:"trimmed_requests"`
+	RequestsTotal    int64 `json:"requests_total"`
+	PromptTokens     int64 `json:"prompt_tokens"`
+	CompletionTokens int64 `json:"completion_tokens"`
+	TotalTokens      int64 `json:"total_tokens"`
+	TrimmedRequests  int64 `json:"trimmed_requests"`
 	clients          map[string]*ClientUsage
 }
 
@@ -61,6 +62,23 @@ func (s *TokenStats) RecordTrim() {
 	s.TrimmedRequests++
 }
 
+func (s *TokenStats) RecordStreamLineUsage(client string, line []byte) {
+	trimmed := bytes.TrimSpace(line)
+	if len(trimmed) == 0 {
+		return
+	}
+	if bytes.HasPrefix(trimmed, []byte("data:")) {
+		trimmed = bytes.TrimSpace(bytes.TrimPrefix(trimmed, []byte("data:")))
+	}
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("[DONE]")) {
+		return
+	}
+	if !bytes.Contains(trimmed, []byte(`"usage"`)) && !bytes.Contains(trimmed, []byte(`"eval_count"`)) {
+		return
+	}
+	s.RecordClientUsageFromBytes(client, trimmed)
+}
+
 func (s *TokenStats) RecordUsageFromBytes(raw []byte) {
 	s.RecordClientUsageFromBytes("", raw)
 }
@@ -70,19 +88,24 @@ func (s *TokenStats) RecordClientUsageFromBytes(client string, raw []byte) {
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return
 	}
-	usage, ok := parsed["usage"].(map[string]any)
-	if !ok {
+	var prompt, comp, total int64
+	if usage, ok := parsed["usage"].(map[string]any); ok {
+		prompt = int64FromAny(usage["prompt_tokens"])
+		if prompt == 0 {
+			prompt = int64FromAny(usage["input_tokens"])
+		}
+		comp = int64FromAny(usage["completion_tokens"])
+		if comp == 0 {
+			comp = int64FromAny(usage["output_tokens"])
+		}
+		total = int64FromAny(usage["total_tokens"])
+	} else if _, hasEval := parsed["eval_count"]; hasEval || parsed["prompt_eval_count"] != nil {
+		// Ollama /api/chat and /api/generate usage fields
+		prompt = int64FromAny(parsed["prompt_eval_count"])
+		comp = int64FromAny(parsed["eval_count"])
+	} else {
 		return
 	}
-	prompt := int64FromAny(usage["prompt_tokens"])
-	if prompt == 0 {
-		prompt = int64FromAny(usage["input_tokens"])
-	}
-	comp := int64FromAny(usage["completion_tokens"])
-	if comp == 0 {
-		comp = int64FromAny(usage["output_tokens"])
-	}
-	total := int64FromAny(usage["total_tokens"])
 	if total == 0 {
 		total = prompt + comp
 	}
@@ -134,6 +157,12 @@ func applyTokenGuardrails(reqMap map[string]any, maxOutputTokens, maxContextChar
 					reqMap[key] = maxOutputTokens
 					changed = true
 				}
+			}
+		}
+		if opts, ok := reqMap["options"].(map[string]any); ok {
+			if cur := int(int64FromAny(opts["num_predict"])); cur <= 0 || cur > maxOutputTokens {
+				opts["num_predict"] = maxOutputTokens
+				changed = true
 			}
 		}
 		if _, hasMT := reqMap["max_tokens"]; !hasMT {
@@ -220,4 +249,3 @@ func rewriteModelInMap(reqMap map[string]any, modelMap, defaultModel string) boo
 	}
 	return false
 }
-

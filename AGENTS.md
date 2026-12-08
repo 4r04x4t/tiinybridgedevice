@@ -71,13 +71,14 @@ Every coding LLM MUST follow `skills/agile-clean-code/SKILL.md` on every edit:
 ## 4. Non-Negotiable Architecture Invariants
 Never violate these when modifying code:
 1. **Zero external Go dependencies:** `go-bridge/go.mod` must remain stdlib-only. Do **not** add third-party packages (`go get`) unless explicitly asked.
-2. **No global `http.Client.Timeout` on streaming clients:** Only use `Transport.ResponseHeaderTimeout` (default `240s`). A global `Client.Timeout` kills long SSE streams.
-3. **Never buffer large uploads in RAM:** `/v1/files` and `/manage/vault/*` must stream `r.Body` directly because target OpenWrt routers have limited RAM.
-4. **Never break OpenAI error normalization:** All `>= 400` errors returned to clients must use `{"error": {"message", "type", "code"}}`.
-5. **Keep all documentation in English:** Every `.md` file and service comment must be written in English.
-6. **Keep `CHANGELOG.md` in Keep a Changelog 1.1.0 format:** Update `[Unreleased]` for every user-facing change.
-7. **Never commit compiled binaries:** `go-bridge/tiiny-bridge` is gitignored; do not force-add it.
-8. **Never hardcode secrets, API keys, tokens, or personal emails:** Pass all credentials via environment variables or CLI flags, and keep repo `user.email` set to `4r04x4t@users.noreply.github.com`.
+2. **Preserve the native HuggingFace import facade:** Do not remove `/router/hf/import*` or transparent `/api/v1/models/import*` routing in `go-bridge/hf_import.go`; it is the supported way to escape store-only model downloads while retaining Tiiny authentication.
+3. **No global `http.Client.Timeout` on streaming clients:** Only use `Transport.ResponseHeaderTimeout` (default `240s`). A global `Client.Timeout` kills long SSE streams.
+4. **Never buffer large uploads in RAM:** `/v1/files` and `/manage/vault/*` must stream `r.Body` directly because target OpenWrt routers have limited RAM.
+5. **Never break OpenAI error normalization:** All `>= 400` errors returned to clients must use `{"error": {"message", "type", "code"}}`.
+6. **Keep all documentation in English:** Every `.md` file and service comment must be written in English.
+7. **Keep `CHANGELOG.md` in Keep a Changelog 1.1.0 format:** Update `[Unreleased]` for every user-facing change.
+8. **Never commit compiled binaries:** `go-bridge/tiiny-bridge` is gitignored; do not force-add it.
+9. **Never hardcode secrets, API keys, tokens, or personal emails:** Pass all credentials via environment variables or CLI flags, and keep repo `user.email` set to `4r04x4t@users.noreply.github.com`.
 
 ---
 

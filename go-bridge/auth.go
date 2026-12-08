@@ -186,4 +186,3 @@ func (b *Bridge) handleRouterToken(w http.ResponseWriter, r *http.Request) {
 		"token":        tok,
 	})
 }
-

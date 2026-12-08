@@ -124,4 +124,3 @@ func extractChatContent(raw []byte) string {
 	}
 	return parsed.Choices[0].Message.Content
 }
-

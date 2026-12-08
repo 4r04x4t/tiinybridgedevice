@@ -57,7 +57,7 @@ func ensureSelfSignedCert(certPath, keyPath string, extraHosts ...string) error 
 		KeyUsage:     x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		DNSNames:     []string{"localhost", "tiiny-bridge.local"},
-		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("192.168.1.1")},
+		IPAddresses:  localCertIPs(),
 	}
 	for _, h := range extraHosts {
 		h = strings.TrimSpace(h)
@@ -92,6 +92,24 @@ func ensureSelfSignedCert(certPath, keyPath string, extraHosts ...string) error 
 	}
 	defer keyOut.Close()
 	return pem.Encode(keyOut, &pem.Block{Type: "EC PRIVATE KEY", Bytes: keyBytes})
+}
+
+func localCertIPs() []net.IP {
+	ips := []net.IP{net.ParseIP("127.0.0.1")}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return ips
+	}
+	for _, a := range addrs {
+		ipNet, ok := a.(*net.IPNet)
+		if !ok || ipNet.IP == nil || ipNet.IP.IsLoopback() {
+			continue
+		}
+		if v4 := ipNet.IP.To4(); v4 != nil {
+			ips = append(ips, v4)
+		}
+	}
+	return ips
 }
 
 func buildDynDNSURL(provider, domain, token string) (string, error) {

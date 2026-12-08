@@ -85,6 +85,7 @@ uci -q commit wireless
 [ -x /etc/init.d/wpad ] && /etc/init.d/wpad disable
 grep -qxF '/etc/init.d/tiiny-bridge' /etc/sysupgrade.conf || echo '/etc/init.d/tiiny-bridge' >> /etc/sysupgrade.conf
 grep -qxF '/etc/wireguard' /etc/sysupgrade.conf || echo '/etc/wireguard' >> /etc/sysupgrade.conf
+grep -qxF '/etc/tiiny-bridge' /etc/sysupgrade.conf || echo '/etc/tiiny-bridge' >> /etc/sysupgrade.conf
 exit 0
 EOF
 chmod 0755 "${WORK_DIR}/files/etc/uci-defaults/99-tiiny-bridge-hostname"

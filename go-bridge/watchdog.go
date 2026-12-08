@@ -383,3 +383,50 @@ func containsModelID(v any, target string) bool {
 	return false
 }
 
+// pickInstalledModelByType queries /api/v1/models and returns the first running (or downloaded)
+// model matching any of the given type substrings (case-insensitive).
+func (b *Bridge) pickInstalledModelByType(ctx context.Context, typeKeywords ...string) string {
+	base := b.activeDeviceURL()
+	if base == nil {
+		return ""
+	}
+	code, raw, err := b.callDevice(ctx, base, http.MethodGet, "/api/v1/models", base.Host, nil)
+	if err != nil || code >= 400 {
+		return ""
+	}
+	var parsed struct {
+		Data []map[string]any `json:"data"`
+	}
+	if json.Unmarshal(raw, &parsed) != nil {
+		return ""
+	}
+	fallback := ""
+	for _, item := range parsed.Data {
+		tp, _ := item["type"].(string)
+		tpLower := strings.ToLower(tp)
+		matched := len(typeKeywords) == 0
+		for _, kw := range typeKeywords {
+			if strings.Contains(tpLower, strings.ToLower(kw)) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		id, _ := item["fullname"].(string)
+		if id == "" {
+			id, _ = item["name"].(string)
+		}
+		if id == "" {
+			continue
+		}
+		if st, _ := item["status"].(string); st == "running" {
+			return id
+		}
+		if fallback == "" {
+			fallback = id
+		}
+	}
+	return fallback
+}

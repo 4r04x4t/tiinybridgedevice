@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -870,3 +871,144 @@ func TestWebAppPortProxy(t *testing.T) {
 	}
 }
 
+func TestScopedClientTokensAndStreamStats(t *testing.T) {
+	b, err := newBridge(Config{
+		ClientTokens:   "codex=tok-codex,claude=tok-claude",
+		OpenAIUpstream: "http://127.0.0.1:1/v1",
+		AnthropicUp:    "http://127.0.0.1:1",
+		OllamaUp:       "http://127.0.0.1:1",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	reqUnauth := httptest.NewRequest(http.MethodGet, "/router/info", nil)
+	recUnauth := httptest.NewRecorder()
+	b.ServeHTTP(recUnauth, reqUnauth)
+	if recUnauth.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without client token, got %d", recUnauth.Code)
+	}
+
+	reqCodex := httptest.NewRequest(http.MethodGet, "/router/info", nil)
+	reqCodex.Header.Set("Authorization", "Bearer tok-codex")
+	recCodex := httptest.NewRecorder()
+	b.ServeHTTP(recCodex, reqCodex)
+	if recCodex.Code != http.StatusOK {
+		t.Fatalf("expected 200 with codex token, got %d", recCodex.Code)
+	}
+
+	b.tokens.RecordStreamLineUsage("codex", []byte(`data: {"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`))
+	b.tokens.RecordStreamLineUsage("ollama", []byte(`{"done":true,"prompt_eval_count":20,"eval_count":8}`))
+	snap := b.tokens.SnapshotWithClients()
+	clients, ok := snap["clients"].(map[string]ClientUsage)
+	if !ok || clients["codex"].TotalTokens != 15 || clients["ollama"].TotalTokens != 28 {
+		t.Fatalf("unexpected client stats: %#v", snap["clients"])
+	}
+}
+
+func TestMultipartASRAutoLoadAndHelperResponses(t *testing.T) {
+	var started bool
+	var running bool
+	var gotAudioLen int
+	var gotChatModel string
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/models/running":
+			if running {
+				_, _ = w.Write([]byte(`{"running":["openai/Whisper-large-v3-turbo","zai-org/GLM-4.7-Flash"]}`))
+			} else {
+				_, _ = w.Write([]byte(`{"running":[]}`))
+			}
+		case "/api/v1/models/openai/Whisper-large-v3-turbo/start", "/api/v1/models/zai-org/GLM-4.7-Flash/start":
+			started = true
+			running = true
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		case "/v1/audio/transcriptions":
+			raw, _ := io.ReadAll(r.Body)
+			gotAudioLen = len(raw)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"text":"hello"}`))
+		case "/v1/chat/completions":
+			var m map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&m)
+			gotChatModel, _ = m["model"].(string)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"c1","choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	b, err := newBridge(Config{
+		DeviceIP:       strings.TrimPrefix(srv.URL, "http://"),
+		OpenAIUpstream: srv.URL + "/v1",
+		AnthropicUp:    srv.URL,
+		OllamaUp:       srv.URL,
+		ResponsesMode:  "translate",
+		HelperModel:    "zai-org/GLM-4.7-Flash",
+		Timeout:        5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	mpBody := "--b\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nopenai/Whisper-large-v3-turbo\r\n--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\n\r\nRIFFDATA\r\n--b--\r\n"
+	reqASR := httptest.NewRequest(http.MethodPost, "/v1/audio/transcriptions", strings.NewReader(mpBody))
+	reqASR.Header.Set("Content-Type", "multipart/form-data; boundary=b")
+	recASR := httptest.NewRecorder()
+	b.ServeHTTP(recASR, reqASR)
+	if recASR.Code != http.StatusOK || !started || gotAudioLen != len(mpBody) {
+		t.Fatalf("ASR autoload failed: code=%d started=%v audioLen=%d/%d body=%s", recASR.Code, started, gotAudioLen, len(mpBody), recASR.Body.String())
+	}
+
+	reqResp := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"helper","input":"hi"}`))
+	recResp := httptest.NewRecorder()
+	b.ServeHTTP(recResp, reqResp)
+	if recResp.Code != http.StatusOK || gotChatModel != "zai-org/GLM-4.7-Flash" {
+		t.Fatalf("responses helper failed: code=%d model=%q body=%s", recResp.Code, gotChatModel, recResp.Body.String())
+	}
+}
+
+func TestRouterClientConfig(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/models" {
+			_, _ = w.Write([]byte(`{"data":[{"fullname":"Qwen/Qwen3-Coder-Next","type":"Text Generation","status":"downloaded","context_window":131072,"thinking":{"supported":false}}]}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	b, err := newBridge(Config{
+		DeviceIP:       strings.TrimPrefix(srv.URL, "http://"),
+		OpenAIUpstream: "http://127.0.0.1:1/v1",
+		AnthropicUp:    "http://127.0.0.1:1",
+		OllamaUp:       "http://127.0.0.1:1",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/router/client-config", strings.NewReader(`{"client":"codex","model":"Qwen/Qwen3-Coder-Next","approval_policy":"never","sandbox_mode":"danger-full-access","trusted_projects":"/home/ot4/Documents/DECOMPILE_OLAHACTION"}`))
+	req.Host = "192.168.1.1:11435"
+	rec := httptest.NewRecorder()
+	b.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp map[string]any
+	if json.Unmarshal(rec.Body.Bytes(), &resp) != nil {
+		t.Fatalf("invalid JSON: %s", rec.Body.String())
+	}
+	cfg, _ := resp["config"].(string)
+	if !strings.Contains(cfg, `model = "Qwen/Qwen3-Coder-Next"`) ||
+		!strings.Contains(cfg, "model_context_window = 131072") ||
+		!strings.Contains(cfg, `approval_policy = "never"`) ||
+		!strings.Contains(cfg, `[projects."/home/ot4/Documents/DECOMPILE_OLAHACTION"]`) ||
+		!strings.Contains(cfg, `base_url = "http://192.168.1.1:11435/v1"`) {
+		t.Fatalf("unexpected codex config:\n%s", cfg)
+	}
+}

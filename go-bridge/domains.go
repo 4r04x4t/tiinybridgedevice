@@ -77,4 +77,3 @@ func (b *Bridge) tryDispatchByHost(w http.ResponseWriter, r *http.Request, start
 		return false
 	}
 }
-

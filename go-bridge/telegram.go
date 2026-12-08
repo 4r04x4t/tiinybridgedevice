@@ -251,12 +251,12 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 	case text == "/help" || text == "/menu":
 		b.tgSendMessage(ctx, tgClient, chatID, strings.Join([]string{
 			"Tiiny Bridge Bot Commands:",
-			"Status & Diagnostics: /status /health /selftest /logs /router /npu /sysinfo",
+			"Status & Diagnostics: /status /health /selftest /logs /router /npu /sysstatus /sysinfo",
 			"Devices: /devices /use_device <ip>",
 			"Models: /models /running /load <id> /unload <id> /unload_all /interrupt /autostart [id|off]",
 			"AI & Media: /ask <p> /web <q> /img <p> /tts <text> /embed <text> (or send Photo=OCR, Voice=ASR)",
 			"Vault & Auth: /login <pw> /vault <q> /vault_files",
-			"Apps & Power: /apps /webapp_start <name> /webapp_stop <name> /tiiny_reboot /tiiny_shutdown",
+			"Apps & Power: /apps /webapp_start <name> /webapp_stop <name> /power [on|off] /tiiny_reboot /tiiny_shutdown",
 			"Network & VPN: /wifi_status /wifi_scan /wifi_connect <ssid>|<pw> /router_wifi <on|off>",
 			"VPN & DynDNS: /vpn /wg_setup /wg_peer [name] /dyndns <duckdns|dynv6|off> <domain> <token>",
 			"Settings: /settings /set <key> <val> /restart",
@@ -551,7 +551,11 @@ func (b *Bridge) tgHandlePhoto(ctx context.Context, tgClient *http.Client, chatI
 		b.tgSendMessage(ctx, tgClient, chatID, "Photo download error: "+err.Error())
 		return
 	}
-	const ocrModel = "Qwen/Qwen3.6-35B-A3B"
+	ocrModel := b.pickInstalledModelByType(ctx, "image-text-to-text", "image-to-text")
+	if ocrModel == "" {
+		b.tgSendMessage(ctx, tgClient, chatID, "No vision/OCR model installed on Tiiny.")
+		return
+	}
 	b.ensureModelRunning(ctx, ocrModel)
 	prompt := strings.TrimSpace(caption)
 	if prompt == "" {
@@ -594,7 +598,11 @@ func (b *Bridge) tgHandleAudio(ctx context.Context, tgClient *http.Client, chatI
 		b.tgSendMessage(ctx, tgClient, chatID, "Audio download error: "+err.Error())
 		return
 	}
-	const asrModel = "openai/Whisper-large-v3-turbo"
+	asrModel := b.pickInstalledModelByType(ctx, "asr")
+	if asrModel == "" {
+		b.tgSendMessage(ctx, tgClient, chatID, "No ASR model installed on Tiiny.")
+		return
+	}
 	b.ensureModelRunning(ctx, asrModel)
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
@@ -635,7 +643,11 @@ func (b *Bridge) tgHandleAudio(ctx context.Context, tgClient *http.Client, chatI
 }
 
 func (b *Bridge) tgGenerateImage(ctx context.Context, tgClient *http.Client, chatID int64, prompt string) {
-	const imgModel = "Tongyi-MAI/Z-Image-Turbo"
+	imgModel := b.pickInstalledModelByType(ctx, "text-to-image")
+	if imgModel == "" {
+		b.tgSendMessage(ctx, tgClient, chatID, "No image generation model installed on Tiiny.")
+		return
+	}
 	b.ensureModelRunning(ctx, imgModel)
 	body, _ := json.Marshal(map[string]any{
 		"model": imgModel, "prompt": prompt, "size": "512x512", "response_format": "b64_json",
@@ -682,7 +694,11 @@ func (b *Bridge) tgGenerateTTS(ctx context.Context, tgClient *http.Client, chatI
 		b.tgSendMessage(ctx, tgClient, chatID, "Usage: /tts <text>")
 		return
 	}
-	const ttsModel = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
+	ttsModel := b.pickInstalledModelByType(ctx, "text-to-speech", "tts")
+	if ttsModel == "" {
+		b.tgSendMessage(ctx, tgClient, chatID, "No TTS model installed on Tiiny.")
+		return
+	}
 	b.ensureModelRunning(ctx, ttsModel)
 	body, _ := json.Marshal(map[string]any{"model": ttsModel, "input": text, "voice": "alloy"})
 	code, raw, err := b.tgCallTiiny(ctx, http.MethodPost, "/v1/audio/speech", b.openaiURL.Host, body)
@@ -737,6 +753,13 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 		return "Active Tiiny IP switched to " + ip, true
 	case text == "/npu":
 		return b.tgTiinyGet(ctx, "/api/v1/npu/status", ""), true
+	case text == "/sysstatus":
+		return b.tgTiinyGet(ctx, "/api/v1/sys/status", ""), true
+	case text == "/power":
+		return b.tgTiinyGet(ctx, "/api/v1/sys/ac_power/", ""), true
+	case text == "/power on" || text == "/power off":
+		on := strings.HasSuffix(text, " on")
+		return b.tgTiinyPost(ctx, "/api/v1/sys/ac_power/", "", map[string]bool{"ac_power": on, "enabled": on}), true
 	case text == "/running":
 		return b.tgTiinyGet(ctx, "/api/v1/models/running", ""), true
 	case text == "/sysinfo":
@@ -776,7 +799,11 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 		return b.tgTiinyGet(ctx, "/kb/sources/files", "kb.tiiny.local"), true
 	case strings.HasPrefix(text, "/embed "):
 		inp := strings.TrimSpace(strings.TrimPrefix(text, "/embed "))
-		return b.tgTiinyPost(ctx, "/v1/embeddings", b.openaiURL.Host, map[string]string{"model": "Qwen/Qwen3-Embedding-8b", "input": inp}), true
+		embModel := b.pickInstalledModelByType(ctx, "embedding")
+		if embModel == "" {
+			return "No embedding model installed on Tiiny.", true
+		}
+		return b.tgTiinyPost(ctx, "/v1/embeddings", b.openaiURL.Host, map[string]string{"model": embModel, "input": inp}), true
 	case text == "/wifi_status":
 		return b.tgTiinyGet(ctx, "/api/v1/sys/wifi/connection_status", "wifi.api.tiiny"), true
 	case text == "/wifi_scan":
@@ -894,4 +921,3 @@ func (b *Bridge) tgApplySetting(text string) string {
 func (b *Bridge) tgRestartSelf() error {
 	return execCommandRestart()
 }
-

@@ -7,6 +7,7 @@ STOP=10
 USE_PROCD=1
 
 PROG=/usr/bin/tiiny-bridge
+[ -x /tmp/tiiny-bridge ] && PROG=/tmp/tiiny-bridge
 LISTEN_ADDR="0.0.0.0:11435"      # For WireGuard-only, e.g. "10.66.66.1:11435"
 BRIDGE_LOCAL_DOMAIN="tiiny-bridge.local" # Advertised local mDNS/LAN domain in /health
 BRIDGE_OFFLINE="false"           # Set "true" for Direct PC-to-Router offline Ethernet mode
@@ -55,6 +56,8 @@ start_service() {
     [ -n "$TIINY_PIN_FORCE_RELOAD" ] && procd_append_param env "TIINY_PIN_FORCE_RELOAD=$TIINY_PIN_FORCE_RELOAD"
     [ -n "$TIINY_IDLE_UNLOAD_MINUTES" ] && procd_append_param env "TIINY_IDLE_UNLOAD_MINUTES=$TIINY_IDLE_UNLOAD_MINUTES"
     [ -n "$TIINY_DEFAULT_MODEL" ] && procd_append_param env "TIINY_DEFAULT_MODEL=$TIINY_DEFAULT_MODEL"
+    [ -n "$TIINY_HELPER_MODEL" ] && procd_append_param env "TIINY_HELPER_MODEL=$TIINY_HELPER_MODEL"
+    [ -n "$BRIDGE_CLIENT_TOKENS" ] && procd_append_param env "BRIDGE_CLIENT_TOKENS=$BRIDGE_CLIENT_TOKENS"
     [ -n "$TIINY_WEB_TOOLS" ] && procd_append_param env "TIINY_WEB_TOOLS=$TIINY_WEB_TOOLS"
     [ -n "$TIINY_API_KEY" ] && procd_append_param env "TIINY_API_KEY=$TIINY_API_KEY"
     [ -n "$TIINY_PASSWORD" ] && procd_append_param env "TIINY_PASSWORD=$TIINY_PASSWORD"

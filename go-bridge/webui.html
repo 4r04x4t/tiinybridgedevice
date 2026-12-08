@@ -88,6 +88,27 @@
       <div class="card" style="grid-column:1 / -1">
         <h2>Client Connect (OpenAI / Anthropic / Ollama / MCP)</h2>
         <pre id="clientConnectOut">Loading...</pre>
+        <h3 style="margin:12px 0 6px;font-size:14px">Model-Aware Client Config Generator</h3>
+        <div class="row">
+          <select id="cfgClient" style="max-width:220px" onchange="generateClientConfig()">
+            <option value="codex">Codex CLI (~/.codex/config.toml)</option>
+            <option value="claude">Claude Code (env/launch)</option>
+            <option value="opencode">OpenCode (opencode.json)</option>
+            <option value="mcp">MCP (mcp_config.json)</option>
+          </select>
+          <select id="cfgModel" style="flex:1;min-width:220px" onchange="generateClientConfig(true)"></select>
+          <button style="margin-top:0" onclick="generateClientConfig(false)">Generate</button>
+          <button class="sec" style="margin-top:0" onclick="copyPre('clientCfgOut')">Copy</button>
+          <a id="clientCfgDl" class="sec" style="display:none;padding:6px 10px;border:1px solid var(--border);border-radius:6px;color:var(--accent);text-decoration:none;font-size:12px">Download</a>
+        </div>
+        <div class="row" style="margin-top:6px">
+          <input id="cfgCtx" type="number" placeholder="context_window (auto)" style="max-width:160px" />
+          <input id="cfgEffort" placeholder="reasoning_effort (auto)" style="max-width:160px" />
+          <input id="cfgApproval" placeholder="approval_policy (e.g. never)" style="max-width:170px" />
+          <input id="cfgSandbox" placeholder="sandbox_mode (e.g. danger-full-access)" style="max-width:210px" />
+          <input id="cfgProjects" placeholder="trusted projects (comma-sep paths)" style="flex:1;min-width:200px" />
+        </div>
+        <pre id="clientCfgOut">Select a client and model, then click Generate.</pre>
       </div>
       <div class="card" style="grid-column:1 / -1">
         <h2>Live Bridge Logs (/router/logs)</h2>
@@ -166,7 +187,7 @@
       </div>
       <div class="card" style="grid-column:1 / -1">
         <h2>HuggingFace Hub Search &amp; Download (/router/hf/*)</h2>
-        <p style="font-size:12px;color:var(--muted);margin-top:0">Search HuggingFace models, inspect direct file links, or trigger <code>POST /api/v1/models/{repo}/download</code> on Tiiny (requires Offline Mode OFF for HF Hub search; Tiiny only installs Tiiny-compatible builds).</p>
+        <p style="font-size:12px;color:var(--muted);margin-top:0">Find a HuggingFace model, inspect it through Tiiny's importer, install a required store base, then install the custom model. Store download remains useful for already-compatible models.</p>
         <div class="row">
           <input id="hfSearchInput" placeholder="Search HuggingFace (e.g. tiiny, Qwen, gguf)" style="flex:1" />
           <button onclick="searchHF()">Search HuggingFace</button>
@@ -174,6 +195,24 @@
         </div>
         <div id="hfResults" style="margin-top:8px;display:grid;gap:6px"></div>
         <pre id="hfOut">Enter a search query and click Search HuggingFace.</pre>
+        <h3 style="font-size:16px;margin:16px 0 8px">Native HF Import</h3>
+        <div class="row">
+          <input id="hfImportURL" placeholder="https://huggingface.co/owner/repository" style="flex:2" />
+          <input id="hfImportToolkit" placeholder="Toolkit ID (optional)" style="flex:1" />
+          <input id="hfImportModelID" placeholder="Requested model ID (optional)" style="flex:1" />
+          <input id="hfImportToken" type="password" placeholder="HF token (optional)" style="flex:1" />
+        </div>
+        <div class="row" style="margin-top:8px">
+          <label style="display:flex;align-items:center;gap:6px"><input id="hfImportForce" type="checkbox" style="width:auto" /> Force</label>
+          <button onclick="hfImport('inspect')">Inspect</button>
+          <button onclick="hfImport('import')">Import</button>
+          <button class="sec" onclick="loadHFImportToolkits()">Load Toolkit Catalog</button>
+          <button class="sec" onclick="loadHFImportJobs()">Jobs</button>
+          <button class="sec" onclick="loadHFImportEvents()">Events</button>
+          <button class="sec" onclick="loadHFImportResiduals()">Residuals</button>
+          <button class="sec" onclick="loadHFImportConfig()">Config</button>
+        </div>
+        <pre id="hfImportOut">Enter an HTTPS HuggingFace repository URL.</pre>
       </div>
     </section>
 
@@ -202,7 +241,7 @@
       <div class="card">
         <h2>OCR / Document Digitizer</h2>
         <label>OCR / Vision Model</label>
-        <select id="ocrModel"><option value="Qwen/Qwen3.6-35B-A3B">Qwen/Qwen3.6-35B-A3B</option><option value="zai-org/GLM-OCR">zai-org/GLM-OCR</option></select>
+        <select id="ocrModel"></select>
         <label>Prompt (optional)</label>
         <input id="ocrPrompt" value="Extract all text from this image accurately in clean Markdown." />
         <label>Image / Scanned Page (PNG / JPG / WebP)</label>
@@ -221,7 +260,7 @@
       <div class="card">
         <h2>Text-to-Image (/v1/images/generations)</h2>
         <label>Image Generation Model</label>
-        <select id="imgModel"><option value="Tongyi-MAI/Z-Image-Turbo">Tongyi-MAI/Z-Image-Turbo</option><option value="abenzerps/Qwen-Image-2.1-Uncensored-Quantized">Qwen-Image-2.1-Uncensored</option></select>
+        <select id="imgModel"></select>
         <label>Size</label>
         <select id="imgSize"><option value="512x512">512x512 (fastest)</option><option value="1024x1024">1024x1024</option><option value="2048x2048">2048x2048</option></select>
         <label>Prompt</label>
@@ -237,7 +276,7 @@
       <div class="card">
         <h2>Speech-to-Text / ASR &amp; Subtitles (.srt / .vtt)</h2>
         <label>ASR Model</label>
-        <select id="asrModel"><option value="openai/Whisper-large-v3-turbo">openai/Whisper-large-v3-turbo</option><option value="Qwen/Qwen3-ASR-1.7B">Qwen/Qwen3-ASR-1.7B</option></select>
+        <select id="asrModel"></select>
         <label>Output Format</label>
         <select id="asrFormat"><option value="text">Plain Text</option><option value="srt">SRT Subtitles (.srt)</option><option value="vtt">WebVTT Subtitles (.vtt)</option></select>
         <label>Language (optional, e.g. hu, en)</label>
@@ -257,7 +296,7 @@
       <div class="card">
         <h2>Text-to-Speech / TTS (/v1/audio/speech)</h2>
         <label>TTS Model</label>
-        <select id="ttsModel"><option value="Qwen/Qwen3-TTS-12Hz-1.7B-Base">Qwen/Qwen3-TTS-12Hz-1.7B-Base</option><option value="openbmb/VoxCPM2">openbmb/VoxCPM2</option></select>
+        <select id="ttsModel"></select>
         <label>Text to Speak</label>
         <textarea id="ttsText" rows="2" placeholder="Enter text to synthesize..."></textarea>
         <div class="row">
@@ -271,14 +310,15 @@
       <div class="card">
         <h2>Embeddings (/v1/embeddings) &amp; Video (/v1/videos/generations)</h2>
         <label>Embedding Model</label>
-        <select id="embModel"><option value="Qwen/Qwen3-Embedding-8b">Qwen/Qwen3-Embedding-8b</option><option value="Qwen/Qwen3-Embedding-0.6B">Qwen/Qwen3-Embedding-0.6B</option></select>
+        <select id="embModel"></select>
         <label>Text to Embed</label>
         <input id="embText" placeholder="Enter text for vector embedding..." />
         <div class="row">
           <button class="sec" onclick="runEmbedding()">Compute Embedding</button>
           <button class="sec" onclick="startSpecificModel('embModel','embOut')">Start Embedding Model</button>
         </div>
-        <label style="margin-top:10px">Video Prompt (MiniMax-H3-Turbo)</label>
+        <label style="margin-top:10px">Video Generation (/v1/videos/generations)</label>
+        <select id="videoModel"></select>
         <div class="row">
           <input id="vidPrompt" placeholder="Describe short video clip..." style="flex:1" />
           <button class="sec" style="margin-top:0" onclick="runVideo()">Generate Video</button>
@@ -300,7 +340,9 @@
       <div class="card">
         <h2>WireGuard Server &amp; Tailscale (/router/vpn)</h2>
         <div class="row">
-          <button onclick="setupWGServer()">1-Click Setup WG Server (wg0 :51820)</button>
+          <input id="wgServerAddr" value="10.66.66.1/24" placeholder="wg0 CIDR" style="max-width:150px" />
+          <input id="wgServerPort" type="number" value="51820" placeholder="Port" style="max-width:95px" />
+          <button style="margin-top:0" onclick="setupWGServer()">Setup WG Server (wg0)</button>
           <button class="sec" onclick="loadVPN()">Refresh VPN</button>
         </div>
         <label>Add WireGuard Client Peer (leave pubkey blank to auto-generate config)</label>
@@ -310,7 +352,11 @@
           <input id="wgEndpoint" placeholder="Public IP or DynDNS domain" style="flex:1" />
         </div>
         <input id="wgPeerPub" placeholder="Optional client public key (auto-generated if empty)" style="margin-top:6px" />
-        <button class="sec" onclick="addWGPeer()">Add Peer &amp; Generate .conf</button>
+        <div class="row">
+          <button class="sec" onclick="addWGPeer()">Add Peer &amp; Generate .conf</button>
+          <a id="wgConfDl" class="sec" style="display:none;padding:6px 10px;border:1px solid var(--border);border-radius:6px;color:var(--accent);text-decoration:none;font-size:12px">Download .conf</a>
+          <button class="sec" onclick="copyPre('vpnOut')">Copy .conf</button>
+        </div>
         <pre id="vpnOut">Checking...</pre>
       </div>
       <div class="card">
@@ -392,12 +438,12 @@
       </div>
       <div class="card">
         <h2>Available Telegram Commands &amp; Async</h2>
-        <pre style="white-space:pre-wrap">Status &amp; Diag : /status /health /selftest /logs /router /npu /sysinfo
+        <pre style="white-space:pre-wrap">Status &amp; Diag : /status /health /selftest /logs /router /npu /sysstatus /sysinfo
 Devices       : /devices /use_device &lt;ip&gt;
 Models        : /models /running /load &lt;id&gt; /unload &lt;id&gt; /unload_all /interrupt /autostart [id|off]
 AI &amp; Media    : /ask &lt;p&gt; /web &lt;q&gt; /img &lt;p&gt; /tts &lt;text&gt; /embed &lt;text&gt; (Photo=OCR, Voice=ASR)
 Vault &amp; Auth  : /login &lt;pw&gt; /vault &lt;q&gt; /vault_files
-Apps &amp; Power  : /apps /webapp_start &lt;name&gt; /webapp_stop &lt;name&gt; /tiiny_reboot /tiiny_shutdown
+Apps &amp; Power  : /apps /webapp_start &lt;name&gt; /webapp_stop &lt;name&gt; /power [on|off] /tiiny_reboot /tiiny_shutdown
 Net/VPN/DynDNS: /wifi_status /wifi_scan /wifi_connect &lt;ssid&gt;|&lt;pw&gt; /router_wifi &lt;on|off&gt; /vpn /wg_setup /wg_peer /dyndns
 Settings      : /settings /set &lt;key&gt; &lt;val&gt; /restart
 
@@ -426,12 +472,18 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       <div class="card">
         <h2>Tiiny Hardware, Storage &amp; WebApps</h2>
         <div class="row">
+          <button class="sec" onclick="viewTiinySys('/api/v1/sys/status')">Sys Status (CPU/GPU/NPU)</button>
+          <button class="sec" onclick="viewTiinySys('/api/v1/sys/ac_power/')">AC Power</button>
+          <button class="sec" onclick="viewTiinySys('/api/v1/sys/ac_power/', 'POST', {ac_power:true,enabled:true})">AC Power ON</button>
           <button class="sec" onclick="viewTiinySys('/api/v1/sys/storage')">Storage</button>
           <button class="sec" onclick="viewTiinySys('/api/v1/sys/storage/llm')">LLM Disk</button>
+          <button class="sec" onclick="viewTiinySys('/api/v1/sys/storage/agent')">Agent Disk</button>
           <button class="sec" onclick="viewTiinySys('/api/v1/sys/performance')">Performance</button>
           <button class="sec" onclick="viewTiinySys('/api/v1/device_info'); viewTiinySys('/api/v1/sys/device_info')">Device Info</button>
           <button class="sec" onclick="viewTiinySys('/api/v1/apps')">Installed Apps</button>
+          <button class="sec" onclick="viewTiinySys('/api/v1/webapp/')">All WebApps</button>
           <button class="sec" onclick="viewTiinySys('/api/v1/webapp/running')">Running WebApps</button>
+          <button class="sec" onclick="viewTiinySys('/api/v1/chat/history/')">Chat History</button>
           <button class="sec" onclick="viewTiinySys('/api/v1/chat/history/sessions')">Chat Sessions</button>
           <button class="warn" onclick="confirmAction('Reboot Tiiny', 'This will reboot the Tiiny AI Pocket Lab device.', () => viewTiinySys('/api/v1/sys/reboot/', 'POST'))">Reboot Tiiny</button>
           <button class="danger" onclick="confirmAction('Power Off Tiiny', 'This will shut down the Tiiny AI Pocket Lab device.', () => viewTiinySys('/api/v1/sys/shutdown/', 'POST'))">Power Off Tiiny</button>
@@ -454,6 +506,10 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         </div>
         <label>Default Fallback Model</label>
         <input id="setDefModel" placeholder="optional fallback model ID" />
+        <label>Helper Fast Model (X-Tiiny-Helper: true or model=helper/fast)</label>
+        <input id="setHelperModel" placeholder="optional fast helper model ID (e.g. zai-org/GLM-4.7-Flash)" />
+        <label>Scoped Client Tokens (optional, e.g. codex=tok1,claude=tok2)</label>
+        <input id="setClientTokens" type="password" placeholder="leave blank to keep current" />
         <div class="row" style="margin-top:8px">
           <label style="display:flex;align-items:center;gap:5px"><input id="setWebTools" type="checkbox" style="width:auto" /> WebTools</label>
           <label style="display:flex;align-items:center;gap:5px"><input id="setTiinyOS" type="checkbox" style="width:auto" /> TiinyOS Compat</label>
@@ -596,8 +652,12 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         const mMatch = rMem.match(/Mem:\s+(\d+)\s+(\d+)\s+(\d+)/);
         const rPct = mMatch ? (Number(mMatch[2]) / Number(mMatch[1])) * 100 : 0;
         const rSub = mMatch ? `${mMatch[2]}/${mMatch[1]} MB` : 'n/a';
+        const clientSummary = st.data?.clients
+          ? Object.entries(st.data.clients).map(([k, v]) => `${k}:${v.requests}req/${v.total_tokens}tok`).join(' | ')
+          : '';
         mb.innerHTML =
           `<div><b>Tiiny NPU:</b> ${npuState} (${n.data?.npu?.status_message || ''})</div>` +
+          (clientSummary ? `<div style="font-size:11px;color:var(--muted)"><b>Clients:</b> ${clientSummary}</div>` : '') +
           renderMeter('Tiiny CPU', cpu) +
           renderMeter('Tiiny RAM', mem) +
           renderMeter('Router RAM (WR1043ND)', rPct, rSub);
@@ -620,10 +680,40 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
           `Responses API   : ${base}/v1/responses  (mode: ${h.data.responses_mode})\n` +
           `Anthropic URL   : ${base}/anthropic\n` +
           `Ollama URL      : ${base}/ollama\n` +
-          `MCP HTTP JSONRPC: ${base}/mcp  (tools: tiiny_health, tiiny_stats, tiiny_list_models, tiiny_model_control, tiiny_chat, tiiny_npu_status, tiiny_vault_query)\n` +
+          `MCP HTTP JSONRPC: ${base}/mcp  (tools: tiiny_health, tiiny_stats, tiiny_list_models, tiiny_model_control, tiiny_chat, tiiny_npu_status, tiiny_vault_query, tiiny_sys_status, tiiny_webapp_control, tiiny_generate_image, tiiny_tts)\n` +
           `MCP Stdio Bridge: tiiny-bridge --mcp-stdio --mcp-url ${base}/mcp\n` +
           `Codex CLI       : base_url = "${base}/v1"  |  Claude Code: ANTHROPIC_BASE_URL="${base}/anthropic"\n` +
           `Guardrails      : max_output_tokens=${h.data.max_output_tokens ?? 0}, max_context_chars=${h.data.max_context_chars ?? 0}, offline=${!!h.data.offline_mode}, lan_passthrough=${!!h.data.lan_passthrough}`);
+      }
+    }
+    async function generateClientConfig(resetAuto) {
+      const client = document.getElementById('cfgClient')?.value || 'codex';
+      const model = document.getElementById('cfgModel')?.value || '';
+      const payload = { client, model };
+      if (!resetAuto) {
+        const ctx = Number(document.getElementById('cfgCtx')?.value || 0);
+        const eff = (document.getElementById('cfgEffort')?.value || '').trim();
+        const app = (document.getElementById('cfgApproval')?.value || '').trim();
+        const sbx = (document.getElementById('cfgSandbox')?.value || '').trim();
+        const prj = (document.getElementById('cfgProjects')?.value || '').trim();
+        if (ctx > 0) payload.context_window = ctx;
+        if (eff) payload.reasoning_effort = eff;
+        if (app) payload.approval_policy = app;
+        if (sbx) payload.sandbox_mode = sbx;
+        if (prj) payload.trusted_projects = prj;
+      }
+      const res = await api('/router/client-config', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
+      const cfg = res.data?.config;
+      if (resetAuto && res.data?.profile) {
+        if (document.getElementById('cfgCtx')) document.getElementById('cfgCtx').value = res.data.profile.context_window || '';
+        if (document.getElementById('cfgEffort')) document.getElementById('cfgEffort').value = res.data.profile.reasoning_effort || '';
+      }
+      setPre('clientCfgOut', cfg || res.data);
+      const dl = document.getElementById('clientCfgDl');
+      if (dl && cfg) {
+        dl.href = URL.createObjectURL(new Blob([cfg], { type: 'text/plain' }));
+        dl.download = res.data?.filename || 'config.txt';
+        dl.style.display = 'inline-block';
       }
     }
     async function loginTiiny() {
@@ -686,14 +776,18 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const ttsItems = items.filter(m => /text-to-speech|voice/i.test((m.type || '') + (m.capabilities || []).join(',')));
       const embItems = items.filter(m => /embedding/i.test((m.type || '') + (m.capabilities || []).join(',')));
       const chatItems = items.filter(m => /text generation|image-text/i.test(m.type || ''));
+      const vidItems = items.filter(m => /video/i.test(m.type || ''));
       fillSelect('modelId', items);
       fillSelect('pinModelId', chatItems.length ? chatItems : items);
-      fillSelect('chatModel', chatItems.length ? chatItems : items, 'zai-org/GLM-4.7-Flash');
-      if (ocrItems.length) fillSelect('ocrModel', ocrItems, 'Qwen/Qwen3.6-35B-A3B');
-      if (imgItems.length) fillSelect('imgModel', imgItems, 'Tongyi-MAI/Z-Image-Turbo');
-      if (asrItems.length) fillSelect('asrModel', asrItems, 'openai/Whisper-large-v3-turbo');
-      if (ttsItems.length) fillSelect('ttsModel', ttsItems, 'Qwen/Qwen3-TTS-12Hz-1.7B-Base');
-      if (embItems.length) fillSelect('embModel', embItems, 'Qwen/Qwen3-Embedding-8b');
+      fillSelect('chatModel', chatItems.length ? chatItems : items);
+      fillSelect('cfgModel', chatItems.length ? chatItems : items);
+      generateClientConfig(true);
+      if (ocrItems.length) fillSelect('ocrModel', ocrItems);
+      if (imgItems.length) fillSelect('imgModel', imgItems);
+      if (asrItems.length) fillSelect('asrModel', asrItems);
+      if (ttsItems.length) fillSelect('ttsModel', ttsItems);
+      if (embItems.length) fillSelect('embModel', embItems);
+      if (vidItems.length) fillSelect('videoModel', vidItems);
     }
     async function loadModels() {
       const [all, run, auto] = await Promise.all([api('/api/v1/models'), api('/api/v1/models/running'), api('/router/autostart')]);
@@ -765,10 +859,51 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       res.data.models.forEach(m => {
         const div = document.createElement('div');
         div.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;flex-wrap:wrap';
-        div.innerHTML = `<span><b>${esc(m.id)}</b> <small style="color:var(--muted)">(${esc(m.pipeline_tag || 'model')} · ↓${m.downloads ?? 0})</small></span><span class="row" style="gap:6px"><button class="sec" style="margin-top:0;padding:4px 8px;font-size:11px" onclick="listHFFiles('${esc(m.id)}')">Files</button><button style="margin-top:0;padding:4px 8px;font-size:11px" onclick="downloadStoreModel('${esc(m.id)}')">Try Tiiny Download</button></span>`;
+        div.innerHTML = `<span><b>${esc(m.id)}</b> <small style="color:var(--muted)">(${esc(m.pipeline_tag || 'model')} · ↓${m.downloads ?? 0})</small></span><span class="row" style="gap:6px"><button class="sec" style="margin-top:0;padding:4px 8px;font-size:11px" onclick="listHFFiles('${esc(m.id)}')">Files</button><button class="sec" style="margin-top:0;padding:4px 8px;font-size:11px" onclick="selectHFImport('${esc(m.id)}')">Inspect</button><button style="margin-top:0;padding:4px 8px;font-size:11px" onclick="installHFRepo('${esc(m.id)}')">Install via Import</button><button style="margin-top:0;padding:4px 8px;font-size:11px" onclick="downloadStoreModel('${esc(m.id)}')">Try Store</button></span>`;
         box.appendChild(div);
       });
     }
+    function hfImportPayload() {
+      const payload = { hf_url: document.getElementById('hfImportURL').value.trim() };
+      const toolkit = document.getElementById('hfImportToolkit').value.trim();
+      const modelID = document.getElementById('hfImportModelID').value.trim();
+      const hfToken = document.getElementById('hfImportToken').value;
+      if (toolkit) payload.toolkit_id = toolkit;
+      if (modelID) payload.requested_model_id = modelID;
+      if (hfToken) payload.hf_token = hfToken;
+      if (document.getElementById('hfImportForce').checked) payload.force = true;
+      return payload;
+    }
+    async function hfImport(mode) {
+      const out = document.getElementById('hfImportOut');
+      setPre('hfImportOut', mode === 'inspect' ? 'Inspecting HuggingFace model...' : 'Starting HuggingFace import...');
+      const res = await api('/router/hf/import' + (mode === 'inspect' ? '/inspect' : ''), { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(hfImportPayload()) });
+      setPre('hfImportOut', res.data);
+      if (mode === 'import' && res.ok) refreshAll();
+    }
+    async function loadHFImportToolkits() {
+      setPre('hfImportOut', 'Loading Tiiny import toolkit catalog...');
+      setPre('hfImportOut', (await api('/router/hf/import/toolkits')).data);
+    }
+    function selectHFImport(repo) {
+      document.getElementById('hfImportURL').value = 'https://huggingface.co/' + repo;
+      hfImport('inspect');
+    }
+    async function installHFRepo(repo) {
+      document.getElementById('hfImportURL').value = 'https://huggingface.co/' + repo;
+      await hfImport('import');
+      setTimeout(loadHFImportJobs, 1500);
+    }
+    async function loadHFImportJobs() { setPre('hfImportOut', (await api('/router/hf/import/jobs')).data); }
+    async function loadHFImportEvents() {
+      const repo = document.getElementById('hfImportURL').value.trim().replace(/^https:\/\/(www\.)?huggingface\.co\//, '');
+      if (!repo) { setPre('hfImportOut', 'Enter a repository URL to load import events.'); return; }
+      setPre('hfImportOut', 'Loading import event stream...');
+      const res = await api('/router/hf/import/events?model_id=' + encodeURIComponent(repo));
+      setPre('hfImportOut', res.data);
+    }
+    async function loadHFImportResiduals() { setPre('hfImportOut', (await api('/router/hf/import/residuals')).data); }
+    async function loadHFImportConfig() { setPre('hfImportOut', (await api('/router/hf/import/config')).data); }
     async function listHFFiles(repo) {
       setPre('hfOut', `Fetching files for ${repo}...`);
       const res = await api('/router/hf/files?repo=' + encodeURIComponent(repo));
@@ -905,15 +1040,19 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const prompt = document.getElementById('vidPrompt').value.trim();
       if (!prompt) { setPre('embOut', 'Enter video prompt first.'); return; }
       setPre('embOut', 'Submitting video generation (MiniMax-H3-Turbo)...');
-      setPre('embOut', (await api('/v1/videos/generations', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({model:'lightx2v/MiniMax-H3-Turbo', prompt}) })).data);
+      const model = document.getElementById('videoModel')?.value || '';
+      setPre('embOut', (await api('/v1/videos/generations', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({model, prompt}) })).data);
     }
     async function runTTS() {
       const input = document.getElementById('ttsText').value.trim();
       if (!input) { setPre('ttsOut', 'Enter text first.'); return; }
       setPre('ttsOut', 'Generating speech...');
+      const model = document.getElementById('ttsModel').value;
+      const bodyObj = { model, input };
+      if (!/base/i.test(model)) bodyObj.voice = 'alloy';
       const r = await fetch('/v1/audio/speech', {
         method:'POST', headers:hdrs({'Content-Type':'application/json'}),
-        body:JSON.stringify({ model:document.getElementById('ttsModel').value, input, voice:'alloy' })
+        body:JSON.stringify(bodyObj)
       });
       if (!r.ok) { setPre('ttsOut', await r.text()); return; }
       const blob = await r.blob();
@@ -947,8 +1086,10 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     }
     async function loadVPN() { setPre('vpnOut', (await api('/router/vpn')).data); }
     async function setupWGServer() {
-      setPre('vpnOut', 'Configuring wg0 (10.66.66.1/24 :51820) + firewall...');
-      setPre('vpnOut', (await api('/router/vpn', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:'setup_server', address:'10.66.66.1/24', listen_port:51820}) })).data);
+      const address = (document.getElementById('wgServerAddr')?.value || '10.66.66.1/24').trim();
+      const listen_port = Number(document.getElementById('wgServerPort')?.value || 51820);
+      setPre('vpnOut', `Configuring wg0 (${address} :${listen_port}) + firewall...`);
+      setPre('vpnOut', (await api('/router/vpn', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:'setup_server', address, listen_port}) })).data);
     }
     async function addWGPeer() {
       const res = await api('/router/vpn', {
@@ -961,7 +1102,18 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
           client_pubkey:document.getElementById('wgPeerPub').value
         })
       });
-      setPre('vpnOut', res.data?.client_conf || res.data);
+      const conf = res.data?.client_conf;
+      setPre('vpnOut', conf || res.data);
+      const dl = document.getElementById('wgConfDl');
+      if (dl && conf) {
+        dl.href = URL.createObjectURL(new Blob([conf], { type: 'text/plain' }));
+        dl.download = (document.getElementById('wgPeerName').value.trim() || 'wg-peer') + '.conf';
+        dl.style.display = 'inline-block';
+      }
+    }
+    function copyPre(id) {
+      const el = document.getElementById(id);
+      if (el && navigator.clipboard) navigator.clipboard.writeText(el.textContent || '');
     }
     async function loadSettings() {
       const res = await api('/router/settings');
@@ -971,6 +1123,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         document.getElementById('setMaxOut').value = res.data.max_output_tokens ?? 0;
         document.getElementById('setMaxCtx').value = res.data.max_context_chars ?? 0;
         document.getElementById('setDefModel').value = res.data.default_model || '';
+        document.getElementById('setHelperModel').value = res.data.helper_model || '';
         document.getElementById('setWebTools').checked = !!res.data.web_tools;
         document.getElementById('setTiinyOS').checked = !!res.data.tiinyos_compat;
         document.getElementById('setLanPass').checked = !!res.data.lan_passthrough;
@@ -985,6 +1138,8 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
           max_output_tokens: Number(document.getElementById('setMaxOut').value) || 0,
           max_context_chars: Number(document.getElementById('setMaxCtx').value) || 0,
           default_model: document.getElementById('setDefModel').value,
+          helper_model: document.getElementById('setHelperModel').value,
+          client_tokens: document.getElementById('setClientTokens').value.trim(),
           web_tools: document.getElementById('setWebTools').checked,
           tiinyos_compat: document.getElementById('setTiinyOS').checked,
           lan_passthrough: document.getElementById('setLanPass').checked,

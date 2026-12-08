@@ -87,6 +87,49 @@ func mcpToolList() []map[string]any {
 				"required": []string{"question"},
 			},
 		},
+		{
+			"name":        "tiiny_sys_status",
+			"description": "Get Tiiny OS system status (CPU, GPU, NPU utilization, memory, and AC power mode).",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
+		},
+		{
+			"name":        "tiiny_webapp_control",
+			"description": "List, start, or stop Tiiny WebApps (/api/v1/webapp/).",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action": map[string]any{"type": "string", "enum": []string{"list", "running", "start", "stop"}},
+					"name":   map[string]any{"type": "string", "description": "WebApp name (required for start/stop)"},
+				},
+				"required": []string{"action"},
+			},
+		},
+		{
+			"name":        "tiiny_generate_image",
+			"description": "Generate an image via Tiiny (/v1/images/generations) with auto-load.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"prompt": map[string]any{"type": "string"},
+					"model":  map[string]any{"type": "string", "description": "Optional image model ID (auto-detected from Tiiny if omitted)"},
+					"size":   map[string]any{"type": "string", "description": "Optional size e.g. 512x512 or 1024x1024"},
+				},
+				"required": []string{"prompt"},
+			},
+		},
+		{
+			"name":        "tiiny_tts",
+			"description": "Synthesize speech audio via Tiiny (/v1/audio/speech) and return byte count / metadata.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"input": map[string]any{"type": "string"},
+					"model": map[string]any{"type": "string"},
+					"voice": map[string]any{"type": "string"},
+				},
+				"required": []string{"input"},
+			},
+		},
 	}
 }
 
@@ -209,6 +252,98 @@ func (b *Bridge) executeMCPTool(ctx context.Context, name string, args map[strin
 			return mcpTextResult(fmt.Sprintf("Vault query failed (http=%d err=%v): %s", code, err, strings.TrimSpace(string(raw))), true)
 		}
 		return mcpTextResult(string(raw), false)
+
+	case "tiiny_sys_status":
+		base := b.activeDeviceURL()
+		if base == nil {
+			return mcpTextResult("No Tiiny device URL configured", true)
+		}
+		_, stRaw, _ := b.callDevice(ctx, base, http.MethodGet, "/api/v1/sys/status", base.Host, nil)
+		_, acRaw, _ := b.callDevice(ctx, base, http.MethodGet, "/api/v1/sys/ac_power/", base.Host, nil)
+		return mcpTextResult(fmt.Sprintf("sys_status=%s\nac_power=%s", strings.TrimSpace(string(stRaw)), strings.TrimSpace(string(acRaw))), false)
+
+	case "tiiny_webapp_control":
+		base := b.activeDeviceURL()
+		if base == nil {
+			return mcpTextResult("No Tiiny device URL configured", true)
+		}
+		act, _ := args["action"].(string)
+		wname, _ := args["name"].(string)
+		switch act {
+		case "list":
+			_, raw, err := b.callDevice(ctx, base, http.MethodGet, "/api/v1/webapp/", base.Host, nil)
+			if err != nil {
+				return mcpTextResult(err.Error(), true)
+			}
+			return mcpTextResult(string(raw), false)
+		case "running":
+			_, raw, err := b.callDevice(ctx, base, http.MethodGet, "/api/v1/webapp/running", base.Host, nil)
+			if err != nil {
+				return mcpTextResult(err.Error(), true)
+			}
+			return mcpTextResult(string(raw), false)
+		case "start", "stop":
+			if strings.TrimSpace(wname) == "" {
+				return mcpTextResult("Missing required argument: name", true)
+			}
+			body, _ := json.Marshal(map[string]string{"name": strings.TrimSpace(wname)})
+			code, raw, err := b.callDevice(ctx, base, http.MethodPost, "/api/v1/webapp/"+act, base.Host, body)
+			if err != nil || code >= 400 {
+				return mcpTextResult(fmt.Sprintf("HTTP %d err=%v: %s", code, err, string(raw)), true)
+			}
+			return mcpTextResult(string(raw), false)
+		default:
+			return mcpTextResult("Unknown webapp action: "+act, true)
+		}
+
+	case "tiiny_generate_image":
+		prompt, _ := args["prompt"].(string)
+		model, _ := args["model"].(string)
+		size, _ := args["size"].(string)
+		if strings.TrimSpace(prompt) == "" {
+			return mcpTextResult("Missing required argument: prompt", true)
+		}
+		if strings.TrimSpace(model) == "" {
+			model = b.pickInstalledModelByType(ctx, "text-to-image", "image")
+		}
+		if strings.TrimSpace(model) == "" {
+			return mcpTextResult("No image generation model installed on Tiiny (pass model explicitly)", true)
+		}
+		if strings.TrimSpace(size) == "" {
+			size = "512x512"
+		}
+		b.ensureModelRunning(ctx, model)
+		body, _ := json.Marshal(map[string]any{"model": model, "prompt": prompt, "n": 1, "size": size})
+		code, raw, err := b.tgCallTiiny(ctx, http.MethodPost, "/v1/images/generations", b.openaiURL.Host, body)
+		if err != nil || code >= 400 {
+			return mcpTextResult(fmt.Sprintf("Image generation failed (http=%d err=%v): %s", code, err, string(raw)), true)
+		}
+		return mcpTextResult(fmt.Sprintf("Generated image (%d bytes) with model %s", len(raw), model), false)
+
+	case "tiiny_tts":
+		input, _ := args["input"].(string)
+		model, _ := args["model"].(string)
+		voice, _ := args["voice"].(string)
+		if strings.TrimSpace(input) == "" {
+			return mcpTextResult("Missing required argument: input", true)
+		}
+		if strings.TrimSpace(model) == "" {
+			model = b.pickInstalledModelByType(ctx, "text-to-speech", "tts")
+		}
+		if strings.TrimSpace(model) == "" {
+			return mcpTextResult("No TTS model installed on Tiiny (pass model explicitly)", true)
+		}
+		b.ensureModelRunning(ctx, model)
+		payload := map[string]any{"model": model, "input": input}
+		if strings.TrimSpace(voice) != "" && !strings.Contains(strings.ToLower(model), "base") {
+			payload["voice"] = voice
+		}
+		body, _ := json.Marshal(payload)
+		code, raw, err := b.tgCallTiiny(ctx, http.MethodPost, "/v1/audio/speech", b.openaiURL.Host, body)
+		if err != nil || code >= 400 {
+			return mcpTextResult(fmt.Sprintf("TTS failed (http=%d err=%v): %s", code, err, string(raw)), true)
+		}
+		return mcpTextResult(fmt.Sprintf("Synthesized %d audio bytes with model %s", len(raw), model), false)
 
 	default:
 		return mcpTextResult("Unknown tool: "+name, true)
@@ -355,4 +490,3 @@ func forwardMCPHTTP(client *http.Client, remoteURL, bridgeToken string, body []b
 	}
 	return io.ReadAll(resp.Body)
 }
-

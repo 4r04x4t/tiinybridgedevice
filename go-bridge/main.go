@@ -22,51 +22,52 @@ import (
 )
 
 type Config struct {
-	ListenAddr     string
-	LocalDomain    string
-	OfflineMode    bool
-	LanPassthrough bool
-	TailscaleOnly  bool
-	DeviceIP       string
-	WifiIP         string
-	OpenAIUpstream string
-	AnthropicUp    string
-	OllamaUp       string
-	TiinyAPIKey    string
-	TiinyPassword  string
-	BridgeToken    string
-	ResponsesMode  string
-	PinnedModel     string
-	PinInterval     time.Duration
-	PinForceReload  bool
-	WebTools        bool
-	MaxOutputTokens int
-	MaxContextChars int
-	ModelMap        string
-	DefaultModel    string
-	HelperModel     string
-	Timeout         time.Duration
-	TLSCert        string
-	TLSKey         string
-	TLSAuto        bool
-	DynDNSProvider string
-	DynDNSDomain   string
-	DynDNSToken    string
-	DynDNSInterval      time.Duration
-	IdleUnloadMinutes   int
-	TGToken             string
-	TGAllowedUsers  string
-	TGModel         string
-	TGMode              string
-	TGWebhookSecret     string
-	TiinyOSCompat       bool
-	TiinyOSUDPAddr      string
+	ListenAddr           string
+	LocalDomain          string
+	OfflineMode          bool
+	LanPassthrough       bool
+	TailscaleOnly        bool
+	DeviceIP             string
+	WifiIP               string
+	OpenAIUpstream       string
+	AnthropicUp          string
+	OllamaUp             string
+	TiinyAPIKey          string
+	TiinyPassword        string
+	BridgeToken          string
+	ClientTokens         string
+	ResponsesMode        string
+	PinnedModel          string
+	PinInterval          time.Duration
+	PinForceReload       bool
+	WebTools             bool
+	MaxOutputTokens      int
+	MaxContextChars      int
+	ModelMap             string
+	DefaultModel         string
+	HelperModel          string
+	Timeout              time.Duration
+	TLSCert              string
+	TLSKey               string
+	TLSAuto              bool
+	DynDNSProvider       string
+	DynDNSDomain         string
+	DynDNSToken          string
+	DynDNSInterval       time.Duration
+	IdleUnloadMinutes    int
+	TGToken              string
+	TGAllowedUsers       string
+	TGModel              string
+	TGMode               string
+	TGWebhookSecret      string
+	TiinyOSCompat        bool
+	TiinyOSUDPAddr       string
 	TiinyOSDiscoveryAddr string
-	TiinyOSHTTPAddr     string
-	TiinyOSUpgradeAddr  string
-	MCPStdio            bool
-	MCPURL              string
-	Debug               bool
+	TiinyOSHTTPAddr      string
+	TiinyOSUpgradeAddr   string
+	MCPStdio             bool
+	MCPURL               string
+	Debug                bool
 }
 
 type Bridge struct {
@@ -124,6 +125,7 @@ func newBridge(cfg Config) (*Bridge, error) {
 		ResponseHeaderTimeout: cfg.Timeout, // No total Client.Timeout so SSE streams are never killed mid-flight
 	}
 
+	globalClientTokens = cfg.ClientTokens
 	return &Bridge{
 		cfg:        cfg,
 		openaiURL:  ou,
@@ -190,6 +192,9 @@ func detectClientName(r *http.Request) string {
 	if c := strings.TrimSpace(r.Header.Get("X-Tiiny-Client")); c != "" {
 		return strings.ToLower(c)
 	}
+	if name, ok := bClientTokenFromReq(r); ok {
+		return name
+	}
 	ua := strings.ToLower(r.Header.Get("User-Agent"))
 	for _, known := range []string{"codex", "claude", "cursor", "opencode", "antigravity", "telegram", "curl", "python", "mozilla"} {
 		if strings.Contains(ua, known) {
@@ -203,6 +208,37 @@ func detectClientName(r *http.Request) string {
 		return "unknown"
 	}
 	return "other"
+}
+
+var globalClientTokens string
+
+func bClientTokenFromReq(r *http.Request) (string, bool) {
+	return matchClientTokenInList(globalClientTokens, extractClientBearerOrKey(r))
+}
+
+func extractClientBearerOrKey(r *http.Request) string {
+	auth := r.Header.Get("Authorization")
+	if strings.HasPrefix(auth, "Bearer ") {
+		return strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
+	}
+	return strings.TrimSpace(r.Header.Get("x-api-key"))
+}
+
+func matchClientTokenInList(spec, tok string) (string, bool) {
+	if spec == "" || tok == "" {
+		return "", false
+	}
+	for _, pair := range strings.Split(spec, ",") {
+		kv := strings.SplitN(strings.TrimSpace(pair), "=", 2)
+		if len(kv) != 2 {
+			continue
+		}
+		name, secret := strings.TrimSpace(kv[0]), strings.TrimSpace(kv[1])
+		if name != "" && secret != "" && tok == secret {
+			return strings.ToLower(name), true
+		}
+	}
+	return "", false
 }
 
 func normalizeErrorBytes(status int, raw []byte) []byte {
@@ -324,23 +360,24 @@ func normalizeModelsBytes(raw []byte) ([]byte, error) {
 }
 
 func (b *Bridge) checkBridgeAuth(r *http.Request) bool {
-	if b.cfg.BridgeToken == "" {
+	if b.cfg.BridgeToken == "" && b.cfg.ClientTokens == "" {
 		return true
 	}
-	auth := r.Header.Get("Authorization")
-	if strings.HasPrefix(auth, "Bearer ") && strings.TrimPrefix(auth, "Bearer ") == b.cfg.BridgeToken {
+	tok := extractClientBearerOrKey(r)
+	if tok == "" {
+		return false
+	}
+	if b.cfg.BridgeToken != "" && tok == b.cfg.BridgeToken {
 		return true
 	}
-	if r.Header.Get("x-api-key") == b.cfg.BridgeToken {
-		return true
-	}
-	return false
+	_, ok := matchClientTokenInList(b.cfg.ClientTokens, tok)
+	return ok
 }
 
 func (b *Bridge) applyUpstreamAuth(dst *http.Request, src *http.Request) {
 	tiinyTok := b.auth.Get()
 	// If bridge has its own token AND a Tiiny token is loaded, always inject it upstream.
-	if b.cfg.BridgeToken != "" && tiinyTok != "" {
+	if (b.cfg.BridgeToken != "" || b.cfg.ClientTokens != "") && tiinyTok != "" {
 		dst.Header.Set("Authorization", "Bearer "+tiinyTok)
 		return
 	}
@@ -449,11 +486,38 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/router/settings":
 		b.handleRouterSettings(w, r)
 		return
+	case "/router/client-config":
+		b.handleRouterClientConfig(w, r)
+		return
 	case "/router/hf/search":
 		b.handleRouterHFSearch(w, r)
 		return
 	case "/router/hf/files":
 		b.handleRouterHFFiles(w, r)
+		return
+	case "/router/hf/import/toolkits":
+		b.handleRouterHFImportToolkits(w, r)
+		return
+	case "/router/hf/import/inspect":
+		b.handleRouterHFImportInspect(w, r)
+		return
+	case "/router/hf/import":
+		b.handleRouterHFImport(w, r)
+		return
+	case "/router/hf/import/status":
+		b.handleRouterHFImportStatus(w, r)
+		return
+	case "/router/hf/import/jobs":
+		b.handleRouterHFImportMetadata(w, r)
+		return
+	case "/router/hf/import/config":
+		b.handleRouterHFImportMetadata(w, r)
+		return
+	case "/router/hf/import/events":
+		b.handleRouterHFImportMetadata(w, r)
+		return
+	case "/router/hf/import/residuals":
+		b.handleRouterHFImportMetadata(w, r)
 		return
 	case "/router/factory-reset":
 		b.handleRouterFactoryReset(w, r)
@@ -494,6 +558,8 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// - /ollama/*           -> Ollama upstream
 	// - /v1/*               -> OpenAI upstream (+ /v1/responses adapter, --web-tools)
 	switch {
+	case strings.HasPrefix(r.URL.Path, "/api/v1/models/import"):
+		b.proxyDevice(w, r, tiinyAPIHost, r.URL.Path, start)
 	case r.URL.Path == "/manage/auth/login":
 		b.handleAuthLogin(w, r)
 	case strings.HasPrefix(r.URL.Path, "/manage/auth/"):
@@ -599,7 +665,11 @@ func (b *Bridge) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (b *Bridge) callDevice(ctx context.Context, base *url.URL, method, path, hostHeader string, body []byte) (int, []byte, error) {
-	targetURL := joinUpstreamURL(base, path, "")
+	return b.callDeviceQuery(ctx, base, method, path, "", hostHeader, body)
+}
+
+func (b *Bridge) callDeviceQuery(ctx context.Context, base *url.URL, method, path, rawQuery, hostHeader string, body []byte) (int, []byte, error) {
+	targetURL := joinUpstreamURL(base, path, rawQuery)
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
@@ -698,6 +768,76 @@ func parseRetryAfter(val string) time.Duration {
 	return 2 * time.Second
 }
 
+func isGuardrailPath(path string) bool {
+	return strings.Contains(path, "chat/completions") ||
+		strings.Contains(path, "/responses") ||
+		strings.Contains(path, "/messages") ||
+		strings.Contains(path, "/api/chat") ||
+		strings.Contains(path, "/api/generate")
+}
+
+func (b *Bridge) prepareInferenceMap(r *http.Request, reqMap map[string]any) bool {
+	changed := false
+	if b.cfg.HelperModel != "" {
+		curM, _ := reqMap["model"].(string)
+		if strings.EqualFold(r.Header.Get("X-Tiiny-Helper"), "true") || strings.EqualFold(curM, "helper") || strings.EqualFold(curM, "fast") {
+			reqMap["model"] = b.cfg.HelperModel
+			changed = true
+		}
+	}
+	if rewriteModelInMap(reqMap, b.cfg.ModelMap, b.cfg.DefaultModel) {
+		changed = true
+	}
+	if (b.cfg.MaxOutputTokens > 0 || b.cfg.MaxContextChars > 0) && isGuardrailPath(r.URL.Path) {
+		if applyTokenGuardrails(reqMap, b.cfg.MaxOutputTokens, b.cfg.MaxContextChars) {
+			b.tokens.RecordTrim()
+		}
+		changed = true
+	}
+	if m, _ := reqMap["model"].(string); strings.TrimSpace(m) != "" {
+		b.ensureModelRunning(r.Context(), strings.TrimSpace(m))
+	}
+	return changed
+}
+
+// peekMultipartModel reads at most 4 KB of a multipart/form-data body to extract the "model" field
+// without buffering large audio uploads in RAM, then restores r.Body via io.MultiReader.
+func peekMultipartModel(r *http.Request) string {
+	head, err := io.ReadAll(io.LimitReader(r.Body, 4096))
+	r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(head), r.Body))
+	if err != nil || len(head) == 0 {
+		return ""
+	}
+	s := string(head)
+	idx := strings.Index(s, `name="model"`)
+	if idx < 0 {
+		return ""
+	}
+	rest := s[idx:]
+	sep := "\r\n\r\n"
+	pos := strings.Index(rest, sep)
+	if pos < 0 {
+		sep = "\n\n"
+		pos = strings.Index(rest, sep)
+	}
+	if pos < 0 {
+		return ""
+	}
+	val := rest[pos+len(sep):]
+	if end := strings.IndexAny(val, "\r\n"); end >= 0 {
+		val = val[:end]
+	}
+	return strings.TrimSpace(val)
+}
+
+func persistentTLSCertPaths() (string, string) {
+	const dir = "/etc/tiiny-bridge"
+	if err := os.MkdirAll(dir, 0700); err == nil {
+		return dir + "/cert.pem", dir + "/key.pem"
+	}
+	return "/tmp/tiiny-bridge-cert.pem", "/tmp/tiiny-bridge-key.pem"
+}
+
 func isInferencePath(path string) bool {
 	for _, s := range []string{"chat/completions", "/responses", "images/generations", "videos/generations", "audio/speech", "audio/transcriptions", "audio/translations", "embeddings", "/messages", "/api/chat", "/api/generate"} {
 		if strings.Contains(path, s) {
@@ -727,6 +867,11 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 	}
 	isLargeUpload := strings.HasPrefix(r.URL.Path, "/v1/files") || strings.HasPrefix(r.URL.Path, "/v1/audio/transcriptions") || strings.HasPrefix(r.URL.Path, "/v1/audio/translations") || strings.HasPrefix(r.URL.Path, "/manage/vault/")
 
+	if r.Body != nil && isLargeUpload && r.Method == http.MethodPost && strings.Contains(r.URL.Path, "audio/") {
+		if m := peekMultipartModel(r); m != "" {
+			b.ensureModelRunning(r.Context(), m)
+		}
+	}
 	var rawReq []byte
 	if r.Body != nil && !isLargeUpload {
 		var err error
@@ -740,30 +885,10 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 		if r.Method == http.MethodPost && isInferencePath(r.URL.Path) {
 			var reqMap map[string]any
 			if json.Unmarshal(rawReq, &reqMap) == nil {
-				changed := false
-				if b.cfg.HelperModel != "" {
-					curM, _ := reqMap["model"].(string)
-					if strings.EqualFold(r.Header.Get("X-Tiiny-Helper"), "true") || strings.EqualFold(curM, "helper") || strings.EqualFold(curM, "fast") {
-						reqMap["model"] = b.cfg.HelperModel
-						changed = true
-					}
-				}
-				if rewriteModelInMap(reqMap, b.cfg.ModelMap, b.cfg.DefaultModel) {
-					changed = true
-				}
-				if (b.cfg.MaxOutputTokens > 0 || b.cfg.MaxContextChars > 0) && strings.Contains(r.URL.Path, "chat/completions") {
-					if applyTokenGuardrails(reqMap, b.cfg.MaxOutputTokens, b.cfg.MaxContextChars) {
-						b.tokens.RecordTrim()
-					}
-					changed = true
-				}
-				if changed {
+				if b.prepareInferenceMap(r, reqMap) {
 					if updated, mErr := json.Marshal(reqMap); mErr == nil {
 						rawReq = updated
 					}
-				}
-				if m, _ := reqMap["model"].(string); strings.TrimSpace(m) != "" {
-					b.ensureModelRunning(r.Context(), strings.TrimSpace(m))
 				}
 			}
 		}
@@ -852,9 +977,11 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 		w.WriteHeader(resp.StatusCode)
 		flusher, _ := w.(http.Flusher)
 		reader := bufio.NewReader(resp.Body)
+		clientName := detectClientName(r)
 		for {
 			line, err := reader.ReadBytes('\n')
 			if len(line) > 0 {
+				b.tokens.RecordStreamLineUsage(clientName, line)
 				_, _ = w.Write(line)
 				if flusher != nil {
 					flusher.Flush()
@@ -927,27 +1054,52 @@ func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
+	release, ok := b.acquireInferenceSlot(r.Context())
+	if !ok {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write(normalizeErrorBytes(http.StatusServiceUnavailable, []byte(`{"error":"request_cancelled","message":"Request cancelled while waiting in NPU queue"}`)))
+		return
+	}
+	defer release()
+	b.ensureAuthFromRequest(r.Context(), r)
+
 	chatReq := responsesToChatRequest(reqMap)
+	b.prepareInferenceMap(r, chatReq)
 	chatBytes, _ := json.Marshal(chatReq)
 	targetURL, hostHeader := b.effectiveTarget(b.openaiURL, "/v1/chat/completions", "")
 
-	upReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(chatBytes))
-	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadGateway)
-		_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
-		return
-	}
-	upReq.Host = hostHeader
-	upReq.Header.Set("Content-Type", "application/json")
-	b.applyUpstreamAuth(upReq, r)
+	var resp *http.Response
+	for attempt := 1; attempt <= 3; attempt++ {
+		upReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(chatBytes))
+		if err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
+			return
+		}
+		upReq.Host = hostHeader
+		upReq.Header.Set("Content-Type", "application/json")
+		b.applyUpstreamAuth(upReq, r)
 
-	resp, err := b.httpClient.Do(upReq)
-	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadGateway)
-		_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
-		return
+		resp, err = b.httpClient.Do(upReq)
+		if err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
+			return
+		}
+		if resp.StatusCode == 529 && attempt < 3 {
+			delay := parseRetryAfter(resp.Header.Get("Retry-After"))
+			_ = resp.Body.Close()
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(delay):
+			}
+			continue
+		}
+		break
 	}
 	defer resp.Body.Close()
 
@@ -1004,6 +1156,16 @@ func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, 
 		"item":         map[string]any{"id": msgID, "type": "message", "status": "in_progress", "role": "assistant", "content": []any{}},
 	})
 
+	type streamTC struct {
+		outIdx int
+		itemID string
+		callID string
+		name   string
+		args   strings.Builder
+	}
+	tcMap := map[int]*streamTC{}
+	var tcOrder []int
+
 	var fullText strings.Builder
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
@@ -1036,6 +1198,57 @@ func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, 
 				"delta":         textDelta,
 			})
 		}
+		if tcs, ok := delta["tool_calls"].([]any); ok {
+			for _, rawTC := range tcs {
+				tcm, ok := rawTC.(map[string]any)
+				if !ok {
+					continue
+				}
+				idx := int(int64FromAny(tcm["index"]))
+				st, exists := tcMap[idx]
+				if !exists {
+					callID, _ := tcm["id"].(string)
+					if callID == "" {
+						callID = randID("call")
+					}
+					fnName := ""
+					if fn, ok := tcm["function"].(map[string]any); ok {
+						fnName, _ = fn["name"].(string)
+					}
+					st = &streamTC{
+						outIdx: 1 + len(tcOrder),
+						itemID: randID("fc"),
+						callID: callID,
+						name:   fnName,
+					}
+					tcMap[idx] = st
+					tcOrder = append(tcOrder, idx)
+					sendSSE("response.output_item.added", map[string]any{
+						"type":         "response.output_item.added",
+						"output_index": st.outIdx,
+						"item": map[string]any{
+							"id":        st.itemID,
+							"type":      "function_call",
+							"status":    "in_progress",
+							"call_id":   st.callID,
+							"name":      st.name,
+							"arguments": "",
+						},
+					})
+				}
+				if fn, ok := tcm["function"].(map[string]any); ok {
+					if argDelta, ok := fn["arguments"].(string); ok && argDelta != "" {
+						st.args.WriteString(argDelta)
+						sendSSE("response.function_call_arguments.delta", map[string]any{
+							"type":         "response.function_call_arguments.delta",
+							"item_id":      st.itemID,
+							"output_index": st.outIdx,
+							"delta":        argDelta,
+						})
+					}
+				}
+			}
+		}
 	}
 
 	joined := fullText.String()
@@ -1046,6 +1259,41 @@ func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, 
 		"content_index": 0,
 		"text":          joined,
 	})
+	outputItems := []any{
+		map[string]any{
+			"id":     msgID,
+			"type":   "message",
+			"status": "completed",
+			"role":   "assistant",
+			"content": []any{
+				map[string]any{"type": "output_text", "text": joined, "annotations": []any{}},
+			},
+		},
+	}
+	for _, idx := range tcOrder {
+		st := tcMap[idx]
+		argStr := st.args.String()
+		sendSSE("response.function_call_arguments.done", map[string]any{
+			"type":         "response.function_call_arguments.done",
+			"item_id":      st.itemID,
+			"output_index": st.outIdx,
+			"arguments":    argStr,
+		})
+		fcItem := map[string]any{
+			"id":        st.itemID,
+			"type":      "function_call",
+			"status":    "completed",
+			"call_id":   st.callID,
+			"name":      st.name,
+			"arguments": argStr,
+		}
+		sendSSE("response.output_item.done", map[string]any{
+			"type":         "response.output_item.done",
+			"output_index": st.outIdx,
+			"item":         fcItem,
+		})
+		outputItems = append(outputItems, fcItem)
+	}
 	sendSSE("response.completed", map[string]any{
 		"type": "response.completed",
 		"response": map[string]any{
@@ -1053,17 +1301,7 @@ func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, 
 			"object": "response",
 			"status": "completed",
 			"model":  model,
-			"output": []any{
-				map[string]any{
-					"id":     msgID,
-					"type":   "message",
-					"status": "completed",
-					"role":   "assistant",
-					"content": []any{
-						map[string]any{"type": "output_text", "text": joined, "annotations": []any{}},
-					},
-				},
-			},
+			"output": outputItems,
 		},
 	})
 	if b.cfg.Debug {
@@ -1249,6 +1487,7 @@ func main() {
 	flag.StringVar(&cfg.TiinyAPIKey, "tiiny-key", os.Getenv("TIINY_API_KEY"), "Tiiny API key (optional fallback/injection)")
 	flag.StringVar(&cfg.TiinyPassword, "tiiny-password", os.Getenv("TIINY_PASSWORD"), "Optional Tiiny device password for automatic login/token fetch at startup")
 	flag.StringVar(&cfg.BridgeToken, "bridge-token", os.Getenv("BRIDGE_AUTH_TOKEN"), "Optional bearer token required from remote clients")
+	flag.StringVar(&cfg.ClientTokens, "client-tokens", os.Getenv("BRIDGE_CLIENT_TOKENS"), "Optional scoped client tokens (e.g. codex=tok1,claude=tok2)")
 	flag.StringVar(&cfg.ResponsesMode, "responses-mode", envOr("TIINY_RESPONSES_MODE", "translate"), "translate | passthrough")
 	flag.StringVar(&cfg.PinnedModel, "pinned-model", os.Getenv("TIINY_PINNED_MODEL"), "Model ID to keep pinned/running on Tiiny")
 	flag.IntVar(&pinIntervalSec, "pin-interval", 20, "Model watchdog check interval in seconds")
@@ -1345,8 +1584,7 @@ func main() {
 			cfg.ListenAddr, cfg.OpenAIUpstream, cfg.ResponsesMode, maskSecret(cfg.TiinyAPIKey), cfg.BridgeToken != "")
 		var serveErr error
 		if cfg.TLSAuto && (cfg.TLSCert == "" || cfg.TLSKey == "") {
-			cfg.TLSCert = "/tmp/tiiny-bridge-cert.pem"
-			cfg.TLSKey = "/tmp/tiiny-bridge-key.pem"
+			cfg.TLSCert, cfg.TLSKey = persistentTLSCertPaths()
 			if cErr := ensureSelfSignedCert(cfg.TLSCert, cfg.TLSKey, cfg.LocalDomain, cfg.DynDNSDomain); cErr != nil {
 				log.Fatalf("tls-auto cert error: %v", cErr)
 			}
@@ -1374,4 +1612,3 @@ func main() {
 	}
 	log.Println("tiiny-bridge stopped.")
 }
-

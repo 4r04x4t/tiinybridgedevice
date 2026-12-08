@@ -217,4 +217,3 @@ func (b *Bridge) applyDiscoveredDevice(ip, transport string) error {
 	}
 	return nil
 }
-
