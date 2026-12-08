@@ -6,13 +6,21 @@ import (
 	"sync"
 )
 
-type TokenStats struct {
-	mu               sync.Mutex
-	RequestsTotal    int64 `json:"requests_total"`
+type ClientUsage struct {
+	Requests         int64 `json:"requests"`
 	PromptTokens     int64 `json:"prompt_tokens"`
 	CompletionTokens int64 `json:"completion_tokens"`
 	TotalTokens      int64 `json:"total_tokens"`
-	TrimmedRequests  int64 `json:"trimmed_requests"`
+}
+
+type TokenStats struct {
+	mu               sync.Mutex
+	RequestsTotal    int64                   `json:"requests_total"`
+	PromptTokens     int64                   `json:"prompt_tokens"`
+	CompletionTokens int64                   `json:"completion_tokens"`
+	TotalTokens      int64                   `json:"total_tokens"`
+	TrimmedRequests  int64                   `json:"trimmed_requests"`
+	clients          map[string]*ClientUsage
 }
 
 func (s *TokenStats) Snapshot() map[string]int64 {
@@ -27,6 +35,26 @@ func (s *TokenStats) Snapshot() map[string]int64 {
 	}
 }
 
+func (s *TokenStats) SnapshotWithClients() map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[string]any{
+		"requests_total":    s.RequestsTotal,
+		"prompt_tokens":     s.PromptTokens,
+		"completion_tokens": s.CompletionTokens,
+		"total_tokens":      s.TotalTokens,
+		"trimmed_requests":  s.TrimmedRequests,
+	}
+	if len(s.clients) > 0 {
+		clientsCopy := make(map[string]ClientUsage, len(s.clients))
+		for k, v := range s.clients {
+			clientsCopy[k] = *v
+		}
+		out["clients"] = clientsCopy
+	}
+	return out
+}
+
 func (s *TokenStats) RecordTrim() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -34,6 +62,10 @@ func (s *TokenStats) RecordTrim() {
 }
 
 func (s *TokenStats) RecordUsageFromBytes(raw []byte) {
+	s.RecordClientUsageFromBytes("", raw)
+}
+
+func (s *TokenStats) RecordClientUsageFromBytes(client string, raw []byte) {
 	var parsed map[string]any
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return
@@ -61,6 +93,20 @@ func (s *TokenStats) RecordUsageFromBytes(raw []byte) {
 	s.PromptTokens += prompt
 	s.CompletionTokens += comp
 	s.TotalTokens += total
+	if client != "" {
+		if s.clients == nil {
+			s.clients = make(map[string]*ClientUsage)
+		}
+		cu, exists := s.clients[client]
+		if !exists {
+			cu = &ClientUsage{}
+			s.clients[client] = cu
+		}
+		cu.Requests++
+		cu.PromptTokens += prompt
+		cu.CompletionTokens += comp
+		cu.TotalTokens += total
+	}
 }
 
 func int64FromAny(v any) int64 {

@@ -44,6 +44,7 @@ type Config struct {
 	MaxContextChars int
 	ModelMap        string
 	DefaultModel    string
+	HelperModel     string
 	Timeout         time.Duration
 	TLSCert        string
 	TLSKey         string
@@ -77,6 +78,7 @@ type Bridge struct {
 	wifiURL    *url.URL
 	state      *TransportState
 	npuSem     chan struct{}
+	adminSem   chan struct{}
 	tokens     *TokenStats
 	auth       *AuthStore
 	httpClient *http.Client
@@ -132,6 +134,7 @@ func newBridge(cfg Config) (*Bridge, error) {
 		state:      &TransportState{activeTransport: "default"},
 		tokens:     &TokenStats{},
 		npuSem:     make(chan struct{}, 1),
+		adminSem:   make(chan struct{}, 2),
 		auth:       newAuthStore(cfg.TiinyAPIKey),
 		httpClient: &http.Client{Transport: transport},
 	}, nil
@@ -157,6 +160,49 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (b *Bridge) acquireAdminSlot(ctx context.Context) bool {
+	if b.adminSem == nil {
+		return true
+	}
+	select {
+	case b.adminSem <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	case <-time.After(10 * time.Second):
+		return false
+	}
+}
+
+func (b *Bridge) releaseAdminSlot() {
+	if b.adminSem == nil {
+		return
+	}
+	select {
+	case <-b.adminSem:
+	default:
+	}
+}
+
+func detectClientName(r *http.Request) string {
+	if c := strings.TrimSpace(r.Header.Get("X-Tiiny-Client")); c != "" {
+		return strings.ToLower(c)
+	}
+	ua := strings.ToLower(r.Header.Get("User-Agent"))
+	for _, known := range []string{"codex", "claude", "cursor", "opencode", "antigravity", "telegram", "curl", "python", "mozilla"} {
+		if strings.Contains(ua, known) {
+			if known == "mozilla" {
+				return "webui"
+			}
+			return known
+		}
+	}
+	if ua == "" {
+		return "unknown"
+	}
+	return "other"
 }
 
 func normalizeErrorBytes(status int, raw []byte) []byte {
@@ -335,7 +381,7 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/stats" {
-		writeJSON(w, http.StatusOK, b.tokens.Snapshot())
+		writeJSON(w, http.StatusOK, b.tokens.SnapshotWithClients())
 		return
 	}
 	if r.URL.Path == "/telegram/webhook" && r.Method == http.MethodPost {
@@ -358,6 +404,13 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/mcp" {
 		b.handleMCPHTTP(w, r)
 		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/router/") {
+		if !b.acquireAdminSlot(r.Context()) {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": map[string]any{"message": "router busy", "type": "server_error", "code": "router_busy"}})
+			return
+		}
+		defer b.releaseAdminSlot()
 	}
 	switch r.URL.Path {
 	case "/router/info":
@@ -682,6 +735,13 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 			var reqMap map[string]any
 			if json.Unmarshal(rawReq, &reqMap) == nil {
 				changed := false
+				if b.cfg.HelperModel != "" {
+					curM, _ := reqMap["model"].(string)
+					if strings.EqualFold(r.Header.Get("X-Tiiny-Helper"), "true") || strings.EqualFold(curM, "helper") || strings.EqualFold(curM, "fast") {
+						reqMap["model"] = b.cfg.HelperModel
+						changed = true
+					}
+				}
 				if rewriteModelInMap(reqMap, b.cfg.ModelMap, b.cfg.DefaultModel) {
 					changed = true
 				}
@@ -818,7 +878,7 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 			ctype = "application/json"
 		}
 	} else if strings.Contains(ctype, "application/json") {
-		b.tokens.RecordUsageFromBytes(rawResp)
+		b.tokens.RecordClientUsageFromBytes(detectClientName(r), rawResp)
 		if strings.HasPrefix(r.URL.Path, "/manage/auth/") {
 			if tok := extractTokenFromJSON(rawResp); tok != "" {
 				b.auth.Set(tok)
@@ -905,7 +965,7 @@ func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, 
 			_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
 			return
 		}
-		b.tokens.RecordUsageFromBytes(rawResp)
+		b.tokens.RecordClientUsageFromBytes(detectClientName(r), rawResp)
 		writeJSON(w, http.StatusOK, chatToResponsesResponse(chatResp, model))
 		if b.cfg.Debug {
 			log.Printf("POST /v1/responses(->chat) -> 200 (%s)", time.Since(start).Round(time.Millisecond))
@@ -1192,6 +1252,7 @@ func main() {
 	flag.IntVar(&cfg.MaxContextChars, "max-context-chars", 0, "Optional max prompt/messages char budget before trimming oldest turns (0 = disabled)")
 	flag.StringVar(&cfg.ModelMap, "model-map", os.Getenv("TIINY_MODEL_MAP"), "Comma-separated model rewrites (e.g. deepseek-chat=Qwen/Qwen3-Coder-Next,*=Qwen/Qwen3-Coder-Next)")
 	flag.StringVar(&cfg.DefaultModel, "default-model", os.Getenv("TIINY_DEFAULT_MODEL"), "Fallback model ID when request model is empty")
+	flag.StringVar(&cfg.HelperModel, "helper-model", os.Getenv("TIINY_HELPER_MODEL"), "Optional fast helper model ID when X-Tiiny-Helper: true or model=helper/fast")
 	flag.IntVar(&timeoutSec, "timeout", 240, "Upstream response header timeout in seconds")
 	flag.StringVar(&cfg.TLSCert, "tls-cert", os.Getenv("BRIDGE_TLS_CERT"), "Optional TLS cert file")
 	flag.StringVar(&cfg.TLSKey, "tls-key", os.Getenv("BRIDGE_TLS_KEY"), "Optional TLS key file")
