@@ -355,6 +355,9 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/router/info":
 		b.handleRouterInfo(w, r)
 		return
+	case "/router/autostart":
+		b.handleRouterAutoStart(w, r)
+		return
 	case "/router/factory-reset":
 		b.handleRouterFactoryReset(w, r)
 		return

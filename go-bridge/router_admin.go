@@ -45,6 +45,83 @@ func (b *Bridge) handleRouterInfo(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func isValidModelID(s string) bool {
+	for _, r := range s {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '/' || r == '-' || r == '_' || r == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+func persistPinnedModelInit(model string) (bool, error) {
+	const initPath = "/etc/init.d/tiiny-bridge"
+	raw, err := os.ReadFile(initPath)
+	if err != nil {
+		return false, err
+	}
+	lines := strings.Split(string(raw), "\n")
+	updated := false
+	for i, line := range lines {
+		if strings.HasPrefix(line, "TIINY_PINNED_MODEL=") {
+			lines[i] = fmt.Sprintf(`TIINY_PINNED_MODEL="%s"`, model)
+			updated = true
+			break
+		}
+	}
+	if !updated {
+		return false, fmt.Errorf("TIINY_PINNED_MODEL not found in %s", initPath)
+	}
+	return true, os.WriteFile(initPath, []byte(strings.Join(lines, "\n")), 0755)
+}
+
+func (b *Bridge) handleRouterAutoStart(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		b.state.mu.RLock()
+		wd := b.state.watchdog
+		pinned := b.cfg.PinnedModel
+		b.state.mu.RUnlock()
+		writeJSON(w, http.StatusOK, map[string]any{"pinned_model": pinned, "watchdog": wd})
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		PinnedModel string `json:"pinned_model"`
+		Persist     bool   `json:"persist"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(`{"error":"invalid_request","message":"Invalid JSON body"}`)))
+		return
+	}
+	model := strings.TrimSpace(req.PinnedModel)
+	if !isValidModelID(model) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(`{"error":"invalid_request","message":"Invalid model ID characters"}`)))
+		return
+	}
+	b.SetPinnedModel(model)
+	persisted := false
+	persistNote := ""
+	if req.Persist {
+		ok, err := persistPinnedModelInit(model)
+		persisted = ok
+		if err != nil {
+			persistNote = err.Error()
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"pinned_model": model,
+		"persisted":    persisted,
+		"persist_note": persistNote,
+	})
+}
+
 func (b *Bridge) handleRouterFactoryReset(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)

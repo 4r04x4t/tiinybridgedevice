@@ -98,7 +98,7 @@ func (b *Bridge) startMonitorLoop(ctx context.Context) {
 	}
 
 	b.refreshTransport(ctx)
-	if b.cfg.PinnedModel != "" {
+	if b.getPinnedModel() != "" {
 		b.checkAndPinModel(ctx)
 	}
 
@@ -111,15 +111,39 @@ func (b *Bridge) startMonitorLoop(ctx context.Context) {
 			return
 		case <-ticker.C:
 			b.refreshTransport(ctx)
-			if b.cfg.PinnedModel != "" {
+			if b.getPinnedModel() != "" {
 				b.checkAndPinModel(ctx)
 			}
 		}
 	}
 }
 
+func (b *Bridge) getPinnedModel() string {
+	b.state.mu.RLock()
+	defer b.state.mu.RUnlock()
+	return b.cfg.PinnedModel
+}
+
+// SetPinnedModel updates the runtime pinned model and triggers an immediate check if non-empty.
+func (b *Bridge) SetPinnedModel(model string) {
+	b.state.mu.Lock()
+	b.cfg.PinnedModel = strings.TrimSpace(model)
+	b.state.watchdog.PinnedModel = b.cfg.PinnedModel
+	if b.cfg.PinnedModel == "" {
+		b.state.watchdog.IsLoaded = false
+		b.state.watchdog.LastError = ""
+	}
+	b.state.mu.Unlock()
+	if strings.TrimSpace(model) != "" {
+		go b.checkAndPinModel(context.Background())
+	}
+}
+
 func (b *Bridge) checkAndPinModel(ctx context.Context) {
-	target := b.cfg.PinnedModel
+	target := b.getPinnedModel()
+	if target == "" {
+		return
+	}
 	base := b.activeDeviceURL()
 	if base == nil {
 		b.setWatchdogError("no device IP configured (--device-ip or --wifi-ip)")
