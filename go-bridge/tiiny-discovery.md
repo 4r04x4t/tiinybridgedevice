@@ -101,6 +101,12 @@ The following native sequence successfully imported `Bahushruth/Qwen3.6-35B-A3B-
 
 This avoids third-party GGUF conversion by choosing a safetensors uncensored variant whose base matches a Tiiny toolkit. It is a catalog/base-version workaround, not an authentication or access-control bypass.
 
+### Verified Uncensored 9B Import
+
+The safetensors repository `wangzhang/Qwen3.5-9B-abliterated` imported successfully with the cached `qwen3.5-9b` toolkit. It reached `100%` through the native `downloading` and `replacing` stages, appears in `/api/v1/models` as an 18.84 GB model, and was started through the bridge. A non-streaming `/v1/chat/completions` request returned HTTP `200`, with about 365 prompt tokens, 76 completion tokens, and the visible response `"Yes, I'm running right now."`.
+
+OpenWebUI remains reachable through `/webapp/9891/...`, but its Ollama integration reports `"WebUI could not connect to Ollama"` even though `wa-openwebui-ollama` appears in `/api/v1/webapp/running`. Stop/start through `/api/v1/webapp/stop` and `/api/v1/webapp/start` did not recover the sidecar. Until Ollama runs, OpenWebUI cannot provide the arbitrary-GGUF fallback. Native HF imports still work when the repository resolves to one of Tiiny's cached toolkit base models.
+
 ## Bridge Bypass Facade
 
 `go-bridge/hf_import.go` preserves the native importer and adds router-admin aliases:
