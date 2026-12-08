@@ -17,6 +17,8 @@ TIINY_WIFI_IP=""                 # Optional: Wi-Fi Tiiny IP (failover or Wi-Fi-o
 TIINYOS_COMPAT="false"           # Set "true" for TiinyOS desktop / tiinyos-linux relay on UDP 39217 + TCP 39218/80/5555 (requires uhttpd stopped)
 TIINY_PINNED_MODEL=""            # Optional: e.g. "Qwen/Qwen3-Coder-Next"
 TIINY_PIN_FORCE_RELOAD="true"    # If start fails, unload_all -> start
+TIINY_IDLE_UNLOAD_MINUTES="15"   # Auto-unload idle NPU models after N min (0 = disabled)
+TIINY_DEFAULT_MODEL=""           # Fallback model ID when client leaves model empty
 TIINY_WEB_TOOLS="true"           # Enable built-in web_search/web_fetch tools
 TIINY_MAX_OUTPUT_TOKENS="4096"   # Optional output token cap (0 = unlimited)
 TIINY_MAX_CONTEXT_CHARS="48000"  # Optional context char budget before trimming (0 = disabled)
@@ -51,6 +53,8 @@ start_service() {
     [ -n "$TIINYOS_COMPAT" ] && procd_append_param env "TIINYOS_COMPAT=$TIINYOS_COMPAT"
     [ -n "$TIINY_PINNED_MODEL" ] && procd_append_param env "TIINY_PINNED_MODEL=$TIINY_PINNED_MODEL"
     [ -n "$TIINY_PIN_FORCE_RELOAD" ] && procd_append_param env "TIINY_PIN_FORCE_RELOAD=$TIINY_PIN_FORCE_RELOAD"
+    [ -n "$TIINY_IDLE_UNLOAD_MINUTES" ] && procd_append_param env "TIINY_IDLE_UNLOAD_MINUTES=$TIINY_IDLE_UNLOAD_MINUTES"
+    [ -n "$TIINY_DEFAULT_MODEL" ] && procd_append_param env "TIINY_DEFAULT_MODEL=$TIINY_DEFAULT_MODEL"
     [ -n "$TIINY_WEB_TOOLS" ] && procd_append_param env "TIINY_WEB_TOOLS=$TIINY_WEB_TOOLS"
     [ -n "$TIINY_API_KEY" ] && procd_append_param env "TIINY_API_KEY=$TIINY_API_KEY"
     [ -n "$TIINY_PASSWORD" ] && procd_append_param env "TIINY_PASSWORD=$TIINY_PASSWORD"

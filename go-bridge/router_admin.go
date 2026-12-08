@@ -318,24 +318,228 @@ func (b *Bridge) handleRouterWifi(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func genWGKeyPair() (priv, pub string, err error) {
+	pOut, err := exec.Command("wg", "genkey").Output()
+	if err != nil {
+		return "", "", err
+	}
+	priv = strings.TrimSpace(string(pOut))
+	cmd := exec.Command("wg", "pubkey")
+	cmd.Stdin = strings.NewReader(priv + "\n")
+	pubOut, err := cmd.Output()
+	if err != nil {
+		return "", "", err
+	}
+	return priv, strings.TrimSpace(string(pubOut)), nil
+}
+
 func (b *Bridge) handleRouterVPN(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
+	_, hasWG := exec.LookPath("wg")
+	if r.Method == http.MethodGet {
+		wgAddr := runCmdTrimmed("ip", "-4", "addr", "show", "wg0")
+		wgShow := ""
+		if hasWG == nil {
+			wgShow = runCmdTrimmed("wg", "show")
+		}
+		pubBytes, _ := os.ReadFile("/etc/wireguard/router.pub")
+		writeJSON(w, http.StatusOK, map[string]any{
+			"wireguard_installed": hasWG == nil,
+			"router_pubkey":       strings.TrimSpace(string(pubBytes)),
+			"wg0_addr":            wgAddr,
+			"wg_show":             wgShow,
+			"tailscale_ip":        detectTailscaleIP(),
+			"listen_addr":         b.cfg.ListenAddr,
+		})
+		return
+	}
+	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	_, hasWG := exec.LookPath("wg")
-	wgAddr := runCmdTrimmed("ip", "-4", "addr", "show", "wg0")
-	wgShow := ""
-	if hasWG == nil {
-		wgShow = runCmdTrimmed("wg", "show")
+	if hasWG != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": "wireguard-tools (wg) not installed"}})
+		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"wireguard_installed": hasWG == nil,
-		"wg0_addr":            wgAddr,
-		"wg_show":             wgShow,
-		"tailscale_ip":        detectTailscaleIP(),
-		"listen_addr":         b.cfg.ListenAddr,
+	var req struct {
+		Action       string `json:"action"`
+		Address      string `json:"address"`
+		ListenPort   int    `json:"listen_port"`
+		PeerName     string `json:"peer_name"`
+		ClientPubKey string `json:"client_pubkey"`
+		AllowedIP    string `json:"allowed_ip"`
+		Endpoint     string `json:"endpoint"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	switch req.Action {
+	case "setup_server":
+		addr := strings.TrimSpace(req.Address)
+		if addr == "" {
+			addr = "10.66.66.1/24"
+		}
+		port := req.ListenPort
+		if port <= 0 {
+			port = 51820
+		}
+		_ = os.MkdirAll("/etc/wireguard", 0700)
+		privBytes, pErr := os.ReadFile("/etc/wireguard/router.key")
+		pubBytes, pubErr := os.ReadFile("/etc/wireguard/router.pub")
+		priv, pub := strings.TrimSpace(string(privBytes)), strings.TrimSpace(string(pubBytes))
+		if pErr != nil || pubErr != nil || priv == "" {
+			var gErr error
+			priv, pub, gErr = genWGKeyPair()
+			if gErr != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]any{"error": gErr.Error()})
+				return
+			}
+			_ = os.WriteFile("/etc/wireguard/router.key", []byte(priv+"\n"), 0600)
+			_ = os.WriteFile("/etc/wireguard/router.pub", []byte(pub+"\n"), 0644)
+		}
+		_ = exec.Command("uci", "set", "network.wg0=interface").Run()
+		_ = exec.Command("uci", "set", "network.wg0.proto=wireguard").Run()
+		_ = exec.Command("uci", "set", "network.wg0.private_key="+priv).Run()
+		_ = exec.Command("uci", "set", fmt.Sprintf("network.wg0.listen_port=%d", port)).Run()
+		_ = exec.Command("uci", "delete", "network.wg0.addresses").Run()
+		_ = exec.Command("uci", "add_list", "network.wg0.addresses="+addr).Run()
+		_ = exec.Command("uci", "commit", "network").Run()
+		_ = exec.Command("uci", "add_list", "firewall.@zone[0].network=wg0").Run()
+		_ = exec.Command("uci", "set", "firewall.allow_wg=rule").Run()
+		_ = exec.Command("uci", "set", "firewall.allow_wg.name=Allow-WireGuard").Run()
+		_ = exec.Command("uci", "set", "firewall.allow_wg.src=wan").Run()
+		_ = exec.Command("uci", "set", fmt.Sprintf("firewall.allow_wg.dest_port=%d", port)).Run()
+		_ = exec.Command("uci", "set", "firewall.allow_wg.proto=udp").Run()
+		_ = exec.Command("uci", "set", "firewall.allow_wg.target=ACCEPT").Run()
+		_ = exec.Command("uci", "commit", "firewall").Run()
+		_ = exec.Command("/etc/init.d/network", "reload").Run()
+		_ = exec.Command("/etc/init.d/firewall", "reload").Run()
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "address": addr, "listen_port": port, "router_pubkey": pub})
+
+	case "add_peer":
+		clientPriv := ""
+		clientPub := strings.TrimSpace(req.ClientPubKey)
+		if clientPub == "" {
+			var gErr error
+			clientPriv, clientPub, gErr = genWGKeyPair()
+			if gErr != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]any{"error": gErr.Error()})
+				return
+			}
+		}
+		allowedIP := strings.TrimSpace(req.AllowedIP)
+		if allowedIP == "" {
+			allowedIP = "10.66.66.2/32"
+		}
+		desc := sanitizeShellValue(req.PeerName)
+		if desc == "" {
+			desc = "remote-client"
+		}
+		sec := runCmdTrimmed("uci", "add", "network", "wireguard_wg0")
+		if sec != "" {
+			_ = exec.Command("uci", "set", "network."+sec+".description="+desc).Run()
+			_ = exec.Command("uci", "set", "network."+sec+".public_key="+clientPub).Run()
+			_ = exec.Command("uci", "set", "network."+sec+".route_allowed_ips=1").Run()
+			_ = exec.Command("uci", "add_list", "network."+sec+".allowed_ips="+allowedIP).Run()
+			_ = exec.Command("uci", "commit", "network").Run()
+			_ = exec.Command("/etc/init.d/network", "reload").Run()
+		}
+		routerPubBytes, _ := os.ReadFile("/etc/wireguard/router.pub")
+		routerPub := strings.TrimSpace(string(routerPubBytes))
+		ep := strings.TrimSpace(req.Endpoint)
+		if ep == "" {
+			ep = b.cfg.DynDNSDomain
+		}
+		if ep == "" {
+			ep = "<YOUR_PUBLIC_IP_OR_DYNDNS>"
+		}
+		privLine := "<YOUR_CLIENT_PRIVATE_KEY>"
+		if clientPriv != "" {
+			privLine = clientPriv
+		}
+		conf := fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = %s\n\n[Peer]\nPublicKey = %s\nEndpoint = %s:51820\nAllowedIPs = 10.66.66.0/24, 192.168.1.0/24\nPersistentKeepalive = 25\n",
+			privLine, allowedIP, routerPub, ep)
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "client_pubkey": clientPub, "allowed_ip": allowedIP, "client_conf": conf})
+
+	default:
+		w.WriteHeader(http.StatusBadRequest)
+	}
+}
+
+func (b *Bridge) handleRouterSettings(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"idle_unload_minutes": b.cfg.IdleUnloadMinutes,
+			"max_output_tokens":   b.cfg.MaxOutputTokens,
+			"max_context_chars":   b.cfg.MaxContextChars,
+			"default_model":       b.cfg.DefaultModel,
+			"responses_mode":      b.cfg.ResponsesMode,
+			"web_tools":           b.cfg.WebTools,
+			"tiinyos_compat":      b.cfg.TiinyOSCompat,
+			"lan_passthrough":     b.cfg.LanPassthrough,
+			"offline_mode":        b.cfg.OfflineMode,
+		})
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		IdleUnloadMinutes int    `json:"idle_unload_minutes"`
+		MaxOutputTokens   int    `json:"max_output_tokens"`
+		MaxContextChars   int    `json:"max_context_chars"`
+		DefaultModel      string `json:"default_model"`
+		ResponsesMode     string `json:"responses_mode"`
+		WebTools          bool   `json:"web_tools"`
+		TiinyOSCompat     bool   `json:"tiinyos_compat"`
+		LanPassthrough    bool   `json:"lan_passthrough"`
+		OfflineMode       bool   `json:"offline_mode"`
+		Restart           bool   `json:"restart"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	b.cfg.IdleUnloadMinutes = req.IdleUnloadMinutes
+	b.cfg.MaxOutputTokens = req.MaxOutputTokens
+	b.cfg.MaxContextChars = req.MaxContextChars
+	b.cfg.DefaultModel = strings.TrimSpace(req.DefaultModel)
+	if req.ResponsesMode == "translate" || req.ResponsesMode == "passthrough" {
+		b.cfg.ResponsesMode = req.ResponsesMode
+	}
+	b.cfg.WebTools = req.WebTools
+	b.cfg.TiinyOSCompat = req.TiinyOSCompat
+	b.cfg.LanPassthrough = req.LanPassthrough
+	b.cfg.OfflineMode = req.OfflineMode
+
+	boolStr := func(v bool) string {
+		if v {
+			return "true"
+		}
+		return "false"
+	}
+	persisted, pErr := persistInitEnvVars(map[string]string{
+		"TIINY_IDLE_UNLOAD_MINUTES": fmt.Sprintf("%d", req.IdleUnloadMinutes),
+		"TIINY_MAX_OUTPUT_TOKENS":   fmt.Sprintf("%d", req.MaxOutputTokens),
+		"TIINY_MAX_CONTEXT_CHARS":   fmt.Sprintf("%d", req.MaxContextChars),
+		"TIINY_DEFAULT_MODEL":       req.DefaultModel,
+		"TIINY_WEB_TOOLS":           boolStr(req.WebTools),
+		"TIINYOS_COMPAT":            boolStr(req.TiinyOSCompat),
+		"BRIDGE_LAN_PASSTHROUGH":    boolStr(req.LanPassthrough),
+		"BRIDGE_OFFLINE":            boolStr(req.OfflineMode),
 	})
+	note := ""
+	if pErr != nil {
+		note = pErr.Error()
+	}
+	if persisted && req.Restart {
+		go func() {
+			time.Sleep(500 * time.Millisecond)
+			_ = exec.Command("/etc/init.d/tiiny-bridge", "restart").Run()
+		}()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"persisted": persisted, "persist_note": note, "restarting": persisted && req.Restart})
 }
 
 func (b *Bridge) handleRouterSelfTest(w http.ResponseWriter, r *http.Request) {

@@ -393,6 +393,9 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/router/token":
 		b.handleRouterToken(w, r)
 		return
+	case "/router/settings":
+		b.handleRouterSettings(w, r)
+		return
 	case "/router/factory-reset":
 		b.handleRouterFactoryReset(w, r)
 		return
@@ -1194,7 +1197,11 @@ func main() {
 	flag.StringVar(&cfg.DynDNSToken, "dyndns-token", os.Getenv("DYNDNS_TOKEN"), "DynDNS update token")
 	dyndnsIntervalMin := 5
 	flag.IntVar(&dyndnsIntervalMin, "dyndns-interval", 5, "DynDNS update interval in minutes")
-	flag.IntVar(&cfg.IdleUnloadMinutes, "idle-unload-minutes", 15, "Auto-unload idle NPU models after N minutes to quiet Tiiny fan (0 = disabled)")
+	idleEnv := 15
+	if v := strings.TrimSpace(os.Getenv("TIINY_IDLE_UNLOAD_MINUTES")); v != "" {
+		_, _ = fmt.Sscanf(v, "%d", &idleEnv)
+	}
+	flag.IntVar(&cfg.IdleUnloadMinutes, "idle-unload-minutes", idleEnv, "Auto-unload idle NPU models after N minutes to quiet Tiiny fan (0 = disabled)")
 	flag.StringVar(&cfg.TGToken, "tg-token", os.Getenv("TELEGRAM_BOT_TOKEN"), "Optional Telegram Bot API token")
 	flag.StringVar(&cfg.TGAllowedUsers, "tg-allowed-users", os.Getenv("TELEGRAM_ALLOWED_USERS"), "Comma-separated allowed Telegram numeric user IDs")
 	flag.StringVar(&cfg.TGModel, "tg-model", os.Getenv("TELEGRAM_MODEL"), "Default model ID for Telegram chat (auto-detected if empty)")

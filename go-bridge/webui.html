@@ -287,8 +287,19 @@
         <pre id="routerWifiOut">Checking...</pre>
       </div>
       <div class="card">
-        <h2>Remote Access: WireGuard &amp; Tailscale (/router/vpn)</h2>
-        <button class="sec" onclick="loadVPN()">Refresh VPN Status</button>
+        <h2>WireGuard Server &amp; Tailscale (/router/vpn)</h2>
+        <div class="row">
+          <button onclick="setupWGServer()">1-Click Setup WG Server (wg0 :51820)</button>
+          <button class="sec" onclick="loadVPN()">Refresh VPN</button>
+        </div>
+        <label>Add WireGuard Client Peer (leave pubkey blank to auto-generate config)</label>
+        <div class="row">
+          <input id="wgPeerName" placeholder="Name (e.g. phone)" style="flex:1" />
+          <input id="wgAllowedIP" value="10.66.66.2/32" style="width:130px" />
+          <input id="wgEndpoint" placeholder="Public IP or DynDNS domain" style="flex:1" />
+        </div>
+        <input id="wgPeerPub" placeholder="Optional client public key (auto-generated if empty)" style="margin-top:6px" />
+        <button class="sec" onclick="addWGPeer()">Add Peer &amp; Generate .conf</button>
         <pre id="vpnOut">Checking...</pre>
       </div>
       <div class="card">
@@ -427,6 +438,27 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         <pre id="tiinySysOut">Select a Tiiny system action above.</pre>
       </div>
       <div class="card">
+        <h2>Bridge Settings &amp; Guardrails (/router/settings)</h2>
+        <div class="row">
+          <div style="flex:1"><label>Idle Unload (min, 0=off)</label><input id="setIdle" type="number" value="15" /></div>
+          <div style="flex:1"><label>Max Output Tokens</label><input id="setMaxOut" type="number" value="4096" /></div>
+          <div style="flex:1"><label>Max Context Chars</label><input id="setMaxCtx" type="number" value="48000" /></div>
+        </div>
+        <label>Default Fallback Model</label>
+        <input id="setDefModel" placeholder="optional fallback model ID" />
+        <div class="row" style="margin-top:8px">
+          <label style="display:flex;align-items:center;gap:5px"><input id="setWebTools" type="checkbox" style="width:auto" /> WebTools</label>
+          <label style="display:flex;align-items:center;gap:5px"><input id="setTiinyOS" type="checkbox" style="width:auto" /> TiinyOS Compat</label>
+          <label style="display:flex;align-items:center;gap:5px"><input id="setLanPass" type="checkbox" style="width:auto" /> LAN Passthrough</label>
+          <label style="display:flex;align-items:center;gap:5px"><input id="setOffline" type="checkbox" style="width:auto" /> Offline Mode</label>
+        </div>
+        <div class="row">
+          <button onclick="saveSettings(false)">Apply Live</button>
+          <button class="sec" onclick="saveSettings(true)">Save to Boot &amp; Restart</button>
+        </div>
+        <pre id="settingsOut">Loading...</pre>
+      </div>
+      <div class="card">
         <h2>Factory Reset (OpenWrt Overlay Wipe)</h2>
         <p style="font-size:12px;color:var(--muted)">Runs <code>firstboot -y &amp;&amp; reboot</code>. Wipes writable overlay and resets to the flashed image defaults.</p>
         <button class="warn" onclick="confirmAction('Factory Reset', 'This will wipe /overlay and reboot the router.', doFactoryReset)">Factory Reset Router</button>
@@ -491,7 +523,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
       document.getElementById(id).classList.add('active');
       btn.classList.add('active');
-      if (id === 'firmware') loadRouterInfo();
+      if (id === 'firmware') { loadRouterInfo(); loadSettings(); }
       if (id === 'models') loadModels();
       if (id === 'network') { listVaultFiles(); loadRouterWifi(); loadVPN(); loadDynDNS(); }
       if (id === 'telegram') loadTelegram();
@@ -875,6 +907,54 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       }
     }
     async function loadVPN() { setPre('vpnOut', (await api('/router/vpn')).data); }
+    async function setupWGServer() {
+      setPre('vpnOut', 'Configuring wg0 (10.66.66.1/24 :51820) + firewall...');
+      setPre('vpnOut', (await api('/router/vpn', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:'setup_server', address:'10.66.66.1/24', listen_port:51820}) })).data);
+    }
+    async function addWGPeer() {
+      const res = await api('/router/vpn', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({
+          action:'add_peer',
+          peer_name:document.getElementById('wgPeerName').value,
+          allowed_ip:document.getElementById('wgAllowedIP').value,
+          endpoint:document.getElementById('wgEndpoint').value,
+          client_pubkey:document.getElementById('wgPeerPub').value
+        })
+      });
+      setPre('vpnOut', res.data?.client_conf || res.data);
+    }
+    async function loadSettings() {
+      const res = await api('/router/settings');
+      setPre('settingsOut', res.data);
+      if (res.data && typeof res.data === 'object') {
+        document.getElementById('setIdle').value = res.data.idle_unload_minutes ?? 15;
+        document.getElementById('setMaxOut').value = res.data.max_output_tokens ?? 0;
+        document.getElementById('setMaxCtx').value = res.data.max_context_chars ?? 0;
+        document.getElementById('setDefModel').value = res.data.default_model || '';
+        document.getElementById('setWebTools').checked = !!res.data.web_tools;
+        document.getElementById('setTiinyOS').checked = !!res.data.tiinyos_compat;
+        document.getElementById('setLanPass').checked = !!res.data.lan_passthrough;
+        document.getElementById('setOffline').checked = !!res.data.offline_mode;
+      }
+    }
+    async function saveSettings(restart) {
+      const res = await api('/router/settings', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({
+          idle_unload_minutes: Number(document.getElementById('setIdle').value) || 0,
+          max_output_tokens: Number(document.getElementById('setMaxOut').value) || 0,
+          max_context_chars: Number(document.getElementById('setMaxCtx').value) || 0,
+          default_model: document.getElementById('setDefModel').value,
+          web_tools: document.getElementById('setWebTools').checked,
+          tiinyos_compat: document.getElementById('setTiinyOS').checked,
+          lan_passthrough: document.getElementById('setLanPass').checked,
+          offline_mode: document.getElementById('setOffline').checked,
+          restart
+        })
+      });
+      setPre('settingsOut', res.data);
+    }
     async function loadDynDNS() {
       const res = await api('/router/dyndns');
       setPre('dynOut', res.data);
@@ -1114,6 +1194,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         ['GET', '/router/dyndns', 'HTTPS auto-TLS & DuckDNS / dynv6 DynDNS config'],
         ['GET', '/router/logs', 'Live ring-buffer bridge logs'],
         ['GET', '/router/token', 'Reveal/copy active Tiiny API key'],
+        ['GET', '/router/settings', 'Get/Set idle unload, guardrails, WebTools, TiinyOS & Offline mode'],
         ['POST', '/router/factory-reset', 'OpenWrt overlay wipe (requires confirm:RESET)', '{"confirm":"RESET"}'],
         ['POST', '/router/upload-sysupgrade', 'Stream & flash OpenWrt sysupgrade.bin'],
         ['POST', '/router/upload-tplink', 'Stream & flash TP-Link stock firmware (mtd)'],
