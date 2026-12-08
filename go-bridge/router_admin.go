@@ -191,8 +191,9 @@ func (b *Bridge) handleRouterTelegram(w http.ResponseWriter, r *http.Request) {
 			"allowed_users": b.cfg.TGAllowedUsers,
 			"model":         b.cfg.TGModel,
 			"mode":          b.cfg.TGMode,
-			"secret_set":    b.cfg.TGWebhookSecret != "",
-			"offline_mode":  b.cfg.OfflineMode,
+			"secret_set":       b.cfg.TGWebhookSecret != "",
+			"bridge_token_set": b.cfg.BridgeToken != "",
+			"offline_mode":     b.cfg.OfflineMode,
 		})
 		return
 	}
@@ -206,6 +207,7 @@ func (b *Bridge) handleRouterTelegram(w http.ResponseWriter, r *http.Request) {
 		Model         string `json:"model"`
 		Mode          string `json:"mode"`
 		WebhookSecret string `json:"webhook_secret"`
+		BridgeToken   string `json:"bridge_token"`
 		OfflineMode   *bool  `json:"offline_mode"`
 		Restart       bool   `json:"restart"`
 	}
@@ -227,6 +229,9 @@ func (b *Bridge) handleRouterTelegram(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.TrimSpace(req.WebhookSecret) != "" {
 		updates["TELEGRAM_WEBHOOK_SECRET"] = req.WebhookSecret
+	}
+	if strings.TrimSpace(req.BridgeToken) != "" {
+		updates["BRIDGE_AUTH_TOKEN"] = req.BridgeToken
 	}
 	if req.OfflineMode != nil {
 		if *req.OfflineMode {

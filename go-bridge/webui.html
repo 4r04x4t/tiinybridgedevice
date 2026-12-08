@@ -90,6 +90,7 @@
         <h2>Login & Capture Tiiny Token</h2>
         <label>Tiiny Device Password</label>
         <input id="tiinyPass" type="password" placeholder="Device password" />
+        <label style="display:flex;align-items:center;gap:6px;margin-top:8px"><input id="authPersist" type="checkbox" checked style="width:auto" /> Save auto-login to router boot (/etc/init.d/tiiny-bridge)</label>
         <button onclick="loginTiiny()">Login & Fetch Token</button>
         <pre id="authOut"></pre>
       </div>
@@ -258,6 +259,16 @@ Async Delivery Header:
 POST /v1/chat/completions (or /v1/responses)
 Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       </div>
+      <div class="card" style="grid-column:1 / -1">
+        <h2>Telegram Serverless (tgcloud-bot)</h2>
+        <p style="font-size:12px;color:var(--muted);margin:0 0 8px">Run a 24/7 Telegram bot in Telegram's V8 isolate (<code>tgcloud-bot/</code>) connected to this bridge over an HTTPS tunnel (Cloudflare Tunnel / Tailscale Funnel) using <code>BRIDGE_AUTH_TOKEN</code>.</p>
+        <label>Bridge Auth Token (--bridge-token / BRIDGE_AUTH_TOKEN)</label>
+        <div class="row">
+          <input id="tgBridgeToken" type="password" placeholder="Secret bearer token for tunnel clients" style="flex:1" />
+          <button style="margin-top:0" onclick="saveServerlessToken()">Save Token &amp; Restart</button>
+        </div>
+        <pre id="serverlessOut" style="margin-top:8px">Loading...</pre>
+      </div>
     </section>
 
     <section id="firmware" class="panel">
@@ -385,7 +396,8 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       }
     }
     async function loginTiiny() {
-      const res = await api('/manage/auth/login', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({password:document.getElementById('tiinyPass').value}) });
+      const persist = document.getElementById('authPersist').checked;
+      const res = await api('/manage/auth/login', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({password:document.getElementById('tiinyPass').value, persist}) });
       setPre('authOut', res.data); refreshAll();
     }
     async function checkConnect() {
@@ -576,7 +588,25 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         document.getElementById('tgModel').value = res.data.model || '';
         if (res.data.mode) document.getElementById('tgMode').value = res.data.mode;
         document.getElementById('tgOnline').checked = !res.data.offline_mode;
+        setPre('serverlessOut',
+          `Bridge Auth Token : ${res.data.bridge_token_set ? 'CONFIGURED' : 'NOT SET (recommended for public tunnel)'}\n` +
+          `Async Endpoint    : ${location.origin}/v1/chat/completions  (Header: X-Tiiny-Telegram-Chat-ID)\n` +
+          `Deploy tgcloud-bot: cd tgcloud-bot && npx tgcloud push && npx tgcloud migrate`);
       }
+    }
+    async function saveServerlessToken() {
+      const tok = document.getElementById('tgBridgeToken').value.trim();
+      if (!tok) { setPre('serverlessOut', 'Enter a Bridge Auth Token first.'); return; }
+      const res = await api('/router/telegram', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({
+          allowed_users: document.getElementById('tgUsers').value,
+          model: document.getElementById('tgModel').value,
+          bridge_token: tok,
+          restart: true
+        })
+      });
+      setPre('serverlessOut', res.data);
     }
     async function saveTelegram(restart) {
       const res = await api('/router/telegram', {

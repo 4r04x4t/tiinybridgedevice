@@ -638,6 +638,12 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 						rawReq = updated
 					}
 				}
+				if strings.Contains(r.URL.Path, "chat/completions") || strings.Contains(r.URL.Path, "/messages") || strings.Contains(r.URL.Path, "/api/chat") || strings.Contains(r.URL.Path, "/api/generate") {
+					b.ensureAuthFromRequest(r.Context(), r)
+					if m, _ := reqMap["model"].(string); strings.TrimSpace(m) != "" {
+						b.ensureModelRunning(r.Context(), strings.TrimSpace(m))
+					}
+				}
 			}
 		}
 	}

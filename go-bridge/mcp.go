@@ -184,6 +184,7 @@ func (b *Bridge) executeMCPChat(ctx context.Context, args map[string]any) map[st
 	if model == "" {
 		return mcpTextResult("No model specified and no active model detected on Tiiny.", true)
 	}
+	b.ensureModelRunning(ctx, model)
 
 	var msgs []map[string]string
 	if sys, _ := args["system"].(string); strings.TrimSpace(sys) != "" {

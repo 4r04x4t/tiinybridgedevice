@@ -83,6 +83,30 @@ func (b *Bridge) loginWithPassword(ctx context.Context, password string) (int, [
 	return code, raw, nil
 }
 
+func extractClientCredential(r *http.Request) string {
+	if auth := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(strings.ToLower(auth), "bearer ") {
+		return strings.TrimSpace(auth[7:])
+	}
+	if key := strings.TrimSpace(r.Header.Get("x-api-key")); key != "" {
+		return key
+	}
+	return ""
+}
+
+// ensureAuthFromRequest exchanges a client-supplied Tiiny password (via Bearer or x-api-key)
+// for a real Tiiny auth_key when no token is loaded yet.
+func (b *Bridge) ensureAuthFromRequest(ctx context.Context, r *http.Request) {
+	if b.auth.Get() != "" {
+		return
+	}
+	cred := extractClientCredential(r)
+	if cred == "" || (b.cfg.BridgeToken != "" && cred == b.cfg.BridgeToken) {
+		return
+	}
+	// Try logging in with cred as Tiiny password; if cred is already a token, login fails harmlessly.
+	_, _, _ = b.loginWithPassword(ctx, cred)
+}
+
 func (b *Bridge) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
@@ -90,6 +114,7 @@ func (b *Bridge) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		Password string `json:"password"`
+		Persist  bool   `json:"persist"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Password == "" {
 		w.Header().Set("Content-Type", "application/json")
@@ -124,9 +149,25 @@ func (b *Bridge) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	persisted := false
+	persistNote := ""
+	if req.Persist {
+		updates := map[string]string{"TIINY_PASSWORD": req.Password}
+		if tok := b.auth.Get(); tok != "" {
+			updates["TIINY_API_KEY"] = tok
+		}
+		ok, pErr := persistInitEnvVars(updates)
+		persisted = ok
+		if pErr != nil {
+			persistNote = pErr.Error()
+		}
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"authenticated":  true,
 		"token_captured": b.auth.Get() != "",
+		"persisted":      persisted,
+		"persist_note":   persistNote,
 		"auth_response":  authResp,
 		"connect_info":   connectResp,
 	})

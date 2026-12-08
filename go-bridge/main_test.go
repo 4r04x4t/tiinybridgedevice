@@ -721,3 +721,46 @@ func TestRouterTelegramStatus(t *testing.T) {
 	}
 }
 
+func TestAutoLoadModelOnChat(t *testing.T) {
+	started := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/models/running":
+			if started {
+				_, _ = w.Write([]byte(`{"running":[{"id":"zai-org/GLM-4.7-Flash"}]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"running":[]}`))
+		case "/api/v1/models/zai-org/GLM-4.7-Flash/start":
+			started = true
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		case "/v1/chat/completions":
+			if !started {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":"chatcmpl-1","choices":[{"message":{"role":"assistant","content":"ready"}}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	b, err := newBridge(Config{
+		DeviceIP:       strings.TrimPrefix(srv.URL, "http://"),
+		OpenAIUpstream: srv.URL + "/v1",
+		AnthropicUp:    srv.URL,
+		OllamaUp:       srv.URL,
+		Timeout:        5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"zai-org/GLM-4.7-Flash","messages":[{"role":"user","content":"hi"}]}`))
+	rec := httptest.NewRecorder()
+	b.ServeHTTP(rec, req)
+	if !started || rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ready"`) {
+		t.Fatalf("expected auto-start + 200 chat, got started=%v code=%d body=%s", started, rec.Code, rec.Body.String())
+	}
+}
+

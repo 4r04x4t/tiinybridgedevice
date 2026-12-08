@@ -157,6 +157,44 @@ func (b *Bridge) SetPinnedModel(model string) {
 	}
 }
 
+func (b *Bridge) ensureModelRunning(ctx context.Context, model string) {
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return
+	}
+	base := b.activeDeviceURL()
+	if base == nil {
+		return
+	}
+	code, raw, err := b.callDevice(ctx, base, http.MethodGet, "/api/v1/models/running", base.Host, nil)
+	if err == nil && code < 400 && isModelRunning(raw, model) {
+		return
+	}
+
+	log.Printf("[autoload] model %q not running; starting on Tiiny...", model)
+	startPath := fmt.Sprintf("/api/v1/models/%s/start", model)
+	sCode, _, sErr := b.callDevice(ctx, base, http.MethodPost, startPath, base.Host, []byte("{}"))
+	if (sErr != nil || sCode >= 400) && b.cfg.PinForceReload {
+		_, _, _ = b.callDevice(ctx, base, http.MethodPost, "/api/v1/models/unload_all", base.Host, []byte("{}"))
+		time.Sleep(2 * time.Second)
+		_, _, _ = b.callDevice(ctx, base, http.MethodPost, startPath, base.Host, []byte("{}"))
+	}
+
+	deadline := time.Now().Add(45 * time.Second)
+	for time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(1500 * time.Millisecond):
+		}
+		c, r, e := b.callDevice(ctx, base, http.MethodGet, "/api/v1/models/running", base.Host, nil)
+		if e == nil && c < 400 && isModelRunning(r, model) {
+			log.Printf("[autoload] model %q is now running", model)
+			return
+		}
+	}
+}
+
 func (b *Bridge) checkAndPinModel(ctx context.Context) {
 	target := b.getPinnedModel()
 	if target == "" {
