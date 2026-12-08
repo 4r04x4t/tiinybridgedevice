@@ -180,3 +180,7 @@ Ideas distilled from community Tiiny tools (`0xStian/tiiny-control-panel`, `thez
 6. **Scoped Per-App API Keys (`--client-tokens` / `BRIDGE_CLIENT_TOKENS`):** support `codex=tok1,claude=tok2,cursor=tok3` client tokens for isolated auth and exact `/stats` attribution.
 7. **WireGuard Client QR Code in WebUI:** zero-dependency client-side QR rendering for generated WireGuard peer `.conf` files.
 8. **Extended Multimodal/System MCP Tools:** add `tiiny_generate_image`, `tiiny_tts`, `tiiny_sys_status`, and `tiiny_webapp_control` to `mcp.go`.
+9. **`/v1/responses` (`handleResponsesViaChat`) Feature Parity:** wire `HelperModel`, `rewriteModelInMap`, `applyTokenGuardrails`, `ensureModelRunning`, `acquireInferenceSlot`, and `529` retry into `handleResponsesViaChat` (currently bypassed in `translate` mode).
+10. **Persistent `--tls-auto` Certificates:** store auto-generated ECDSA cert/key under `/etc/tiiny-bridge/` (and `/etc/sysupgrade.conf`) instead of `/tmp/` so TLS certs survive router reboots.
+11. **Anthropic & Ollama Guardrails + Usage Accounting:** apply `applyTokenGuardrails` to `/anthropic/v1/messages` and `/ollama/api/chat`, and parse Ollama `prompt_eval_count` / `eval_count` into `/stats`.
+12. **Streaming `--web-tools` Support:** support `web_search` / `web_fetch` tool execution loop when clients request `stream: true` (currently skipped in `webtools.go`).
