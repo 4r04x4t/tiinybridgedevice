@@ -26,8 +26,39 @@ type TransportState struct {
 	activeTransport string // "usb" | "wifi" | "default"
 	usbReachable    bool
 	wifiReachable   bool
+	npuBusy         bool
+	lastInferenceAt time.Time
 	devices         []DiscoveredDevice
 	watchdog        WatchdogStats
+	modelMu         sync.Mutex
+}
+
+// acquireInferenceSlot serializes NPU inference requests so concurrent clients never collide on Tiiny.
+func (b *Bridge) acquireInferenceSlot(ctx context.Context) (func(), bool) {
+	if b.npuSem == nil {
+		return func() {}, true
+	}
+	select {
+	case b.npuSem <- struct{}{}:
+	default:
+		log.Printf("[queue] NPU busy; waiting for active request to finish...")
+		select {
+		case b.npuSem <- struct{}{}:
+		case <-ctx.Done():
+			return func() {}, false
+		}
+	}
+	b.state.mu.Lock()
+	b.state.npuBusy = true
+	b.state.lastInferenceAt = time.Now()
+	b.state.mu.Unlock()
+	return func() {
+		b.state.mu.Lock()
+		b.state.npuBusy = false
+		b.state.lastInferenceAt = time.Now()
+		b.state.mu.Unlock()
+		<-b.npuSem
+	}, true
 }
 
 func (b *Bridge) probeDeviceURL(ctx context.Context, u *url.URL) bool {
@@ -131,9 +162,37 @@ func (b *Bridge) startMonitorLoop(ctx context.Context) {
 			b.refreshTransport(ctx)
 			if b.getPinnedModel() != "" {
 				b.checkAndPinModel(ctx)
+			} else {
+				b.checkIdleUnload(ctx)
 			}
 		}
 	}
+}
+
+func (b *Bridge) checkIdleUnload(ctx context.Context) {
+	if b.cfg.IdleUnloadMinutes <= 0 {
+		return
+	}
+	b.state.mu.RLock()
+	busy := b.state.npuBusy
+	last := b.state.lastInferenceAt
+	b.state.mu.RUnlock()
+	if busy || last.IsZero() || time.Since(last) < time.Duration(b.cfg.IdleUnloadMinutes)*time.Minute {
+		return
+	}
+	base := b.activeDeviceURL()
+	if base == nil {
+		return
+	}
+	c, raw, err := b.callDevice(ctx, base, http.MethodGet, "/api/v1/models/running", base.Host, nil)
+	if err != nil || c >= 400 || !strings.Contains(string(raw), `"id"`) {
+		return
+	}
+	log.Printf("[idle] no inference for %dm; unloading NPU models to cool Tiiny & quiet fan...", b.cfg.IdleUnloadMinutes)
+	_, _, _ = b.callDevice(ctx, base, http.MethodPost, "/api/v1/models/unload_all", base.Host, []byte("{}"))
+	b.state.mu.Lock()
+	b.state.lastInferenceAt = time.Time{}
+	b.state.mu.Unlock()
 }
 
 func (b *Bridge) getPinnedModel() string {
@@ -162,6 +221,9 @@ func (b *Bridge) ensureModelRunning(ctx context.Context, model string) {
 	if model == "" {
 		return
 	}
+	b.state.modelMu.Lock()
+	defer b.state.modelMu.Unlock()
+
 	base := b.activeDeviceURL()
 	if base == nil {
 		return

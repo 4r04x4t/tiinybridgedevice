@@ -51,8 +51,9 @@ type Config struct {
 	DynDNSProvider string
 	DynDNSDomain   string
 	DynDNSToken    string
-	DynDNSInterval time.Duration
-	TGToken         string
+	DynDNSInterval      time.Duration
+	IdleUnloadMinutes   int
+	TGToken             string
 	TGAllowedUsers  string
 	TGModel         string
 	TGMode              string
@@ -75,6 +76,7 @@ type Bridge struct {
 	deviceURL  *url.URL
 	wifiURL    *url.URL
 	state      *TransportState
+	npuSem     chan struct{}
 	tokens     *TokenStats
 	auth       *AuthStore
 	httpClient *http.Client
@@ -129,6 +131,7 @@ func newBridge(cfg Config) (*Bridge, error) {
 		wifiURL:    wu,
 		state:      &TransportState{activeTransport: "default"},
 		tokens:     &TokenStats{},
+		npuSem:     make(chan struct{}, 1),
 		auth:       newAuthStore(cfg.TiinyAPIKey),
 		httpClient: &http.Client{Transport: transport},
 	}, nil
@@ -492,11 +495,14 @@ func (b *Bridge) handleHealth(w http.ResponseWriter, r *http.Request) {
 	wifiOK := b.state.wifiReachable
 	wd := b.state.watchdog
 	devs := b.state.devices
+	npuBusy := b.state.npuBusy
 	devIP, wifiIP := b.cfg.DeviceIP, b.cfg.WifiIP
 	b.state.mu.RUnlock()
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":             "ok",
+		"npu_busy":           npuBusy,
+		"idle_unload_min":    b.cfg.IdleUnloadMinutes,
 		"local_domain":       b.cfg.LocalDomain,
 		"offline_mode":       b.cfg.OfflineMode,
 		"lan_passthrough":    b.cfg.LanPassthrough,
@@ -626,6 +632,15 @@ func parseRetryAfter(val string) time.Duration {
 	return 2 * time.Second
 }
 
+func isInferencePath(path string) bool {
+	for _, s := range []string{"chat/completions", "/responses", "images/generations", "videos/generations", "audio/speech", "audio/transcriptions", "audio/translations", "embeddings", "/messages", "/api/chat", "/api/generate"} {
+		if strings.Contains(path, s) {
+			return true
+		}
+	}
+	return false
+}
+
 func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader string, targetURL string, isModels bool, start time.Time) {
 	if isWebSocketUpgrade(r) {
 		if u, err := url.Parse(targetURL); err == nil {
@@ -633,7 +648,18 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 			return
 		}
 	}
-	isLargeUpload := strings.HasPrefix(r.URL.Path, "/v1/files") || strings.HasPrefix(r.URL.Path, "/v1/audio/") || strings.HasPrefix(r.URL.Path, "/manage/vault/")
+	if r.Method == http.MethodPost && isInferencePath(r.URL.Path) {
+		release, ok := b.acquireInferenceSlot(r.Context())
+		if !ok {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write(normalizeErrorBytes(http.StatusServiceUnavailable, []byte(`{"error":"request_cancelled","message":"Request cancelled while waiting in NPU queue"}`)))
+			return
+		}
+		defer release()
+		b.ensureAuthFromRequest(r.Context(), r)
+	}
+	isLargeUpload := strings.HasPrefix(r.URL.Path, "/v1/files") || strings.HasPrefix(r.URL.Path, "/v1/audio/transcriptions") || strings.HasPrefix(r.URL.Path, "/v1/audio/translations") || strings.HasPrefix(r.URL.Path, "/manage/vault/")
 
 	var rawReq []byte
 	if r.Body != nil && !isLargeUpload {
@@ -645,7 +671,7 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 			_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(err.Error())))
 			return
 		}
-		if r.Method == http.MethodPost && (strings.Contains(r.URL.Path, "chat/completions") || strings.Contains(r.URL.Path, "embeddings")) {
+		if r.Method == http.MethodPost && isInferencePath(r.URL.Path) {
 			var reqMap map[string]any
 			if json.Unmarshal(rawReq, &reqMap) == nil {
 				changed := false
@@ -663,11 +689,8 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 						rawReq = updated
 					}
 				}
-				if strings.Contains(r.URL.Path, "chat/completions") || strings.Contains(r.URL.Path, "/messages") || strings.Contains(r.URL.Path, "/api/chat") || strings.Contains(r.URL.Path, "/api/generate") {
-					b.ensureAuthFromRequest(r.Context(), r)
-					if m, _ := reqMap["model"].(string); strings.TrimSpace(m) != "" {
-						b.ensureModelRunning(r.Context(), strings.TrimSpace(m))
-					}
+				if m, _ := reqMap["model"].(string); strings.TrimSpace(m) != "" {
+					b.ensureModelRunning(r.Context(), strings.TrimSpace(m))
 				}
 			}
 		}
@@ -1171,6 +1194,7 @@ func main() {
 	flag.StringVar(&cfg.DynDNSToken, "dyndns-token", os.Getenv("DYNDNS_TOKEN"), "DynDNS update token")
 	dyndnsIntervalMin := 5
 	flag.IntVar(&dyndnsIntervalMin, "dyndns-interval", 5, "DynDNS update interval in minutes")
+	flag.IntVar(&cfg.IdleUnloadMinutes, "idle-unload-minutes", 15, "Auto-unload idle NPU models after N minutes to quiet Tiiny fan (0 = disabled)")
 	flag.StringVar(&cfg.TGToken, "tg-token", os.Getenv("TELEGRAM_BOT_TOKEN"), "Optional Telegram Bot API token")
 	flag.StringVar(&cfg.TGAllowedUsers, "tg-allowed-users", os.Getenv("TELEGRAM_ALLOWED_USERS"), "Comma-separated allowed Telegram numeric user IDs")
 	flag.StringVar(&cfg.TGModel, "tg-model", os.Getenv("TELEGRAM_MODEL"), "Default model ID for Telegram chat (auto-detected if empty)")

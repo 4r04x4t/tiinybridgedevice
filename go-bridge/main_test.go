@@ -800,3 +800,47 @@ func TestRouterTokenEndpoint(t *testing.T) {
 	}
 }
 
+func TestAutoLoadOnImageGeneration(t *testing.T) {
+	started := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/models/running":
+			if started {
+				_, _ = w.Write([]byte(`{"running":[{"id":"Tongyi-MAI/Z-Image-Turbo"}]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"running":[]}`))
+		case "/api/v1/models/Tongyi-MAI/Z-Image-Turbo/start":
+			started = true
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		case "/v1/images/generations":
+			if !started {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":"not loaded"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"data":[{"b64_json":"AQID"}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	b, err := newBridge(Config{
+		DeviceIP:       strings.TrimPrefix(srv.URL, "http://"),
+		OpenAIUpstream: srv.URL + "/v1",
+		AnthropicUp:    srv.URL,
+		OllamaUp:       srv.URL,
+		Timeout:        5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/v1/images/generations", strings.NewReader(`{"model":"Tongyi-MAI/Z-Image-Turbo","prompt":"cat"}`))
+	rec := httptest.NewRecorder()
+	b.ServeHTTP(rec, req)
+	if !started || rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"AQID"`) {
+		t.Fatalf("expected auto-start + 200 image, got started=%v code=%d body=%s", started, rec.Code, rec.Body.String())
+	}
+}
+

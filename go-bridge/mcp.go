@@ -227,6 +227,11 @@ func (b *Bridge) executeMCPChat(ctx context.Context, args map[string]any) map[st
 	if model == "" {
 		return mcpTextResult("No model specified and no active model detected on Tiiny.", true)
 	}
+	release, ok := b.acquireInferenceSlot(ctx)
+	if !ok {
+		return mcpTextResult("Cancelled while waiting in NPU queue", true)
+	}
+	defer release()
 	b.ensureModelRunning(ctx, model)
 
 	var msgs []map[string]string

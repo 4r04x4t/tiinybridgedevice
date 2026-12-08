@@ -82,6 +82,7 @@
       <div class="card">
         <h2>NPU, CPU &amp; RAM Telemetry</h2>
         <div id="metersBox" style="display:grid;gap:8px;margin-bottom:8px;font-size:12px">Loading...</div>
+        <button class="sec" onclick="coolDownTiiny()" style="margin-bottom:8px">Cool Down Tiiny (Unload All Models)</button>
         <details><summary style="font-size:12px;color:var(--muted);cursor:pointer">Raw NPU JSON (/api/v1/npu/status)</summary><pre id="npuOut">Loading...</pre></details>
       </div>
       <div class="card" style="grid-column:1 / -1">
@@ -521,6 +522,10 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       s.textContent = label;
       parent.appendChild(s);
     }
+    async function coolDownTiiny() {
+      await api('/api/v1/models/unload_all', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' });
+      refreshAll();
+    }
     async function loadLogs() {
       const res = await api('/router/logs?format=text');
       setPre('logsOut', res.data || '(no logs yet)');
@@ -560,6 +565,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         addBadge(hb, 'Wi-Fi: ' + (h.data.wifi_reachable ? 'UP' : 'DOWN'), !!h.data.wifi_reachable);
         addBadge(hb, 'Token: ' + (h.data.tiiny_token_loaded ? 'LOADED' : 'MISSING'), !!h.data.tiiny_token_loaded);
         addBadge(hb, 'Watchdog: ' + (h.data.watchdog?.is_loaded ? 'PINNED' : 'IDLE'), !!h.data.watchdog?.is_loaded);
+        addBadge(hb, 'NPU Queue: ' + (h.data.npu_busy ? 'BUSY' : 'READY'), !h.data.npu_busy);
         addBadge(hb, 'WebTools: ' + (h.data.web_tools ? 'ON' : 'OFF'), !!h.data.web_tools);
         addBadge(hb, 'Telegram: ' + (h.data.telegram_enabled ? h.data.telegram_mode : 'OFF'), !!h.data.telegram_enabled);
         addBadge(hb, 'TiinyOS: ' + (h.data.tiinyos_compat ? 'ON' : 'OFF'), !!h.data.tiinyos_compat);
