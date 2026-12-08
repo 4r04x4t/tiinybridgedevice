@@ -48,7 +48,7 @@ echo "==> Building tiiny-bridge-mips (GOARCH=mips GOMIPS=softfloat)..."
 if command -v go >/dev/null 2>&1; then
   (cd "${SCRIPT_DIR}" && CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -ldflags="-s -w" -o "${WORK_DIR}/files/usr/bin/tiiny-bridge" .)
 elif command -v podman >/dev/null 2>&1; then
-  podman run --rm -v "${SCRIPT_DIR}:/src:Z" -w /src docker.io/library/golang:1.22-alpine \
+  podman run --rm --no-hosts -v "${SCRIPT_DIR}:/src:Z" -w /src docker.io/library/golang:1.22-alpine \
     sh -c 'CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -ldflags="-s -w" -o /src/openwrt-build/files/usr/bin/tiiny-bridge .'
 elif command -v docker >/dev/null 2>&1; then
   docker run --rm -v "${SCRIPT_DIR}:/src" -w /src golang:1.22-alpine \
