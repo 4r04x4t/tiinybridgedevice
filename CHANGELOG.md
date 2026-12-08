@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Fixed `isModelRunning` in [watchdog.go](go-bridge/watchdog.go) matching models in Tiiny's `"pending"` list (and increased `ensureModelRunning` wait deadline from `45s` to `120s`), preventing premature `404 model_not_found` during model auto-load and auto-swap.
 - Tuned OpenWrt `GOMEMLIMIT=14MiB` / `GOGC=50` in [tiiny-bridge.openwrt](go-bridge/tiiny-bridge.openwrt) to eliminate Go GC CPU thrashing on 24.9 MB RAM routers (`WR1043ND v1`).
 - Removed the `405`-returning `/manage/vault/kb/user-context/profile` button and switched `refreshAll()` in [webui.html](go-bridge/webui.html) from parallel `Promise.all` to sequential fetches to reduce load spikes on 400 MHz single-core routers.
 

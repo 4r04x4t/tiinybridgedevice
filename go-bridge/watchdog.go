@@ -243,7 +243,7 @@ func (b *Bridge) ensureModelRunning(ctx context.Context, model string) {
 		_, _, _ = b.callDevice(ctx, base, http.MethodPost, startPath, base.Host, []byte("{}"))
 	}
 
-	deadline := time.Now().Add(45 * time.Second)
+	deadline := time.Now().Add(120 * time.Second)
 	for time.Now().Before(deadline) {
 		select {
 		case <-ctx.Done():
@@ -351,12 +351,30 @@ func containsModelID(v any, target string) bool {
 			}
 		}
 	case map[string]any:
-		for _, key := range []string{"id", "model", "model_id", "name"} {
+		if st, ok := x["status"].(string); ok && st != "" && st != "running" {
+			return false
+		}
+		// Never treat "pending" arrays/objects as already running.
+		if runVal, hasRun := x["running"]; hasRun {
+			if containsModelID(runVal, target) {
+				return true
+			}
+			if inst, ok := x["instances"].(map[string]any); ok {
+				if instRun, ok := inst["running"]; ok && containsModelID(instRun, target) {
+					return true
+				}
+			}
+			return false
+		}
+		for _, key := range []string{"id", "model", "model_id", "fullname", "name"} {
 			if val, ok := x[key].(string); ok && val == target {
 				return true
 			}
 		}
-		for _, val := range x {
+		for k, val := range x {
+			if k == "pending" {
+				continue
+			}
 			if containsModelID(val, target) {
 				return true
 			}
