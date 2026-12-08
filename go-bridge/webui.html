@@ -50,6 +50,7 @@
     <button class="tab" onclick="showTab('chat', this)">Quick Chat</button>
     <button class="tab" onclick="showTab('network', this)">Wi-Fi & Vault</button>
     <button class="tab" onclick="showTab('firmware', this)">Router & Firmware Restore</button>
+    <button class="tab" onclick="showTab('features', this)">All Features &amp; API</button>
   </nav>
 
   <main>
@@ -169,6 +170,26 @@
         <pre id="tplinkOut"></pre>
       </div>
     </section>
+
+    <section id="features" class="panel">
+      <div class="card" style="grid-column:1 / -1">
+        <h2>All Available Features &amp; Endpoints</h2>
+        <p style="font-size:12px;color:var(--muted);margin:0 0 10px">Complete catalog of every protocol, control-plane route, MCP tool interface, and router restore capability active in <code>tiiny-bridge</code>. Click <b>Run</b> on any GET endpoint or <b>Load</b> to test POST/MCP requests below.</p>
+        <div id="featureCatalog" style="display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))"></div>
+      </div>
+      <div class="card" style="grid-column:1 / -1">
+        <h2>Interactive API &amp; MCP Tester</h2>
+        <div class="row">
+          <select id="testMethod" style="width:100px"><option>GET</option><option>POST</option></select>
+          <input id="testPath" value="/mcp" style="flex:1;min-width:200px" />
+          <button style="margin-top:0" onclick="runCustomApi()">Send Request</button>
+          <button class="sec" style="margin-top:0" onclick="listMcpTools()">MCP tools/list</button>
+        </div>
+        <label>JSON Body (for POST)</label>
+        <textarea id="testBody" rows="3">{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}</textarea>
+        <pre id="featureOut">Click any endpoint above or press "MCP tools/list".</pre>
+      </div>
+    </section>
   </main>
 
   <dialog id="confirmDlg">
@@ -285,6 +306,98 @@
       const res = await api(endpoint, { method:'POST', headers:{'X-Confirm-Restore':'yes'}, body:fd });
       setPre(outId, res.data);
     }
+    const FEATURES = [
+      { cat:'OpenAI & Responses API', items:[
+        ['GET', '/v1/models', 'List available / loaded models'],
+        ['POST', '/v1/chat/completions', 'OpenAI Chat Completions (+ --web-tools)', '{"model":"","messages":[{"role":"user","content":"Hello"}],"stream":false}'],
+        ['POST', '/v1/responses', 'OpenAI Responses API (translated to Chat)', '{"model":"","input":"Hello"}'],
+        ['POST', '/v1/files', 'Streaming file upload (no RAM buffering)'],
+        ['POST', '/v1/embeddings', 'OpenAI embeddings pass-through']
+      ]},
+      { cat:'Anthropic & Ollama APIs', items:[
+        ['POST', '/anthropic/v1/messages', 'Anthropic Messages API pass-through', '{"model":"","max_tokens":128,"messages":[{"role":"user","content":"Hi"}]}'],
+        ['GET', '/ollama/api/tags', 'Ollama model list'],
+        ['POST', '/ollama/api/chat', 'Ollama chat completions'],
+        ['POST', '/ollama/api/generate', 'Ollama text generation']
+      ]},
+      { cat:'Tiiny Device & NPU (/api/v1/*)', items:[
+        ['GET', '/device.json', 'Tiiny device discovery metadata (:39218)'],
+        ['GET', '/api/v1/npu/status', 'NPU readiness, CPU & memory usage'],
+        ['GET', '/api/v1/models/running', 'Currently loaded models in NPU'],
+        ['POST', '/api/v1/models/unload_all', 'Unload all models from NPU', '{}'],
+        ['POST', '/api/v1/models/interrupt_all', 'Interrupt active inference tasks', '{}']
+      ]},
+      { cat:'Auth, Wi-Fi, Vault & Connector', items:[
+        ['POST', '/manage/auth/login', 'Login with password & capture Tiiny token', '{"password":""}'],
+        ['POST', '/manage/auth/connect', 'Query Tiiny account & lock state', '{}'],
+        ['GET', '/manage/wifi/sys/wifi/connection_status', 'Tiiny Wi-Fi connection status'],
+        ['GET', '/manage/wifi/sys/wifi/wifi_list', 'Scan nearby Wi-Fi networks'],
+        ['POST', '/manage/vault/kb/query', 'Query Tiiny Knowledge Base / Vault', '{"query":""}'],
+        ['GET', '/manage/connector/status', 'Connector service pass-through (connector.api.tiiny)']
+      ]},
+      { cat:'MCP, Telegram & Telemetry', items:[
+        ['POST', '/mcp', 'MCP JSON-RPC 2.0 server (tools/list, tools/call)', '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'],
+        ['GET', '/health', 'Bridge transport, USB/Wi-Fi, token & watchdog status'],
+        ['GET', '/stats', 'Token counters & guardrail snapshot'],
+        ['POST', '/telegram/webhook', 'Telegram bot webhook (+ X-Tiiny-Telegram-Chat-ID async)']
+      ]},
+      { cat:'Router Admin & Virtual Hosts', items:[
+        ['GET', '/router/info', 'Router uptime, memory & restore binary checks'],
+        ['POST', '/router/factory-reset', 'OpenWrt overlay wipe (requires confirm:RESET)', '{"confirm":"RESET"}'],
+        ['POST', '/router/upload-sysupgrade', 'Stream & flash OpenWrt sysupgrade.bin'],
+        ['POST', '/router/upload-tplink', 'Stream & flash TP-Link stock firmware (mtd)'],
+        ['INFO', 'Host: *.tiiny.local', 'Virtual Host dispatch: openai.*, anthropic.*, ollama.*, auth.*, wifi.*, vault.*, connector.*, agents.*, p8800.*']
+      ]}
+    ];
+    function renderFeatures() {
+      const root = document.getElementById('featureCatalog');
+      root.replaceChildren();
+      FEATURES.forEach(group => {
+        const box = document.createElement('div');
+        box.style.cssText = 'border:1px solid var(--border);border-radius:8px;padding:10px;background:#0f172a';
+        const h = document.createElement('div');
+        h.style.cssText = 'font-weight:700;font-size:13px;color:var(--accent);margin-bottom:6px';
+        h.textContent = group.cat;
+        box.appendChild(h);
+        group.items.forEach(([m, p, desc, body]) => {
+          const row = document.createElement('div');
+          row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0;border-top:1px solid #1e293b;font-size:12px';
+          const info = document.createElement('div');
+          info.innerHTML = `<code>${m} ${p}</code><div style="color:var(--muted);font-size:11px">${desc}</div>`;
+          row.appendChild(info);
+          if (m !== 'INFO') {
+            const b = document.createElement('button');
+            b.className = 'sec';
+            b.style.cssText = 'margin:0;padding:4px 8px;font-size:11px;white-space:nowrap';
+            b.textContent = m === 'GET' ? 'Run' : 'Load';
+            b.onclick = () => {
+              document.getElementById('testMethod').value = m;
+              document.getElementById('testPath').value = p;
+              if (body) document.getElementById('testBody').value = body;
+              if (m === 'GET') runCustomApi();
+            };
+            row.appendChild(b);
+          }
+          box.appendChild(row);
+        });
+        root.appendChild(box);
+      });
+    }
+    async function runCustomApi() {
+      const m = document.getElementById('testMethod').value;
+      const p = document.getElementById('testPath').value.trim();
+      setPre('featureOut', m + ' ' + p + ' ...');
+      const opts = { method: m };
+      if (m === 'POST') { opts.headers = {'Content-Type':'application/json'}; opts.body = document.getElementById('testBody').value; }
+      setPre('featureOut', (await api(p, opts)).data);
+    }
+    function listMcpTools() {
+      document.getElementById('testMethod').value = 'POST';
+      document.getElementById('testPath').value = '/mcp';
+      document.getElementById('testBody').value = '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}';
+      runCustomApi();
+    }
+    renderFeatures();
     refreshAll();
   </script>
 </body>
