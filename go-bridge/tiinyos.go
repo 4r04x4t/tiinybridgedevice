@@ -30,12 +30,12 @@ func (b *Bridge) proxyTransparent(w http.ResponseWriter, r *http.Request, target
 			} else {
 				pr.Out.Host = pr.In.Host
 			}
-			// Inject TiinyAPIKey only if the client (e.g. TiinyOS) sent no auth headers of its own.
-			if pr.In.Header.Get("Authorization") == "" &&
+			// Inject Tiiny token only if the client (e.g. TiinyOS) sent no auth headers of its own.
+			if tok := b.auth.Get(); tok != "" &&
+				pr.In.Header.Get("Authorization") == "" &&
 				pr.In.Header.Get("x-api-key") == "" &&
-				pr.In.Header.Get("Sec-WebSocket-Protocol") == "" &&
-				b.cfg.TiinyAPIKey != "" {
-				pr.Out.Header.Set("Authorization", "Bearer "+b.cfg.TiinyAPIKey)
+				pr.In.Header.Get("Sec-WebSocket-Protocol") == "" {
+				pr.Out.Header.Set("Authorization", "Bearer "+tok)
 			}
 		},
 		ErrorHandler: func(rw http.ResponseWriter, req *http.Request, err error) {

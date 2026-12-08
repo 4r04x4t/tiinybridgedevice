@@ -41,7 +41,7 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
 | `/anthropic/*` | `anthropic.api.tiiny` | Anthropic Messages API (`/v1/messages`) |
 | `/ollama/*` | `ollama.api.tiiny` | Ollama API (`/api/chat`) |
 | `/api/v1/*` | active device IP | Models (`download`, `start`, `stop`, `unload_all`, `interrupt_all`), NPU status, tasks, reboot/shutdown |
-| `/manage/auth/*` | `auth.api.tiiny.local` | Device activation, account & password management |
+| `/manage/auth/*` | `auth.api.tiiny.local` | Device activation, registration, login (`/manage/auth/login`), automatic token capture & account management |
 | `/manage/wifi/*` | `wifi.api.tiiny` | Tiiny Wi-Fi toggle, scan, connect/disconnect |
 | `/manage/vault/*` | `kb.tiiny.local` | Vault files, semantic search, Profile (`/kb/user-context`) |
 | `/manage/connector/*` | `connector.api.tiiny` | External connectors & custom MCP configuration |
@@ -124,6 +124,7 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
 - [codex-config.example.toml](codex-config.example.toml) — Codex CLI configuration
 - [test_bridge.sh](test_bridge.sh) — Live `curl` smoke-test script
 - [go-bridge/main.go](go-bridge/main.go) — Go HTTP/SSE bridge, control-plane router, `529` retry, streaming uploads
+- [go-bridge/auth.go](go-bridge/auth.go) — Thread-safe `AuthStore`, automatic token capture on `/manage/auth/*`, `POST /manage/auth/login`, and `--tiiny-password` auto-login
 - [go-bridge/domains.go](go-bridge/domains.go) — `Host:`-based subdomain protocol dispatch (`openai.*`, `anthropic.*`, `ollama.*`, `auth.*`, `wifi.*`, `vault.*`, `connector.*`, `agents.*`, `p8800.*`)
 - [go-bridge/tiinyos.go](go-bridge/tiinyos.go) — TiinyOS desktop / `tiinyos-linux` relay (`--tiinyos-compat`: UDP `39217`, TCP `39218`/`80`/`5555`, WebSocket tunneling)
 - [go-bridge/mcp.go](go-bridge/mcp.go) — Zero-dependency MCP JSON-RPC 2.0 server (`POST /mcp` and `--mcp-stdio`)

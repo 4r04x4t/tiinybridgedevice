@@ -7,6 +7,7 @@ Read this file **first** before running any command or editing any file in this 
 ## 1. Repository Map (Do Not Scan Blindly)
 Use this table to jump straight to the exact file you need:
 - `go-bridge/main.go` — HTTP server, CLI flags, virtual `Host:` routing (`/v1/*`, `/anthropic/*`, `/ollama/*`, `/api/v1/*`, `/manage/*`), `/v1/responses` ↔ `/v1/chat/completions` adapter, `529` retry, streaming upload pass-through, `--tailscale-only`, `--offline`, `--local-domain`.
+- `go-bridge/auth.go` — Thread-safe `AuthStore`, automatic token capture on `/manage/auth/*`, `POST /manage/auth/login`, and `--tiiny-password` startup auto-login.
 - `go-bridge/domains.go` — Table-driven `Host:`-based subdomain protocol dispatch (`openai.*`, `anthropic.*`, `ollama.*`, `auth.*`, `wifi.*`, `vault.*`, `connector.*`, `agents.*`, `p8800.*`).
 - `go-bridge/tiinyos.go` — Transparent `httputil.ReverseProxy` (WebSocket + SSE) and TiinyOS desktop/`tiinyos-linux` relay (`--tiinyos-compat`: UDP `39217`, TCP `39218`/`80`/`5555`).
 - `go-bridge/mcp.go` — Zero-dependency MCP (Model Context Protocol) JSON-RPC 2.0 server (`POST /mcp` and `--mcp-stdio` / `--mcp-url`).

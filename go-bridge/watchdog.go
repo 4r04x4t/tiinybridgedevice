@@ -40,8 +40,8 @@ func (b *Bridge) probeDeviceURL(ctx context.Context, u *url.URL) bool {
 		return false
 	}
 	req.Host = b.openaiURL.Host
-	if b.cfg.TiinyAPIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+b.cfg.TiinyAPIKey)
+	if tok := b.auth.Get(); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
 	}
 	resp, err := b.httpClient.Do(req)
 	if err != nil {

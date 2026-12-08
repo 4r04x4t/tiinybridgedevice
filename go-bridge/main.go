@@ -33,6 +33,7 @@ type Config struct {
 	AnthropicUp    string
 	OllamaUp       string
 	TiinyAPIKey    string
+	TiinyPassword  string
 	BridgeToken    string
 	ResponsesMode  string
 	PinnedModel     string
@@ -70,6 +71,7 @@ type Bridge struct {
 	wifiURL    *url.URL
 	state      *TransportState
 	tokens     *TokenStats
+	auth       *AuthStore
 	httpClient *http.Client
 }
 
@@ -122,6 +124,7 @@ func newBridge(cfg Config) (*Bridge, error) {
 		wifiURL:    wu,
 		state:      &TransportState{activeTransport: "default"},
 		tokens:     &TokenStats{},
+		auth:       newAuthStore(cfg.TiinyAPIKey),
 		httpClient: &http.Client{Transport: transport},
 	}, nil
 }
@@ -281,17 +284,18 @@ func (b *Bridge) checkBridgeAuth(r *http.Request) bool {
 }
 
 func (b *Bridge) applyUpstreamAuth(dst *http.Request, src *http.Request) {
-	// If bridge has its own token AND TiinyAPIKey is configured, always inject TiinyAPIKey upstream.
-	if b.cfg.BridgeToken != "" && b.cfg.TiinyAPIKey != "" {
-		dst.Header.Set("Authorization", "Bearer "+b.cfg.TiinyAPIKey)
+	tiinyTok := b.auth.Get()
+	// If bridge has its own token AND a Tiiny token is loaded, always inject it upstream.
+	if b.cfg.BridgeToken != "" && tiinyTok != "" {
+		dst.Header.Set("Authorization", "Bearer "+tiinyTok)
 		return
 	}
 	if auth := src.Header.Get("Authorization"); auth != "" {
 		dst.Header.Set("Authorization", auth)
 	} else if key := src.Header.Get("x-api-key"); key != "" {
 		dst.Header.Set("Authorization", "Bearer "+key)
-	} else if b.cfg.TiinyAPIKey != "" {
-		dst.Header.Set("Authorization", "Bearer "+b.cfg.TiinyAPIKey)
+	} else if tiinyTok != "" {
+		dst.Header.Set("Authorization", "Bearer "+tiinyTok)
 	}
 }
 
@@ -364,6 +368,8 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// - /ollama/*           -> Ollama upstream
 	// - /v1/*               -> OpenAI upstream (+ /v1/responses adapter, --web-tools)
 	switch {
+	case r.URL.Path == "/manage/auth/login":
+		b.handleAuthLogin(w, r)
 	case strings.HasPrefix(r.URL.Path, "/manage/auth/"):
 		trimmed := "/api/v1/" + strings.TrimPrefix(r.URL.Path, "/manage/auth/")
 		b.proxyDevice(w, r, "auth.api.tiiny.local", trimmed, start)
@@ -426,10 +432,11 @@ func (b *Bridge) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":           "ok",
-		"local_domain":     b.cfg.LocalDomain,
-		"offline_mode":     b.cfg.OfflineMode,
-		"lan_passthrough":  b.cfg.LanPassthrough,
-		"tiinyos_compat":   b.cfg.TiinyOSCompat,
+		"local_domain":       b.cfg.LocalDomain,
+		"offline_mode":       b.cfg.OfflineMode,
+		"lan_passthrough":    b.cfg.LanPassthrough,
+		"tiinyos_compat":     b.cfg.TiinyOSCompat,
+		"tiiny_token_loaded": b.auth.Get() != "",
 		"active_transport": active,
 		"usb_ip":           b.cfg.DeviceIP,
 		"usb_reachable":    usbOK,
@@ -460,8 +467,8 @@ func (b *Bridge) callDevice(ctx context.Context, base *url.URL, method, path, ho
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if b.cfg.TiinyAPIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+b.cfg.TiinyAPIKey)
+	if tok := b.auth.Get(); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
 	}
 	resp, err := b.httpClient.Do(req)
 	if err != nil {
@@ -699,6 +706,11 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 		}
 	} else if strings.Contains(ctype, "application/json") {
 		b.tokens.RecordUsageFromBytes(rawResp)
+		if strings.HasPrefix(r.URL.Path, "/manage/auth/") {
+			if tok := extractTokenFromJSON(rawResp); tok != "" {
+				b.auth.Set(tok)
+			}
+		}
 	}
 
 	if ctype != "" {
@@ -1048,6 +1060,7 @@ func main() {
 	flag.StringVar(&cfg.AnthropicUp, "anthropic-upstream", envOr("TIINY_ANTHROPIC_UPSTREAM", "http://anthropic.api.tiiny"), "Tiiny Anthropic upstream URL")
 	flag.StringVar(&cfg.OllamaUp, "ollama-upstream", envOr("TIINY_OLLAMA_UPSTREAM", "http://ollama.api.tiiny"), "Tiiny Ollama upstream URL")
 	flag.StringVar(&cfg.TiinyAPIKey, "tiiny-key", os.Getenv("TIINY_API_KEY"), "Tiiny API key (optional fallback/injection)")
+	flag.StringVar(&cfg.TiinyPassword, "tiiny-password", os.Getenv("TIINY_PASSWORD"), "Optional Tiiny device password for automatic login/token fetch at startup")
 	flag.StringVar(&cfg.BridgeToken, "bridge-token", os.Getenv("BRIDGE_AUTH_TOKEN"), "Optional bearer token required from remote clients")
 	flag.StringVar(&cfg.ResponsesMode, "responses-mode", envOr("TIINY_RESPONSES_MODE", "translate"), "translate | passthrough")
 	flag.StringVar(&cfg.PinnedModel, "pinned-model", os.Getenv("TIINY_PINNED_MODEL"), "Model ID to keep pinned/running on Tiiny")
@@ -1101,6 +1114,13 @@ func main() {
 
 	botCtx, botCancel := context.WithCancel(context.Background())
 	defer botCancel()
+	if cfg.TiinyPassword != "" && b.auth.Get() == "" {
+		if code, _, lErr := b.loginWithPassword(botCtx, cfg.TiinyPassword); lErr == nil && code < 400 && b.auth.Get() != "" {
+			log.Println("[auth] auto-login succeeded; Tiiny token captured in memory")
+		} else {
+			log.Printf("[auth] auto-login failed (http=%d err=%v)", code, lErr)
+		}
+	}
 	go b.startMonitorLoop(botCtx)
 	if cfg.TGToken != "" && cfg.TGMode != "webhook" && !cfg.OfflineMode {
 		go b.startTelegramBot(botCtx)

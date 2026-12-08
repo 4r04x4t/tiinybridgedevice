@@ -21,6 +21,7 @@ TIINY_WEB_TOOLS="true"           # Enable built-in web_search/web_fetch tools
 TIINY_MAX_OUTPUT_TOKENS="4096"   # Optional output token cap (0 = unlimited)
 TIINY_MAX_CONTEXT_CHARS="48000"  # Optional context char budget before trimming (0 = disabled)
 TIINY_API_KEY=""                 # Optional: Tiiny API key
+TIINY_PASSWORD=""                # Optional: Tiiny device password for auto-login at startup
 BRIDGE_AUTH_TOKEN=""             # Optional: separate token for LAN/remote clients
 TELEGRAM_BOT_TOKEN=""            # Optional: Telegram bot token (@BotFather)
 TELEGRAM_ALLOWED_USERS=""        # Comma-separated numeric Telegram user IDs (@userinfobot)
@@ -48,6 +49,7 @@ start_service() {
     [ -n "$TIINY_PIN_FORCE_RELOAD" ] && procd_append_param env "TIINY_PIN_FORCE_RELOAD=$TIINY_PIN_FORCE_RELOAD"
     [ -n "$TIINY_WEB_TOOLS" ] && procd_append_param env "TIINY_WEB_TOOLS=$TIINY_WEB_TOOLS"
     [ -n "$TIINY_API_KEY" ] && procd_append_param env "TIINY_API_KEY=$TIINY_API_KEY"
+    [ -n "$TIINY_PASSWORD" ] && procd_append_param env "TIINY_PASSWORD=$TIINY_PASSWORD"
     [ -n "$BRIDGE_AUTH_TOKEN" ] && procd_append_param env "BRIDGE_AUTH_TOKEN=$BRIDGE_AUTH_TOKEN"
     [ -n "$TELEGRAM_BOT_TOKEN" ] && procd_append_param env "TELEGRAM_BOT_TOKEN=$TELEGRAM_BOT_TOKEN"
     [ -n "$TELEGRAM_ALLOWED_USERS" ] && procd_append_param env "TELEGRAM_ALLOWED_USERS=$TELEGRAM_ALLOWED_USERS"

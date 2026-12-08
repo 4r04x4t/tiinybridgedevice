@@ -576,3 +576,48 @@ func TestMCPCallTools(t *testing.T) {
 	}
 }
 
+func TestAuthTokenCaptureAndLogin(t *testing.T) {
+	var seenAuthHeader string
+	mockDevice := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/account/auth":
+			_, _ = w.Write([]byte(`{"data":{"auth_token":"tok_live_123"}}`))
+		case "/api/v1/connect":
+			_, _ = w.Write([]byte(`{"user_info":{"user_name":"aroaxa"}}`))
+		case "/v1/models":
+			seenAuthHeader = r.Header.Get("Authorization")
+			_, _ = w.Write([]byte(`[{"id":"Qwen/Qwen3-Coder-Next"}]`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer mockDevice.Close()
+
+	u, _ := url.Parse(mockDevice.URL)
+	b, err := newBridge(Config{
+		DeviceIP:       u.Host,
+		OpenAIUpstream: "http://openai.api.tiiny/v1",
+		AnthropicUp:    "http://anthropic.api.tiiny",
+		OllamaUp:       "http://ollama.api.tiiny",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	loginReq := httptest.NewRequest(http.MethodPost, "/manage/auth/login", strings.NewReader(`{"password":"secret"}`))
+	loginRec := httptest.NewRecorder()
+	b.ServeHTTP(loginRec, loginReq)
+	if loginRec.Code != http.StatusOK || !strings.Contains(loginRec.Body.String(), `"token_captured":true`) {
+		t.Fatalf("expected token capture on login (%d): %s", loginRec.Code, loginRec.Body.String())
+	}
+
+	mReq := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	mRec := httptest.NewRecorder()
+	b.ServeHTTP(mRec, mReq)
+	if mRec.Code != http.StatusOK || seenAuthHeader != "Bearer tok_live_123" {
+		t.Fatalf("expected captured token injected upstream, got code=%d auth=%q", mRec.Code, seenAuthHeader)
+	}
+}
+

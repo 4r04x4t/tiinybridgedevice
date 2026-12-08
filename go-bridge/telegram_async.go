@@ -82,8 +82,8 @@ func (b *Bridge) runDetachedTelegramJob(jobID string, chatID int64, chatReq map[
 	}
 	upReq.Host = hostHeader
 	upReq.Header.Set("Content-Type", "application/json")
-	if b.cfg.TiinyAPIKey != "" {
-		upReq.Header.Set("Authorization", "Bearer "+b.cfg.TiinyAPIKey)
+	if tok := b.auth.Get(); tok != "" {
+		upReq.Header.Set("Authorization", "Bearer "+tok)
 	}
 
 	resp, err := b.httpClient.Do(upReq)

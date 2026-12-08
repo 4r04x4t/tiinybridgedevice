@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Added automatic Tiiny token capture & login flow in [auth.go](go-bridge/auth.go) and [main.go](go-bridge/main.go): captures tokens/API keys returned by `/manage/auth/*` (login `/api/v1/account/auth` or registration `/api/v1/account/set_main_password`), adds `POST /manage/auth/login` (authenticates, captures token, and fetches `/api/v1/connect`), adds `--tiiny-password` (`TIINY_PASSWORD`) startup auto-login, exposes `tiiny_token_loaded` on `/health`, and adds `TestAuthTokenCaptureAndLogin` in [main_test.go](go-bridge/main_test.go).
 - Documented all observed Tiiny hardware, USB CDC-NCM (`0525:a4a1`), `/30` `usb0` DHCP (`172.27.3.45` / `172.27.3.46`), `device.json`, and virtual-host interfaces in [tiiny-interfaces.md](go-bridge/tiiny-interfaces.md).
 - Added `kmod-usb-net-cdc-ncm` (verified on `aroaxa's Tiiny` USB `0525:a4a1` CDC-NCM `/30` interface `172.27.3.45`) to [build-openwrt-wr1043nd-v1.sh](go-bridge/build-openwrt-wr1043nd-v1.sh) and [wr1043nd-v1-openwrt-22.03.5.md](go-bridge/wr1043nd-v1-openwrt-22.03.5.md).
 - Documented verified hardware findings in [SPEC.md](SPEC.md) and [wr1043nd-v1-openwrt-22.03.5.md](go-bridge/wr1043nd-v1-openwrt-22.03.5.md): Tiiny does not auto-power-on after AC power loss, and TL-WR1043ND v1 (`24.9 MB` RAM) should use stripped SquashFS XZ (`USE_UPX=0`) rather than UPX-in-`/tmp` to avoid OOM.

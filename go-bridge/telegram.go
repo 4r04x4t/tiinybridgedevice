@@ -295,8 +295,8 @@ func (b *Bridge) tgCallTiiny(ctx context.Context, method, path, hostHeader strin
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if b.cfg.TiinyAPIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+b.cfg.TiinyAPIKey)
+	if tok := b.auth.Get(); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
 	}
 	resp, err := b.httpClient.Do(req)
 	if err != nil {
