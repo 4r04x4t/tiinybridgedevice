@@ -48,7 +48,7 @@
     <button class="tab" onclick="showTab('auth', this)">Auth & Token</button>
     <button class="tab" onclick="showTab('models', this)">Models & NPU</button>
     <button class="tab" onclick="showTab('chat', this)">Quick Chat</button>
-    <button class="tab" onclick="showTab('ocr', this)">OCR &amp; Speech (ASR)</button>
+    <button class="tab" onclick="showTab('ocr', this)">Multimodal (OCR / Image / Speech)</button>
     <button class="tab" onclick="showTab('network', this)">Wi-Fi & Vault</button>
     <button class="tab" onclick="showTab('telegram', this)">Telegram Bot</button>
     <button class="tab" onclick="showTab('firmware', this)">Router & Firmware Restore</button>
@@ -79,8 +79,9 @@
         <div id="devicesList" style="margin-top:8px;display:grid;gap:6px">Click "Scan Available Tiiny Devices" or Refresh.</div>
       </div>
       <div class="card">
-        <h2>NPU Status (/api/v1/npu/status)</h2>
-        <pre id="npuOut">Loading...</pre>
+        <h2>NPU, CPU &amp; RAM Telemetry</h2>
+        <div id="metersBox" style="display:grid;gap:8px;margin-bottom:8px;font-size:12px">Loading...</div>
+        <details><summary style="font-size:12px;color:var(--muted);cursor:pointer">Raw NPU JSON (/api/v1/npu/status)</summary><pre id="npuOut">Loading...</pre></details>
       </div>
       <div class="card" style="grid-column:1 / -1">
         <h2>Client Connect (OpenAI / Anthropic / Ollama / MCP)</h2>
@@ -188,6 +189,22 @@
         <pre id="ocrOut">Select an image and click Run OCR.</pre>
       </div>
       <div class="card">
+        <h2>Text-to-Image (/v1/images/generations)</h2>
+        <label>Image Generation Model</label>
+        <select id="imgModel"><option value="Tongyi-MAI/Z-Image-Turbo">Tongyi-MAI/Z-Image-Turbo</option><option value="abenzerps/Qwen-Image-2.1-Uncensored-Quantized">Qwen-Image-2.1-Uncensored</option></select>
+        <label>Size</label>
+        <select id="imgSize"><option value="512x512">512x512 (fastest)</option><option value="1024x1024">1024x1024</option><option value="2048x2048">2048x2048</option></select>
+        <label>Prompt</label>
+        <textarea id="imgPrompt" rows="2" placeholder="Describe the image to generate..."></textarea>
+        <div class="row">
+          <button onclick="generateImage()">Generate Image</button>
+          <button class="sec" onclick="startSpecificModel('imgModel','imgOut')">Start Image Model</button>
+          <a id="imgDl" style="display:none;color:var(--accent);font-size:12px;margin-top:8px" download="tiiny-image.png">Download PNG</a>
+        </div>
+        <img id="imgPreview" style="display:none;max-width:100%;border-radius:8px;margin-top:10px;border:1px solid var(--border)" />
+        <pre id="imgOut">Enter a prompt and click Generate Image.</pre>
+      </div>
+      <div class="card">
         <h2>Speech-to-Text / ASR &amp; Subtitles (.srt / .vtt)</h2>
         <label>ASR Model</label>
         <select id="asrModel"><option value="openai/Whisper-large-v3-turbo">openai/Whisper-large-v3-turbo</option><option value="Qwen/Qwen3-ASR-1.7B">Qwen/Qwen3-ASR-1.7B</option></select>
@@ -218,6 +235,11 @@
           <button class="sec" onclick="setRouterWifi(false)">Disable Router Wi-Fi</button>
         </div>
         <pre id="routerWifiOut">Checking...</pre>
+      </div>
+      <div class="card">
+        <h2>Remote Access: WireGuard &amp; Tailscale (/router/vpn)</h2>
+        <button class="sec" onclick="loadVPN()">Refresh VPN Status</button>
+        <pre id="vpnOut">Checking...</pre>
       </div>
       <div class="card">
         <h2>Tiiny Wi-Fi</h2>
@@ -396,7 +418,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       btn.classList.add('active');
       if (id === 'firmware') loadRouterInfo();
       if (id === 'models') loadModels();
-      if (id === 'network') { listVaultFiles(); loadRouterWifi(); }
+      if (id === 'network') { listVaultFiles(); loadRouterWifi(); loadVPN(); }
       if (id === 'telegram') loadTelegram();
     }
     function humanText(data) {
@@ -431,10 +453,30 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       await api('/router/logs', { method:'DELETE' });
       loadLogs();
     }
+    function renderMeter(label, pct, sub) {
+      const p = Math.max(0, Math.min(100, Number(pct) || 0));
+      const col = p > 85 ? 'var(--err)' : (p > 65 ? 'var(--warn)' : 'var(--ok)');
+      return `<div><div style="display:flex;justify-content:space-between"><span>${label}</span><span>${sub || p.toFixed(1) + '%'}</span></div><div style="height:8px;background:#0f172a;border-radius:99px;overflow:hidden;border:1px solid var(--border);margin-top:3px"><div style="height:100%;width:${p}%;background:${col}"></div></div></div>`;
+    }
     async function refreshAll() {
-      const [h, st, d, n] = await Promise.all([api('/health'), api('/stats'), api('/device.json'), api('/api/v1/npu/status')]);
+      const [h, st, d, n, ri] = await Promise.all([api('/health'), api('/stats'), api('/device.json'), api('/api/v1/npu/status'), api('/router/info')]);
       loadLogs();
       setPre('healthOut', h.data); setPre('statsOut', st.data); setPre('deviceOut', d.data); setPre('npuOut', n.data);
+      const mb = document.getElementById('metersBox');
+      if (mb) {
+        const cpu = n.data?.cpu?.total_percent ?? 0;
+        const mem = n.data?.memory?.usage_percent ?? 0;
+        const npuState = n.data?.npu?.status || 'unknown';
+        const rMem = ri.data?.memory || '';
+        const mMatch = rMem.match(/Mem:\s+(\d+)\s+(\d+)\s+(\d+)/);
+        const rPct = mMatch ? (Number(mMatch[2]) / Number(mMatch[1])) * 100 : 0;
+        const rSub = mMatch ? `${mMatch[2]}/${mMatch[1]} MB` : 'n/a';
+        mb.innerHTML =
+          `<div><b>Tiiny NPU:</b> ${npuState} (${n.data?.npu?.status_message || ''})</div>` +
+          renderMeter('Tiiny CPU', cpu) +
+          renderMeter('Tiiny RAM', mem) +
+          renderMeter('Router RAM (WR1043ND)', rPct, rSub);
+      }
       const hb = document.getElementById('healthBadges'); hb.replaceChildren();
       if (h.data && typeof h.data === 'object') {
         document.getElementById('authBanner').style.display = h.data.tiiny_token_loaded ? 'none' : 'block';
@@ -505,12 +547,14 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     function populateModelDropdowns(items) {
       if (!Array.isArray(items) || !items.length) return;
       const ocrItems = items.filter(m => /ocr|image-text/i.test((m.type || '') + (m.capabilities || []).join(',')));
+      const imgItems = items.filter(m => /text-to-image/i.test(m.type || ''));
       const asrItems = items.filter(m => /asr|audio/i.test((m.type || '') + (m.capabilities || []).join(',')));
       const chatItems = items.filter(m => /text generation|image-text/i.test(m.type || ''));
       fillSelect('modelId', items);
       fillSelect('pinModelId', chatItems.length ? chatItems : items);
       fillSelect('chatModel', chatItems.length ? chatItems : items, 'zai-org/GLM-4.7-Flash');
       if (ocrItems.length) fillSelect('ocrModel', ocrItems, 'zai-org/GLM-OCR');
+      if (imgItems.length) fillSelect('imgModel', imgItems, 'Tongyi-MAI/Z-Image-Turbo');
       if (asrItems.length) fillSelect('asrModel', asrItems, 'openai/Whisper-large-v3-turbo');
     }
     async function loadModels() {
@@ -648,6 +692,28 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         setPre('asrOut', 'Recording... click "Stop & Transcribe" when done.');
       } catch (e) { setPre('asrOut', 'Microphone error: ' + e); }
     }
+    async function generateImage() {
+      const prompt = document.getElementById('imgPrompt').value.trim();
+      if (!prompt) { setPre('imgOut', 'Enter a prompt first.'); return; }
+      setPre('imgOut', 'Generating image...');
+      const res = await api('/v1/images/generations', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({ model:document.getElementById('imgModel').value, prompt, size:document.getElementById('imgSize').value, response_format:'b64_json' })
+      });
+      const b64 = res.data?.data?.[0]?.b64_json;
+      const url = res.data?.data?.[0]?.url;
+      const img = document.getElementById('imgPreview');
+      const dl = document.getElementById('imgDl');
+      if (b64 || url) {
+        const src = b64 ? 'data:image/png;base64,' + b64 : url;
+        img.src = src; img.style.display = 'block';
+        dl.href = src; dl.style.display = 'inline-block';
+        setPre('imgOut', 'Image generated successfully.');
+      } else {
+        setPre('imgOut', humanText(res.data));
+      }
+    }
+    async function loadVPN() { setPre('vpnOut', (await api('/router/vpn')).data); }
     async function loadRouterWifi() { setPre('routerWifiOut', (await api('/router/wifi')).data); }
     async function setRouterWifi(enabled) {
       setPre('routerWifiOut', (await api('/router/wifi', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({enabled}) })).data);

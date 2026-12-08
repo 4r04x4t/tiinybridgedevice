@@ -13,6 +13,7 @@ WORK_DIR="${WORK_DIR:-${SCRIPT_DIR}/openwrt-build}"
 USE_UPX="${USE_UPX:-0}"
 KEEP_WIFI="${KEEP_WIFI:-1}"
 WITH_MDNS="${WITH_MDNS:-1}"
+WITH_WIREGUARD="${WITH_WIREGUARD:-1}"
 UCI_HOSTNAME="${UCI_HOSTNAME:-tiiny-bridge}"
 
 DRY_RUN=0
@@ -26,6 +27,9 @@ if [[ "${KEEP_WIFI}" == "0" ]]; then
 fi
 if [[ "${WITH_MDNS}" == "1" ]]; then
   EXTRA_PKGS="${EXTRA_PKGS} umdns"
+fi
+if [[ "${WITH_WIREGUARD}" == "1" ]]; then
+  EXTRA_PKGS="${EXTRA_PKGS} kmod-wireguard wireguard-tools"
 fi
 
 PACKAGES="-ppp -ppp-mod-pppoe -dnsmasq -odhcpd-ipv6only -odhcp6c -nftables -firewall4 -kmod-nft-offload kmod-usb-net-rndis kmod-usb-net-cdc-ether kmod-usb-net-cdc-ncm ca-bundle ${EXTRA_PKGS}"

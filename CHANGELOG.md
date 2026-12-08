@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Added `WITH_WIREGUARD=1` (`kmod-wireguard`, `wireguard-tools`) to [build-openwrt-wr1043nd-v1.sh](go-bridge/build-openwrt-wr1043nd-v1.sh), `GET /router/vpn` in [router_admin.go](go-bridge/router_admin.go), **Remote Access (WireGuard & Tailscale)** card, live **Tiiny CPU/NPU/RAM + Router RAM** progress meters, and **Text-to-Image (`/v1/images/generations`)** UI in [webui.html](go-bridge/webui.html).
 - Added in-memory ring-buffer logging (`GET`/`DELETE /router/logs` in [logbuf.go](go-bridge/logbuf.go)), upstream `>= 400` error body previews in [main.go](go-bridge/main.go), a **Live Bridge Logs** card, and an explicit missing-token banner in [webui.html](go-bridge/webui.html).
 - Added **Vault Content Explorer** (inline file preview, Memories, Facts, Conversations, User Context, Profile, Backup download) and **Tiiny Hardware, Storage & WebApps** controls (`/api/v1/sys/storage*`, `performance`, `device_info`, `webapp/running`, `chat/history/sessions`, `sys/reboot/`) in [webui.html](go-bridge/webui.html).
 - Added Router Wi-Fi toggle (`GET`/`POST /router/wifi`, disabled by default at firstboot in [build-openwrt-wr1043nd-v1.sh](go-bridge/build-openwrt-wr1043nd-v1.sh)), dynamic model `<select>` dropdowns across all WebUI tabs, OCR document export (`.txt`/`.md` + 1-click **Save OCR Doc to Vault**), and **Subtitles Generation (`.srt` / `.vtt`)** in [webui.html](go-bridge/webui.html).

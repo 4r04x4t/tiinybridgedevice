@@ -318,6 +318,26 @@ func (b *Bridge) handleRouterWifi(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (b *Bridge) handleRouterVPN(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	_, hasWG := exec.LookPath("wg")
+	wgAddr := runCmdTrimmed("ip", "-4", "addr", "show", "wg0")
+	wgShow := ""
+	if hasWG == nil {
+		wgShow = runCmdTrimmed("wg", "show")
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"wireguard_installed": hasWG == nil,
+		"wg0_addr":            wgAddr,
+		"wg_show":             wgShow,
+		"tailscale_ip":        detectTailscaleIP(),
+		"listen_addr":         b.cfg.ListenAddr,
+	})
+}
+
 func (b *Bridge) handleRouterFactoryReset(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)

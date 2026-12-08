@@ -373,6 +373,9 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/router/logs":
 		b.handleRouterLogs(w, r)
 		return
+	case "/router/vpn":
+		b.handleRouterVPN(w, r)
+		return
 	case "/router/factory-reset":
 		b.handleRouterFactoryReset(w, r)
 		return
