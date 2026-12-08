@@ -72,6 +72,10 @@
         <h2>NPU Status (/api/v1/npu/status)</h2>
         <pre id="npuOut">Loading...</pre>
       </div>
+      <div class="card" style="grid-column:1 / -1">
+        <h2>Client Connect (OpenAI / Anthropic / Ollama / MCP)</h2>
+        <pre id="clientConnectOut">Loading...</pre>
+      </div>
     </section>
 
     <section id="auth" class="panel">
@@ -261,6 +265,19 @@
         addBadge(hb, 'Wi-Fi: ' + (h.data.wifi_reachable ? 'UP' : 'DOWN'), !!h.data.wifi_reachable);
         addBadge(hb, 'Token: ' + (h.data.tiiny_token_loaded ? 'LOADED' : 'MISSING'), !!h.data.tiiny_token_loaded);
         addBadge(hb, 'Watchdog: ' + (h.data.watchdog?.is_loaded ? 'PINNED' : 'IDLE'), !!h.data.watchdog?.is_loaded);
+        addBadge(hb, 'WebTools: ' + (h.data.web_tools ? 'ON' : 'OFF'), !!h.data.web_tools);
+        addBadge(hb, 'Telegram: ' + (h.data.telegram_enabled ? h.data.telegram_mode : 'OFF'), !!h.data.telegram_enabled);
+        addBadge(hb, 'TiinyOS: ' + (h.data.tiinyos_compat ? 'ON' : 'OFF'), !!h.data.tiinyos_compat);
+        addBadge(hb, 'Tailscale: ' + (h.data.tailscale_ip || 'OFF'), !!h.data.tailscale_ip);
+        const base = location.origin;
+        setPre('clientConnectOut',
+          `OpenAI Base URL : ${base}/v1  (API Key: any, e.g. "tiiny")\n` +
+          `Responses API   : ${base}/v1/responses  (mode: ${h.data.responses_mode})\n` +
+          `Anthropic URL   : ${base}/anthropic\n` +
+          `Ollama URL      : ${base}/ollama\n` +
+          `MCP HTTP JSONRPC: ${base}/mcp  (tools: tiiny_health, tiiny_stats, tiiny_list_models, tiiny_model_control, tiiny_chat)\n` +
+          `MCP Stdio Bridge: tiiny-bridge --mcp-stdio --mcp-url ${base}/mcp\n` +
+          `Guardrails      : max_output_tokens=${h.data.max_output_tokens ?? 0}, max_context_chars=${h.data.max_context_chars ?? 0}, offline=${!!h.data.offline_mode}, lan_passthrough=${!!h.data.lan_passthrough}`);
       }
     }
     async function loginTiiny() {
@@ -397,7 +414,9 @@
         ['POST', '/mcp', 'MCP JSON-RPC 2.0 server (tools/list, tools/call)', '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'],
         ['GET', '/health', 'Bridge transport, USB/Wi-Fi, token & watchdog status'],
         ['GET', '/stats', 'Token counters & guardrail snapshot'],
-        ['POST', '/telegram/webhook', 'Telegram bot webhook (+ X-Tiiny-Telegram-Chat-ID async)']
+        ['POST', '/telegram/webhook', 'Telegram bot webhook (+ X-Tiiny-Telegram-Chat-ID async)'],
+        ['INFO', 'Telegram Commands', '/help, /status, /models, /usage, /load, /unload, /interrupt, /web, /ask'],
+        ['INFO', 'CLI / Guardrails', '--web-tools (DDG search+fetch), --max-output-tokens, --max-context-chars, --model-map, --default-model, --tailscale-only, --tiinyos-compat']
       ]},
       { cat:'Router Admin & Virtual Hosts', items:[
         ['GET', '/router/info', 'Router uptime, memory & restore binary checks'],

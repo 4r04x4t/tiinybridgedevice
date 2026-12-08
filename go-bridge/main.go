@@ -467,10 +467,19 @@ func (b *Bridge) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"usb_reachable":    usbOK,
 		"wifi_ip":          b.cfg.WifiIP,
 		"wifi_reachable":   wifiOK,
-		"tailscale_ip":     detectTailscaleIP(),
-		"openai_upstream":  b.cfg.OpenAIUpstream,
-		"responses_mode":   b.cfg.ResponsesMode,
-		"watchdog":         wd,
+		"tailscale_ip":       detectTailscaleIP(),
+		"tailscale_only":     b.cfg.TailscaleOnly,
+		"web_tools":          b.cfg.WebTools && !b.cfg.OfflineMode,
+		"max_output_tokens":  b.cfg.MaxOutputTokens,
+		"max_context_chars":  b.cfg.MaxContextChars,
+		"default_model":      b.cfg.DefaultModel,
+		"model_map":          b.cfg.ModelMap,
+		"pin_force_reload":   b.cfg.PinForceReload,
+		"telegram_enabled":   b.cfg.TGToken != "",
+		"telegram_mode":      b.cfg.TGMode,
+		"openai_upstream":    b.cfg.OpenAIUpstream,
+		"responses_mode":     b.cfg.ResponsesMode,
+		"watchdog":           wd,
 	})
 }
 
