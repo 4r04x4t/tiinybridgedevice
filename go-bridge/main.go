@@ -196,10 +196,13 @@ func detectClientName(r *http.Request) string {
 		return name
 	}
 	ua := strings.ToLower(r.Header.Get("User-Agent"))
-	for _, known := range []string{"codex", "claude", "cursor", "opencode", "antigravity", "telegram", "curl", "python", "mozilla"} {
+	for _, known := range []string{"codex", "claude", "cursor", "opencode", "antigravity", "telegram", "curl", "python", "mozilla", "openai", "reqwest", "node", "undici", "go-http-client", "axios", "httpx", "okhttp"} {
 		if strings.Contains(ua, known) {
 			if known == "mozilla" {
 				return "webui"
+			}
+			if known == "reqwest" {
+				return "codex"
 			}
 			return known
 		}
@@ -489,6 +492,9 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/router/client-config":
 		b.handleRouterClientConfig(w, r)
 		return
+	case "/router/time":
+		b.handleRouterTime(w, r)
+		return
 	case "/router/hf/search":
 		b.handleRouterHFSearch(w, r)
 		return
@@ -518,6 +524,21 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/router/hf/import/residuals":
 		b.handleRouterHFImportMetadata(w, r)
+		return
+	case "/router/hf/ollama/status":
+		b.handleRouterHFOllamaStatus(w, r)
+		return
+	case "/router/hf/ollama/models":
+		b.handleRouterHFOllamaModels(w, r)
+		return
+	case "/router/hf/ollama/pull":
+		b.handleRouterHFOllamaPull(w, r)
+		return
+	case "/router/hf/ollama/delete":
+		b.handleRouterHFOllamaDelete(w, r)
+		return
+	case "/router/hf/ollama/chat":
+		b.handleRouterHFOllamaChat(w, r)
 		return
 	case "/router/factory-reset":
 		b.handleRouterFactoryReset(w, r)
@@ -558,6 +579,9 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// - /ollama/*           -> Ollama upstream
 	// - /v1/*               -> OpenAI upstream (+ /v1/responses adapter, --web-tools)
 	switch {
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/models/"):
+		b.handleSingleModelLookup(w, r)
+		return
 	case strings.HasPrefix(r.URL.Path, "/api/v1/models/import"):
 		b.proxyDevice(w, r, tiinyAPIHost, r.URL.Path, start)
 	case r.URL.Path == "/manage/auth/login":
@@ -1030,9 +1054,9 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 			if len(preview) > 180 {
 				preview = preview[:180] + "..."
 			}
-			log.Printf("%s %s (host=%s) -> %d (%s): %s", r.Method, r.URL.Path, hostHeader, resp.StatusCode, time.Since(start).Round(time.Millisecond), preview)
+			log.Printf("[%s] %s %s (host=%s) -> %d (%s): %s", detectClientName(r), r.Method, r.URL.Path, hostHeader, resp.StatusCode, time.Since(start).Round(time.Millisecond), preview)
 		} else {
-			log.Printf("%s %s -> %d (%s)", r.Method, r.URL.Path, resp.StatusCode, time.Since(start).Round(time.Millisecond))
+			log.Printf("[%s] %s %s -> %d (%s)", detectClientName(r), r.Method, r.URL.Path, resp.StatusCode, time.Since(start).Round(time.Millisecond))
 		}
 	}
 }
@@ -1167,10 +1191,12 @@ func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, 
 	var tcOrder []int
 
 	var fullText strings.Builder
+	clientName := detectClientName(r)
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
+		b.tokens.RecordStreamLineUsage(clientName, []byte(line))
 		if !strings.HasPrefix(line, "data:") {
 			continue
 		}

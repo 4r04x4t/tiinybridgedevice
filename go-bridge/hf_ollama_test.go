@@ -1,0 +1,106 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestNormalizeOllamaHFModel(t *testing.T) {
+	cases := []struct {
+		name    string
+		payload ollamaModelRequest
+		want    string
+		wantErr bool
+	}{
+		{name: "hf url", payload: ollamaModelRequest{HFURL: "https://www.huggingface.co/owner/repo?ref=x"}, want: "hf.co/owner/repo"},
+		{name: "huggingface host", payload: ollamaModelRequest{Model: "huggingface.co/owner/repo"}, want: "hf.co/owner/repo"},
+		{name: "quantization", payload: ollamaModelRequest{Model: "hf.co/owner/repo", Quant: "Q4_K_M"}, want: "hf.co/owner/repo:Q4_K_M"},
+		{name: "explicit quantization wins", payload: ollamaModelRequest{Model: "hf.co/owner/repo:Q8_0", Quant: "Q4_K_M"}, want: "hf.co/owner/repo:Q8_0"},
+		{name: "plain ollama model", payload: ollamaModelRequest{Model: "llama3.2:1b"}, want: "llama3.2:1b"},
+		{name: "invalid", payload: ollamaModelRequest{}, wantErr: true},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := normalizeOllamaHFModel(test.payload)
+			if test.wantErr {
+				if err == nil {
+					t.Fatal("expected error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("normalizeOllamaHFModel failed: %v", err)
+			}
+			if got != test.want {
+				t.Fatalf("got %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestRouterHFOllamaFallback(t *testing.T) {
+	var pullBody map[string]any
+	device := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == openWebUIBasePath+"/api/v1/auths/signin":
+			var credentials map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&credentials)
+			if credentials["email"] != openWebUIEmail || credentials["password"] != openWebUIPassword {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"token":"test-token"}`))
+		case r.URL.Path == openWebUIBasePath+"/ollama/api/tags":
+			if r.Header.Get("Authorization") != "Bearer test-token" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"models":[{"name":"hf.co/owner/repo:Q4_K_M"}]}`))
+		case r.URL.Path == openWebUIBasePath+"/ollama/api/pull" && r.Method == http.MethodPost:
+			_ = json.NewDecoder(r.Body).Decode(&pullBody)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"success"}`))
+		case r.URL.Path == openWebUIBasePath+"/ollama/api/chat" && r.Method == http.MethodPost:
+			var chatBody map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&chatBody)
+			if chatBody["model"] != "hf.co/owner/repo:Q4_K_M" {
+				t.Fatalf("unexpected chat body: %#v", chatBody)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"message":{"content":"ok"}}`))
+		default:
+			t.Fatalf("unexpected upstream request %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	defer device.Close()
+
+	bridge, err := newBridge(Config{DeviceIP: strings.TrimPrefix(device.URL, "http://"), OpenAIUpstream: "http://openai.api.tiiny/v1", AnthropicUp: "http://anthropic.api.tiiny", OllamaUp: "http://ollama.api.tiiny"})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+	recorder := httptest.NewRecorder()
+	bridge.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/router/hf/ollama/models", nil))
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "hf.co/owner/repo:Q4_K_M") {
+		t.Fatalf("models = %d %s", recorder.Code, recorder.Body.String())
+	}
+
+	recorder = httptest.NewRecorder()
+	bridge.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/router/hf/ollama/pull", strings.NewReader(`{"hf_url":"https://huggingface.co/owner/repo","quantization":"Q4_K_M","stream":true}`)))
+	if recorder.Code != http.StatusOK || recorder.Body.String() != `{"status":"success"}` {
+		t.Fatalf("pull = %d %s", recorder.Code, recorder.Body.String())
+	}
+	if pullBody["model"] != "hf.co/owner/repo:Q4_K_M" || pullBody["stream"] != true {
+		t.Fatalf("unexpected pull body: %#v", pullBody)
+	}
+
+	recorder = httptest.NewRecorder()
+	bridge.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/router/hf/ollama/chat", strings.NewReader(`{"model":"https://huggingface.co/owner/repo","quantization":"Q4_K_M","messages":[{"role":"user","content":"hi"}]}`)))
+	if recorder.Code != http.StatusOK || recorder.Body.String() != `{"message":{"content":"ok"}}` {
+		t.Fatalf("chat = %d %s", recorder.Code, recorder.Body.String())
+	}
+}

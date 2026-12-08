@@ -1265,3 +1265,60 @@ func (b *Bridge) handleRouterClientConfig(w http.ResponseWriter, r *http.Request
 		"config":   cfgText,
 	})
 }
+
+func (b *Bridge) handleSingleModelLookup(w http.ResponseWriter, r *http.Request) {
+	modelID := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, "/v1/models/"))
+	if modelID == "" {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": map[string]any{"message": "Model not specified", "type": "invalid_request_error", "code": "model_not_found"}})
+		return
+	}
+	base := b.activeDeviceURL()
+	if base == nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"message": "No Tiiny device configured", "type": "server_error", "code": "no_device"}})
+		return
+	}
+	code, raw, err := b.callDevice(r.Context(), base, http.MethodGet, "/api/v1/models", base.Host, nil)
+	if err != nil || code >= 400 {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"message": "Failed to query Tiiny models", "type": "server_error", "code": "upstream_error"}})
+		return
+	}
+	var parsed struct {
+		Data []map[string]any `json:"data"`
+	}
+	if json.Unmarshal(raw, &parsed) == nil {
+		for _, item := range parsed.Data {
+			id, _ := item["fullname"].(string)
+			if id == "" {
+				id, _ = item["name"].(string)
+			}
+			if id == modelID {
+				item["id"] = id
+				item["object"] = "model"
+				writeJSON(w, http.StatusOK, item)
+				return
+			}
+		}
+	}
+	writeJSON(w, http.StatusNotFound, map[string]any{"error": map[string]any{"message": "Model not found: " + modelID, "type": "invalid_request_error", "code": "model_not_found"}})
+}
+
+func (b *Bridge) handleRouterTime(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusOK, map[string]any{"unix": time.Now().Unix(), "utc": time.Now().UTC().Format(time.RFC3339)})
+		return
+	}
+	var req struct {
+		Unix int64 `json:"unix"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Unix < 1700000000 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid unix timestamp"})
+		return
+	}
+	synced := false
+	if time.Now().Year() < 2025 {
+		if err := exec.Command("date", "-s", fmt.Sprintf("@%d", req.Unix)).Run(); err == nil {
+			synced = true
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"synced": synced, "utc": time.Now().UTC().Format(time.RFC3339)})
+}

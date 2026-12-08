@@ -51,6 +51,15 @@ func (b *Bridge) handleRouterLogs(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		lines := globalLogBuf.Snapshot()
+		if f := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("filter"))); f != "" {
+			filtered := make([]string, 0, len(lines))
+			for _, ln := range lines {
+				if strings.Contains(strings.ToLower(ln), f) {
+					filtered = append(filtered, ln)
+				}
+			}
+			lines = filtered
+		}
 		if r.URL.Query().Get("format") == "text" {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			_, _ = w.Write([]byte(strings.Join(lines, "\n")))

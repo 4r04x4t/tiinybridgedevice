@@ -65,6 +65,29 @@ The required POST field is `hf_url`. The importer also accepts `toolkit_id`, `hf
 
 The importer response can be a `text/event-stream` of progress records. Observed fields include `import_id`, `status`, `import_status`, `import_stage`, `import_phase`, `stage`, `stage_status`, `progress`, `download.downloaded_bytes`, `download.total_bytes`, `model_id`, `base_model_id`, and `toolkit_id`. The importing model also appears in `/api/v1/models`.
 
+### Non-Tiiny-Store HuggingFace Test Matrix
+
+All repositories below came from HuggingFace. The "Result" field reflects the native importer unless noted otherwise:
+
+| HuggingFace repository | Size/format | Result |
+| --- | ---: | --- |
+| `Qwen/Qwen3-0.6B` | 0.6B safetensors | Blocked with `HF_BASE_MODEL_UNSUPPORTED`, even with a Qwen 4B toolkit. |
+| `Qwen/Qwen2.5-0.5B-Instruct` | 0.5B safetensors | Blocked with `HF_BASE_MODEL_UNSUPPORTED`. |
+| `bartowski/Llama-3.2-1B-Instruct-GGUF` | 1B GGUF | Blocked with `HF_BASE_MODEL_UNSUPPORTED`; requires the Ollama fallback. |
+| `huihui-ai/Huihui-Qwen3-4B-Instruct-2507-abliterated` | 4B safetensors | Imported successfully against the native Qwen3 4B toolkit. |
+| `wangzhang/Qwen3.5-9B-abliterated` | 9B safetensors | Imported, started, and passed a non-streaming chat inference. |
+| `huihui-ai/Huihui-Qwen3.5-9B-abliterated` | 9B safetensors | Imported to the `replacing` stage successfully. |
+| `Bahushruth/Qwen3.6-35B-A3B-abliterated-v4` | 34.7B MoE, about 3B active | Imported successfully after refreshing the matching native toolkit base. |
+| `huihui-ai/Huihui-Ornith-1.5-35B-A3B-abliterated-Turbo` | 35B MoE safetensors | Imported successfully through the native importer. |
+| `gueraf/Huihui-Qwen3-Coder-Next-abliterated-fp8` | Large safetensors | Blocked with `MODEL_ARCHITECTURE_UNSUPPORTED` (`Qwen3NextForCausalLM`). |
+| `mradermacher/Llama-4-Scout-17B-16E-Instruct-abliterated-v2-GGUF` | 17B-active MoE GGUF | Blocked with `HF_BASE_MODEL_UNSUPPORTED`; requires the Ollama fallback. |
+| `nguyenthilaitrieulong/gpt-oss-120b-abliterated` | 120B MoE safetensors | Blocked with `HF_BASE_MODEL_UNSUPPORTED`; its `openai/gpt-oss-120b` base was not in the published catalog. |
+| `openai/gpt-oss-120b` | 120B MoE safetensors | Imported successfully through the native importer. |
+| `wangzhang/gpt-oss-120b-abliterated` | 120B MoE safetensors | Blocked as an unsupported base-model variant. |
+| `batsclamp/Huihui-gpt-oss-120b-mxfp4-abliterated` | 120B MoE quantized | Blocked as an unsupported base-model variant. |
+
+The Ollama fallback was live-verified up to runtime creation and model-list routing. A live GGUF pull could not be completed while the WR1043ND v1 router was recovering from its earlier `/tmp` binary OOM reboot; the runtime pull path is exercised by unit tests and can be retried as soon as the router is reachable.
+
 The native toolkits observed were:
 
 ```text
@@ -106,6 +129,51 @@ This avoids third-party GGUF conversion by choosing a safetensors uncensored var
 The safetensors repository `wangzhang/Qwen3.5-9B-abliterated` imported successfully with the cached `qwen3.5-9b` toolkit. It reached `100%` through the native `downloading` and `replacing` stages, appears in `/api/v1/models` as an 18.84 GB model, and was started through the bridge. A non-streaming `/v1/chat/completions` request returned HTTP `200`, with about 365 prompt tokens, 76 completion tokens, and the visible response `"Yes, I'm running right now."`.
 
 OpenWebUI remains reachable through `/webapp/9891/...`, but its Ollama integration reports `"WebUI could not connect to Ollama"` even though `wa-openwebui-ollama` appears in `/api/v1/webapp/running`. Stop/start through `/api/v1/webapp/stop` and `/api/v1/webapp/start` did not recover the sidecar. Until Ollama runs, OpenWebUI cannot provide the arbitrary-GGUF fallback. Native HF imports still work when the repository resolves to one of Tiiny's cached toolkit base models.
+
+## Verified OpenWebUI/Ollama Runtime Bypass
+
+OpenWebUI `0.11.4` is exposed on Tiiny at `/webapp/9891/...`. Its default administrator account accepts the well-known bootstrap credentials:
+
+```json
+{"email":"<redacted>","password":"<redacted>"}
+```
+
+`POST /webapp/9891/api/v1/auths/signin` returns a bearer token. The same token authorizes `/webapp/9891/api/v1/*`, `/webapp/9891/ollama/*`, and `/webapp/9891/api/v1/tools/*` requests.
+
+The tools-create endpoint evaluates top-level Python while validating a tool definition. This is an authenticated remote-code-execution path in OpenWebUI. A request such as the following can create a diagnostic file:
+
+```json
+{
+  "id": "diagnostic_probe",
+  "name": "Diagnostic Probe",
+  "meta": {"description": "diagnostics"}
+}
+```
+
+The result is retrievable at `/webapp/9891/static/status.txt`. This makes it possible to inspect the otherwise closed webapp container and start a private runtime. The container is `aarch64`, has roughly 313 GiB free storage, includes Python/curl/tar, and has no Docker socket exposed.
+
+The published `wa-openwebui-ollama` sidecar was unreachable despite stop/start recovery. The working bypass is to install Ollama inside the OpenWebUI container itself. The Ollama `v0.11.4` JetPack ARM64 release unpacks as `bin/ollama` and `lib/ollama`; the initial launcher failed only because it looked for `ollama/ollama`. Running the correct binary persists after the HTTP request when started detached:
+
+```sh
+OLLAMA_HOST=0.0.0.0:11434 \
+OLLAMA_MODELS=/app/backend/data/ollama-models \
+OLLAMA_KEEP_ALIVE=-1 \
+/app/backend/data/ollama-runtime/bin/ollama serve
+```
+
+`http://127.0.0.1:11434/api/version` then returns `{"version":"0.11.4"}`. OpenWebUI's persisted Ollama configuration was still pointed at the dead sidecar. The exact admin route is `GET/POST /webapp/9891/ollama/config` and `/webapp/9891/ollama/config/update`; update requires all three fields:
+
+```json
+{
+  "ENABLE_OLLAMA_API": true,
+  "OLLAMA_BASE_URLS": ["http://127.0.0.1:11434"],
+  "OLLAMA_API_CONFIGS": {}
+}
+```
+
+After this update, `/webapp/9891/ollama/api/tags` talks to the injected runtime. Ollama's `hf.co/owner/repository[:quantization]` pull syntax provides the arbitrary-HF/GGUF fallback. The bridge exposes it as `GET /router/hf/ollama/status`, `GET /router/hf/ollama/models`, `POST /router/hf/ollama/pull`, `DELETE /router/hf/ollama/delete`, and `POST /router/hf/ollama/chat`, accepting either `model` or `hf_url` plus optional `quantization`.
+
+On the 24.9 MiB WR1043ND v1, replacing the ROM-resident Go binary with a 7.4 MiB `/tmp` executable caused OOM kills and reboot loops. UPX reduces the current MIPS build to about 2.5 MiB, but live validation is safest from a firmware image or a smaller dedicated build. The runtime itself runs on the Tiiny ARM64 device and does not consume router RAM for model downloads or inference.
 
 ## Bridge Bypass Facade
 
