@@ -175,3 +175,15 @@ func (b *Bridge) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (b *Bridge) handleRouterToken(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	tok := b.auth.Get()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"token_loaded": tok != "",
+		"token":        tok,
+	})
+}
+

@@ -387,6 +387,9 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/router/dyndns":
 		b.handleRouterDynDNS(w, r)
 		return
+	case "/router/token":
+		b.handleRouterToken(w, r)
+		return
 	case "/router/factory-reset":
 		b.handleRouterFactoryReset(w, r)
 		return

@@ -108,8 +108,11 @@
         <pre id="authOut"></pre>
       </div>
       <div class="card">
-        <h2>Account Info (/manage/auth/connect)</h2>
-        <button onclick="checkConnect()">Check Account</button>
+        <h2>Account Info &amp; Reveal API Key</h2>
+        <div class="row">
+          <button onclick="checkConnect()">Check Account</button>
+          <button class="sec" onclick="revealToken()">Reveal / Copy API Key</button>
+        </div>
         <pre id="connectOut"></pre>
       </div>
     </section>
@@ -252,6 +255,23 @@
         </div>
         <audio id="ttsAudio" controls style="display:none;width:100%;margin-top:10px"></audio>
         <pre id="ttsOut">Enter text and click Generate Speech.</pre>
+      </div>
+      <div class="card">
+        <h2>Embeddings (/v1/embeddings) &amp; Video (/v1/videos/generations)</h2>
+        <label>Embedding Model</label>
+        <select id="embModel"><option value="Qwen/Qwen3-Embedding-8b">Qwen/Qwen3-Embedding-8b</option><option value="Qwen/Qwen3-Embedding-0.6B">Qwen/Qwen3-Embedding-0.6B</option></select>
+        <label>Text to Embed</label>
+        <input id="embText" placeholder="Enter text for vector embedding..." />
+        <div class="row">
+          <button class="sec" onclick="runEmbedding()">Compute Embedding</button>
+          <button class="sec" onclick="startSpecificModel('embModel','embOut')">Start Embedding Model</button>
+        </div>
+        <label style="margin-top:10px">Video Prompt (MiniMax-H3-Turbo)</label>
+        <div class="row">
+          <input id="vidPrompt" placeholder="Describe short video clip..." style="flex:1" />
+          <button class="sec" style="margin-top:0" onclick="runVideo()">Generate Video</button>
+        </div>
+        <pre id="embOut">Run an embedding or video generation request.</pre>
       </div>
     </section>
 
@@ -550,8 +570,9 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
           `Responses API   : ${base}/v1/responses  (mode: ${h.data.responses_mode})\n` +
           `Anthropic URL   : ${base}/anthropic\n` +
           `Ollama URL      : ${base}/ollama\n` +
-          `MCP HTTP JSONRPC: ${base}/mcp  (tools: tiiny_health, tiiny_stats, tiiny_list_models, tiiny_model_control, tiiny_chat)\n` +
+          `MCP HTTP JSONRPC: ${base}/mcp  (tools: tiiny_health, tiiny_stats, tiiny_list_models, tiiny_model_control, tiiny_chat, tiiny_npu_status, tiiny_vault_query)\n` +
           `MCP Stdio Bridge: tiiny-bridge --mcp-stdio --mcp-url ${base}/mcp\n` +
+          `Codex CLI       : base_url = "${base}/v1"  |  Claude Code: ANTHROPIC_BASE_URL="${base}/anthropic"\n` +
           `Guardrails      : max_output_tokens=${h.data.max_output_tokens ?? 0}, max_context_chars=${h.data.max_context_chars ?? 0}, offline=${!!h.data.offline_mode}, lan_passthrough=${!!h.data.lan_passthrough}`);
       }
     }
@@ -563,6 +584,11 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     async function checkConnect() {
       const res = await api('/manage/auth/connect', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' });
       setPre('connectOut', res.data);
+    }
+    async function revealToken() {
+      const res = await api('/router/token');
+      setPre('connectOut', res.data);
+      if (res.data?.token && navigator.clipboard) { try { await navigator.clipboard.writeText(res.data.token); } catch {} }
     }
     function renderDownloadedModels(data) {
       const box = document.getElementById('downloadedList');
@@ -608,6 +634,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const imgItems = items.filter(m => /text-to-image/i.test(m.type || ''));
       const asrItems = items.filter(m => /asr|audio/i.test((m.type || '') + (m.capabilities || []).join(',')));
       const ttsItems = items.filter(m => /text-to-speech|voice/i.test((m.type || '') + (m.capabilities || []).join(',')));
+      const embItems = items.filter(m => /embedding/i.test((m.type || '') + (m.capabilities || []).join(',')));
       const chatItems = items.filter(m => /text generation|image-text/i.test(m.type || ''));
       fillSelect('modelId', items);
       fillSelect('pinModelId', chatItems.length ? chatItems : items);
@@ -616,6 +643,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       if (imgItems.length) fillSelect('imgModel', imgItems, 'Tongyi-MAI/Z-Image-Turbo');
       if (asrItems.length) fillSelect('asrModel', asrItems, 'openai/Whisper-large-v3-turbo');
       if (ttsItems.length) fillSelect('ttsModel', ttsItems, 'Qwen/Qwen3-TTS-12Hz-1.7B-Base');
+      if (embItems.length) fillSelect('embModel', embItems, 'Qwen/Qwen3-Embedding-8b');
     }
     async function loadModels() {
       const [all, run, auto] = await Promise.all([api('/api/v1/models'), api('/api/v1/models/running'), api('/router/autostart')]);
@@ -787,6 +815,20 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const outTok = res.data?.usage?.completion_tokens || 0;
       const tps = outTok && dt > 0 ? (outTok / dt).toFixed(1) + ' tok/s' : 'n/a';
       setPre('modelsOut', res.ok ? `Model: ${id}\nLatency: ${dt.toFixed(2)}s\nOutput tokens: ${outTok}\nSpeed: ${tps}` : humanText(res.data));
+    }
+    async function runEmbedding() {
+      const input = document.getElementById('embText').value.trim();
+      if (!input) { setPre('embOut', 'Enter text first.'); return; }
+      setPre('embOut', 'Computing embedding...');
+      const res = await api('/v1/embeddings', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({model:document.getElementById('embModel').value, input}) });
+      const vec = res.data?.data?.[0]?.embedding;
+      setPre('embOut', Array.isArray(vec) ? `Dimensions: ${vec.length}\nFirst 8 values: [${vec.slice(0,8).map(v=>v.toFixed(4)).join(', ')}, ...]` : humanText(res.data));
+    }
+    async function runVideo() {
+      const prompt = document.getElementById('vidPrompt').value.trim();
+      if (!prompt) { setPre('embOut', 'Enter video prompt first.'); return; }
+      setPre('embOut', 'Submitting video generation (MiniMax-H3-Turbo)...');
+      setPre('embOut', (await api('/v1/videos/generations', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({model:'lightx2v/MiniMax-H3-Turbo', prompt}) })).data);
     }
     async function runTTS() {
       const input = document.getElementById('ttsText').value.trim();
@@ -1017,7 +1059,9 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         ['POST', '/v1/chat/completions', 'OpenAI Chat Completions (+ --web-tools)', '{"model":"","messages":[{"role":"user","content":"Hello"}],"stream":false}'],
         ['POST', '/v1/responses', 'OpenAI Responses API (translated to Chat)', '{"model":"","input":"Hello"}'],
         ['POST', '/v1/files', 'Streaming file upload (no RAM buffering)'],
+        ['POST', '/v1/images/generations', 'OpenAI Image Generation (Z-Image-Turbo / Qwen-Image)'],
         ['POST', '/v1/audio/transcriptions', 'OpenAI Speech-to-Text / ASR (Whisper / Qwen3-ASR, streamed)'],
+        ['POST', '/v1/audio/speech', 'OpenAI Text-to-Speech / TTS (Qwen3-TTS / VoxCPM2)'],
         ['POST', '/v1/embeddings', 'OpenAI embeddings pass-through']
       ]},
       { cat:'Anthropic & Ollama APIs', items:[
@@ -1055,9 +1099,15 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       ]},
       { cat:'Router Admin & Virtual Hosts', items:[
         ['GET', '/router/info', 'Router uptime, memory & restore binary checks'],
+        ['GET', '/router/selftest', '1-click full link, token, NPU & WireGuard self-test'],
         ['GET', '/router/devices', 'Discover all reachable Tiiny devices (USB /30, UDP, LAN)'],
         ['GET', '/router/autostart', 'Get/Set pinned auto-start model & watchdog state'],
         ['GET', '/router/telegram', 'Get/Set Telegram bot token, allowed users & mode'],
+        ['GET', '/router/wifi', 'Get/Set router Wi-Fi radio ON/OFF'],
+        ['GET', '/router/vpn', 'WireGuard (wg0) & Tailscale status'],
+        ['GET', '/router/dyndns', 'HTTPS auto-TLS & DuckDNS / dynv6 DynDNS config'],
+        ['GET', '/router/logs', 'Live ring-buffer bridge logs'],
+        ['GET', '/router/token', 'Reveal/copy active Tiiny API key'],
         ['POST', '/router/factory-reset', 'OpenWrt overlay wipe (requires confirm:RESET)', '{"confirm":"RESET"}'],
         ['POST', '/router/upload-sysupgrade', 'Stream & flash OpenWrt sysupgrade.bin'],
         ['POST', '/router/upload-tplink', 'Stream & flash TP-Link stock firmware (mtd)'],

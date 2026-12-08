@@ -781,3 +781,22 @@ func TestDynDNSAndSelfSignedCert(t *testing.T) {
 	}
 }
 
+func TestRouterTokenEndpoint(t *testing.T) {
+	b, err := newBridge(Config{
+		OpenAIUpstream: "http://127.0.0.1:1/v1",
+		AnthropicUp:    "http://127.0.0.1:1",
+		OllamaUp:       "http://127.0.0.1:1",
+		TiinyAPIKey:    "tiiny-secret-key",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/router/token", nil)
+	rec := httptest.NewRecorder()
+	b.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"tiiny-secret-key"`) {
+		t.Fatalf("expected /router/token 200 JSON, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
