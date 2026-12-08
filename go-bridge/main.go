@@ -314,6 +314,14 @@ func joinUpstreamURL(base *url.URL, reqPath string, rawQuery string) string {
 func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 
+	if r.URL.Path == "/" || r.URL.Path == "/ui" {
+		b.handleWebUI(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/cgi-bin/luci") {
+		http.Redirect(w, r, "/", http.StatusFound)
+		return
+	}
 	if r.URL.Path == "/health" {
 		b.handleHealth(w, r)
 		return
@@ -341,6 +349,20 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/mcp" {
 		b.handleMCPHTTP(w, r)
+		return
+	}
+	switch r.URL.Path {
+	case "/router/info":
+		b.handleRouterInfo(w, r)
+		return
+	case "/router/factory-reset":
+		b.handleRouterFactoryReset(w, r)
+		return
+	case "/router/upload-sysupgrade":
+		b.handleRouterUploadSysupgrade(w, r)
+		return
+	case "/router/upload-tplink":
+		b.handleRouterUploadTPLink(w, r)
 		return
 	}
 

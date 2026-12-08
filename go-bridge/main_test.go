@@ -621,3 +621,55 @@ func TestAuthTokenCaptureAndLogin(t *testing.T) {
 	}
 }
 
+func TestWebUIServed(t *testing.T) {
+	b, err := newBridge(Config{
+		OpenAIUpstream: "http://127.0.0.1:1/v1",
+		AnthropicUp:    "http://127.0.0.1:1",
+		OllamaUp:       "http://127.0.0.1:1",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	rec := httptest.NewRecorder()
+	b.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Tiiny Bridge Console") {
+		t.Fatalf("expected WebUI HTML on /, got %d", rec.Code)
+	}
+
+	luciReq := httptest.NewRequest(http.MethodGet, "/cgi-bin/luci/", nil)
+	luciRec := httptest.NewRecorder()
+	b.ServeHTTP(luciRec, luciReq)
+	if luciRec.Code != http.StatusFound || luciRec.Header().Get("Location") != "/" {
+		t.Fatalf("expected 302 redirect to / from /cgi-bin/luci/, got %d loc=%q", luciRec.Code, luciRec.Header().Get("Location"))
+	}
+}
+
+func TestRouterInfoAndResetGuard(t *testing.T) {
+	b, err := newBridge(Config{
+		OpenAIUpstream: "http://127.0.0.1:1/v1",
+		AnthropicUp:    "http://127.0.0.1:1",
+		OllamaUp:       "http://127.0.0.1:1",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	infoReq := httptest.NewRequest(http.MethodGet, "/router/info", nil)
+	infoRec := httptest.NewRecorder()
+	b.ServeHTTP(infoRec, infoReq)
+	if infoRec.Code != http.StatusOK || !strings.Contains(infoRec.Body.String(), `"has_sysupgrade"`) {
+		t.Fatalf("expected /router/info 200 JSON, got %d: %s", infoRec.Code, infoRec.Body.String())
+	}
+
+	resetReq := httptest.NewRequest(http.MethodPost, "/router/factory-reset", strings.NewReader(`{"confirm":"NO"}`))
+	resetRec := httptest.NewRecorder()
+	b.ServeHTTP(resetRec, resetReq)
+	if resetRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 without confirm=RESET, got %d", resetRec.Code)
+	}
+}
+

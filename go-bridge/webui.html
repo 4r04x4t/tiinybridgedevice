@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Tiiny Bridge — Control & Firmware Console</title>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --muted:#94a3b8; --text:#f1f5f9; --accent:#38bdf8; --ok:#22c55e; --warn:#f59e0b; --err:#ef4444; --border:#334155; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); line-height:1.45; }
+    header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; padding:14px 20px; border-bottom:1px solid var(--border); background:#0b1220; }
+    header h1 { margin:0; font-size:18px; }
+    .tabs { display:flex; flex-wrap:wrap; gap:8px; padding:12px 20px; border-bottom:1px solid var(--border); background:#111a2e; }
+    .tab { background:var(--card); color:var(--text); border:1px solid var(--border); padding:7px 14px; border-radius:8px; cursor:pointer; font-size:13px; }
+    .tab.active { background:var(--accent); color:#082f49; border-color:var(--accent); font-weight:600; }
+    main { max-width:1100px; margin:18px auto; padding:0 16px 40px; }
+    .panel { display:none; gap:16px; grid-template-columns:repeat(auto-fit,minmax(310px,1fr)); }
+    .panel.active { display:grid; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:16px; }
+    .card h2 { margin:0 0 10px; font-size:15px; color:var(--accent); }
+    label { display:block; font-size:12px; color:var(--muted); margin:8px 0 4px; }
+    input, select, textarea { width:100%; padding:8px 10px; border-radius:6px; border:1px solid var(--border); background:#0f172a; color:var(--text); font-size:13px; }
+    button { background:var(--accent); color:#082f49; border:none; border-radius:6px; padding:8px 13px; font-weight:600; cursor:pointer; font-size:13px; margin-top:8px; }
+    button.sec { background:#334155; color:var(--text); }
+    button.warn { background:var(--warn); color:#1c1917; }
+    button.danger { background:var(--err); color:#fff; }
+    .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+    pre { background:#0b1220; border:1px solid var(--border); border-radius:6px; padding:10px; overflow:auto; max-height:280px; font-size:12px; white-space:pre-wrap; word-break:break-word; }
+    .badge { display:inline-block; padding:2px 8px; border-radius:99px; font-size:11px; font-weight:600; background:#334155; }
+    .badge.ok { background:#14532d; color:#86efac; }
+    .badge.err { background:#7f1d1d; color:#fecaca; }
+    dialog { background:var(--card); color:var(--text); border:1px solid var(--err); border-radius:10px; max-width:440px; padding:18px; }
+    dialog::backdrop { background:rgba(0,0,0,.7); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Tiiny Bridge Console</h1>
+    <div class="row">
+      <input id="bridgeToken" type="password" placeholder="Optional Bridge Token" style="width:200px" />
+      <button class="sec" style="margin-top:0" onclick="saveToken()">Save Token</button>
+      <button style="margin-top:0" onclick="refreshAll()">Refresh</button>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab active" onclick="showTab('overview', this)">Overview & Telemetry</button>
+    <button class="tab" onclick="showTab('auth', this)">Auth & Token</button>
+    <button class="tab" onclick="showTab('models', this)">Models & NPU</button>
+    <button class="tab" onclick="showTab('chat', this)">Quick Chat</button>
+    <button class="tab" onclick="showTab('network', this)">Wi-Fi & Vault</button>
+    <button class="tab" onclick="showTab('firmware', this)">Router & Firmware Restore</button>
+  </nav>
+
+  <main>
+    <section id="overview" class="panel active">
+      <div class="card">
+        <h2>Bridge Health</h2>
+        <div id="healthBadges" class="row" style="margin-bottom:8px"></div>
+        <pre id="healthOut">Loading...</pre>
+      </div>
+      <div class="card">
+        <h2>Token Usage (/stats)</h2>
+        <pre id="statsOut">Loading...</pre>
+      </div>
+      <div class="card">
+        <h2>Tiiny Device (/device.json)</h2>
+        <pre id="deviceOut">Loading...</pre>
+      </div>
+      <div class="card">
+        <h2>NPU Status (/api/v1/npu/status)</h2>
+        <pre id="npuOut">Loading...</pre>
+      </div>
+    </section>
+
+    <section id="auth" class="panel">
+      <div class="card">
+        <h2>Login & Capture Tiiny Token</h2>
+        <label>Tiiny Device Password</label>
+        <input id="tiinyPass" type="password" placeholder="Device password" />
+        <button onclick="loginTiiny()">Login & Fetch Token</button>
+        <pre id="authOut"></pre>
+      </div>
+      <div class="card">
+        <h2>Account Info (/manage/auth/connect)</h2>
+        <button onclick="checkConnect()">Check Account</button>
+        <pre id="connectOut"></pre>
+      </div>
+    </section>
+
+    <section id="models" class="panel">
+      <div class="card">
+        <h2>Models & NPU Control</h2>
+        <div class="row">
+          <button onclick="loadModels()">Refresh Models</button>
+          <button class="warn" onclick="controlModel('interrupt_all')">Interrupt All</button>
+          <button class="danger" onclick="controlModel('unload_all')">Unload All</button>
+        </div>
+        <label>Model ID</label>
+        <input id="modelId" placeholder="e.g. Qwen/Qwen3-Coder-Next" />
+        <div class="row">
+          <button onclick="controlModel('start')">Start Model</button>
+          <button class="sec" onclick="controlModel('stop')">Stop Model</button>
+        </div>
+        <pre id="modelsOut"></pre>
+      </div>
+      <div class="card">
+        <h2>Running Models</h2>
+        <pre id="runningOut"></pre>
+      </div>
+    </section>
+
+    <section id="chat" class="panel">
+      <div class="card" style="grid-column:1/-1">
+        <h2>Quick Chat (/v1/chat/completions)</h2>
+        <label>Model</label>
+        <input id="chatModel" placeholder="Qwen/Qwen3-Coder-Next" />
+        <label>Prompt</label>
+        <textarea id="chatPrompt" rows="3" placeholder="Ask Tiiny..."></textarea>
+        <button onclick="sendChat()">Send Prompt</button>
+        <pre id="chatOut"></pre>
+      </div>
+    </section>
+
+    <section id="network" class="panel">
+      <div class="card">
+        <h2>Tiiny Wi-Fi</h2>
+        <div class="row">
+          <button onclick="wifiStatus()">Wi-Fi Status</button>
+          <button class="sec" onclick="wifiScan()">Scan Wi-Fi</button>
+        </div>
+        <label>SSID</label><input id="wifiSsid" />
+        <label>Password</label><input id="wifiPass" type="password" />
+        <button onclick="wifiConnect()">Connect Wi-Fi</button>
+        <pre id="wifiOut"></pre>
+      </div>
+      <div class="card">
+        <h2>Vault Query (/manage/vault/kb/query)</h2>
+        <label>Query</label><input id="vaultQuery" placeholder="Search on-device Vault..." />
+        <button onclick="queryVault()">Search Vault</button>
+        <pre id="vaultOut"></pre>
+      </div>
+    </section>
+
+    <section id="firmware" class="panel">
+      <div class="card">
+        <h2>Router System Info (/router/info)</h2>
+        <button onclick="loadRouterInfo()">Refresh Router Info</button>
+        <pre id="routerOut">Loading...</pre>
+      </div>
+      <div class="card">
+        <h2>Factory Reset (OpenWrt Overlay Wipe)</h2>
+        <p style="font-size:12px;color:var(--muted)">Runs <code>firstboot -y &amp;&amp; reboot</code>. Wipes writable overlay and resets to the flashed image defaults.</p>
+        <button class="warn" onclick="confirmAction('Factory Reset', 'This will wipe /overlay and reboot the router.', doFactoryReset)">Factory Reset Router</button>
+        <pre id="resetOut"></pre>
+      </div>
+      <div class="card">
+        <h2>Flash OpenWrt Firmware (sysupgrade -n)</h2>
+        <p style="font-size:12px;color:var(--muted)">Upload an official <code>*-squashfs-sysupgrade.bin</code> (e.g. stock OpenWrt 22.03.5 with LuCI &amp; DHCP).</p>
+        <input id="sysupgradeFile" type="file" accept=".bin" />
+        <button class="warn" onclick="confirmAction('Flash OpenWrt (sysupgrade -n)', 'Do NOT power off the router for 3-4 minutes during flash!', () => uploadFirmware('/router/upload-sysupgrade', 'sysupgradeFile', 'sysupgradeOut'))">Upload &amp; Flash OpenWrt</button>
+        <pre id="sysupgradeOut"></pre>
+      </div>
+      <div class="card">
+        <h2>Flash TP-Link Stock Firmware (mtd -r write)</h2>
+        <p style="font-size:12px;color:var(--err)">HIGH RISK: Confirm router label is TL-WR1043ND Ver: 1.x. Images with "boot" in the filename will have the first 0x20200 bytes stripped automatically.</p>
+        <input id="tplinkFile" type="file" accept=".bin" />
+        <button class="danger" onclick="confirmAction('Flash TP-Link Stock Firmware', 'HIGHEST RISK: Verify TL-WR1043ND Ver: 1.x hardware and NEVER power off during write!', () => uploadFirmware('/router/upload-tplink', 'tplinkFile', 'tplinkOut'))">Upload &amp; Flash TP-Link Stock</button>
+        <pre id="tplinkOut"></pre>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="confirmDlg">
+    <h3 id="dlgTitle" style="margin-top:0;color:var(--warn)">Confirm</h3>
+    <p id="dlgMsg" style="font-size:13px"></p>
+    <div class="row" style="justify-content:flex-end">
+      <button class="sec" onclick="document.getElementById('confirmDlg').close()">Cancel</button>
+      <button id="dlgOk" class="danger">Proceed</button>
+    </div>
+  </dialog>
+
+  <script>
+    const tokenEl = document.getElementById('bridgeToken');
+    tokenEl.value = localStorage.getItem('tiiny_bridge_token') || '';
+    function saveToken() { localStorage.setItem('tiiny_bridge_token', tokenEl.value.trim()); refreshAll(); }
+    function hdrs(extra = {}) {
+      const t = tokenEl.value.trim();
+      return t ? Object.assign({ 'Authorization': 'Bearer ' + t }, extra) : extra;
+    }
+    function showTab(id, btn) {
+      document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+      document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+      document.getElementById(id).classList.add('active');
+      btn.classList.add('active');
+      if (id === 'firmware') loadRouterInfo();
+      if (id === 'models') loadModels();
+    }
+    async function api(path, opts = {}) {
+      opts.headers = hdrs(opts.headers || {});
+      const r = await fetch(path, opts);
+      const txt = await r.text();
+      try { return { ok: r.ok, status: r.status, data: JSON.parse(txt) }; }
+      catch { return { ok: r.ok, status: r.status, data: txt }; }
+    }
+    function setPre(id, val) { document.getElementById(id).textContent = typeof val === 'string' ? val : JSON.stringify(val, null, 2); }
+    function addBadge(parent, label, ok) {
+      const s = document.createElement('span');
+      s.className = 'badge ' + (ok ? 'ok' : 'err');
+      s.textContent = label;
+      parent.appendChild(s);
+    }
+    async function refreshAll() {
+      const [h, st, d, n] = await Promise.all([api('/health'), api('/stats'), api('/device.json'), api('/api/v1/npu/status')]);
+      setPre('healthOut', h.data); setPre('statsOut', st.data); setPre('deviceOut', d.data); setPre('npuOut', n.data);
+      const hb = document.getElementById('healthBadges'); hb.replaceChildren();
+      if (h.data && typeof h.data === 'object') {
+        addBadge(hb, 'USB: ' + (h.data.usb_reachable ? 'UP' : 'DOWN'), !!h.data.usb_reachable);
+        addBadge(hb, 'Wi-Fi: ' + (h.data.wifi_reachable ? 'UP' : 'DOWN'), !!h.data.wifi_reachable);
+        addBadge(hb, 'Token: ' + (h.data.tiiny_token_loaded ? 'LOADED' : 'MISSING'), !!h.data.tiiny_token_loaded);
+        addBadge(hb, 'Watchdog: ' + (h.data.watchdog?.is_loaded ? 'PINNED' : 'IDLE'), !!h.data.watchdog?.is_loaded);
+      }
+    }
+    async function loginTiiny() {
+      const res = await api('/manage/auth/login', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({password:document.getElementById('tiinyPass').value}) });
+      setPre('authOut', res.data); refreshAll();
+    }
+    async function checkConnect() {
+      const res = await api('/manage/auth/connect', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' });
+      setPre('connectOut', res.data);
+    }
+    async function loadModels() {
+      const [m, r] = await Promise.all([api('/v1/models'), api('/api/v1/models/running')]);
+      setPre('modelsOut', m.data); setPre('runningOut', r.data);
+      const first = m.data?.data?.[0]?.id;
+      if (first && !document.getElementById('modelId').value) document.getElementById('modelId').value = first;
+      if (first && !document.getElementById('chatModel').value) document.getElementById('chatModel').value = first;
+    }
+    async function controlModel(action) {
+      const id = document.getElementById('modelId').value.trim();
+      const path = (action === 'interrupt_all' || action === 'unload_all') ? `/api/v1/models/${action}` : `/api/v1/models/${encodeURIComponent(id)}/${action}`;
+      const res = await api(path, { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' });
+      setPre('modelsOut', res.data); loadModels();
+    }
+    async function sendChat() {
+      setPre('chatOut', 'Waiting for Tiiny...');
+      const res = await api('/v1/chat/completions', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({ model:document.getElementById('chatModel').value.trim(), messages:[{role:'user', content:document.getElementById('chatPrompt').value}], stream:false })
+      });
+      setPre('chatOut', res.data); refreshAll();
+    }
+    async function wifiStatus() { setPre('wifiOut', (await api('/manage/wifi/sys/wifi/connection_status')).data); }
+    async function wifiScan() { setPre('wifiOut', (await api('/manage/wifi/sys/wifi/wifi_list')).data); }
+    async function wifiConnect() {
+      const res = await api('/manage/wifi/sys/wifi/wifi_connect', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({ wifi_name:document.getElementById('wifiSsid').value, password:document.getElementById('wifiPass').value })
+      });
+      setPre('wifiOut', res.data);
+    }
+    async function queryVault() {
+      const q = document.getElementById('vaultQuery').value;
+      const res = await api('/manage/vault/kb/query', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({query:q}) });
+      setPre('vaultOut', res.data);
+    }
+    async function loadRouterInfo() { setPre('routerOut', (await api('/router/info')).data); }
+    let pendingAction = null;
+    function confirmAction(title, msg, fn) {
+      document.getElementById('dlgTitle').textContent = title;
+      document.getElementById('dlgMsg').textContent = msg;
+      pendingAction = fn;
+      document.getElementById('confirmDlg').showModal();
+    }
+    document.getElementById('dlgOk').onclick = () => { document.getElementById('confirmDlg').close(); if (pendingAction) pendingAction(); };
+    async function doFactoryReset() {
+      const res = await api('/router/factory-reset', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({confirm:'RESET'}) });
+      setPre('resetOut', res.data);
+    }
+    async function uploadFirmware(endpoint, inputId, outId) {
+      const f = document.getElementById(inputId).files[0];
+      if (!f) { setPre(outId, 'Select a .bin file first.'); return; }
+      setPre(outId, 'Uploading ' + f.name + '...');
+      const fd = new FormData(); fd.append('firmware', f);
+      const res = await api(endpoint, { method:'POST', headers:{'X-Confirm-Restore':'yes'}, body:fd });
+      setPre(outId, res.data);
+    }
+    refreshAll();
+  </script>
+</body>
+</html>
+
