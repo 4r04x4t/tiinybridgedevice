@@ -48,12 +48,15 @@
     <button class="tab" onclick="showTab('auth', this)">Auth & Token</button>
     <button class="tab" onclick="showTab('models', this)">Models & NPU</button>
     <button class="tab" onclick="showTab('chat', this)">Quick Chat</button>
-    <button class="tab" onclick="showTab('multimodal', this)">OCR &amp; Speech (ASR)</button>
+    <button class="tab" onclick="showTab('ocr', this)">OCR &amp; Speech (ASR)</button>
     <button class="tab" onclick="showTab('network', this)">Wi-Fi & Vault</button>
     <button class="tab" onclick="showTab('telegram', this)">Telegram Bot</button>
     <button class="tab" onclick="showTab('firmware', this)">Router & Firmware Restore</button>
     <button class="tab" onclick="showTab('features', this)">All Features &amp; API</button>
   </nav>
+  <div id="authBanner" style="display:none;background:#7f1d1d;color:#fecaca;padding:10px 20px;font-size:13px;border-bottom:1px solid #ef4444">
+    <b>Tiiny Token is MISSING (401 on Models/Vault/Chat).</b> Go to <a href="#" onclick="document.querySelectorAll('.tab')[1].click();return false" style="color:#fff;text-decoration:underline">Auth &amp; Token</a> and log in once (enable "Save auto-login to router boot").
+  </div>
 
   <main>
     <section id="overview" class="panel active">
@@ -82,6 +85,14 @@
       <div class="card" style="grid-column:1 / -1">
         <h2>Client Connect (OpenAI / Anthropic / Ollama / MCP)</h2>
         <pre id="clientConnectOut">Loading...</pre>
+      </div>
+      <div class="card" style="grid-column:1 / -1">
+        <h2>Live Bridge Logs (/router/logs)</h2>
+        <div class="row">
+          <button class="sec" onclick="loadLogs()">Refresh Logs</button>
+          <button class="sec" onclick="clearLogs()">Clear Logs</button>
+        </div>
+        <pre id="logsOut">Loading...</pre>
       </div>
     </section>
 
@@ -156,7 +167,7 @@
       </div>
     </section>
 
-    <section id="multimodal" class="panel">
+    <section id="ocr" class="panel">
       <div class="card">
         <h2>OCR / Document Digitizer</h2>
         <label>OCR / Vision Model</label>
@@ -412,11 +423,21 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       s.textContent = label;
       parent.appendChild(s);
     }
+    async function loadLogs() {
+      const res = await api('/router/logs?format=text');
+      setPre('logsOut', res.data || '(no logs yet)');
+    }
+    async function clearLogs() {
+      await api('/router/logs', { method:'DELETE' });
+      loadLogs();
+    }
     async function refreshAll() {
       const [h, st, d, n] = await Promise.all([api('/health'), api('/stats'), api('/device.json'), api('/api/v1/npu/status')]);
+      loadLogs();
       setPre('healthOut', h.data); setPre('statsOut', st.data); setPre('deviceOut', d.data); setPre('npuOut', n.data);
       const hb = document.getElementById('healthBadges'); hb.replaceChildren();
       if (h.data && typeof h.data === 'object') {
+        document.getElementById('authBanner').style.display = h.data.tiiny_token_loaded ? 'none' : 'block';
         addBadge(hb, 'USB: ' + (h.data.usb_reachable ? 'UP' : 'DOWN'), !!h.data.usb_reachable);
         addBadge(hb, 'Wi-Fi: ' + (h.data.wifi_reachable ? 'UP' : 'DOWN'), !!h.data.wifi_reachable);
         addBadge(hb, 'Token: ' + (h.data.tiiny_token_loaded ? 'LOADED' : 'MISSING'), !!h.data.tiiny_token_loaded);

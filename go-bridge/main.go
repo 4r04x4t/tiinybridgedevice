@@ -370,6 +370,9 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/router/wifi":
 		b.handleRouterWifi(w, r)
 		return
+	case "/router/logs":
+		b.handleRouterLogs(w, r)
+		return
 	case "/router/factory-reset":
 		b.handleRouterFactoryReset(w, r)
 		return
@@ -779,8 +782,16 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 	}
 	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(rawResp)
-	if b.cfg.Debug {
-		log.Printf("%s %s -> %d (%s)", r.Method, r.URL.Path, resp.StatusCode, time.Since(start).Round(time.Millisecond))
+	if b.cfg.Debug || resp.StatusCode >= 400 {
+		if resp.StatusCode >= 400 {
+			preview := strings.TrimSpace(string(rawResp))
+			if len(preview) > 180 {
+				preview = preview[:180] + "..."
+			}
+			log.Printf("%s %s (host=%s) -> %d (%s): %s", r.Method, r.URL.Path, hostHeader, resp.StatusCode, time.Since(start).Round(time.Millisecond), preview)
+		} else {
+			log.Printf("%s %s -> %d (%s)", r.Method, r.URL.Path, resp.StatusCode, time.Since(start).Round(time.Millisecond))
+		}
 	}
 }
 
@@ -1149,6 +1160,7 @@ func main() {
 	flag.StringVar(&cfg.MCPURL, "mcp-url", os.Getenv("TIINY_MCP_URL"), "Optional remote bridge URL when using --mcp-stdio (e.g. http://192.168.1.250:11435)")
 	flag.BoolVar(&cfg.Debug, "debug", false, "Enable request/latency debug logging")
 	flag.Parse()
+	log.SetOutput(io.MultiWriter(os.Stderr, globalLogBuf))
 
 	cfg.Timeout = time.Duration(timeoutSec) * time.Second
 	cfg.PinInterval = time.Duration(pinIntervalSec) * time.Second

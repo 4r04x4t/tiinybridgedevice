@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -163,6 +164,7 @@ func (b *Bridge) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	log.Printf("[auth] login ok token_captured=%v persisted=%v", b.auth.Get() != "", persisted)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"authenticated":  true,
 		"token_captured": b.auth.Get() != "",
