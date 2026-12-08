@@ -22,6 +22,10 @@ func runCmdTrimmed(name string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
+func execCommandRestart() error {
+	return exec.Command("/etc/init.d/tiiny-bridge", "restart").Run()
+}
+
 func (b *Bridge) handleRouterInfo(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		w.WriteHeader(http.StatusMethodNotAllowed)

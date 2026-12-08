@@ -250,19 +250,16 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 	switch {
 	case text == "/help" || text == "/menu":
 		b.tgSendMessage(ctx, tgClient, chatID, strings.Join([]string{
-			"Tiiny Bridge Bot commands:",
-			"/status - USB, NPU & RAM status",
-			"/models - Available models",
-			"/usage - Cumulative token usage",
-			"/load <model_id> - Start model (auto-swaps if NPU full)",
-			"/unload <model_id> - Stop model",
-			"/unload_all - Unload all models",
-			"/interrupt - Abort running NPU tasks",
-			"/vault <query> - Search Tiiny Vault documents",
-			"/img <prompt> - Generate image on Tiiny",
-			"/web <query> - Live web search + Tiiny answer",
-			"/ask <prompt> - Chat with Tiiny (plain text also works)",
-			"Send a Photo for OCR/Vision, or Voice/Audio for Whisper transcription!",
+			"Tiiny Bridge Bot Commands:",
+			"Status & Diagnostics: /status /health /selftest /logs /router /npu /sysinfo",
+			"Devices: /devices /use_device <ip>",
+			"Models: /models /running /load <id> /unload <id> /unload_all /interrupt /autostart [id|off]",
+			"AI & Media: /ask <p> /web <q> /img <p> /tts <text> /embed <text> (or send Photo=OCR, Voice=ASR)",
+			"Vault & Auth: /login <pw> /vault <q> /vault_files",
+			"Apps & Power: /apps /webapp_start <name> /webapp_stop <name> /tiiny_reboot /tiiny_shutdown",
+			"Network & VPN: /wifi_status /wifi_scan /wifi_connect <ssid>|<pw> /router_wifi <on|off>",
+			"VPN & DynDNS: /vpn /wg_setup /wg_peer [name] /dyndns <duckdns|dynv6|off> <domain> <token>",
+			"Settings: /settings /set <key> <val> /restart",
 		}, "\n"))
 
 	case text == "/status":
@@ -307,6 +304,10 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 		p := strings.TrimSpace(strings.TrimPrefix(text, "/img "))
 		b.tgGenerateImage(ctx, tgClient, chatID, p)
 
+	case strings.HasPrefix(text, "/tts "):
+		t := strings.TrimSpace(strings.TrimPrefix(text, "/tts "))
+		b.tgGenerateTTS(ctx, tgClient, chatID, t)
+
 	case strings.HasPrefix(text, "/web "):
 		query := strings.TrimSpace(strings.TrimPrefix(text, "/web "))
 		b.tgSendMessage(ctx, tgClient, chatID, b.tgWebChat(ctx, query))
@@ -317,6 +318,10 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 
 	default:
 		if strings.HasPrefix(text, "/") {
+			if reply, handled := b.handleTGAdminCommand(ctx, text); handled {
+				b.tgSendMessage(ctx, tgClient, chatID, reply)
+				return
+			}
 			b.tgSendMessage(ctx, tgClient, chatID, "Unknown command. Send /help")
 			return
 		}
@@ -670,5 +675,223 @@ func (b *Bridge) tgGenerateImage(ctx context.Context, tgClient *http.Client, cha
 	if err == nil {
 		_ = resp.Body.Close()
 	}
+}
+
+func (b *Bridge) tgGenerateTTS(ctx context.Context, tgClient *http.Client, chatID int64, text string) {
+	if text == "" {
+		b.tgSendMessage(ctx, tgClient, chatID, "Usage: /tts <text>")
+		return
+	}
+	const ttsModel = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
+	b.ensureModelRunning(ctx, ttsModel)
+	body, _ := json.Marshal(map[string]any{"model": ttsModel, "input": text, "voice": "alloy"})
+	code, raw, err := b.tgCallTiiny(ctx, http.MethodPost, "/v1/audio/speech", b.openaiURL.Host, body)
+	if err != nil || code >= 400 {
+		b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("TTS error (http=%d err=%v): %s", code, err, strings.TrimSpace(string(raw))))
+		return
+	}
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	_ = mw.WriteField("chat_id", strconv.FormatInt(chatID, 10))
+	fw, _ := mw.CreateFormFile("audio", "speech.wav")
+	_, _ = fw.Write(raw)
+	_ = mw.Close()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("https://api.telegram.org/bot%s/sendAudio", b.cfg.TGToken), &buf)
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	resp, err := tgClient.Do(req)
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+}
+
+func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string, bool) {
+	switch {
+	case text == "/health":
+		b.state.mu.RLock()
+		usbOK, wifiOK, busy, devIP := b.state.usbReachable, b.state.wifiReachable, b.state.npuBusy, b.cfg.DeviceIP
+		b.state.mu.RUnlock()
+		return fmt.Sprintf("usb=%v (%s) wifi=%v token=%v npu_busy=%v idle_unload=%dm offline=%v dyndns=%s",
+			usbOK, devIP, wifiOK, b.auth.Get() != "", busy, b.cfg.IdleUnloadMinutes, b.cfg.OfflineMode, b.cfg.DynDNSDomain), true
+	case text == "/selftest":
+		return b.tgLocalJSON(ctx, http.MethodGet, "/router/selftest", nil), true
+	case text == "/logs":
+		lines := globalLogBuf.Snapshot()
+		if len(lines) > 15 {
+			lines = lines[len(lines)-15:]
+		}
+		return strings.Join(lines, "\n"), true
+	case text == "/router":
+		return b.tgLocalJSON(ctx, http.MethodGet, "/router/info", nil), true
+	case text == "/devices":
+		devs := b.discoverTiinyDevices(ctx)
+		out, _ := json.MarshalIndent(devs, "", "  ")
+		return string(out), true
+	case strings.HasPrefix(text, "/use_device "):
+		ip := strings.TrimSpace(strings.TrimPrefix(text, "/use_device "))
+		if err := b.applyDiscoveredDevice(ip, "usb"); err != nil {
+			return "Select error: " + err.Error(), true
+		}
+		return "Active Tiiny IP switched to " + ip, true
+	case text == "/npu":
+		return b.tgTiinyGet(ctx, "/api/v1/npu/status", ""), true
+	case text == "/running":
+		return b.tgTiinyGet(ctx, "/api/v1/models/running", ""), true
+	case text == "/sysinfo":
+		return b.tgTiinyGet(ctx, "/api/v1/sys/storage", "") + "\n" + b.tgTiinyGet(ctx, "/api/v1/sys/performance", ""), true
+	case text == "/apps":
+		return b.tgTiinyGet(ctx, "/api/v1/apps", "") + "\n" + b.tgTiinyGet(ctx, "/api/v1/webapp/running", ""), true
+	case strings.HasPrefix(text, "/webapp_start "):
+		name := strings.TrimSpace(strings.TrimPrefix(text, "/webapp_start "))
+		return b.tgTiinyPost(ctx, "/api/v1/webapp/start", "", map[string]string{"name": name}), true
+	case strings.HasPrefix(text, "/webapp_stop "):
+		name := strings.TrimSpace(strings.TrimPrefix(text, "/webapp_stop "))
+		return b.tgTiinyPost(ctx, "/api/v1/webapp/stop", "", map[string]string{"name": name}), true
+	case text == "/tiiny_reboot":
+		return b.tgTiinyPost(ctx, "/api/v1/sys/reboot/", "", map[string]any{}), true
+	case text == "/tiiny_shutdown":
+		return b.tgTiinyPost(ctx, "/api/v1/sys/shutdown/", "", map[string]any{}), true
+	case text == "/autostart" || strings.HasPrefix(text, "/autostart "):
+		arg := strings.TrimSpace(strings.TrimPrefix(text, "/autostart"))
+		if arg == "" {
+			return "Pinned model: " + b.getPinnedModel(), true
+		}
+		if arg == "off" {
+			arg = ""
+		}
+		b.SetPinnedModel(arg)
+		ok, _ := persistPinnedModelInit(arg)
+		return fmt.Sprintf("Auto-start=%q persisted=%v", arg, ok), true
+	case strings.HasPrefix(text, "/login "):
+		pw := strings.TrimSpace(strings.TrimPrefix(text, "/login "))
+		c, raw, err := b.loginWithPassword(ctx, pw)
+		if err != nil || c >= 400 {
+			return fmt.Sprintf("Login failed (http=%d err=%v): %s", c, err, strings.TrimSpace(string(raw))), true
+		}
+		ok, _ := persistInitEnvVars(map[string]string{"TIINY_PASSWORD": pw, "TIINY_API_KEY": b.auth.Get()})
+		return fmt.Sprintf("Login OK, token_captured=%v persisted=%v", b.auth.Get() != "", ok), true
+	case text == "/vault_files":
+		return b.tgTiinyGet(ctx, "/kb/sources/files", "kb.tiiny.local"), true
+	case strings.HasPrefix(text, "/embed "):
+		inp := strings.TrimSpace(strings.TrimPrefix(text, "/embed "))
+		return b.tgTiinyPost(ctx, "/v1/embeddings", b.openaiURL.Host, map[string]string{"model": "Qwen/Qwen3-Embedding-8b", "input": inp}), true
+	case text == "/wifi_status":
+		return b.tgTiinyGet(ctx, "/api/v1/sys/wifi/connection_status", "wifi.api.tiiny"), true
+	case text == "/wifi_scan":
+		return b.tgTiinyGet(ctx, "/api/v1/sys/wifi/wifi_list", "wifi.api.tiiny"), true
+	case strings.HasPrefix(text, "/wifi_connect "):
+		parts := strings.SplitN(strings.TrimSpace(strings.TrimPrefix(text, "/wifi_connect ")), "|", 2)
+		if len(parts) != 2 {
+			return "Usage: /wifi_connect <ssid>|<password>", true
+		}
+		return b.tgTiinyPost(ctx, "/api/v1/sys/wifi/wifi_connect", "wifi.api.tiiny", map[string]string{"wifi_name": parts[0], "password": parts[1]}), true
+	case strings.HasPrefix(text, "/router_wifi "):
+		arg := strings.TrimSpace(strings.TrimPrefix(text, "/router_wifi "))
+		if arg == "on" || arg == "off" {
+			return b.tgLocalJSON(ctx, http.MethodPost, "/router/wifi", map[string]bool{"enabled": arg == "on"}), true
+		}
+		return b.tgLocalJSON(ctx, http.MethodGet, "/router/wifi", nil), true
+	case text == "/vpn":
+		return b.tgLocalJSON(ctx, http.MethodGet, "/router/vpn", nil), true
+	case text == "/wg_setup":
+		return b.tgLocalJSON(ctx, http.MethodPost, "/router/vpn", map[string]any{"action": "setup_server", "address": "10.66.66.1/24", "listen_port": 51820}), true
+	case text == "/wg_peer" || strings.HasPrefix(text, "/wg_peer "):
+		name := strings.TrimSpace(strings.TrimPrefix(text, "/wg_peer"))
+		return b.tgLocalJSON(ctx, http.MethodPost, "/router/vpn", map[string]any{"action": "add_peer", "peer_name": name}), true
+	case strings.HasPrefix(text, "/dyndns "):
+		f := strings.Fields(strings.TrimPrefix(text, "/dyndns "))
+		if len(f) < 3 {
+			return "Usage: /dyndns <duckdns|dynv6|off> <domain> <token>", true
+		}
+		prov := f[0]
+		if prov == "off" {
+			prov = ""
+		}
+		return b.tgLocalJSON(ctx, http.MethodPost, "/router/dyndns", map[string]any{"provider": prov, "domain": f[1], "token": f[2]}), true
+	case text == "/settings":
+		return b.tgLocalJSON(ctx, http.MethodGet, "/router/settings", nil), true
+	case strings.HasPrefix(text, "/set "):
+		return b.tgApplySetting(text), true
+	case text == "/restart":
+		go func() {
+			time.Sleep(500 * time.Millisecond)
+			_ = b.tgRestartSelf()
+		}()
+		return "Restarting tiiny-bridge...", true
+	}
+	return "", false
+}
+
+func (b *Bridge) tgTiinyGet(ctx context.Context, path, host string) string {
+	c, raw, err := b.tgCallTiiny(ctx, http.MethodGet, path, host, nil)
+	if err != nil {
+		return "Error: " + err.Error()
+	}
+	return fmt.Sprintf("HTTP %d\n%s", c, strings.TrimSpace(string(raw)))
+}
+
+func (b *Bridge) tgTiinyPost(ctx context.Context, path, host string, payload any) string {
+	rawBody, _ := json.Marshal(payload)
+	c, raw, err := b.tgCallTiiny(ctx, http.MethodPost, path, host, rawBody)
+	if err != nil {
+		return "Error: " + err.Error()
+	}
+	return fmt.Sprintf("HTTP %d\n%s", c, strings.TrimSpace(string(raw)))
+}
+
+func (b *Bridge) tgLocalJSON(ctx context.Context, method, path string, payload any) string {
+	var body io.Reader
+	if payload != nil {
+		raw, _ := json.Marshal(payload)
+		body = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "http://127.0.0.1:11435"+path, body)
+	if err != nil {
+		return "Error: " + err.Error()
+	}
+	if b.cfg.BridgeToken != "" {
+		req.Header.Set("Authorization", "Bearer "+b.cfg.BridgeToken)
+	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := b.httpClient.Do(req)
+	if err != nil {
+		return "Error: " + err.Error()
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
+	return strings.TrimSpace(string(raw))
+}
+
+func (b *Bridge) tgApplySetting(text string) string {
+	f := strings.Fields(strings.TrimPrefix(text, "/set "))
+	if len(f) < 2 {
+		return "Usage: /set <idle_unload_minutes|max_output_tokens|max_context_chars|default_model|web_tools|tiinyos_compat|lan_passthrough|offline_mode|tls_auto> <value>"
+	}
+	k, v := f[0], f[1]
+	envMap := map[string]string{
+		"idle_unload_minutes": "TIINY_IDLE_UNLOAD_MINUTES",
+		"max_output_tokens":   "TIINY_MAX_OUTPUT_TOKENS",
+		"max_context_chars":   "TIINY_MAX_CONTEXT_CHARS",
+		"default_model":       "TIINY_DEFAULT_MODEL",
+		"web_tools":           "TIINY_WEB_TOOLS",
+		"tiinyos_compat":      "TIINYOS_COMPAT",
+		"lan_passthrough":     "BRIDGE_LAN_PASSTHROUGH",
+		"offline_mode":        "BRIDGE_OFFLINE",
+		"tls_auto":            "BRIDGE_TLS_AUTO",
+	}
+	envKey, ok := envMap[k]
+	if !ok {
+		return "Unknown setting: " + k
+	}
+	persisted, err := persistInitEnvVars(map[string]string{envKey: v})
+	return fmt.Sprintf("Set %s=%s (persisted=%v err=%v). Send /restart if needed.", k, v, persisted, err)
+}
+
+func (b *Bridge) tgRestartSelf() error {
+	return execCommandRestart()
 }
 

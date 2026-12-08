@@ -382,18 +382,14 @@
       </div>
       <div class="card">
         <h2>Available Telegram Commands &amp; Async</h2>
-        <pre style="white-space:pre-wrap">/help /menu   - Show command menu
-/status       - USB &amp; NPU status
-/models       - List available models
-/usage        - Cumulative token usage
-/load &lt;id&gt;    - Start model on NPU (auto-swaps if full)
-/unload &lt;id&gt;  - Stop model
-/unload_all   - Unload all models
-/interrupt    - Abort active NPU tasks
-/vault &lt;q&gt;    - Search Tiiny Vault documents
-/img &lt;prompt&gt; - Generate image &amp; send photo
-/web &lt;query&gt;  - Live web search + Tiiny answer
-/ask &lt;prompt&gt; - Chat with Tiiny (or send Photo for OCR / Voice for ASR)
+        <pre style="white-space:pre-wrap">Status &amp; Diag : /status /health /selftest /logs /router /npu /sysinfo
+Devices       : /devices /use_device &lt;ip&gt;
+Models        : /models /running /load &lt;id&gt; /unload &lt;id&gt; /unload_all /interrupt /autostart [id|off]
+AI &amp; Media    : /ask &lt;p&gt; /web &lt;q&gt; /img &lt;p&gt; /tts &lt;text&gt; /embed &lt;text&gt; (Photo=OCR, Voice=ASR)
+Vault &amp; Auth  : /login &lt;pw&gt; /vault &lt;q&gt; /vault_files
+Apps &amp; Power  : /apps /webapp_start &lt;name&gt; /webapp_stop &lt;name&gt; /tiiny_reboot /tiiny_shutdown
+Net/VPN/DynDNS: /wifi_status /wifi_scan /wifi_connect &lt;ssid&gt;|&lt;pw&gt; /router_wifi &lt;on|off&gt; /vpn /wg_setup /wg_peer /dyndns
+Settings      : /settings /set &lt;key&gt; &lt;val&gt; /restart
 
 Async Delivery Header:
 POST /v1/chat/completions (or /v1/responses)
