@@ -74,6 +74,7 @@ Never violate these when modifying code:
 5. **Keep all documentation in English:** Every `.md` file and service comment must be written in English.
 6. **Keep `CHANGELOG.md` in Keep a Changelog 1.1.0 format:** Update `[Unreleased]` for every user-facing change.
 7. **Never commit compiled binaries:** `go-bridge/tiiny-bridge` is gitignored; do not force-add it.
+8. **Never hardcode secrets, API keys, tokens, or personal emails:** Pass all credentials via environment variables or CLI flags, and keep repo `user.email` set to `4r04x4t@users.noreply.github.com`.
 
 ---
 
