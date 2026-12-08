@@ -660,7 +660,9 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         ['GET', '/manage/wifi/sys/wifi/connection_status', 'Tiiny Wi-Fi connection status'],
         ['GET', '/manage/wifi/sys/wifi/wifi_list', 'Scan nearby Wi-Fi networks'],
         ['POST', '/manage/vault/kb/query', 'Query Tiiny Knowledge Base / Vault', '{"query":""}'],
-        ['GET', '/manage/connector/status', 'Connector service pass-through (connector.api.tiiny)']
+        ['GET', '/manage/connector/status', 'Connector service pass-through (connector.api.tiiny)'],
+        ['GET', '/manage/agents/', 'Agent Store pass-through (agents.api.tiiny)'],
+        ['GET', '/manage/p8800/', 'Agent Store p8800 pass-through (p8800.api.tiiny)']
       ]},
       { cat:'MCP, Telegram & Telemetry', items:[
         ['POST', '/mcp', 'MCP JSON-RPC 2.0 server (tools/list, tools/call)', '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'],

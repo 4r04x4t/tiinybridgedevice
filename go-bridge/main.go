@@ -416,6 +416,12 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(r.URL.Path, "/manage/connector/"):
 		trimmed := "/" + strings.TrimPrefix(r.URL.Path, "/manage/connector/")
 		b.proxyDevice(w, r, "connector.api.tiiny", trimmed, start)
+	case strings.HasPrefix(r.URL.Path, "/manage/agents/"):
+		trimmed := "/" + strings.TrimPrefix(r.URL.Path, "/manage/agents/")
+		b.proxyDevice(w, r, "agents.api.tiiny", trimmed, start)
+	case strings.HasPrefix(r.URL.Path, "/manage/p8800/"):
+		trimmed := "/" + strings.TrimPrefix(r.URL.Path, "/manage/p8800/")
+		b.proxyDevice(w, r, "p8800.api.tiiny", trimmed, start)
 	case strings.HasPrefix(r.URL.Path, "/api/v1/"):
 		b.proxyDevice(w, r, "", r.URL.Path, start)
 	case r.URL.Path == "/device.json":

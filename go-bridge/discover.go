@@ -92,6 +92,7 @@ func probeUDPDiscovery(timeout time.Duration) []candidateIP {
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 
 	bcast := &net.UDPAddr{IP: net.IPv4bcast, Port: 39217}
+	_, _ = conn.WriteTo([]byte("GADGET_DISCOVER_V1"), bcast)
 	_, _ = conn.WriteTo([]byte(`{"type":"discover"}`), bcast)
 
 	var out []candidateIP
