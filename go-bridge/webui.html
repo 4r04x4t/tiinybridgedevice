@@ -193,15 +193,29 @@
           <button onclick="wifiStatus()">Wi-Fi Status</button>
           <button class="sec" onclick="wifiScan()">Scan Wi-Fi</button>
         </div>
-        <label>SSID</label><input id="wifiSsid" />
+        <div id="wifiList" style="margin-top:8px;display:grid;gap:4px"></div>
+        <label>SSID</label><input id="wifiSsid" placeholder="Click a scanned network or type SSID" />
         <label>Password</label><input id="wifiPass" type="password" />
         <button onclick="wifiConnect()">Connect Wi-Fi</button>
         <pre id="wifiOut"></pre>
       </div>
       <div class="card">
-        <h2>Vault Query (/manage/vault/kb/query)</h2>
-        <label>Query</label><input id="vaultQuery" placeholder="Search on-device Vault..." />
-        <button onclick="queryVault()">Search Vault</button>
+        <h2>Vault File Manager &amp; Search</h2>
+        <label>Upload File to Tiiny Knowledge Base</label>
+        <div class="row">
+          <input id="vaultFile" type="file" style="flex:1" />
+          <button style="margin-top:0" onclick="uploadVaultFile()">Upload</button>
+        </div>
+        <div class="row" style="margin-top:10px;justify-content:space-between">
+          <span style="font-size:12px;color:var(--muted)">Stored Files</span>
+          <button class="sec" style="margin-top:0;padding:4px 10px;font-size:11px" onclick="listVaultFiles()">Refresh Files</button>
+        </div>
+        <div id="vaultFilesList" style="margin-top:6px;display:grid;gap:6px">Open this tab or click Refresh Files.</div>
+        <label style="margin-top:12px">Ask Your Files (RAG Search)</label>
+        <div class="row">
+          <input id="vaultQuery" placeholder="Ask a question about your uploaded files..." style="flex:1" />
+          <button style="margin-top:0" onclick="queryVault()">Ask</button>
+        </div>
         <pre id="vaultOut"></pre>
       </div>
     </section>
@@ -279,6 +293,17 @@
       btn.classList.add('active');
       if (id === 'firmware') loadRouterInfo();
       if (id === 'models') loadModels();
+      if (id === 'network') listVaultFiles();
+    }
+    function humanText(data) {
+      if (typeof data === 'string') return data;
+      if (!data || typeof data !== 'object') return String(data);
+      if (data.error?.message) return 'Error: ' + data.error.message;
+      const chat = data.choices?.[0]?.message?.content;
+      if (chat) return chat;
+      if (typeof data.text === 'string') return data.text;
+      if (typeof data.answer === 'string') return data.answer;
+      return JSON.stringify(data, null, 2);
     }
     async function api(path, opts = {}) {
       opts.headers = hdrs(opts.headers || {});
@@ -380,7 +405,7 @@
         method:'POST', headers:{'Content-Type':'application/json'},
         body:JSON.stringify({ model:document.getElementById('chatModel').value.trim(), messages:[{role:'user', content:document.getElementById('chatPrompt').value}], stream:false })
       });
-      setPre('chatOut', res.data); refreshAll();
+      setPre('chatOut', humanText(res.data)); refreshAll();
     }
     async function startSpecificModel(inputId, outId) {
       const id = document.getElementById(inputId).value.trim();
@@ -404,7 +429,7 @@
             stream: false
           })
         });
-        setPre('ocrOut', res.data);
+        setPre('ocrOut', humanText(res.data));
       };
       rd.readAsDataURL(f);
     }
@@ -415,7 +440,7 @@
       fd.append('model', document.getElementById('asrModel').value.trim());
       const lang = document.getElementById('asrLang').value.trim();
       if (lang) fd.append('language', lang);
-      setPre('asrOut', (await api('/v1/audio/transcriptions', { method:'POST', body:fd })).data);
+      setPre('asrOut', humanText((await api('/v1/audio/transcriptions', { method:'POST', body:fd })).data));
     }
     function runASR() {
       const f = document.getElementById('asrFile').files[0];
@@ -440,8 +465,24 @@
         setPre('asrOut', 'Recording... click "Stop & Transcribe" when done.');
       } catch (e) { setPre('asrOut', 'Microphone error: ' + e); }
     }
-    async function wifiStatus() { setPre('wifiOut', (await api('/manage/wifi/sys/wifi/connection_status')).data); }
-    async function wifiScan() { setPre('wifiOut', (await api('/manage/wifi/sys/wifi/wifi_list')).data); }
+    async function wifiStatus() { setPre('wifiOut', humanText((await api('/manage/wifi/sys/wifi/connection_status')).data)); }
+    async function wifiScan() {
+      const box = document.getElementById('wifiList');
+      box.textContent = 'Scanning...';
+      const res = await api('/manage/wifi/sys/wifi/wifi_list');
+      const nets = res.data?.wifi_list || res.data?.data || (Array.isArray(res.data) ? res.data : []);
+      if (!nets.length) { box.textContent = ''; setPre('wifiOut', res.data); return; }
+      box.replaceChildren();
+      nets.forEach(n => {
+        const ssid = n.ssid || n.wifi_name || n.name || String(n);
+        const btn = document.createElement('button');
+        btn.className = 'sec';
+        btn.style.cssText = 'margin:0;text-align:left;padding:5px 8px;font-size:12px';
+        btn.textContent = ssid + (n.signal !== undefined ? ` (${n.signal})` : '');
+        btn.onclick = () => { document.getElementById('wifiSsid').value = ssid; };
+        box.appendChild(btn);
+      });
+    }
     async function wifiConnect() {
       const res = await api('/manage/wifi/sys/wifi/wifi_connect', {
         method:'POST', headers:{'Content-Type':'application/json'},
@@ -449,10 +490,41 @@
       });
       setPre('wifiOut', res.data);
     }
+    async function listVaultFiles() {
+      const box = document.getElementById('vaultFilesList');
+      const res = await api('/manage/vault/kb/sources/files');
+      const items = res.data?.items || [];
+      if (!items.length) { box.textContent = res.ok ? 'No files uploaded yet.' : humanText(res.data); return; }
+      box.replaceChildren();
+      items.forEach(f => {
+        const sid = f.source_id || f.id || '';
+        const name = f.filename || f.name || f.title || sid;
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:#0f172a;font-size:12px';
+        row.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis">${name}</span>`;
+        const btns = document.createElement('div'); btns.className = 'row';
+        const openA = document.createElement('a'); openA.href = `/manage/vault/kb/files/${encodeURIComponent(sid)}`; openA.target = '_blank';
+        openA.style.cssText = 'color:var(--accent);font-size:11px;text-decoration:none'; openA.textContent = 'Open';
+        const delB = document.createElement('button'); delB.className = 'danger'; delB.style.cssText = 'margin:0;padding:3px 8px;font-size:11px'; delB.textContent = 'Delete';
+        delB.onclick = async () => { await api(`/manage/vault/kb/sources/${encodeURIComponent(sid)}`, { method:'DELETE' }); listVaultFiles(); };
+        btns.append(openA, delB); row.appendChild(btns); box.appendChild(row);
+      });
+    }
+    async function uploadVaultFile() {
+      const f = document.getElementById('vaultFile').files[0];
+      if (!f) { setPre('vaultOut', 'Select a file first.'); return; }
+      setPre('vaultOut', 'Uploading ' + f.name + '...');
+      const fd = new FormData(); fd.append('file', f); fd.append('finalize_now', 'true');
+      const res = await api('/manage/vault/kb/upload', { method:'POST', body:fd });
+      setPre('vaultOut', humanText(res.data));
+      listVaultFiles();
+    }
     async function queryVault() {
-      const q = document.getElementById('vaultQuery').value;
-      const res = await api('/manage/vault/kb/query', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({query:q}) });
-      setPre('vaultOut', res.data);
+      const q = document.getElementById('vaultQuery').value.trim();
+      if (!q) { setPre('vaultOut', 'Enter a question first.'); return; }
+      setPre('vaultOut', 'Searching files...');
+      const res = await api('/manage/vault/kb/query?question=' + encodeURIComponent(q));
+      setPre('vaultOut', humanText(res.data));
     }
     async function loadRouterInfo() { setPre('routerOut', (await api('/router/info')).data); }
     async function scanDevices() {
