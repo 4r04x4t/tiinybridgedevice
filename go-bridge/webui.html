@@ -164,6 +164,17 @@
         </div>
         <pre id="onlineModelsOut">Click "Fetch Online Model Store" (requires Tiiny internet / Wi-Fi).</pre>
       </div>
+      <div class="card" style="grid-column:1 / -1">
+        <h2>HuggingFace Hub Search &amp; Download (/router/hf/*)</h2>
+        <p style="font-size:12px;color:var(--muted);margin-top:0">Search HuggingFace models, inspect direct file links, or trigger <code>POST /api/v1/models/{repo}/download</code> on Tiiny (requires Offline Mode OFF for HF Hub search; Tiiny only installs Tiiny-compatible builds).</p>
+        <div class="row">
+          <input id="hfSearchInput" placeholder="Search HuggingFace (e.g. tiiny, Qwen, gguf)" style="flex:1" />
+          <button onclick="searchHF()">Search HuggingFace</button>
+          <button class="sec" onclick="document.getElementById('hfSearchInput').value='tiiny';searchHF()">Search &quot;tiiny&quot;</button>
+        </div>
+        <div id="hfResults" style="margin-top:8px;display:grid;gap:6px"></div>
+        <pre id="hfOut">Enter a search query and click Search HuggingFace.</pre>
+      </div>
     </section>
 
     <section id="chat" class="panel">
@@ -734,11 +745,38 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       setPre('healthOut', 'Running system self-test...');
       setPre('healthOut', (await api('/router/selftest')).data);
     }
-    async function downloadStoreModel() {
-      const id = document.getElementById('dlModelId').value.trim();
+    async function downloadStoreModel(customId) {
+      const id = (customId || document.getElementById('dlModelId').value).trim();
       if (!id) { setPre('onlineModelsOut', 'Enter a Model ID first.'); return; }
+      const pathId = id.split('/').map(encodeURIComponent).join('/');
       setPre('onlineModelsOut', `Requesting download for ${id}...`);
-      setPre('onlineModelsOut', (await api(`/api/v1/models/${encodeURIComponent(id)}/download`, {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'})).data);
+      const res = await api(`/api/v1/models/${pathId}/download`, {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
+      setPre('onlineModelsOut', res.data);
+      if (customId) setPre('hfOut', res.data);
+    }
+    async function searchHF() {
+      const q = document.getElementById('hfSearchInput').value.trim() || 'tiiny';
+      setPre('hfOut', `Searching HuggingFace for "${q}"...`);
+      const res = await api('/router/hf/search?q=' + encodeURIComponent(q));
+      const box = document.getElementById('hfResults');
+      box.innerHTML = '';
+      if (!res.ok || !res.data?.models) { setPre('hfOut', res.data); return; }
+      setPre('hfOut', `Found ${res.data.models.length} models for "${q}".`);
+      res.data.models.forEach(m => {
+        const div = document.createElement('div');
+        div.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;flex-wrap:wrap';
+        div.innerHTML = `<span><b>${esc(m.id)}</b> <small style="color:var(--muted)">(${esc(m.pipeline_tag || 'model')} · ↓${m.downloads ?? 0})</small></span><span class="row" style="gap:6px"><button class="sec" style="margin-top:0;padding:4px 8px;font-size:11px" onclick="listHFFiles('${esc(m.id)}')">Files</button><button style="margin-top:0;padding:4px 8px;font-size:11px" onclick="downloadStoreModel('${esc(m.id)}')">Try Tiiny Download</button></span>`;
+        box.appendChild(div);
+      });
+    }
+    async function listHFFiles(repo) {
+      setPre('hfOut', `Fetching files for ${repo}...`);
+      const res = await api('/router/hf/files?repo=' + encodeURIComponent(repo));
+      if (!res.ok || !res.data?.files) { setPre('hfOut', res.data); return; }
+      const box = document.getElementById('hfResults');
+      const links = res.data.files.slice(0, 25).map(f => `<div style="font-size:12px"><a href="${esc(f.download_url)}" target="_blank" style="color:var(--accent)">${esc(f.name)}</a></div>`).join('');
+      box.insertAdjacentHTML('afterbegin', `<div style="padding:8px;border:1px solid var(--accent);border-radius:6px;margin-bottom:6px"><b>${esc(repo)}</b> (${res.data.files.length} files, showing up to 25):${links}</div>`);
+      setPre('hfOut', `Loaded ${res.data.files.length} files for ${repo}.`);
     }
     async function startSpecificModel(inputId, outId) {
       const id = document.getElementById(inputId).value.trim();

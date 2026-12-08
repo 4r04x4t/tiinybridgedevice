@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"strings"
@@ -790,4 +792,115 @@ func stripBootloaderHeader(srcPath, dstPath string, skipBytes int64) error {
 	_, err = io.Copy(out, in)
 	return err
 }
+
+func (b *Bridge) handleRouterHFSearch(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if b.cfg.OfflineMode {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": "Bridge is in --offline mode; disable offline mode in Settings to search HuggingFace.", "type": "invalid_request_error", "code": "offline_mode"}})
+		return
+	}
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q == "" {
+		q = "tiiny"
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	hfURL := "https://huggingface.co/api/models?search=" + url.QueryEscape(q) + "&limit=15&sort=downloads&direction=-1"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, hfURL, nil)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"message": err.Error(), "type": "server_error", "code": "hf_request_error"}})
+		return
+	}
+	client := &http.Client{Timeout: 15 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"message": err.Error(), "type": "server_error", "code": "hf_unreachable"}})
+		return
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+	if resp.StatusCode >= 400 {
+		writeJSON(w, resp.StatusCode, map[string]any{"error": map[string]any{"message": string(raw), "type": "server_error", "code": "hf_http_error"}})
+		return
+	}
+	var models []map[string]any
+	if err := json.Unmarshal(raw, &models); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"message": "invalid HuggingFace JSON", "type": "server_error", "code": "hf_parse_error"}})
+		return
+	}
+	compact := make([]map[string]any, 0, len(models))
+	for _, m := range models {
+		compact = append(compact, map[string]any{
+			"id":           m["id"],
+			"downloads":    m["downloads"],
+			"likes":        m["likes"],
+			"pipeline_tag": m["pipeline_tag"],
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"query": q, "models": compact})
+}
+
+func (b *Bridge) handleRouterHFFiles(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if b.cfg.OfflineMode {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": "Bridge is in --offline mode; disable offline mode in Settings to inspect HuggingFace repos.", "type": "invalid_request_error", "code": "offline_mode"}})
+		return
+	}
+	repo := strings.TrimSpace(r.URL.Query().Get("repo"))
+	if repo == "" || !strings.Contains(repo, "/") {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": "repo query parameter must be owner/name", "type": "invalid_request_error", "code": "invalid_repo"}})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	parts := strings.Split(repo, "/")
+	for i := range parts {
+		parts[i] = url.PathEscape(parts[i])
+	}
+	escapedRepo := strings.Join(parts, "/")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://huggingface.co/api/models/"+escapedRepo, nil)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"message": err.Error(), "type": "server_error", "code": "hf_request_error"}})
+		return
+	}
+	client := &http.Client{Timeout: 15 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"message": err.Error(), "type": "server_error", "code": "hf_unreachable"}})
+		return
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+	if resp.StatusCode >= 400 {
+		writeJSON(w, resp.StatusCode, map[string]any{"error": map[string]any{"message": string(raw), "type": "server_error", "code": "hf_http_error"}})
+		return
+	}
+	var parsed struct {
+		Siblings []struct {
+			RFilename string `json:"rfilename"`
+		} `json:"siblings"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"message": "invalid HuggingFace JSON", "type": "server_error", "code": "hf_parse_error"}})
+		return
+	}
+	files := make([]map[string]string, 0, len(parsed.Siblings))
+	for _, s := range parsed.Siblings {
+		if s.RFilename == "" {
+			continue
+		}
+		files = append(files, map[string]string{
+			"name":         s.RFilename,
+			"download_url": "https://huggingface.co/" + repo + "/resolve/main/" + s.RFilename,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"repo": repo, "files": files})
+}
+
 

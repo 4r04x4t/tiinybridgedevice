@@ -449,6 +449,12 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/router/settings":
 		b.handleRouterSettings(w, r)
 		return
+	case "/router/hf/search":
+		b.handleRouterHFSearch(w, r)
+		return
+	case "/router/hf/files":
+		b.handleRouterHFFiles(w, r)
+		return
 	case "/router/factory-reset":
 		b.handleRouterFactoryReset(w, r)
 		return
