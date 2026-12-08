@@ -347,7 +347,6 @@
           <button class="sec" onclick="viewVault('/manage/vault/kb/memory/facts')">Facts</button>
           <button class="sec" onclick="viewVault('/manage/vault/kb/sources/conversations')">Conversations</button>
           <button class="sec" onclick="viewVault('/manage/vault/kb/user-context')">User Context</button>
-          <button class="sec" onclick="viewVault('/manage/vault/kb/user-context/profile')">Profile</button>
           <a href="/manage/vault/v1/backup" target="_blank" style="color:var(--accent);font-size:12px;margin-top:8px">Download Vault Backup</a>
         </div>
         <label style="margin-top:12px">Ask Your Files / Vault (RAG Search)</label>
@@ -570,7 +569,11 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       return `<div><div style="display:flex;justify-content:space-between"><span>${label}</span><span>${sub || p.toFixed(1) + '%'}</span></div><div style="height:8px;background:#0f172a;border-radius:99px;overflow:hidden;border:1px solid var(--border);margin-top:3px"><div style="height:100%;width:${p}%;background:${col}"></div></div></div>`;
     }
     async function refreshAll() {
-      const [h, st, d, n, ri] = await Promise.all([api('/health'), api('/stats'), api('/device.json'), api('/api/v1/npu/status'), api('/router/info')]);
+      const h = await api('/health');
+    const st = await api('/stats');
+    const d = await api('/device.json');
+    const n = await api('/api/v1/npu/status');
+    const ri = await api('/router/info');
       loadLogs();
       setPre('healthOut', h.data); setPre('statsOut', st.data); setPre('deviceOut', d.data); setPre('npuOut', n.data);
       const mb = document.getElementById('metersBox');

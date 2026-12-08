@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Tuned OpenWrt `GOMEMLIMIT=14MiB` / `GOGC=50` in [tiiny-bridge.openwrt](go-bridge/tiiny-bridge.openwrt) to eliminate Go GC CPU thrashing on 24.9 MB RAM routers (`WR1043ND v1`).
+- Removed the `405`-returning `/manage/vault/kb/user-context/profile` button and switched `refreshAll()` in [webui.html](go-bridge/webui.html) from parallel `Promise.all` to sequential fetches to reduce load spikes on 400 MHz single-core routers.
+
 ### Added
 - Added `/webapp/{port}/...` transparent HTTP/WebSocket proxy (`handleWebAppPortProxy` in [router_admin.go](go-bridge/router_admin.go), `TestWebAppPortProxy` in [main_test.go](go-bridge/main_test.go)) and interactive **List & Open WebApps** cards (1-click Start, Stop, Open) in [webui.html](go-bridge/webui.html).
 - Expanded Telegram Bot in [telegram.go](go-bridge/telegram.go) & [webui.html](go-bridge/webui.html) to cover every bridge/Tiiny/router feature & setting: `/health`, `/selftest`, `/logs`, `/router`, `/devices`, `/use_device`, `/npu`, `/running`, `/sysinfo`, `/apps`, `/webapp_start|stop`, `/tiiny_reboot|shutdown`, `/autostart`, `/login`, `/vault_files`, `/tts` (`sendAudio`), `/embed`, `/wifi_status|scan|connect`, `/router_wifi`, `/vpn`, `/wg_setup`, `/wg_peer`, `/dyndns`, `/settings`, `/set`, and `/restart`.
