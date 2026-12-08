@@ -764,3 +764,20 @@ func TestAutoLoadModelOnChat(t *testing.T) {
 	}
 }
 
+func TestDynDNSAndSelfSignedCert(t *testing.T) {
+	u1, err := buildDynDNSURL("duckdns", "mybox.duckdns.org", "tok123")
+	if err != nil || !strings.Contains(u1, "domains=mybox") || !strings.Contains(u1, "token=tok123") {
+		t.Fatalf("unexpected duckdns url: %q err=%v", u1, err)
+	}
+	u2, err := buildDynDNSURL("dynv6", "mybox.dynv6.net", "tok456")
+	if err != nil || !strings.Contains(u2, "hostname=mybox.dynv6.net") || !strings.Contains(u2, "token=tok456") {
+		t.Fatalf("unexpected dynv6 url: %q err=%v", u2, err)
+	}
+	dir := t.TempDir()
+	certPath := dir + "/cert.pem"
+	keyPath := dir + "/key.pem"
+	if err := ensureSelfSignedCert(certPath, keyPath, "mybox.duckdns.org"); err != nil {
+		t.Fatalf("ensureSelfSignedCert failed: %v", err)
+	}
+}
+

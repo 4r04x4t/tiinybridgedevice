@@ -47,6 +47,11 @@ type Config struct {
 	Timeout         time.Duration
 	TLSCert        string
 	TLSKey         string
+	TLSAuto        bool
+	DynDNSProvider string
+	DynDNSDomain   string
+	DynDNSToken    string
+	DynDNSInterval time.Duration
 	TGToken         string
 	TGAllowedUsers  string
 	TGModel         string
@@ -379,6 +384,9 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/router/selftest":
 		b.handleRouterSelfTest(w, r)
 		return
+	case "/router/dyndns":
+		b.handleRouterDynDNS(w, r)
+		return
 	case "/router/factory-reset":
 		b.handleRouterFactoryReset(w, r)
 		return
@@ -507,6 +515,8 @@ func (b *Bridge) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"pin_force_reload":   b.cfg.PinForceReload,
 		"telegram_enabled":   b.cfg.TGToken != "",
 		"telegram_mode":      b.cfg.TGMode,
+		"tls_enabled":        b.cfg.TLSAuto || (b.cfg.TLSCert != "" && b.cfg.TLSKey != ""),
+		"dyndns":             getDynDNSStatus(),
 		"openai_upstream":    b.cfg.OpenAIUpstream,
 		"responses_mode":     b.cfg.ResponsesMode,
 		"watchdog":           wd,
@@ -1152,6 +1162,12 @@ func main() {
 	flag.IntVar(&timeoutSec, "timeout", 240, "Upstream response header timeout in seconds")
 	flag.StringVar(&cfg.TLSCert, "tls-cert", os.Getenv("BRIDGE_TLS_CERT"), "Optional TLS cert file")
 	flag.StringVar(&cfg.TLSKey, "tls-key", os.Getenv("BRIDGE_TLS_KEY"), "Optional TLS key file")
+	flag.BoolVar(&cfg.TLSAuto, "tls-auto", os.Getenv("BRIDGE_TLS_AUTO") == "true", "Auto-generate self-signed ECDSA TLS certificate for HTTPS proxy")
+	flag.StringVar(&cfg.DynDNSProvider, "dyndns-provider", os.Getenv("DYNDNS_PROVIDER"), "Optional DynDNS provider: duckdns | dynv6")
+	flag.StringVar(&cfg.DynDNSDomain, "dyndns-domain", os.Getenv("DYNDNS_DOMAIN"), "DynDNS domain/hostname")
+	flag.StringVar(&cfg.DynDNSToken, "dyndns-token", os.Getenv("DYNDNS_TOKEN"), "DynDNS update token")
+	dyndnsIntervalMin := 5
+	flag.IntVar(&dyndnsIntervalMin, "dyndns-interval", 5, "DynDNS update interval in minutes")
 	flag.StringVar(&cfg.TGToken, "tg-token", os.Getenv("TELEGRAM_BOT_TOKEN"), "Optional Telegram Bot API token")
 	flag.StringVar(&cfg.TGAllowedUsers, "tg-allowed-users", os.Getenv("TELEGRAM_ALLOWED_USERS"), "Comma-separated allowed Telegram numeric user IDs")
 	flag.StringVar(&cfg.TGModel, "tg-model", os.Getenv("TELEGRAM_MODEL"), "Default model ID for Telegram chat (auto-detected if empty)")
@@ -1170,6 +1186,7 @@ func main() {
 
 	cfg.Timeout = time.Duration(timeoutSec) * time.Second
 	cfg.PinInterval = time.Duration(pinIntervalSec) * time.Second
+	cfg.DynDNSInterval = time.Duration(dyndnsIntervalMin) * time.Minute
 	if cfg.TailscaleOnly {
 		tsIP := detectTailscaleIP()
 		if tsIP == "" {
@@ -1201,6 +1218,9 @@ func main() {
 		}
 	}
 	go b.startMonitorLoop(botCtx)
+	if cfg.DynDNSProvider != "" && !cfg.OfflineMode {
+		go b.startDynDNSLoop(botCtx)
+	}
 	if cfg.TGToken != "" && cfg.TGMode != "webhook" && !cfg.OfflineMode {
 		go b.startTelegramBot(botCtx)
 	}
@@ -1219,6 +1239,14 @@ func main() {
 		log.Printf("tiiny-bridge (Go) listening on %s -> openai=%s responses_mode=%s tiiny_key=%s bridge_auth=%v",
 			cfg.ListenAddr, cfg.OpenAIUpstream, cfg.ResponsesMode, maskSecret(cfg.TiinyAPIKey), cfg.BridgeToken != "")
 		var serveErr error
+		if cfg.TLSAuto && (cfg.TLSCert == "" || cfg.TLSKey == "") {
+			cfg.TLSCert = "/tmp/tiiny-bridge-cert.pem"
+			cfg.TLSKey = "/tmp/tiiny-bridge-key.pem"
+			if cErr := ensureSelfSignedCert(cfg.TLSCert, cfg.TLSKey, cfg.LocalDomain, cfg.DynDNSDomain); cErr != nil {
+				log.Fatalf("tls-auto cert error: %v", cErr)
+			}
+			log.Printf("[tls] auto-generated self-signed HTTPS cert (%s)", cfg.TLSCert)
+		}
 		if cfg.TLSCert != "" && cfg.TLSKey != "" {
 			serveErr = srv.ListenAndServeTLS(cfg.TLSCert, cfg.TLSKey)
 		} else {

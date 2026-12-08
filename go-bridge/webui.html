@@ -271,6 +271,21 @@
         <pre id="vpnOut">Checking...</pre>
       </div>
       <div class="card">
+        <h2>HTTPS Proxy &amp; DynDNS (DuckDNS / dynv6)</h2>
+        <label>DynDNS Provider</label>
+        <select id="dynProv"><option value="">Disabled</option><option value="duckdns">DuckDNS</option><option value="dynv6">dynv6</option></select>
+        <label>Domain / Hostname</label>
+        <input id="dynDom" placeholder="e.g. mybridge.duckdns.org or mybridge.dynv6.net" />
+        <label>DynDNS Token (leave blank to keep)</label>
+        <input id="dynTok" type="password" placeholder="Update token" />
+        <label style="display:flex;align-items:center;gap:6px;margin-top:8px"><input id="tlsAuto" type="checkbox" style="width:auto" /> Enable HTTPS Proxy (auto self-signed TLS cert)</label>
+        <div class="row">
+          <button onclick="saveDynDNS(false)">Save &amp; Update DynDNS</button>
+          <button class="sec" onclick="saveDynDNS(true)">Save &amp; Restart (apply HTTPS)</button>
+        </div>
+        <pre id="dynOut">Loading...</pre>
+      </div>
+      <div class="card">
         <h2>Tiiny Wi-Fi</h2>
         <div class="row">
           <button onclick="wifiStatus()">Wi-Fi Status</button>
@@ -454,7 +469,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       btn.classList.add('active');
       if (id === 'firmware') loadRouterInfo();
       if (id === 'models') loadModels();
-      if (id === 'network') { listVaultFiles(); loadRouterWifi(); loadVPN(); }
+      if (id === 'network') { listVaultFiles(); loadRouterWifi(); loadVPN(); loadDynDNS(); }
       if (id === 'telegram') loadTelegram();
     }
     function humanText(data) {
@@ -809,6 +824,28 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       }
     }
     async function loadVPN() { setPre('vpnOut', (await api('/router/vpn')).data); }
+    async function loadDynDNS() {
+      const res = await api('/router/dyndns');
+      setPre('dynOut', res.data);
+      if (res.data?.dyndns) {
+        document.getElementById('dynProv').value = res.data.dyndns.provider || '';
+        document.getElementById('dynDom').value = res.data.dyndns.domain || '';
+      }
+      if (res.data) document.getElementById('tlsAuto').checked = !!res.data.tls_auto;
+    }
+    async function saveDynDNS(restart) {
+      const res = await api('/router/dyndns', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({
+          provider: document.getElementById('dynProv').value,
+          domain: document.getElementById('dynDom').value,
+          token: document.getElementById('dynTok').value,
+          tls_auto: document.getElementById('tlsAuto').checked,
+          restart
+        })
+      });
+      setPre('dynOut', res.data);
+    }
     async function loadRouterWifi() { setPre('routerWifiOut', (await api('/router/wifi')).data); }
     async function setRouterWifi(enabled) {
       setPre('routerWifiOut', (await api('/router/wifi', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({enabled}) })).data);

@@ -28,6 +28,10 @@ TELEGRAM_ALLOWED_USERS=""        # Comma-separated numeric Telegram user IDs (@u
 TELEGRAM_MODEL=""                # Optional: default model for Telegram chat
 TELEGRAM_MODE="polling"          # polling | webhook
 TELEGRAM_WEBHOOK_SECRET=""       # Secret token for X-Telegram-Bot-Api-Secret-Token in webhook mode
+BRIDGE_TLS_AUTO="false"          # "true" = serve HTTPS with auto-generated ECDSA P-256 cert
+DYNDNS_PROVIDER=""               # Optional: duckdns | dynv6
+DYNDNS_DOMAIN=""                 # Optional: e.g. mybridge.duckdns.org or mybridge.dynv6.net
+DYNDNS_TOKEN=""                  # Optional: DuckDNS or dynv6 update token
 
 start_service() {
     procd_open_instance
@@ -56,6 +60,10 @@ start_service() {
     [ -n "$TELEGRAM_MODEL" ] && procd_append_param env "TELEGRAM_MODEL=$TELEGRAM_MODEL"
     [ -n "$TELEGRAM_MODE" ] && procd_append_param env "TELEGRAM_MODE=$TELEGRAM_MODE"
     [ -n "$TELEGRAM_WEBHOOK_SECRET" ] && procd_append_param env "TELEGRAM_WEBHOOK_SECRET=$TELEGRAM_WEBHOOK_SECRET"
+    [ -n "$BRIDGE_TLS_AUTO" ] && procd_append_param env "BRIDGE_TLS_AUTO=$BRIDGE_TLS_AUTO"
+    [ -n "$DYNDNS_PROVIDER" ] && procd_append_param env "DYNDNS_PROVIDER=$DYNDNS_PROVIDER"
+    [ -n "$DYNDNS_DOMAIN" ] && procd_append_param env "DYNDNS_DOMAIN=$DYNDNS_DOMAIN"
+    [ -n "$DYNDNS_TOKEN" ] && procd_append_param env "DYNDNS_TOKEN=$DYNDNS_TOKEN"
     procd_append_param env "GOMEMLIMIT=10MiB" "GOGC=15"
     procd_set_param respawn 3600 5 5
     procd_set_param stdout 1
