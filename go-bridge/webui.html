@@ -220,8 +220,8 @@
         <button onclick="wifiConnect()">Connect Wi-Fi</button>
         <pre id="wifiOut"></pre>
       </div>
-      <div class="card">
-        <h2>Vault File Manager &amp; Search</h2>
+      <div class="card" style="grid-column:1 / -1">
+        <h2>Vault Content Explorer &amp; File Manager (/manage/vault/*)</h2>
         <label>Upload File to Tiiny Knowledge Base</label>
         <div class="row">
           <input id="vaultFile" type="file" style="flex:1" />
@@ -232,9 +232,18 @@
           <button class="sec" style="margin-top:0;padding:4px 10px;font-size:11px" onclick="listVaultFiles()">Refresh Files</button>
         </div>
         <div id="vaultFilesList" style="margin-top:6px;display:grid;gap:6px">Open this tab or click Refresh Files.</div>
-        <label style="margin-top:12px">Ask Your Files (RAG Search)</label>
+        <label style="margin-top:12px">Browse Vault Content (Memories, Facts, Conversations, Profile)</label>
         <div class="row">
-          <input id="vaultQuery" placeholder="Ask a question about your uploaded files..." style="flex:1" />
+          <button class="sec" onclick="viewVault('/manage/vault/kb/memories')">Memories</button>
+          <button class="sec" onclick="viewVault('/manage/vault/kb/memory/facts')">Facts</button>
+          <button class="sec" onclick="viewVault('/manage/vault/kb/sources/conversations')">Conversations</button>
+          <button class="sec" onclick="viewVault('/manage/vault/kb/user-context')">User Context</button>
+          <button class="sec" onclick="viewVault('/manage/vault/kb/user-context/profile')">Profile</button>
+          <a href="/manage/vault/v1/backup" target="_blank" style="color:var(--accent);font-size:12px;margin-top:8px">Download Vault Backup</a>
+        </div>
+        <label style="margin-top:12px">Ask Your Files / Vault (RAG Search)</label>
+        <div class="row">
+          <input id="vaultQuery" placeholder="Ask a question about your uploaded files &amp; memories..." style="flex:1" />
           <button style="margin-top:0" onclick="queryVault()">Ask</button>
         </div>
         <pre id="vaultOut"></pre>
@@ -295,6 +304,19 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         <h2>Router System Info (/router/info)</h2>
         <button onclick="loadRouterInfo()">Refresh Router Info</button>
         <pre id="routerOut">Loading...</pre>
+      </div>
+      <div class="card">
+        <h2>Tiiny Hardware, Storage &amp; WebApps</h2>
+        <div class="row">
+          <button class="sec" onclick="viewTiinySys('/api/v1/sys/storage')">Storage</button>
+          <button class="sec" onclick="viewTiinySys('/api/v1/sys/storage/llm')">LLM Disk</button>
+          <button class="sec" onclick="viewTiinySys('/api/v1/sys/performance')">Performance</button>
+          <button class="sec" onclick="viewTiinySys('/api/v1/sys/device_info')">Device Info</button>
+          <button class="sec" onclick="viewTiinySys('/api/v1/webapp/running')">WebApps</button>
+          <button class="sec" onclick="viewTiinySys('/api/v1/chat/history/sessions')">Chat Sessions</button>
+          <button class="warn" onclick="confirmAction('Reboot Tiiny', 'This will reboot the Tiiny AI Pocket Lab device.', () => viewTiinySys('/api/v1/sys/reboot/', 'POST'))">Reboot Tiiny</button>
+        </div>
+        <pre id="tiinySysOut">Select a Tiiny system action above.</pre>
       </div>
       <div class="card">
         <h2>Factory Reset (OpenWrt Overlay Wipe)</h2>
@@ -647,12 +669,23 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:#0f172a;font-size:12px';
         row.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis">${name}</span>`;
         const btns = document.createElement('div'); btns.className = 'row';
+        const prevB = document.createElement('button'); prevB.className = 'sec'; prevB.style.cssText = 'margin:0;padding:3px 8px;font-size:11px'; prevB.textContent = 'Preview';
+        prevB.onclick = () => viewVault(`/manage/vault/kb/files/${encodeURIComponent(sid)}`);
         const openA = document.createElement('a'); openA.href = `/manage/vault/kb/files/${encodeURIComponent(sid)}`; openA.target = '_blank';
         openA.style.cssText = 'color:var(--accent);font-size:11px;text-decoration:none'; openA.textContent = 'Open';
         const delB = document.createElement('button'); delB.className = 'danger'; delB.style.cssText = 'margin:0;padding:3px 8px;font-size:11px'; delB.textContent = 'Delete';
         delB.onclick = async () => { await api(`/manage/vault/kb/sources/${encodeURIComponent(sid)}`, { method:'DELETE' }); listVaultFiles(); };
-        btns.append(openA, delB); row.appendChild(btns); box.appendChild(row);
+        btns.append(prevB, openA, delB); row.appendChild(btns); box.appendChild(row);
       });
+    }
+    async function viewVault(path) {
+      setPre('vaultOut', 'Loading ' + path + '...');
+      setPre('vaultOut', humanText((await api(path)).data));
+    }
+    async function viewTiinySys(path, method = 'GET') {
+      setPre('tiinySysOut', 'Loading ' + path + '...');
+      const opts = method === 'POST' ? { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' } : {};
+      setPre('tiinySysOut', (await api(path, opts)).data);
     }
     async function uploadVaultFile() {
       const f = document.getElementById('vaultFile').files[0];
