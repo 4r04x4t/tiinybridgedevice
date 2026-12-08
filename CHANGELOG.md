@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Documented all observed Tiiny hardware, USB CDC-NCM (`0525:a4a1`), `/30` `usb0` DHCP (`172.27.3.45` / `172.27.3.46`), `device.json`, and virtual-host interfaces in [tiiny-interfaces.md](go-bridge/tiiny-interfaces.md).
 - Added `kmod-usb-net-cdc-ncm` (verified on `aroaxa's Tiiny` USB `0525:a4a1` CDC-NCM `/30` interface `172.27.3.45`) to [build-openwrt-wr1043nd-v1.sh](go-bridge/build-openwrt-wr1043nd-v1.sh) and [wr1043nd-v1-openwrt-22.03.5.md](go-bridge/wr1043nd-v1-openwrt-22.03.5.md).
 - Documented verified hardware findings in [SPEC.md](SPEC.md) and [wr1043nd-v1-openwrt-22.03.5.md](go-bridge/wr1043nd-v1-openwrt-22.03.5.md): Tiiny does not auto-power-on after AC power loss, and TL-WR1043ND v1 (`24.9 MB` RAM) should use stripped SquashFS XZ (`USE_UPX=0`) rather than UPX-in-`/tmp` to avoid OOM.
 - Added zero-dependency MCP (Model Context Protocol) JSON-RPC 2.0 server in [mcp.go](go-bridge/mcp.go) and [main.go](go-bridge/main.go) (`POST /mcp` and `--mcp-stdio` / `--mcp-url`) exposing `tiiny_health`, `tiiny_stats`, `tiiny_list_models`, `tiiny_model_control`, and `tiiny_chat`, plus [mcp-setup.md](go-bridge/mcp-setup.md) (including MCP vs. primary-provider guidance), [tiiny-client-setup](skills/tiiny-client-setup/SKILL.md) Section 6, and unit tests `TestMCPInitializeAndListTools` and `TestMCPCallTools` in [main_test.go](go-bridge/main_test.go).

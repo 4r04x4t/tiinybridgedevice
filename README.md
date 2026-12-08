@@ -12,6 +12,7 @@ Unifies OpenAI (`/v1/models`, `/v1/chat/completions`, `/v1/responses` adapter), 
 - **[go-bridge/lan-passthrough.md](go-bridge/lan-passthrough.md)** — L2 switch, L3 USB forwarding & L7 `--lan-passthrough` guide
 - **[go-bridge/router-restore.md](go-bridge/router-restore.md)** — Router restore & rollback guide (factory reset, stock OpenWrt, TP-Link stock)
 - **[go-bridge/tiinyos-compatibility.md](go-bridge/tiinyos-compatibility.md)** — Native TiinyOS desktop & `tiinyos-linux` compatibility (`--tiinyos-compat`)
+- **[go-bridge/tiiny-interfaces.md](go-bridge/tiiny-interfaces.md)** — Observed Tiiny USB (CDC-NCM), `/30` DHCP, `device.json`, and virtual-host interfaces
 - **[go-bridge/mcp-setup.md](go-bridge/mcp-setup.md)** — MCP (Model Context Protocol) setup for Antigravity, Cursor & Claude Desktop
 - **[go-bridge/wr1043nd-v1-openwrt-22.03.5.md](go-bridge/wr1043nd-v1-openwrt-22.03.5.md)** — TP-Link TL-WR1043ND v1 (OpenWrt 22.03.5 `ath79/generic`) stripped setup
 - **[go-bridge/build-openwrt-wr1043nd-v1.sh](go-bridge/build-openwrt-wr1043nd-v1.sh)** — Automated OpenWrt 22.03.5 ImageBuilder script for TL-WR1043ND v1

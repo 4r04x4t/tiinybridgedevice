@@ -141,6 +141,7 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
 - [go-bridge/direct-pc-lan-and-domains.md](go-bridge/direct-pc-lan-and-domains.md) — Direct PC-to-Router offline LAN & local domain guide
 - [go-bridge/lan-passthrough.md](go-bridge/lan-passthrough.md) — L2 switch, L3 USB forwarding & L7 `--lan-passthrough` guide
 - [go-bridge/tiinyos-compatibility.md](go-bridge/tiinyos-compatibility.md) — TiinyOS desktop & `tiinyos-linux` compatibility guide (`--tiinyos-compat`)
+- [go-bridge/tiiny-interfaces.md](go-bridge/tiiny-interfaces.md) — Observed Tiiny USB (`0525:a4a1` CDC-NCM), `/30` DHCP, `device.json`, and virtual-host reference
 - [go-bridge/mcp-setup.md](go-bridge/mcp-setup.md) — MCP setup guide for Antigravity & coding agents
 - [go-bridge/router-restore.md](go-bridge/router-restore.md) — Router restore & rollback guide
 - [scripts/setup-direct-lan-pc.sh](scripts/setup-direct-lan-pc.sh) — Linux workstation static Ethernet & `/etc/hosts` helper
