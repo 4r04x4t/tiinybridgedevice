@@ -599,7 +599,7 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 			return
 		}
 	}
-	isLargeUpload := strings.HasPrefix(r.URL.Path, "/v1/files") || strings.HasPrefix(r.URL.Path, "/manage/vault/")
+	isLargeUpload := strings.HasPrefix(r.URL.Path, "/v1/files") || strings.HasPrefix(r.URL.Path, "/v1/audio/") || strings.HasPrefix(r.URL.Path, "/manage/vault/")
 
 	var rawReq []byte
 	if r.Body != nil && !isLargeUpload {

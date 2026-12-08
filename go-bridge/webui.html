@@ -48,6 +48,7 @@
     <button class="tab" onclick="showTab('auth', this)">Auth & Token</button>
     <button class="tab" onclick="showTab('models', this)">Models & NPU</button>
     <button class="tab" onclick="showTab('chat', this)">Quick Chat</button>
+    <button class="tab" onclick="showTab('multimodal', this)">OCR &amp; Speech (ASR)</button>
     <button class="tab" onclick="showTab('network', this)">Wi-Fi & Vault</button>
     <button class="tab" onclick="showTab('firmware', this)">Router & Firmware Restore</button>
     <button class="tab" onclick="showTab('features', this)">All Features &amp; API</button>
@@ -150,6 +151,38 @@
         <textarea id="chatPrompt" rows="3" placeholder="Ask Tiiny..."></textarea>
         <button onclick="sendChat()">Send Prompt</button>
         <pre id="chatOut"></pre>
+      </div>
+    </section>
+
+    <section id="multimodal" class="panel">
+      <div class="card">
+        <h2>OCR / Image-to-Text</h2>
+        <label>OCR / Vision Model</label>
+        <input id="ocrModel" value="zai-org/GLM-OCR" />
+        <label>Prompt (optional)</label>
+        <input id="ocrPrompt" value="Extract all text from this image accurately." />
+        <label>Image File (PNG / JPG / WebP)</label>
+        <input id="ocrFile" type="file" accept="image/*" />
+        <div class="row">
+          <button onclick="runOCR()">Run OCR</button>
+          <button class="sec" onclick="startSpecificModel('ocrModel','ocrOut')">Start OCR Model</button>
+        </div>
+        <pre id="ocrOut">Select an image and click Run OCR.</pre>
+      </div>
+      <div class="card">
+        <h2>Speech-to-Text / ASR (Audio -&gt; Text)</h2>
+        <label>ASR Model</label>
+        <input id="asrModel" value="openai/Whisper-large-v3-turbo" />
+        <label>Language (optional, e.g. hu, en)</label>
+        <input id="asrLang" placeholder="auto-detect if empty" />
+        <label>Audio File (WAV / MP3 / M4A / OGG / WebM)</label>
+        <input id="asrFile" type="file" accept="audio/*" />
+        <div class="row">
+          <button onclick="runASR()">Transcribe Audio</button>
+          <button class="sec" id="recBtn" onclick="toggleMic()">Record Mic</button>
+          <button class="sec" onclick="startSpecificModel('asrModel','asrOut')">Start ASR Model</button>
+        </div>
+        <pre id="asrOut">Select an audio file or record from microphone.</pre>
       </div>
     </section>
 
@@ -349,6 +382,64 @@
       });
       setPre('chatOut', res.data); refreshAll();
     }
+    async function startSpecificModel(inputId, outId) {
+      const id = document.getElementById(inputId).value.trim();
+      setPre(outId, 'Starting ' + id + '...');
+      setPre(outId, (await api(`/api/v1/models/${encodeURIComponent(id)}/start`, { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' })).data);
+    }
+    function runOCR() {
+      const f = document.getElementById('ocrFile').files[0];
+      if (!f) { setPre('ocrOut', 'Select an image file first.'); return; }
+      setPre('ocrOut', 'Encoding image & running OCR...');
+      const rd = new FileReader();
+      rd.onload = async () => {
+        const res = await api('/v1/chat/completions', {
+          method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({
+            model: document.getElementById('ocrModel').value.trim(),
+            messages: [{ role:'user', content:[
+              { type:'text', text:document.getElementById('ocrPrompt').value.trim() || 'Extract all text.' },
+              { type:'image_url', image_url:{ url: rd.result } }
+            ]}],
+            stream: false
+          })
+        });
+        setPre('ocrOut', res.data);
+      };
+      rd.readAsDataURL(f);
+    }
+    async function transcribeBlob(blob, filename) {
+      setPre('asrOut', 'Uploading ' + filename + ' for transcription...');
+      const fd = new FormData();
+      fd.append('file', blob, filename);
+      fd.append('model', document.getElementById('asrModel').value.trim());
+      const lang = document.getElementById('asrLang').value.trim();
+      if (lang) fd.append('language', lang);
+      setPre('asrOut', (await api('/v1/audio/transcriptions', { method:'POST', body:fd })).data);
+    }
+    function runASR() {
+      const f = document.getElementById('asrFile').files[0];
+      if (!f) { setPre('asrOut', 'Select an audio file or record with Mic first.'); return; }
+      transcribeBlob(f, f.name);
+    }
+    let micRec = null, micChunks = [];
+    async function toggleMic() {
+      const btn = document.getElementById('recBtn');
+      if (micRec && micRec.state === 'recording') { micRec.stop(); btn.textContent = 'Record Mic'; return; }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        micChunks = [];
+        micRec = new MediaRecorder(stream);
+        micRec.ondataavailable = e => { if (e.data.size > 0) micChunks.push(e.data); };
+        micRec.onstop = () => {
+          stream.getTracks().forEach(t => t.stop());
+          transcribeBlob(new Blob(micChunks, { type: micRec.mimeType || 'audio/webm' }), 'recording.webm');
+        };
+        micRec.start();
+        btn.textContent = 'Stop & Transcribe';
+        setPre('asrOut', 'Recording... click "Stop & Transcribe" when done.');
+      } catch (e) { setPre('asrOut', 'Microphone error: ' + e); }
+    }
     async function wifiStatus() { setPre('wifiOut', (await api('/manage/wifi/sys/wifi/connection_status')).data); }
     async function wifiScan() { setPre('wifiOut', (await api('/manage/wifi/sys/wifi/wifi_list')).data); }
     async function wifiConnect() {
@@ -407,6 +498,7 @@
         ['POST', '/v1/chat/completions', 'OpenAI Chat Completions (+ --web-tools)', '{"model":"","messages":[{"role":"user","content":"Hello"}],"stream":false}'],
         ['POST', '/v1/responses', 'OpenAI Responses API (translated to Chat)', '{"model":"","input":"Hello"}'],
         ['POST', '/v1/files', 'Streaming file upload (no RAM buffering)'],
+        ['POST', '/v1/audio/transcriptions', 'OpenAI Speech-to-Text / ASR (Whisper / Qwen3-ASR, streamed)'],
         ['POST', '/v1/embeddings', 'OpenAI embeddings pass-through']
       ]},
       { cat:'Anthropic & Ollama APIs', items:[
