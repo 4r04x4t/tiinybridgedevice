@@ -28,7 +28,7 @@ if [[ "${WITH_MDNS}" == "1" ]]; then
   EXTRA_PKGS="${EXTRA_PKGS} umdns"
 fi
 
-PACKAGES="-ppp -ppp-mod-pppoe -dnsmasq -odhcpd-ipv6only -odhcp6c -nftables -firewall4 -kmod-nft-offload kmod-usb-net-rndis kmod-usb-net-cdc-ether ca-bundle ${EXTRA_PKGS}"
+PACKAGES="-ppp -ppp-mod-pppoe -dnsmasq -odhcpd-ipv6only -odhcp6c -nftables -firewall4 -kmod-nft-offload kmod-usb-net-rndis kmod-usb-net-cdc-ether kmod-usb-net-cdc-ncm ca-bundle ${EXTRA_PKGS}"
 PACKAGES="$(echo "${PACKAGES}" | xargs)"
 
 if [[ "${DRY_RUN}" == "1" ]]; then

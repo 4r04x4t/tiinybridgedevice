@@ -35,7 +35,7 @@ opkg remove ppp ppp-mod-pppoe odhcp6c luci luci-ssl uhttpd 2>/dev/null || true
 
 # 3. Install only USB-net drivers + TLS CA bundle (for Telegram HTTPS)
 opkg update
-opkg install kmod-usb-net-rndis kmod-usb-net-cdc-ether ca-bundle
+opkg install kmod-usb-net-rndis kmod-usb-net-cdc-ether kmod-usb-net-cdc-ncm ca-bundle
 ```
 
 ---
