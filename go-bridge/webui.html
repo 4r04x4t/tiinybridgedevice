@@ -164,6 +164,7 @@
         <select id="chatModel"></select>
         <label>Prompt</label>
         <textarea id="chatPrompt" rows="3" placeholder="Ask Tiiny..."></textarea>
+        <label style="display:flex;align-items:center;gap:6px;margin-top:6px"><input id="chatThink" type="checkbox" checked style="width:auto" /> Enable Thinking (for reasoning models)</label>
         <button onclick="sendChat()">Send Prompt</button>
         <pre id="chatOut"></pre>
       </div>
@@ -359,11 +360,17 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
           <button class="sec" onclick="viewTiinySys('/api/v1/sys/storage')">Storage</button>
           <button class="sec" onclick="viewTiinySys('/api/v1/sys/storage/llm')">LLM Disk</button>
           <button class="sec" onclick="viewTiinySys('/api/v1/sys/performance')">Performance</button>
-          <button class="sec" onclick="viewTiinySys('/api/v1/sys/device_info')">Device Info</button>
-          <button class="sec" onclick="viewTiinySys('/api/v1/webapp/running')">WebApps</button>
+          <button class="sec" onclick="viewTiinySys('/api/v1/device_info'); viewTiinySys('/api/v1/sys/device_info')">Device Info</button>
+          <button class="sec" onclick="viewTiinySys('/api/v1/apps')">Installed Apps</button>
+          <button class="sec" onclick="viewTiinySys('/api/v1/webapp/running')">Running WebApps</button>
           <button class="sec" onclick="viewTiinySys('/api/v1/chat/history/sessions')">Chat Sessions</button>
           <button class="warn" onclick="confirmAction('Reboot Tiiny', 'This will reboot the Tiiny AI Pocket Lab device.', () => viewTiinySys('/api/v1/sys/reboot/', 'POST'))">Reboot Tiiny</button>
           <button class="danger" onclick="confirmAction('Power Off Tiiny', 'This will shut down the Tiiny AI Pocket Lab device.', () => viewTiinySys('/api/v1/sys/shutdown/', 'POST'))">Power Off Tiiny</button>
+        </div>
+        <div class="row" style="margin-top:6px">
+          <input id="webappName" placeholder="App/WebApp name (e.g. open-webui)" style="flex:1" />
+          <button class="sec" style="margin-top:0" onclick="controlWebApp('start')">Start WebApp</button>
+          <button class="sec" style="margin-top:0" onclick="controlWebApp('stop')">Stop WebApp</button>
         </div>
         <pre id="tiinySysOut">Select a Tiiny system action above.</pre>
       </div>
@@ -545,7 +552,9 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         bPin.onclick = () => { document.getElementById('pinModelId').value = m.id; setAutoStart(m.id); };
         const bChat = document.createElement('button'); bChat.className = 'sec'; bChat.textContent = 'Chat'; bChat.style.cssText = 'padding:4px 9px;font-size:11px';
         bChat.onclick = () => { document.getElementById('chatModel').value = m.id; document.querySelectorAll('.tab')[3].click(); };
-        row.append(bStart, bPin, bChat); card.appendChild(row); box.appendChild(card);
+        const bDel = document.createElement('button'); bDel.className = 'danger'; bDel.textContent = 'Delete'; bDel.style.cssText = 'padding:4px 9px;font-size:11px';
+        bDel.onclick = () => confirmAction('Delete Model', `Delete ${m.id} from Tiiny storage?`, async () => { setPre('modelsOut', (await api(`/api/v1/models/${encodeURIComponent(m.id)}`, {method:'DELETE'})).data); loadModels(); });
+        row.append(bStart, bPin, bChat, bDel); card.appendChild(row); box.appendChild(card);
       });
     }
     function fillSelect(selId, items, prefer) {
@@ -604,9 +613,10 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     }
     async function sendChat() {
       setPre('chatOut', 'Waiting for Tiiny...');
+      const think = document.getElementById('chatThink').checked;
       const res = await api('/v1/chat/completions', {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({ model:document.getElementById('chatModel').value.trim(), messages:[{role:'user', content:document.getElementById('chatPrompt').value}], stream:false })
+        body:JSON.stringify({ model:document.getElementById('chatModel').value.trim(), messages:[{role:'user', content:document.getElementById('chatPrompt').value}], enable_thinking:think, stream:false })
       });
       setPre('chatOut', humanText(res.data)); refreshAll();
     }
@@ -823,6 +833,11 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       setPre('tiinySysOut', 'Loading ' + path + '...');
       const opts = method === 'POST' ? { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' } : {};
       setPre('tiinySysOut', (await api(path, opts)).data);
+    }
+    async function controlWebApp(action) {
+      const name = document.getElementById('webappName').value.trim();
+      if (!name) { setPre('tiinySysOut', 'Enter an App/WebApp name first.'); return; }
+      setPre('tiinySysOut', (await api(`/api/v1/webapp/${action}`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name}) })).data);
     }
     async function uploadVaultFile() {
       const f = document.getElementById('vaultFile').files[0];
