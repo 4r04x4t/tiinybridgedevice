@@ -71,9 +71,11 @@ Apply network changes:
 
 ---
 
-## 4. Deployment Options on 8 MB Flash / 32 MB RAM
+## 4. Deployment Options on 8 MB Flash / 32 MB RAM (24.9 MB Usable)
 
-Stock OpenWrt `22.03.5` `squashfs-sysupgrade.bin` is `~5.89 MB`, leaving only `~1.85 MiB` in overlay, and UPX unpacks `6.88 MB` into RAM at startup. Choose one of the three deployment options:
+> **Verified Hardware Findings:**
+> - **UPX in `/tmp` OOMs on stock OpenWrt:** On stock OpenWrt `22.03.5` (`~8 MB` free RAM with `uhttpd`/`dnsmasq`/`firewall4` running), running `tiiny-bridge-linux-mips-upx` from `/tmp` triggers an OOM reboot because UPX unpacks `~7 MB` into RAM. Use **Option A** (SquashFS XZ ImageBuilder, `USE_UPX=0`).
+> - **Tiiny AC Power Loss:** Verified on hardware that Tiiny does **not** auto-boot after power is cut and restored (use a mini UPS or physical button pusher).
 
 - **Option A (Recommended — Stripped SquashFS ImageBuilder):**
   Run [build-openwrt-wr1043nd-v1.sh](build-openwrt-wr1043nd-v1.sh) on an `x86_64` Linux host to strip `ppp`/`dnsmasq`/`odhcpd`/`firewall4` from SquashFS and embed `tiiny-bridge` directly (SquashFS XZ compresses the binary and Linux demand-pages it without UPX's 6.8 MB RAM unpack cost):

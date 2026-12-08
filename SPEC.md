@@ -70,6 +70,9 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
 
 ## 6. Stripped-Down OpenWrt Router Profile (No DHCP)
 - **Disabled services**: `dnsmasq` (DHCP/DNS server), `odhcpd`, and optionally `uhttpd`/LuCI to minimize RAM and flash footprint.
+- **Verified Hardware Notes (TL-WR1043ND v1 & Tiiny Pocket Lab)**:
+  - **Tiiny Power-Loss Behavior:** Verified on hardware that Tiiny AI Pocket Lab does **not** auto-power-on after an AC power cut; a physical button press is required (use a mini UPS or smart button pusher for unattended deployments).
+  - **24.9 MB RAM Constraint:** Running a UPX-packed binary from `/tmp` alongside stock OpenWrt services (`~8 MB` free RAM) triggers OOM due to UPX unpacking `~7 MB` into anonymous RAM. Use the stripped ImageBuilder (`USE_UPX=0`) so SquashFS XZ stores `tiiny-bridge` on flash with zero UPX unpack overhead.
 - **Minimal packages**:
   - `kmod-usb-net-rndis` / `kmod-usb-net-cdc-ether` (Tiiny USB networking)
   - `wpad-basic-mbedtls` (optional, for Wi-Fi STA mode)
