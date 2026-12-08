@@ -258,6 +258,66 @@ func (b *Bridge) handleRouterTelegram(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (b *Bridge) handleRouterWifi(w http.ResponseWriter, r *http.Request) {
+	_, hasWifi := exec.LookPath("wifi")
+	_, hasUci := exec.LookPath("uci")
+	hasWpad := false
+	if _, err := os.Stat("/etc/init.d/wpad"); err == nil {
+		hasWpad = true
+	}
+	installed := hasWifi == nil && hasUci == nil && hasWpad
+
+	if r.Method == http.MethodGet {
+		disabled := runCmdTrimmed("uci", "-q", "get", "wireless.radio0.disabled")
+		writeJSON(w, http.StatusOK, map[string]any{
+			"wifi_installed": installed,
+			"enabled":        installed && disabled != "1",
+			"radio0_state":   disabled,
+		})
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if !installed {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error": map[string]any{
+				"message": "Router Wi-Fi packages are not installed in this firmware build (rebuild with KEEP_WIFI=1).",
+				"type":    "invalid_request_error",
+				"code":    "wifi_not_installed",
+			},
+		})
+		return
+	}
+	var req struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(`{"error":"invalid_request","message":"Invalid JSON body"}`)))
+		return
+	}
+	if req.Enabled {
+		_ = exec.Command("uci", "set", "wireless.radio0.disabled=0").Run()
+		_ = exec.Command("uci", "commit", "wireless").Run()
+		_ = exec.Command("/etc/init.d/wpad", "enable").Run()
+		_ = exec.Command("/etc/init.d/wpad", "start").Run()
+		_ = exec.Command("wifi", "reload").Run()
+	} else {
+		_ = exec.Command("uci", "set", "wireless.radio0.disabled=1").Run()
+		_ = exec.Command("uci", "commit", "wireless").Run()
+		_ = exec.Command("wifi", "down").Run()
+		_ = exec.Command("/etc/init.d/wpad", "stop").Run()
+		_ = exec.Command("/etc/init.d/wpad", "disable").Run()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"wifi_installed": true,
+		"enabled":        req.Enabled,
+	})
+}
+
 func (b *Bridge) handleRouterFactoryReset(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)

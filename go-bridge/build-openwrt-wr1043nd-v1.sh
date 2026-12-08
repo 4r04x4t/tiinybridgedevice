@@ -74,8 +74,11 @@ cat > "${WORK_DIR}/files/etc/uci-defaults/99-tiiny-bridge-hostname" <<EOF
 #!/bin/sh
 uci set system.@system[0].hostname='${UCI_HOSTNAME}'
 uci set dhcp.lan.ignore='1'
+uci -q set wireless.radio0.disabled='1'
 uci commit system
 uci commit dhcp
+uci -q commit wireless
+[ -x /etc/init.d/wpad ] && /etc/init.d/wpad disable
 exit 0
 EOF
 chmod 0755 "${WORK_DIR}/files/etc/uci-defaults/99-tiiny-bridge-hostname"

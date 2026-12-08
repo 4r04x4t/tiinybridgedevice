@@ -110,7 +110,7 @@
           <button class="danger" onclick="controlModel('unload_all')">Unload All</button>
         </div>
         <label>Model ID</label>
-        <input id="modelId" placeholder="e.g. zai-org/GLM-4.7-Flash" />
+        <select id="modelId"></select>
         <div class="row">
           <button onclick="controlModel('start')">Start Model</button>
           <button class="sec" onclick="controlModel('stop')">Stop Model</button>
@@ -121,7 +121,7 @@
         <h2>Auto-Start / Watchdog (--pinned-model)</h2>
         <p style="font-size:12px;color:var(--muted);margin:0 0 8px">Automatically loads and keeps the selected model running on Tiiny.</p>
         <label>Pinned Model ID</label>
-        <input id="pinModelId" placeholder="e.g. zai-org/GLM-4.7-Flash" />
+        <select id="pinModelId"></select>
         <label style="display:flex;align-items:center;gap:6px;margin-top:8px"><input id="pinPersist" type="checkbox" checked style="width:auto" /> Save to router boot (/etc/init.d/tiiny-bridge)</label>
         <div class="row">
           <button onclick="setAutoStart(document.getElementById('pinModelId').value)">Enable Auto-Start</button>
@@ -148,7 +148,7 @@
       <div class="card" style="grid-column:1/-1">
         <h2>Quick Chat (/v1/chat/completions)</h2>
         <label>Model</label>
-        <input id="chatModel" placeholder="Qwen/Qwen3-Coder-Next" />
+        <select id="chatModel"></select>
         <label>Prompt</label>
         <textarea id="chatPrompt" rows="3" placeholder="Ask Tiiny..."></textarea>
         <button onclick="sendChat()">Send Prompt</button>
@@ -158,37 +158,56 @@
 
     <section id="multimodal" class="panel">
       <div class="card">
-        <h2>OCR / Image-to-Text</h2>
+        <h2>OCR / Document Digitizer</h2>
         <label>OCR / Vision Model</label>
-        <input id="ocrModel" value="zai-org/GLM-OCR" />
+        <select id="ocrModel"><option value="zai-org/GLM-OCR">zai-org/GLM-OCR</option><option value="Qwen/Qwen3.6-35B-A3B">Qwen/Qwen3.6-35B-A3B</option></select>
         <label>Prompt (optional)</label>
-        <input id="ocrPrompt" value="Extract all text from this image accurately." />
-        <label>Image File (PNG / JPG / WebP)</label>
+        <input id="ocrPrompt" value="Extract all text from this image accurately in clean Markdown." />
+        <label>Image / Scanned Page (PNG / JPG / WebP)</label>
         <input id="ocrFile" type="file" accept="image/*" />
         <div class="row">
           <button onclick="runOCR()">Run OCR</button>
           <button class="sec" onclick="startSpecificModel('ocrModel','ocrOut')">Start OCR Model</button>
         </div>
+        <div class="row">
+          <button class="sec" onclick="downloadText('ocrOut', (document.getElementById('ocrFile').files[0]?.name || 'document') + '.ocr.txt')">Save .txt</button>
+          <button class="sec" onclick="downloadText('ocrOut', (document.getElementById('ocrFile').files[0]?.name || 'document') + '.ocr.md')">Save .md</button>
+          <button class="sec" onclick="saveOCRToVault()">Save OCR Doc to Vault</button>
+        </div>
         <pre id="ocrOut">Select an image and click Run OCR.</pre>
       </div>
       <div class="card">
-        <h2>Speech-to-Text / ASR (Audio -&gt; Text)</h2>
+        <h2>Speech-to-Text / ASR &amp; Subtitles (.srt / .vtt)</h2>
         <label>ASR Model</label>
-        <input id="asrModel" value="openai/Whisper-large-v3-turbo" />
+        <select id="asrModel"><option value="openai/Whisper-large-v3-turbo">openai/Whisper-large-v3-turbo</option><option value="Qwen/Qwen3-ASR-1.7B">Qwen/Qwen3-ASR-1.7B</option></select>
+        <label>Output Format</label>
+        <select id="asrFormat"><option value="text">Plain Text</option><option value="srt">SRT Subtitles (.srt)</option><option value="vtt">WebVTT Subtitles (.vtt)</option></select>
         <label>Language (optional, e.g. hu, en)</label>
         <input id="asrLang" placeholder="auto-detect if empty" />
-        <label>Audio File (WAV / MP3 / M4A / OGG / WebM)</label>
-        <input id="asrFile" type="file" accept="audio/*" />
+        <label>Audio / Video File (WAV / MP3 / M4A / OGG / WebM)</label>
+        <input id="asrFile" type="file" accept="audio/*,video/*" />
         <div class="row">
-          <button onclick="runASR()">Transcribe Audio</button>
+          <button onclick="runASR()">Transcribe / Generate Subtitles</button>
           <button class="sec" id="recBtn" onclick="toggleMic()">Record Mic</button>
           <button class="sec" onclick="startSpecificModel('asrModel','asrOut')">Start ASR Model</button>
         </div>
-        <pre id="asrOut">Select an audio file or record from microphone.</pre>
+        <div class="row">
+          <button class="sec" onclick="downloadSubtitles()">Download Subtitles / Text</button>
+        </div>
+        <pre id="asrOut">Select an audio/video file or record from microphone.</pre>
       </div>
     </section>
 
     <section id="network" class="panel">
+      <div class="card">
+        <h2>Router Wi-Fi Radio (OFF by default)</h2>
+        <p style="font-size:12px;color:var(--muted);margin:0 0 8px">Wi-Fi is disabled by default on the router to save RAM. Enable only if needed (requires KEEP_WIFI=1 build).</p>
+        <div class="row">
+          <button onclick="setRouterWifi(true)">Enable Router Wi-Fi</button>
+          <button class="sec" onclick="setRouterWifi(false)">Disable Router Wi-Fi</button>
+        </div>
+        <pre id="routerWifiOut">Checking...</pre>
+      </div>
       <div class="card">
         <h2>Tiiny Wi-Fi</h2>
         <div class="row">
@@ -344,7 +363,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       btn.classList.add('active');
       if (id === 'firmware') loadRouterInfo();
       if (id === 'models') loadModels();
-      if (id === 'network') listVaultFiles();
+      if (id === 'network') { listVaultFiles(); loadRouterWifi(); }
       if (id === 'telegram') loadTelegram();
     }
     function humanText(data) {
@@ -426,15 +445,39 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         row.append(bStart, bPin, bChat); card.appendChild(row); box.appendChild(card);
       });
     }
+    function fillSelect(selId, items, prefer) {
+      const sel = document.getElementById(selId);
+      if (!sel || !items?.length) return;
+      const prev = sel.value;
+      sel.replaceChildren();
+      items.forEach(m => {
+        const o = document.createElement('option');
+        o.value = m.id;
+        o.textContent = `${m.display_name || m.name || m.id} (${m.params || m.type || ''})`;
+        sel.appendChild(o);
+      });
+      if (prev && items.some(m => m.id === prev)) sel.value = prev;
+      else if (prefer && items.some(m => m.id === prefer)) sel.value = prefer;
+    }
+    function populateModelDropdowns(items) {
+      if (!Array.isArray(items) || !items.length) return;
+      const ocrItems = items.filter(m => /ocr|image-text/i.test((m.type || '') + (m.capabilities || []).join(',')));
+      const asrItems = items.filter(m => /asr|audio/i.test((m.type || '') + (m.capabilities || []).join(',')));
+      const chatItems = items.filter(m => /text generation|image-text/i.test(m.type || ''));
+      fillSelect('modelId', items);
+      fillSelect('pinModelId', chatItems.length ? chatItems : items);
+      fillSelect('chatModel', chatItems.length ? chatItems : items, 'zai-org/GLM-4.7-Flash');
+      if (ocrItems.length) fillSelect('ocrModel', ocrItems, 'zai-org/GLM-OCR');
+      if (asrItems.length) fillSelect('asrModel', asrItems, 'openai/Whisper-large-v3-turbo');
+    }
     async function loadModels() {
       const [all, run, auto] = await Promise.all([api('/api/v1/models'), api('/api/v1/models/running'), api('/router/autostart')]);
+      const items = all.data?.data || [];
+      populateModelDropdowns(items);
       renderDownloadedModels(all.data);
       setPre('runningOut', run.data);
       setPre('autostartOut', auto.data);
       if (auto.data?.pinned_model) document.getElementById('pinModelId').value = auto.data.pinned_model;
-      const first = run.data?.running?.[0]?.id || all.data?.data?.[0]?.id;
-      if (first && !document.getElementById('modelId').value) document.getElementById('modelId').value = first;
-      if (first && !document.getElementById('chatModel').value) document.getElementById('chatModel').value = first;
     }
     async function setAutoStart(model) {
       const persist = document.getElementById('pinPersist').checked;
@@ -486,14 +529,58 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       };
       rd.readAsDataURL(f);
     }
+    function downloadText(preId, filename) {
+      const txt = document.getElementById(preId).textContent || '';
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([txt], { type:'text/plain;charset=utf-8' }));
+      a.download = filename; a.click(); URL.revokeObjectURL(a.href);
+    }
+    async function saveOCRToVault() {
+      const txt = document.getElementById('ocrOut').textContent || '';
+      if (!txt.trim()) return;
+      const baseName = (document.getElementById('ocrFile').files[0]?.name || 'document') + '.ocr.txt';
+      const fd = new FormData();
+      fd.append('file', new Blob([txt], { type:'text/plain;charset=utf-8' }), baseName);
+      fd.append('finalize_now', 'true');
+      const res = await api('/manage/vault/kb/upload', { method:'POST', body:fd });
+      setPre('ocrOut', txt + '\n\n[Vault Upload]: ' + humanText(res.data));
+    }
+    function fmtTime(sec, vtt) {
+      const h = String(Math.floor(sec / 3600)).padStart(2,'0');
+      const m = String(Math.floor((sec % 3600) / 60)).padStart(2,'0');
+      const s = String(Math.floor(sec % 60)).padStart(2,'0');
+      const ms = String(Math.round((sec % 1) * 1000)).padStart(3,'0');
+      return `${h}:${m}:${s}${vtt ? '.' : ','}${ms}`;
+    }
+    function formatSubtitles(data, fmt) {
+      if (typeof data === 'string') return data;
+      const segs = data?.segments;
+      if (!Array.isArray(segs) || !segs.length) return humanText(data);
+      const isVtt = fmt === 'vtt';
+      const lines = isVtt ? ['WEBVTT', ''] : [];
+      segs.forEach((seg, i) => {
+        if (!isVtt) lines.push(String(i + 1));
+        lines.push(`${fmtTime(seg.start || 0, isVtt)} --> ${fmtTime(seg.end || 0, isVtt)}`);
+        lines.push((seg.text || '').trim(), '');
+      });
+      return lines.join('\n');
+    }
+    function downloadSubtitles() {
+      const fmt = document.getElementById('asrFormat').value;
+      const ext = fmt === 'srt' ? 'srt' : (fmt === 'vtt' ? 'vtt' : 'txt');
+      downloadText('asrOut', 'subtitles.' + ext);
+    }
     async function transcribeBlob(blob, filename) {
       setPre('asrOut', 'Uploading ' + filename + ' for transcription...');
+      const fmt = document.getElementById('asrFormat').value;
       const fd = new FormData();
       fd.append('file', blob, filename);
       fd.append('model', document.getElementById('asrModel').value.trim());
+      if (fmt === 'srt' || fmt === 'vtt') fd.append('response_format', 'verbose_json');
       const lang = document.getElementById('asrLang').value.trim();
       if (lang) fd.append('language', lang);
-      setPre('asrOut', humanText((await api('/v1/audio/transcriptions', { method:'POST', body:fd })).data));
+      const res = await api('/v1/audio/transcriptions', { method:'POST', body:fd });
+      setPre('asrOut', (fmt === 'srt' || fmt === 'vtt') ? formatSubtitles(res.data, fmt) : humanText(res.data));
     }
     function runASR() {
       const f = document.getElementById('asrFile').files[0];
@@ -517,6 +604,10 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         btn.textContent = 'Stop & Transcribe';
         setPre('asrOut', 'Recording... click "Stop & Transcribe" when done.');
       } catch (e) { setPre('asrOut', 'Microphone error: ' + e); }
+    }
+    async function loadRouterWifi() { setPre('routerWifiOut', (await api('/router/wifi')).data); }
+    async function setRouterWifi(enabled) {
+      setPre('routerWifiOut', (await api('/router/wifi', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({enabled}) })).data);
     }
     async function wifiStatus() { setPre('wifiOut', humanText((await api('/manage/wifi/sys/wifi/connection_status')).data)); }
     async function wifiScan() {
