@@ -158,12 +158,25 @@ Ideas distilled from community Tiiny tools (`0xStian/tiiny-control-panel`, `thez
 
 ### Implemented in `tiiny-bridge` + Embedded WebUI
 1. **1-Click System Self-Test (`GET /router/selftest`)** — verifies Router RAM, `usb0`/Tiiny IP, `:39218/device.json`, Auth Token, NPU/running models, and WireGuard/Tailscale with actionable diagnostics.
-2. **Automatic NPU Model Swap (`ensureModelRunning`)** — automatically calls `unload_all` -> `start` when NPU memory is full on client/MCP/WebUI inference requests.
+2. **Automatic NPU Model Swap (`ensureModelRunning`)** — automatically calls `unload_all` -> `start` when NPU memory is full on client/MCP/WebUI inference requests, ignoring `"pending"` models in `/api/v1/models/running` (`120s` load deadline).
 3. **Extended MCP Tools (`POST /mcp`)** — `tiiny_vault_query` (RAG search over Tiiny Vault) and `tiiny_npu_status` (NPU/CPU/RAM check) alongside `tiiny_health`, `tiiny_stats`, `tiiny_list_models`, `tiiny_model_control`, `tiiny_chat`.
 4. **Quick Chat Controls** — System Prompt, Temperature, `enable_thinking` toggle, `reasoning_content` display, and 1-click HU/EN Translate.
 5. **Multimodal + Store** — Text-to-Image (`/v1/images/generations`), TTS (`/v1/audio/speech`), OCR -> Vault export, `.srt`/`.vtt` subtitles, model benchmark (`tok/s`), and Store model download/delete.
+6. **Idle Model Auto-Unload (`--idle-unload-minutes`)** — automatically unloads NPU models after configurable inactivity (`15m` default) to save power/heat.
+7. **Per-Client Usage Breakdown (`GET /stats`)** — tracks request and token usage per client (`X-Tiiny-Client` or `User-Agent`) under `clients`.
+8. **Helper Fast-Model Routing (`--helper-model` / `TIINY_HELPER_MODEL`)** — routes `X-Tiiny-Helper: true` or `model: "helper"` / `"fast"` requests to a fast secondary model.
+9. **Router Admin Concurrency Guard (`adminSem`)** — caps concurrent `/router/*` admin calls to protect 400 MHz single-core OpenWrt routers.
 
-### Future Lightweight Enhancements (Saved for Later)
-- **Idle Model Auto-Unload (`--idle-unload-minutes`)** — automatically unload NPU models after configurable inactivity to save power/heat.
-- **Per-App API Keys & Usage Breakdown** — issue scoped client tokens (`codex`, `claude`, `cursor`) and track token usage per client in `/stats`.
-- **Helper Fast-Model Routing** — optional small helper model for chat titles, follow-ups, and fast summarization beside the primary reasoning model.
+### Future Lightweight Enhancements (Planned Roadmap)
+1. **Tiiny OS `0.1.39` OpenAPI Integrations (WebUI + Telegram):**
+   - `GET`/`POST /api/v1/sys/ac_power/` — query and switch AC/power performance mode (`/power`).
+   - `GET /api/v1/sys/status` — floating-widget CPU, GPU, NPU, and memory telemetry.
+   - `GET /api/v1/sys/storage/agent`, `DELETE /api/v1/sys/storage/agent/{agent_name}`, `GET /api/v1/sys/storage/llm` — split LLM/Agent storage inspection and agent deletion.
+   - `GET /api/v1/webapp/`, `GET /api/v1/chat/history/`, `DELETE /api/v1/chat/history/{session_id}`, `POST /api/v1/sys/setting` — full WebApp listing, chat history view/delete, and device settings update.
+2. **Multipart ASR Auto-Load (`/v1/audio/transcriptions`):** peek only the first ~4 KB via `io.MultiReader(bytes.NewReader(head), r.Body)` to extract the `model` form field and call `ensureModelRunning` without buffering audio files in RAM.
+3. **Full `helper_model` Persistence & UI:** expose `helper_model` in `GET`/`POST /router/settings`, WebUI Settings, and `tiiny-bridge.openwrt`.
+4. **SSE Stream Token Counting + WebUI `clients` Table:** parse trailing `usage` blocks on `stream: true` responses and render the per-client breakdown in the WebUI.
+5. **TTS `Base` Model Compatibility:** omit `"voice"` on `Base` TTS models (e.g. `Qwen/Qwen3-TTS-12Hz-1.7B-Base`) in WebUI TTS to avoid upstream `500 custom_voice is not supported`.
+6. **Scoped Per-App API Keys (`--client-tokens` / `BRIDGE_CLIENT_TOKENS`):** support `codex=tok1,claude=tok2,cursor=tok3` client tokens for isolated auth and exact `/stats` attribution.
+7. **WireGuard Client QR Code in WebUI:** zero-dependency client-side QR rendering for generated WireGuard peer `.conf` files.
+8. **Extended Multimodal/System MCP Tools:** add `tiiny_generate_image`, `tiiny_tts`, `tiiny_sys_status`, and `tiiny_webapp_control` to `mcp.go`.
