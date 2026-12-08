@@ -5,8 +5,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OPENWRT_VER="${OPENWRT_VER:-22.03.5}"
+IB_MIRROR="${IB_MIRROR:-http://ftp.halifax.rwth-aachen.de/openwrt}"
 IB_ARCHIVE="openwrt-imagebuilder-${OPENWRT_VER}-ath79-generic.Linux-x86_64.tar.xz"
-IB_URL="https://downloads.openwrt.org/releases/${OPENWRT_VER}/targets/ath79/generic/${IB_ARCHIVE}"
+IB_URL="${IB_MIRROR}/releases/${OPENWRT_VER}/targets/ath79/generic/${IB_ARCHIVE}"
 IB_SHA256="${IB_SHA256:-2ee4f0c0cb547e01e0b53a8cc991ca7d3070cdc8efb1f77b346a1bc76c7387fb}"
 WORK_DIR="${WORK_DIR:-${SCRIPT_DIR}/openwrt-build}"
 USE_UPX="${USE_UPX:-0}"
@@ -90,6 +91,9 @@ if [[ ! -d "${IB_DIR}" ]]; then
   echo "==> Extracting ImageBuilder..."
   tar -xf "${WORK_DIR}/${IB_ARCHIVE}" -C "${WORK_DIR}"
 fi
+
+echo "==> Configuring ImageBuilder mirror (${IB_MIRROR})..."
+sed -i "s|https://downloads.openwrt.org|${IB_MIRROR}|g" "${IB_DIR}/repositories.conf"
 
 echo "==> Building sysupgrade image for tplink_tl-wr1043nd-v1..."
 make -C "${IB_DIR}" image \
