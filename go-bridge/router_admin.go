@@ -54,25 +54,40 @@ func isValidModelID(s string) bool {
 	return true
 }
 
-func persistPinnedModelInit(model string) (bool, error) {
+func sanitizeShellValue(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '"' || r == '$' || r == '`' || r == '\\' || r == '\n' || r == '\r' {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(s))
+}
+
+func persistInitEnvVars(updates map[string]string) (bool, error) {
 	const initPath = "/etc/init.d/tiiny-bridge"
 	raw, err := os.ReadFile(initPath)
 	if err != nil {
 		return false, err
 	}
 	lines := strings.Split(string(raw), "\n")
-	updated := false
+	applied := 0
 	for i, line := range lines {
-		if strings.HasPrefix(line, "TIINY_PINNED_MODEL=") {
-			lines[i] = fmt.Sprintf(`TIINY_PINNED_MODEL="%s"`, model)
-			updated = true
-			break
+		for k, v := range updates {
+			if strings.HasPrefix(line, k+"=") {
+				lines[i] = fmt.Sprintf(`%s="%s"`, k, sanitizeShellValue(v))
+				applied++
+				break
+			}
 		}
 	}
-	if !updated {
-		return false, fmt.Errorf("TIINY_PINNED_MODEL not found in %s", initPath)
+	if applied == 0 {
+		return false, fmt.Errorf("no matching keys found in %s", initPath)
 	}
 	return true, os.WriteFile(initPath, []byte(strings.Join(lines, "\n")), 0755)
+}
+
+func persistPinnedModelInit(model string) (bool, error) {
+	return persistInitEnvVars(map[string]string{"TIINY_PINNED_MODEL": model})
 }
 
 func (b *Bridge) handleRouterAutoStart(w http.ResponseWriter, r *http.Request) {
@@ -166,6 +181,76 @@ func (b *Bridge) handleRouterDeviceSelect(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"selected_ip": strings.TrimSpace(req.IP), "transport": tr})
+}
+
+func (b *Bridge) handleRouterTelegram(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"enabled":       b.cfg.TGToken != "",
+			"token_set":     b.cfg.TGToken != "",
+			"allowed_users": b.cfg.TGAllowedUsers,
+			"model":         b.cfg.TGModel,
+			"mode":          b.cfg.TGMode,
+			"secret_set":    b.cfg.TGWebhookSecret != "",
+			"offline_mode":  b.cfg.OfflineMode,
+		})
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		BotToken      string `json:"bot_token"`
+		AllowedUsers  string `json:"allowed_users"`
+		Model         string `json:"model"`
+		Mode          string `json:"mode"`
+		WebhookSecret string `json:"webhook_secret"`
+		OfflineMode   *bool  `json:"offline_mode"`
+		Restart       bool   `json:"restart"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(`{"error":"invalid_request","message":"Invalid JSON body"}`)))
+		return
+	}
+	updates := map[string]string{
+		"TELEGRAM_ALLOWED_USERS": req.AllowedUsers,
+		"TELEGRAM_MODEL":         req.Model,
+	}
+	if strings.TrimSpace(req.BotToken) != "" {
+		updates["TELEGRAM_BOT_TOKEN"] = req.BotToken
+	}
+	if req.Mode == "polling" || req.Mode == "webhook" {
+		updates["TELEGRAM_MODE"] = req.Mode
+	}
+	if strings.TrimSpace(req.WebhookSecret) != "" {
+		updates["TELEGRAM_WEBHOOK_SECRET"] = req.WebhookSecret
+	}
+	if req.OfflineMode != nil {
+		if *req.OfflineMode {
+			updates["BRIDGE_OFFLINE"] = "true"
+		} else {
+			updates["BRIDGE_OFFLINE"] = "false"
+		}
+	}
+	persisted, err := persistInitEnvVars(updates)
+	note := ""
+	if err != nil {
+		note = err.Error()
+	}
+	if persisted && req.Restart {
+		go func() {
+			time.Sleep(500 * time.Millisecond)
+			_ = exec.Command("/etc/init.d/tiiny-bridge", "restart").Run()
+		}()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"persisted":    persisted,
+		"persist_note": note,
+		"restarting":   persisted && req.Restart,
+	})
 }
 
 func (b *Bridge) handleRouterFactoryReset(w http.ResponseWriter, r *http.Request) {

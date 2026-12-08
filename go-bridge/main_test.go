@@ -701,3 +701,23 @@ func TestDiscoverSlash30PeerAndSelect(t *testing.T) {
 	}
 }
 
+func TestRouterTelegramStatus(t *testing.T) {
+	b, err := newBridge(Config{
+		OpenAIUpstream: "http://127.0.0.1:1/v1",
+		AnthropicUp:    "http://127.0.0.1:1",
+		OllamaUp:       "http://127.0.0.1:1",
+		TGAllowedUsers: "12345",
+		TGMode:         "polling",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/router/telegram", nil)
+	rec := httptest.NewRecorder()
+	b.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"allowed_users":"12345"`) {
+		t.Fatalf("expected /router/telegram 200 JSON, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+

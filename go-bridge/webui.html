@@ -50,6 +50,7 @@
     <button class="tab" onclick="showTab('chat', this)">Quick Chat</button>
     <button class="tab" onclick="showTab('multimodal', this)">OCR &amp; Speech (ASR)</button>
     <button class="tab" onclick="showTab('network', this)">Wi-Fi & Vault</button>
+    <button class="tab" onclick="showTab('telegram', this)">Telegram Bot</button>
     <button class="tab" onclick="showTab('firmware', this)">Router & Firmware Restore</button>
     <button class="tab" onclick="showTab('features', this)">All Features &amp; API</button>
   </nav>
@@ -220,6 +221,45 @@
       </div>
     </section>
 
+    <section id="telegram" class="panel">
+      <div class="card">
+        <h2>Telegram Bot Configuration (/router/telegram)</h2>
+        <p style="font-size:12px;color:var(--muted);margin:0 0 8px">Control your Tiiny remotely via Telegram. Leave Bot Token blank to keep existing token.</p>
+        <label>Bot Token (@BotFather)</label>
+        <input id="tgToken" type="password" placeholder="123456:ABC-DEF..." />
+        <label>Allowed User IDs (@userinfobot, comma-separated)</label>
+        <input id="tgUsers" placeholder="e.g. 123456789" />
+        <label>Default Model (optional)</label>
+        <input id="tgModel" placeholder="auto-detected if empty" />
+        <label>Update Mode</label>
+        <select id="tgMode"><option value="polling">polling (recommended)</option><option value="webhook">webhook</option></select>
+        <label>Webhook Secret (webhook mode only)</label>
+        <input id="tgSecret" type="password" placeholder="Optional X-Telegram-Bot-Api-Secret-Token" />
+        <label style="display:flex;align-items:center;gap:6px;margin-top:8px"><input id="tgOnline" type="checkbox" style="width:auto" /> Disable Offline Mode (allow outbound Telegram polling)</label>
+        <div class="row">
+          <button onclick="saveTelegram(true)">Save &amp; Restart Bridge</button>
+          <button class="sec" onclick="loadTelegram()">Refresh Status</button>
+        </div>
+        <pre id="tgOut">Loading...</pre>
+      </div>
+      <div class="card">
+        <h2>Available Telegram Commands &amp; Async</h2>
+        <pre style="white-space:pre-wrap">/help /menu   - Show command menu
+/status       - USB &amp; NPU status
+/models       - List available models
+/usage        - Cumulative token usage
+/load &lt;id&gt;    - Start model on NPU
+/unload &lt;id&gt;  - Stop model
+/interrupt    - Abort active NPU tasks
+/web &lt;query&gt;  - Live web search + Tiiny answer
+/ask &lt;prompt&gt; - Chat with Tiiny (plain text also works)
+
+Async Delivery Header:
+POST /v1/chat/completions (or /v1/responses)
+Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
+      </div>
+    </section>
+
     <section id="firmware" class="panel">
       <div class="card">
         <h2>Router System Info (/router/info)</h2>
@@ -294,6 +334,7 @@
       if (id === 'firmware') loadRouterInfo();
       if (id === 'models') loadModels();
       if (id === 'network') listVaultFiles();
+      if (id === 'telegram') loadTelegram();
     }
     function humanText(data) {
       if (typeof data === 'string') return data;
@@ -527,6 +568,31 @@
       setPre('vaultOut', humanText(res.data));
     }
     async function loadRouterInfo() { setPre('routerOut', (await api('/router/info')).data); }
+    async function loadTelegram() {
+      const res = await api('/router/telegram');
+      setPre('tgOut', res.data);
+      if (res.data && typeof res.data === 'object') {
+        document.getElementById('tgUsers').value = res.data.allowed_users || '';
+        document.getElementById('tgModel').value = res.data.model || '';
+        if (res.data.mode) document.getElementById('tgMode').value = res.data.mode;
+        document.getElementById('tgOnline').checked = !res.data.offline_mode;
+      }
+    }
+    async function saveTelegram(restart) {
+      const res = await api('/router/telegram', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({
+          bot_token: document.getElementById('tgToken').value,
+          allowed_users: document.getElementById('tgUsers').value,
+          model: document.getElementById('tgModel').value,
+          mode: document.getElementById('tgMode').value,
+          webhook_secret: document.getElementById('tgSecret').value,
+          offline_mode: !document.getElementById('tgOnline').checked,
+          restart
+        })
+      });
+      setPre('tgOut', res.data);
+    }
     async function scanDevices() {
       const box = document.getElementById('devicesList');
       box.textContent = 'Scanning USB /30, Wi-Fi & UDP 39217...';
@@ -608,6 +674,7 @@
         ['GET', '/router/info', 'Router uptime, memory & restore binary checks'],
         ['GET', '/router/devices', 'Discover all reachable Tiiny devices (USB /30, UDP, LAN)'],
         ['GET', '/router/autostart', 'Get/Set pinned auto-start model & watchdog state'],
+        ['GET', '/router/telegram', 'Get/Set Telegram bot token, allowed users & mode'],
         ['POST', '/router/factory-reset', 'OpenWrt overlay wipe (requires confirm:RESET)', '{"confirm":"RESET"}'],
         ['POST', '/router/upload-sysupgrade', 'Stream & flash OpenWrt sysupgrade.bin'],
         ['POST', '/router/upload-tplink', 'Stream & flash TP-Link stock firmware (mtd)'],

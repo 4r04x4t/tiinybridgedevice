@@ -364,6 +364,9 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/router/devices/select":
 		b.handleRouterDeviceSelect(w, r)
 		return
+	case "/router/telegram":
+		b.handleRouterTelegram(w, r)
+		return
 	case "/router/factory-reset":
 		b.handleRouterFactoryReset(w, r)
 		return
