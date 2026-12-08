@@ -354,11 +354,14 @@
 /status       - USB &amp; NPU status
 /models       - List available models
 /usage        - Cumulative token usage
-/load &lt;id&gt;    - Start model on NPU
+/load &lt;id&gt;    - Start model on NPU (auto-swaps if full)
 /unload &lt;id&gt;  - Stop model
+/unload_all   - Unload all models
 /interrupt    - Abort active NPU tasks
+/vault &lt;q&gt;    - Search Tiiny Vault documents
+/img &lt;prompt&gt; - Generate image &amp; send photo
 /web &lt;query&gt;  - Live web search + Tiiny answer
-/ask &lt;prompt&gt; - Chat with Tiiny (plain text also works)
+/ask &lt;prompt&gt; - Chat with Tiiny (or send Photo for OCR / Voice for ASR)
 
 Async Delivery Header:
 POST /v1/chat/completions (or /v1/responses)
