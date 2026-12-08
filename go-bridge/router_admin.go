@@ -546,6 +546,31 @@ func (b *Bridge) handleRouterSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"persisted": persisted, "persist_note": note, "restarting": persisted && req.Restart})
 }
 
+func (b *Bridge) handleWebAppPortProxy(w http.ResponseWriter, r *http.Request) {
+	rest := strings.TrimPrefix(r.URL.Path, "/webapp/")
+	portStr, subPath, hasSlash := strings.Cut(rest, "/")
+	port := 0
+	if _, err := fmt.Sscanf(portStr, "%d", &port); err != nil || port < 1 || port > 65535 {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(`{"error":"invalid_port","message":"Use /webapp/<port>/..."}`)))
+		return
+	}
+	active := b.activeDeviceURL()
+	if active == nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write(normalizeErrorBytes(http.StatusServiceUnavailable, []byte(`{"error":"device_unconfigured","message":"No Tiiny device active"}`)))
+		return
+	}
+	if !hasSlash {
+		http.Redirect(w, r, r.URL.Path+"/", http.StatusFound)
+		return
+	}
+	r.URL.Path = "/" + subPath
+	b.proxyTransparent(w, r, fmt.Sprintf("%s:%d", active.Hostname(), port), "")
+}
+
 func (b *Bridge) handleRouterSelfTest(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		w.WriteHeader(http.StatusMethodNotAllowed)

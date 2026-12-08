@@ -844,3 +844,29 @@ func TestAutoLoadOnImageGeneration(t *testing.T) {
 	}
 }
 
+func TestWebAppPortProxy(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("webapp-ok:" + r.URL.Path))
+	}))
+	defer srv.Close()
+
+	hostPort := strings.TrimPrefix(srv.URL, "http://")
+	host, port, _ := strings.Cut(hostPort, ":")
+	b, err := newBridge(Config{
+		DeviceIP:       host,
+		OpenAIUpstream: "http://127.0.0.1:1/v1",
+		AnthropicUp:    "http://127.0.0.1:1",
+		OllamaUp:       "http://127.0.0.1:1",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/webapp/"+port+"/hello", nil)
+	rec := httptest.NewRecorder()
+	b.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Body.String() != "webapp-ok:/hello" {
+		t.Fatalf("expected webapp proxy 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+

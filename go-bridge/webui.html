@@ -427,10 +427,12 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
           <button class="danger" onclick="confirmAction('Power Off Tiiny', 'This will shut down the Tiiny AI Pocket Lab device.', () => viewTiinySys('/api/v1/sys/shutdown/', 'POST'))">Power Off Tiiny</button>
         </div>
         <div class="row" style="margin-top:6px">
-          <input id="webappName" placeholder="App/WebApp name (e.g. open-webui)" style="flex:1" />
+          <button class="sec" style="margin-top:0" onclick="loadWebApps()">List &amp; Open WebApps</button>
+          <input id="webappName" placeholder="App/WebApp name (e.g. wa-openwebui)" style="flex:1" />
           <button class="sec" style="margin-top:0" onclick="controlWebApp('start')">Start WebApp</button>
           <button class="sec" style="margin-top:0" onclick="controlWebApp('stop')">Stop WebApp</button>
         </div>
+        <div id="webappCards" style="margin-top:8px;display:grid;gap:6px"></div>
         <pre id="tiinySysOut">Select a Tiiny system action above.</pre>
       </div>
       <div class="card">
@@ -1037,6 +1039,37 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const name = document.getElementById('webappName').value.trim();
       if (!name) { setPre('tiinySysOut', 'Enter an App/WebApp name first.'); return; }
       setPre('tiinySysOut', (await api(`/api/v1/webapp/${action}`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name}) })).data);
+      loadWebApps();
+    }
+    async function loadWebApps() {
+      const box = document.getElementById('webappCards');
+      box.textContent = 'Loading WebApps...';
+      const [all, run] = await Promise.all([api('/api/v1/webapp/'), api('/api/v1/webapp/running')]);
+      const apps = all.data?.webapps || {};
+      const runningList = run.data?.webapps || [];
+      const runMap = {};
+      runningList.forEach(w => { runMap[w.app_container_name] = w; });
+      const keys = Object.keys(apps);
+      if (!keys.length) { box.textContent = 'No WebApps found.'; return; }
+      box.replaceChildren();
+      keys.forEach(k => {
+        const st = runMap[k];
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:#0f172a;font-size:12px';
+        row.innerHTML = `<div><b>${apps[k]}</b> <code>${k}</code> <span style="color:var(--muted)">${st ? st.status + (st.port ? ' :' + st.port : '') : 'stopped'}</span></div>`;
+        const btns = document.createElement('div'); btns.className = 'row';
+        const bStart = document.createElement('button'); bStart.style.cssText = 'margin:0;padding:3px 8px;font-size:11px'; bStart.textContent = 'Start';
+        bStart.onclick = () => { document.getElementById('webappName').value = k; controlWebApp('start'); };
+        const bStop = document.createElement('button'); bStop.className = 'sec'; bStop.style.cssText = 'margin:0;padding:3px 8px;font-size:11px'; bStop.textContent = 'Stop';
+        bStop.onclick = () => { document.getElementById('webappName').value = k; controlWebApp('stop'); };
+        btns.append(bStart, bStop);
+        if (st?.port) {
+          const openA = document.createElement('a'); openA.href = `/webapp/${st.port}/`; openA.target = '_blank';
+          openA.style.cssText = 'color:var(--accent);font-size:11px;font-weight:700;text-decoration:none'; openA.textContent = 'Open :' + st.port;
+          btns.appendChild(openA);
+        }
+        row.appendChild(btns); box.appendChild(row);
+      });
     }
     async function uploadVaultFile() {
       const f = document.getElementById('vaultFile').files[0];

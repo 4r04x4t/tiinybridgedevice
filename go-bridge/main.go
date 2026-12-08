@@ -406,6 +406,10 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b.handleRouterUploadTPLink(w, r)
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/webapp/") {
+		b.handleWebAppPortProxy(w, r)
+		return
+	}
 
 	if b.cfg.LanPassthrough {
 		if targetHostPort, ok := b.resolveUpstreamTarget(""); ok {
