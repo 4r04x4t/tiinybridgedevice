@@ -126,6 +126,7 @@
         <div class="row">
           <button onclick="controlModel('start')">Start Model</button>
           <button class="sec" onclick="controlModel('stop')">Stop Model</button>
+          <button class="sec" onclick="benchmarkModel()">Benchmark (tok/s)</button>
         </div>
         <pre id="modelsOut"></pre>
       </div>
@@ -172,7 +173,7 @@
       <div class="card">
         <h2>OCR / Document Digitizer</h2>
         <label>OCR / Vision Model</label>
-        <select id="ocrModel"><option value="zai-org/GLM-OCR">zai-org/GLM-OCR</option><option value="Qwen/Qwen3.6-35B-A3B">Qwen/Qwen3.6-35B-A3B</option></select>
+        <select id="ocrModel"><option value="Qwen/Qwen3.6-35B-A3B">Qwen/Qwen3.6-35B-A3B</option><option value="zai-org/GLM-OCR">zai-org/GLM-OCR</option></select>
         <label>Prompt (optional)</label>
         <input id="ocrPrompt" value="Extract all text from this image accurately in clean Markdown." />
         <label>Image / Scanned Page (PNG / JPG / WebP)</label>
@@ -223,6 +224,20 @@
           <button class="sec" onclick="downloadSubtitles()">Download Subtitles / Text</button>
         </div>
         <pre id="asrOut">Select an audio/video file or record from microphone.</pre>
+      </div>
+      <div class="card">
+        <h2>Text-to-Speech / TTS (/v1/audio/speech)</h2>
+        <label>TTS Model</label>
+        <select id="ttsModel"><option value="Qwen/Qwen3-TTS-12Hz-1.7B-Base">Qwen/Qwen3-TTS-12Hz-1.7B-Base</option><option value="openbmb/VoxCPM2">openbmb/VoxCPM2</option></select>
+        <label>Text to Speak</label>
+        <textarea id="ttsText" rows="2" placeholder="Enter text to synthesize..."></textarea>
+        <div class="row">
+          <button onclick="runTTS()">Generate Speech</button>
+          <button class="sec" onclick="startSpecificModel('ttsModel','ttsOut')">Start TTS Model</button>
+          <a id="ttsDl" style="display:none;color:var(--accent);font-size:12px;margin-top:8px" download="speech.wav">Download Audio</a>
+        </div>
+        <audio id="ttsAudio" controls style="display:none;width:100%;margin-top:10px"></audio>
+        <pre id="ttsOut">Enter text and click Generate Speech.</pre>
       </div>
     </section>
 
@@ -348,6 +363,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
           <button class="sec" onclick="viewTiinySys('/api/v1/webapp/running')">WebApps</button>
           <button class="sec" onclick="viewTiinySys('/api/v1/chat/history/sessions')">Chat Sessions</button>
           <button class="warn" onclick="confirmAction('Reboot Tiiny', 'This will reboot the Tiiny AI Pocket Lab device.', () => viewTiinySys('/api/v1/sys/reboot/', 'POST'))">Reboot Tiiny</button>
+          <button class="danger" onclick="confirmAction('Power Off Tiiny', 'This will shut down the Tiiny AI Pocket Lab device.', () => viewTiinySys('/api/v1/sys/shutdown/', 'POST'))">Power Off Tiiny</button>
         </div>
         <pre id="tiinySysOut">Select a Tiiny system action above.</pre>
       </div>
@@ -426,6 +442,8 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       if (!data || typeof data !== 'object') return String(data);
       if (data.error?.message) return 'Error: ' + data.error.message;
       const chat = data.choices?.[0]?.message?.content;
+      const reason = data.choices?.[0]?.message?.reasoning_content;
+      if (chat && reason) return `[Thinking]\n${reason}\n\n[Answer]\n${chat}`;
       if (chat) return chat;
       if (typeof data.text === 'string') return data.text;
       if (typeof data.answer === 'string') return data.answer;
@@ -549,13 +567,15 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const ocrItems = items.filter(m => /ocr|image-text/i.test((m.type || '') + (m.capabilities || []).join(',')));
       const imgItems = items.filter(m => /text-to-image/i.test(m.type || ''));
       const asrItems = items.filter(m => /asr|audio/i.test((m.type || '') + (m.capabilities || []).join(',')));
+      const ttsItems = items.filter(m => /text-to-speech|voice/i.test((m.type || '') + (m.capabilities || []).join(',')));
       const chatItems = items.filter(m => /text generation|image-text/i.test(m.type || ''));
       fillSelect('modelId', items);
       fillSelect('pinModelId', chatItems.length ? chatItems : items);
       fillSelect('chatModel', chatItems.length ? chatItems : items, 'zai-org/GLM-4.7-Flash');
-      if (ocrItems.length) fillSelect('ocrModel', ocrItems, 'zai-org/GLM-OCR');
+      if (ocrItems.length) fillSelect('ocrModel', ocrItems, 'Qwen/Qwen3.6-35B-A3B');
       if (imgItems.length) fillSelect('imgModel', imgItems, 'Tongyi-MAI/Z-Image-Turbo');
       if (asrItems.length) fillSelect('asrModel', asrItems, 'openai/Whisper-large-v3-turbo');
+      if (ttsItems.length) fillSelect('ttsModel', ttsItems, 'Qwen/Qwen3-TTS-12Hz-1.7B-Base');
     }
     async function loadModels() {
       const [all, run, auto] = await Promise.all([api('/api/v1/models'), api('/api/v1/models/running'), api('/router/autostart')]);
@@ -691,6 +711,36 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         btn.textContent = 'Stop & Transcribe';
         setPre('asrOut', 'Recording... click "Stop & Transcribe" when done.');
       } catch (e) { setPre('asrOut', 'Microphone error: ' + e); }
+    }
+    async function benchmarkModel() {
+      const id = document.getElementById('modelId').value;
+      setPre('modelsOut', `Benchmarking ${id}...`);
+      const t0 = performance.now();
+      const res = await api('/v1/chat/completions', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({ model:id, messages:[{role:'user', content:'Write 30 words about local AI.'}], max_tokens:64, stream:false })
+      });
+      const dt = (performance.now() - t0) / 1000;
+      const outTok = res.data?.usage?.completion_tokens || 0;
+      const tps = outTok && dt > 0 ? (outTok / dt).toFixed(1) + ' tok/s' : 'n/a';
+      setPre('modelsOut', res.ok ? `Model: ${id}\nLatency: ${dt.toFixed(2)}s\nOutput tokens: ${outTok}\nSpeed: ${tps}` : humanText(res.data));
+    }
+    async function runTTS() {
+      const input = document.getElementById('ttsText').value.trim();
+      if (!input) { setPre('ttsOut', 'Enter text first.'); return; }
+      setPre('ttsOut', 'Generating speech...');
+      const r = await fetch('/v1/audio/speech', {
+        method:'POST', headers:hdrs({'Content-Type':'application/json'}),
+        body:JSON.stringify({ model:document.getElementById('ttsModel').value, input, voice:'alloy' })
+      });
+      if (!r.ok) { setPre('ttsOut', await r.text()); return; }
+      const blob = await r.blob();
+      const url = URL.createObjectURL(blob);
+      const au = document.getElementById('ttsAudio');
+      const dl = document.getElementById('ttsDl');
+      au.src = url; au.style.display = 'block';
+      dl.href = url; dl.style.display = 'inline-block';
+      setPre('ttsOut', `Speech generated (${(blob.size / 1024).toFixed(1)} KB).`);
     }
     async function generateImage() {
       const prompt = document.getElementById('imgPrompt').value.trim();
