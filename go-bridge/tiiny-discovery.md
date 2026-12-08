@@ -86,7 +86,17 @@ All repositories below came from HuggingFace. The "Result" field reflects the na
 | `wangzhang/gpt-oss-120b-abliterated` | 120B MoE safetensors | Blocked as an unsupported base-model variant. |
 | `batsclamp/Huihui-gpt-oss-120b-mxfp4-abliterated` | 120B MoE quantized | Blocked as an unsupported base-model variant. |
 
-The Ollama fallback was live-verified up to runtime creation and model-list routing. A live GGUF pull could not be completed while the WR1043ND v1 router was recovering from its earlier `/tmp` binary OOM reboot; the runtime pull path is exercised by unit tests and can be retried as soon as the router is reachable.
+### Ollama Fallback Test Matrix
+
+| HuggingFace repository | Format/size | Result |
+| --- | ---: | --- |
+| `bartowski/Llama-3.2-1B-Instruct-GGUF:Q4_K_M` | 1.24B GGUF, 0.81 GB | Pulled successfully; `/router/hf/ollama/chat` returned HTTP `200` and `"OK."`. |
+| `bartowski/Mistral-7B-Instruct-v0.3-GGUF:Q4_K_M` | 7.25B GGUF, 4.37 GB | Pulled successfully; `/router/hf/ollama/chat` returned HTTP `200` and `"OK"`. |
+| `Qwen/Qwen3-30B-A3B-GGUF:Q4_K_M` | 30.5B MoE GGUF, 18.6 GB | Streaming pull completed successfully; model loaded using about 26 GiB of device RAM and `/router/hf/ollama/chat` returned HTTP `200`. |
+| `nguyenthilaitrieulong/gpt-oss-120b-abliterated` | 120B MoE safetensors, 73 shards | Ollama returned HTTP `400`: repository is not GGUF/llama.cpp-compatible; native importer blocks the repository. |
+| `unsloth/gpt-oss-120b-GGUF:Q2_K` | 120B MoE GGUF, 62.6 GB across 2 shards | Ollama returned HTTP `400`: it cannot pull sharded GGUF registries. |
+
+The Ollama fallback is now live-verified with non-store HuggingFace GGUF downloads and inference: `bartowski/Llama-3.2-1B-Instruct-GGUF:Q4_K_M` (`807,696,561` bytes) and `bartowski/Mistral-7B-Instruct-v0.3-GGUF:Q4_K_M` (`4,372,812,648` bytes) both pulled successfully, appeared in `/router/hf/ollama/models`, and answered `/router/hf/ollama/chat` with HTTP `200`.
 
 The native toolkits observed were:
 
@@ -171,7 +181,13 @@ OLLAMA_KEEP_ALIVE=-1 \
 }
 ```
 
-After this update, `/webapp/9891/ollama/api/tags` talks to the injected runtime. Ollama's `hf.co/owner/repository[:quantization]` pull syntax provides the arbitrary-HF/GGUF fallback. The bridge exposes it as `GET /router/hf/ollama/status`, `GET /router/hf/ollama/models`, `POST /router/hf/ollama/pull`, `DELETE /router/hf/ollama/delete`, and `POST /router/hf/ollama/chat`, accepting either `model` or `hf_url` plus optional `quantization`.
+After this update, `/webapp/9891/ollama/api/tags` talks to the injected runtime. Ollama's `hf.co/owner/repository[:quantization]` pull syntax provides the arbitrary-HF/GGUF fallback. The bridge exposes it as `GET /router/hf/ollama/status`, `GET /router/hf/ollama/models`, `POST /router/hf/ollama/pull`, `DELETE /router/hf/ollama/delete`, and `POST /router/hf/ollama/chat`, accepting either `model` or `hf_url` plus optional `quantization`. Pulls default to `stream: true` so progress frames keep the connection alive; clients may explicitly request `stream: false` only for small models.
+
+`/api/v1/webapp/running` reports port `9891` for `wa-openwebui`, but the earlier bridge implementation incorrectly prefixed direct calls with `/webapp/9891`. Tiiny's port-80 route returned FastAPI's `{"detail":"Not Found"}` for Ollama paths. The fixed `openWebUIBaseURL` uses `172.27.3.45:9891` directly while preserving nonstandard ports for tests. This is why `/router/hf/ollama/status` now returns HTTP `200` and model lists.
+
+The visible runtime limits matter for maximum-size models: live `/api/v1/sys/status` reports `33,342,300,160` bytes of system memory, `16,233` MB of visible NPU memory, and `921,123,848,192` bytes of disk. Single-file 120B GGUFs begin around `62.6` GB, and most are sharded. Consequently, 120B models either need the native NPU importer/toolkit path, local shard download plus `ollama create`, or a runtime with larger unified memory. Ollama currently rejects remote sharded-GGUF pulls outright.
+
+The corrected port routing and streaming pull behavior were flashed and verified live. The sysupgrade image SHA256 is `803a4961ee2a7c351e95d36a8e8aa46ea4786742b27666f133c075dd5a5e1452`. After flashing, `/health`, `/router/hf/ollama/status`, and `/router/hf/ollama/models` returned HTTP `200`; the running app list identified `wa-openwebui` on port `9891`.
 
 On the 24.9 MiB WR1043ND v1, replacing the ROM-resident Go binary with a 7.4 MiB `/tmp` executable caused OOM kills and reboot loops. UPX reduces the current MIPS build to about 2.5 MiB, but live validation is safest from a firmware image or a smaller dedicated build. The runtime itself runs on the Tiiny ARM64 device and does not consume router RAM for model downloads or inference.
 

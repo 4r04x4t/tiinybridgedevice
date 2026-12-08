@@ -928,7 +928,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const quant = document.getElementById('hfOllamaQuant').value.trim();
       if (model) payload.model = model;
       if (quant) payload.quantization = quant;
-      payload.stream = false;
+      payload.stream = true;
       return payload;
     }
     async function pullHFOllama() {

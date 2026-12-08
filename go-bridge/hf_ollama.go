@@ -11,10 +11,20 @@ import (
 )
 
 const (
-	openWebUIBasePath = "/webapp/9891"
+	openWebUIPort     = "9891"
 	openWebUIEmail    = ""
 	openWebUIPassword = ""
 )
+
+func openWebUIBaseURL(device *url.URL) *url.URL {
+	if device.Port() != "" && device.Port() != "80" {
+		return device
+	}
+	base := *device
+	base.Host = device.Hostname() + ":" + openWebUIPort
+	base.Path = ""
+	return &base
+}
 
 type ollamaModelRequest struct {
 	Model  string `json:"model"`
@@ -36,7 +46,7 @@ func (b *Bridge) openWebUIToken(ctx context.Context, base *url.URL) (string, err
 	if err != nil {
 		return "", err
 	}
-	status, raw, err := b.callDevice(ctx, base, http.MethodPost, openWebUIBasePath+"/api/v1/auths/signin", base.Host, body)
+	status, raw, err := b.callDevice(ctx, base, http.MethodPost, "/api/v1/auths/signin", base.Host, body)
 	if err != nil {
 		return "", err
 	}
@@ -64,6 +74,7 @@ func (b *Bridge) openWebUIRequest(r *http.Request, method, path string, body io.
 	if base == nil {
 		return nil, &upstreamStatusError{status: http.StatusServiceUnavailable, message: "Control plane requires --device-ip or --wifi-ip"}
 	}
+	base = openWebUIBaseURL(base)
 	token, err := b.openWebUIToken(r.Context(), base)
 	if err != nil {
 		return nil, err
@@ -171,11 +182,11 @@ func decodeOllamaModelRequest(w http.ResponseWriter, r *http.Request) (ollamaMod
 }
 
 func (b *Bridge) handleRouterHFOllamaStatus(w http.ResponseWriter, r *http.Request) {
-	b.handleOllamaAPIError(w, r, http.MethodGet, openWebUIBasePath+"/ollama/api/tags", nil)
+	b.handleOllamaAPIError(w, r, http.MethodGet, "/ollama/api/tags", nil)
 }
 
 func (b *Bridge) handleRouterHFOllamaModels(w http.ResponseWriter, r *http.Request) {
-	b.handleOllamaAPIError(w, r, http.MethodGet, openWebUIBasePath+"/ollama/api/tags", nil)
+	b.handleOllamaAPIError(w, r, http.MethodGet, "/ollama/api/tags", nil)
 }
 
 func (b *Bridge) handleRouterHFOllamaPull(w http.ResponseWriter, r *http.Request) {
@@ -184,11 +195,11 @@ func (b *Bridge) handleRouterHFOllamaPull(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if payload.Stream == nil {
-		stream := false
+		stream := true
 		payload.Stream = &stream
 	}
 	body, _ := json.Marshal(map[string]any{"model": payload.Model, "stream": *payload.Stream})
-	b.handleOllamaAPIError(w, r, http.MethodPost, openWebUIBasePath+"/ollama/api/pull", strings.NewReader(string(body)))
+	b.handleOllamaAPIError(w, r, http.MethodPost, "/ollama/api/pull", strings.NewReader(string(body)))
 }
 
 func (b *Bridge) handleRouterHFOllamaDelete(w http.ResponseWriter, r *http.Request) {
@@ -197,7 +208,7 @@ func (b *Bridge) handleRouterHFOllamaDelete(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	body, _ := json.Marshal(map[string]any{"model": payload.Model})
-	b.handleOllamaAPIError(w, r, http.MethodDelete, openWebUIBasePath+"/ollama/api/delete", strings.NewReader(string(body)))
+	b.handleOllamaAPIError(w, r, http.MethodDelete, "/ollama/api/delete", strings.NewReader(string(body)))
 }
 
 func (b *Bridge) handleRouterHFOllamaChat(w http.ResponseWriter, r *http.Request) {
@@ -226,5 +237,5 @@ func (b *Bridge) handleRouterHFOllamaChat(w http.ResponseWriter, r *http.Request
 	payload.Model = model
 	chatBody := map[string]any{"model": payload.Model, "messages": payload.Messages, "stream": payload.Stream}
 	body, _ := json.Marshal(chatBody)
-	b.handleOllamaAPIError(w, r, http.MethodPost, openWebUIBasePath+"/ollama/api/chat", strings.NewReader(string(body)))
+	b.handleOllamaAPIError(w, r, http.MethodPost, "/ollama/api/chat", strings.NewReader(string(body)))
 }

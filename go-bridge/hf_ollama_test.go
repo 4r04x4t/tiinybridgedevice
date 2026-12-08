@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -41,11 +42,22 @@ func TestNormalizeOllamaHFModel(t *testing.T) {
 	}
 }
 
+func TestOpenWebUIBaseURL(t *testing.T) {
+	device, _ := url.Parse("http://172.27.3.45")
+	if got := openWebUIBaseURL(device).Host; got != "172.27.3.45:9891" {
+		t.Fatalf("default host = %q, want %q", got, "172.27.3.45:9891")
+	}
+	device, _ = url.Parse("http://127.0.0.1:8443")
+	if got := openWebUIBaseURL(device).Host; got != "127.0.0.1:8443" {
+		t.Fatalf("test host = %q, want %q", got, "127.0.0.1:8443")
+	}
+}
+
 func TestRouterHFOllamaFallback(t *testing.T) {
 	var pullBody map[string]any
 	device := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.URL.Path == openWebUIBasePath+"/api/v1/auths/signin":
+		case r.URL.Path == "/api/v1/auths/signin":
 			var credentials map[string]string
 			_ = json.NewDecoder(r.Body).Decode(&credentials)
 			if credentials["email"] != openWebUIEmail || credentials["password"] != openWebUIPassword {
@@ -54,18 +66,18 @@ func TestRouterHFOllamaFallback(t *testing.T) {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"token":"test-token"}`))
-		case r.URL.Path == openWebUIBasePath+"/ollama/api/tags":
+		case r.URL.Path == "/ollama/api/tags":
 			if r.Header.Get("Authorization") != "Bearer test-token" {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"models":[{"name":"hf.co/owner/repo:Q4_K_M"}]}`))
-		case r.URL.Path == openWebUIBasePath+"/ollama/api/pull" && r.Method == http.MethodPost:
+		case r.URL.Path == "/ollama/api/pull" && r.Method == http.MethodPost:
 			_ = json.NewDecoder(r.Body).Decode(&pullBody)
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"status":"success"}`))
-		case r.URL.Path == openWebUIBasePath+"/ollama/api/chat" && r.Method == http.MethodPost:
+		case r.URL.Path == "/ollama/api/chat" && r.Method == http.MethodPost:
 			var chatBody map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&chatBody)
 			if chatBody["model"] != "hf.co/owner/repo:Q4_K_M" {
@@ -90,7 +102,7 @@ func TestRouterHFOllamaFallback(t *testing.T) {
 	}
 
 	recorder = httptest.NewRecorder()
-	bridge.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/router/hf/ollama/pull", strings.NewReader(`{"hf_url":"https://huggingface.co/owner/repo","quantization":"Q4_K_M","stream":true}`)))
+	bridge.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/router/hf/ollama/pull", strings.NewReader(`{"hf_url":"https://huggingface.co/owner/repo","quantization":"Q4_K_M"}`)))
 	if recorder.Code != http.StatusOK || recorder.Body.String() != `{"status":"success"}` {
 		t.Fatalf("pull = %d %s", recorder.Code, recorder.Body.String())
 	}
