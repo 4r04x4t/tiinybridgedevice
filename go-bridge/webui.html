@@ -69,6 +69,11 @@
         <pre id="deviceOut">Loading...</pre>
       </div>
       <div class="card">
+        <h2>Discovered Tiiny Devices (/router/devices)</h2>
+        <button onclick="scanDevices()">Scan Available Tiiny Devices</button>
+        <div id="devicesList" style="margin-top:8px;display:grid;gap:6px">Click "Scan Available Tiiny Devices" or Refresh.</div>
+      </div>
+      <div class="card">
         <h2>NPU Status (/api/v1/npu/status)</h2>
         <pre id="npuOut">Loading...</pre>
       </div>
@@ -359,6 +364,23 @@
       setPre('vaultOut', res.data);
     }
     async function loadRouterInfo() { setPre('routerOut', (await api('/router/info')).data); }
+    async function scanDevices() {
+      const box = document.getElementById('devicesList');
+      box.textContent = 'Scanning USB /30, Wi-Fi & UDP 39217...';
+      const res = await api('/router/devices');
+      const devs = res.data?.devices || [];
+      if (!devs.length) { box.textContent = JSON.stringify(res.data, null, 2); return; }
+      box.replaceChildren();
+      devs.forEach(d => {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:#0f172a;font-size:12px';
+        row.innerHTML = `<div><b>${d.device_name || 'Tiiny'}</b> <code>${d.ip}</code> (${d.transport})<div style="color:var(--muted);font-size:11px">${d.device_id || ''} · ${d.reachable ? 'REACHABLE' : 'OFFLINE'} · ${d.data_state || ''}</div></div>`;
+        const b = document.createElement('button');
+        b.className = 'sec'; b.style.cssText = 'margin:0;padding:4px 8px;font-size:11px'; b.textContent = 'Use';
+        b.onclick = async () => { await api('/router/devices/select', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ip:d.ip, transport:d.transport})}); refreshAll(); };
+        row.appendChild(b); box.appendChild(row);
+      });
+    }
     let pendingAction = null;
     function confirmAction(title, msg, fn) {
       document.getElementById('dlgTitle').textContent = title;
@@ -420,6 +442,7 @@
       ]},
       { cat:'Router Admin & Virtual Hosts', items:[
         ['GET', '/router/info', 'Router uptime, memory & restore binary checks'],
+        ['GET', '/router/devices', 'Discover all reachable Tiiny devices (USB /30, UDP, LAN)'],
         ['GET', '/router/autostart', 'Get/Set pinned auto-start model & watchdog state'],
         ['POST', '/router/factory-reset', 'OpenWrt overlay wipe (requires confirm:RESET)', '{"confirm":"RESET"}'],
         ['POST', '/router/upload-sysupgrade', 'Stream & flash OpenWrt sysupgrade.bin'],

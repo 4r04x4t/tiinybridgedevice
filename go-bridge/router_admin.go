@@ -122,6 +122,52 @@ func (b *Bridge) handleRouterAutoStart(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (b *Bridge) handleRouterDevices(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	devs := b.discoverTiinyDevices(r.Context())
+	b.state.mu.RLock()
+	activeTr := b.state.activeTransport
+	usbIP, wifiIP := b.cfg.DeviceIP, b.cfg.WifiIP
+	b.state.mu.RUnlock()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"active_transport": activeTr,
+		"usb_ip":           usbIP,
+		"wifi_ip":          wifiIP,
+		"devices":          devs,
+	})
+}
+
+func (b *Bridge) handleRouterDeviceSelect(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		IP        string `json:"ip"`
+		Transport string `json:"transport"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.IP) == "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(`{"error":"invalid_request","message":"Missing ip"}`)))
+		return
+	}
+	tr := strings.TrimSpace(req.Transport)
+	if tr == "" {
+		tr = "usb"
+	}
+	if err := b.applyDiscoveredDevice(strings.TrimSpace(req.IP), tr); err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(err.Error())))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"selected_ip": strings.TrimSpace(req.IP), "transport": tr})
+}
+
 func (b *Bridge) handleRouterFactoryReset(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)

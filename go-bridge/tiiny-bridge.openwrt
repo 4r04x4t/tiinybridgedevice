@@ -56,6 +56,7 @@ start_service() {
     [ -n "$TELEGRAM_MODEL" ] && procd_append_param env "TELEGRAM_MODEL=$TELEGRAM_MODEL"
     [ -n "$TELEGRAM_MODE" ] && procd_append_param env "TELEGRAM_MODE=$TELEGRAM_MODE"
     [ -n "$TELEGRAM_WEBHOOK_SECRET" ] && procd_append_param env "TELEGRAM_WEBHOOK_SECRET=$TELEGRAM_WEBHOOK_SECRET"
+    procd_append_param env "GOMEMLIMIT=10MiB" "GOGC=15"
     procd_set_param respawn 3600 5 5
     procd_set_param stdout 1
     procd_set_param stderr 1

@@ -673,3 +673,31 @@ func TestRouterInfoAndResetGuard(t *testing.T) {
 	}
 }
 
+func TestDiscoverSlash30PeerAndSelect(t *testing.T) {
+	ip, ipNet, err := net.ParseCIDR("172.27.3.46/30")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ipNet.IP = ip
+	if got := usbSlash30Peer(ipNet); got != "172.27.3.45" {
+		t.Fatalf("expected /30 peer 172.27.3.45, got %q", got)
+	}
+
+	b, err := newBridge(Config{
+		OpenAIUpstream: "http://127.0.0.1:1/v1",
+		AnthropicUp:    "http://127.0.0.1:1",
+		OllamaUp:       "http://127.0.0.1:1",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	selReq := httptest.NewRequest(http.MethodPost, "/router/devices/select", strings.NewReader(`{"ip":"172.27.3.45","transport":"usb"}`))
+	selRec := httptest.NewRecorder()
+	b.ServeHTTP(selRec, selReq)
+	if selRec.Code != http.StatusOK || b.activeDeviceURL() == nil || b.activeDeviceURL().Hostname() != "172.27.3.45" {
+		t.Fatalf("expected device select 172.27.3.45, got code=%d active=%v", selRec.Code, b.activeDeviceURL())
+	}
+}
+

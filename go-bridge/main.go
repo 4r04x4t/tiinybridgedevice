@@ -358,6 +358,12 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/router/autostart":
 		b.handleRouterAutoStart(w, r)
 		return
+	case "/router/devices":
+		b.handleRouterDevices(w, r)
+		return
+	case "/router/devices/select":
+		b.handleRouterDeviceSelect(w, r)
+		return
 	case "/router/factory-reset":
 		b.handleRouterFactoryReset(w, r)
 		return
@@ -453,20 +459,23 @@ func (b *Bridge) handleHealth(w http.ResponseWriter, r *http.Request) {
 	usbOK := b.state.usbReachable
 	wifiOK := b.state.wifiReachable
 	wd := b.state.watchdog
+	devs := b.state.devices
+	devIP, wifiIP := b.cfg.DeviceIP, b.cfg.WifiIP
 	b.state.mu.RUnlock()
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status":           "ok",
+		"status":             "ok",
 		"local_domain":       b.cfg.LocalDomain,
 		"offline_mode":       b.cfg.OfflineMode,
 		"lan_passthrough":    b.cfg.LanPassthrough,
 		"tiinyos_compat":     b.cfg.TiinyOSCompat,
 		"tiiny_token_loaded": b.auth.Get() != "",
-		"active_transport": active,
-		"usb_ip":           b.cfg.DeviceIP,
-		"usb_reachable":    usbOK,
-		"wifi_ip":          b.cfg.WifiIP,
-		"wifi_reachable":   wifiOK,
+		"active_transport":   active,
+		"usb_ip":             devIP,
+		"usb_reachable":      usbOK,
+		"wifi_ip":            wifiIP,
+		"wifi_reachable":     wifiOK,
+		"devices":            devs,
 		"tailscale_ip":       detectTailscaleIP(),
 		"tailscale_only":     b.cfg.TailscaleOnly,
 		"web_tools":          b.cfg.WebTools && !b.cfg.OfflineMode,

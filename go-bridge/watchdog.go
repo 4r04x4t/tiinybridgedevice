@@ -26,6 +26,7 @@ type TransportState struct {
 	activeTransport string // "usb" | "wifi" | "default"
 	usbReachable    bool
 	wifiReachable   bool
+	devices         []DiscoveredDevice
 	watchdog        WatchdogStats
 }
 
@@ -52,8 +53,25 @@ func (b *Bridge) probeDeviceURL(ctx context.Context, u *url.URL) bool {
 }
 
 func (b *Bridge) refreshTransport(ctx context.Context) {
-	usbOK := b.probeDeviceURL(ctx, b.deviceURL)
-	wifiOK := b.probeDeviceURL(ctx, b.wifiURL)
+	b.state.mu.RLock()
+	devURL, wifiURL := b.deviceURL, b.wifiURL
+	b.state.mu.RUnlock()
+
+	usbOK := b.probeDeviceURL(ctx, devURL)
+	wifiOK := b.probeDeviceURL(ctx, wifiURL)
+
+	// If primary USB link is unreachable, auto-discover Tiiny on USB /30 peer or LAN/UDP.
+	if !usbOK {
+		for _, dev := range b.discoverTiinyDevices(ctx) {
+			if dev.Reachable && dev.Transport != "wifi" {
+				if err := b.applyDiscoveredDevice(dev.IP, dev.Transport); err == nil {
+					log.Printf("[discover] auto-selected Tiiny %s (%s) at %s", dev.DeviceName, dev.DeviceID, dev.IP)
+					usbOK = true
+					break
+				}
+			}
+		}
+	}
 
 	b.state.mu.Lock()
 	defer b.state.mu.Unlock()
@@ -76,8 +94,8 @@ func (b *Bridge) refreshTransport(ctx context.Context) {
 
 func (b *Bridge) activeDeviceURL() *url.URL {
 	b.state.mu.RLock()
+	defer b.state.mu.RUnlock()
 	active := b.state.activeTransport
-	b.state.mu.RUnlock()
 
 	if active == "wifi" && b.wifiURL != nil {
 		return b.wifiURL
