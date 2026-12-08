@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -68,6 +69,22 @@ func mcpToolList() []map[string]any {
 					"max_tokens": map[string]any{"type": "integer", "description": "Optional max output tokens"},
 				},
 				"required": []string{"prompt"},
+			},
+		},
+		{
+			"name":        "tiiny_npu_status",
+			"description": "Check live Tiiny NPU, CPU, memory usage, and running models.",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
+		},
+		{
+			"name":        "tiiny_vault_query",
+			"description": "Search uploaded documents and memories in Tiiny Vault (/manage/vault/kb/query).",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"question": map[string]any{"type": "string", "description": "Search question for Tiiny Vault"},
+				},
+				"required": []string{"question"},
 			},
 		},
 	}
@@ -166,6 +183,32 @@ func (b *Bridge) executeMCPTool(ctx context.Context, name string, args map[strin
 
 	case "tiiny_chat":
 		return b.executeMCPChat(ctx, args)
+
+	case "tiiny_npu_status":
+		base := b.activeDeviceURL()
+		if base == nil {
+			return mcpTextResult("No Tiiny device URL configured", true)
+		}
+		code, raw, err := b.callDevice(ctx, base, http.MethodGet, "/api/v1/npu/status", base.Host, nil)
+		if err != nil || code >= 400 {
+			return mcpTextResult(fmt.Sprintf("NPU status failed (http=%d err=%v): %s", code, err, strings.TrimSpace(string(raw))), true)
+		}
+		return mcpTextResult(string(raw), false)
+
+	case "tiiny_vault_query":
+		q, _ := args["question"].(string)
+		if strings.TrimSpace(q) == "" {
+			return mcpTextResult("Missing required argument: question", true)
+		}
+		base := b.activeDeviceURL()
+		if base == nil {
+			return mcpTextResult("No Tiiny device URL configured", true)
+		}
+		code, raw, err := b.callDevice(ctx, base, http.MethodGet, "/kb/query?question="+url.QueryEscape(strings.TrimSpace(q)), "kb.tiiny.local", nil)
+		if err != nil || code >= 400 {
+			return mcpTextResult(fmt.Sprintf("Vault query failed (http=%d err=%v): %s", code, err, strings.TrimSpace(string(raw))), true)
+		}
+		return mcpTextResult(string(raw), false)
 
 	default:
 		return mcpTextResult("Unknown tool: "+name, true)

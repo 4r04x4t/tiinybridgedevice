@@ -338,6 +338,46 @@ func (b *Bridge) handleRouterVPN(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (b *Bridge) handleRouterSelfTest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	type checkItem struct {
+		Name   string `json:"name"`
+		OK     bool   `json:"ok"`
+		Detail string `json:"detail"`
+	}
+	var checks []checkItem
+	active := b.activeDeviceURL()
+	usbIP := ""
+	if active != nil {
+		usbIP = active.Hostname()
+	}
+	usbOK := b.probeDeviceURL(r.Context(), active)
+	checks = append(checks, checkItem{Name: "tiiny_link", OK: usbOK, Detail: "active=" + usbIP})
+	tokOK := b.auth.Get() != ""
+	checks = append(checks, checkItem{Name: "tiiny_auth_token", OK: tokOK, Detail: map[bool]string{true: "token loaded", false: "login on Auth & Token tab"}[tokOK]})
+
+	npuOK := false
+	runningDetail := "not checked"
+	if active != nil && tokOK {
+		c, raw, err := b.callDevice(r.Context(), active, http.MethodGet, "/api/v1/models/running", active.Host, nil)
+		npuOK = err == nil && c < 400
+		if npuOK {
+			runningDetail = strings.TrimSpace(string(raw))
+		} else {
+			runningDetail = fmt.Sprintf("http=%d err=%v", c, err)
+		}
+	}
+	checks = append(checks, checkItem{Name: "npu_running_models", OK: npuOK, Detail: runningDetail})
+	_, hasWG := exec.LookPath("wg")
+	checks = append(checks, checkItem{Name: "wireguard_cli", OK: hasWG == nil, Detail: map[bool]string{true: "installed", false: "not installed"}[hasWG == nil]})
+	checks = append(checks, checkItem{Name: "router_memory", OK: true, Detail: runCmdTrimmed("free", "-m")})
+
+	writeJSON(w, http.StatusOK, map[string]any{"checks": checks})
+}
+
 func (b *Bridge) handleRouterFactoryReset(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)

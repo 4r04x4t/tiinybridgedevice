@@ -61,8 +61,9 @@
   <main>
     <section id="overview" class="panel active">
       <div class="card">
-        <h2>Bridge Health</h2>
+        <h2>Bridge Health &amp; System Check</h2>
         <div id="healthBadges" class="row" style="margin-bottom:8px"></div>
+        <button class="sec" onclick="runSelfTest()" style="margin-bottom:8px">Run System Self-Test (/router/selftest)</button>
         <pre id="healthOut">Loading...</pre>
       </div>
       <div class="card">
@@ -152,7 +153,11 @@
       </div>
       <div class="card" style="grid-column:1 / -1">
         <h2>Downloadable / Online Models (/api/v1/models/online_models)</h2>
-        <button onclick="loadOnlineModels()">Fetch Online Model Store</button>
+        <div class="row">
+          <button onclick="loadOnlineModels()">Fetch Online Model Store</button>
+          <input id="dlModelId" placeholder="Model ID to download (e.g. zai-org/GLM-4.7-Flash)" style="flex:1" />
+          <button class="sec" onclick="downloadStoreModel()">Download Model</button>
+        </div>
         <pre id="onlineModelsOut">Click "Fetch Online Model Store" (requires Tiiny internet / Wi-Fi).</pre>
       </div>
     </section>
@@ -160,12 +165,20 @@
     <section id="chat" class="panel">
       <div class="card" style="grid-column:1/-1">
         <h2>Quick Chat (/v1/chat/completions)</h2>
-        <label>Model</label>
-        <select id="chatModel"></select>
+        <div class="row">
+          <div style="flex:2;min-width:220px"><label>Model</label><select id="chatModel"></select></div>
+          <div style="flex:1;min-width:110px"><label>Temperature</label><input id="chatTemp" type="number" step="0.1" min="0" max="2" value="0.6" /></div>
+        </div>
+        <label>System Prompt (optional)</label>
+        <input id="chatSystem" placeholder="e.g. You are a concise coding assistant." />
         <label>Prompt</label>
         <textarea id="chatPrompt" rows="3" placeholder="Ask Tiiny..."></textarea>
         <label style="display:flex;align-items:center;gap:6px;margin-top:6px"><input id="chatThink" type="checkbox" checked style="width:auto" /> Enable Thinking (for reasoning models)</label>
-        <button onclick="sendChat()">Send Prompt</button>
+        <div class="row">
+          <button onclick="sendChat()">Send Prompt</button>
+          <button class="sec" onclick="translateChat('Hungarian')">Translate -&gt; HU</button>
+          <button class="sec" onclick="translateChat('English')">Translate -&gt; EN</button>
+        </div>
         <pre id="chatOut"></pre>
       </div>
     </section>
@@ -611,14 +624,36 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const res = await api(path, { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' });
       setPre('modelsOut', res.data); loadModels();
     }
-    async function sendChat() {
+    async function sendChat(overridePrompt) {
       setPre('chatOut', 'Waiting for Tiiny...');
       const think = document.getElementById('chatThink').checked;
+      const sys = document.getElementById('chatSystem').value.trim();
+      const msgs = [];
+      if (sys) msgs.push({role:'system', content:sys});
+      msgs.push({role:'user', content: overridePrompt || document.getElementById('chatPrompt').value});
+      const temp = parseFloat(document.getElementById('chatTemp').value);
+      const body = { model:document.getElementById('chatModel').value.trim(), messages:msgs, enable_thinking:think, stream:false };
+      if (!Number.isNaN(temp)) body.temperature = temp;
       const res = await api('/v1/chat/completions', {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({ model:document.getElementById('chatModel').value.trim(), messages:[{role:'user', content:document.getElementById('chatPrompt').value}], enable_thinking:think, stream:false })
+        body:JSON.stringify(body)
       });
       setPre('chatOut', humanText(res.data)); refreshAll();
+    }
+    function translateChat(lang) {
+      const txt = document.getElementById('chatPrompt').value.trim();
+      if (!txt) { setPre('chatOut', 'Enter text in Prompt to translate.'); return; }
+      sendChat(`Translate the following text accurately into ${lang} (only output the translation):\n\n${txt}`);
+    }
+    async function runSelfTest() {
+      setPre('healthOut', 'Running system self-test...');
+      setPre('healthOut', (await api('/router/selftest')).data);
+    }
+    async function downloadStoreModel() {
+      const id = document.getElementById('dlModelId').value.trim();
+      if (!id) { setPre('onlineModelsOut', 'Enter a Model ID first.'); return; }
+      setPre('onlineModelsOut', `Requesting download for ${id}...`);
+      setPre('onlineModelsOut', (await api(`/api/v1/models/${encodeURIComponent(id)}/download`, {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'})).data);
     }
     async function startSpecificModel(inputId, outId) {
       const id = document.getElementById(inputId).value.trim();

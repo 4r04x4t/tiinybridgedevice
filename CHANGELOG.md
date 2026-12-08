@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Added **1-Click System Self-Test** (`GET /router/selftest`), automatic NPU model swapping (`unload_all` -> `start` in [watchdog.go](go-bridge/watchdog.go)), MCP `tiiny_npu_status` & `tiiny_vault_query` tools in [mcp.go](go-bridge/mcp.go), Quick Chat System Prompt / Temperature / Translate controls, Online Store model download trigger in [webui.html](go-bridge/webui.html), and Ecosystem Research Roadmap in [SPEC.md](SPEC.md).
 - Added **Thinking (`enable_thinking`) toggle** in Quick Chat, **Model Delete** (`DELETE /api/v1/models/{id}` with confirmation), and **Installed Apps & WebApps Start/Stop** (`/api/v1/apps`, `/api/v1/webapp/start|stop`) in [webui.html](go-bridge/webui.html).
 - Added **Text-to-Speech (TTS)** player (`/v1/audio/speech`), **Model Benchmark (`tok/s`)**, **Chat Thinking (`reasoning_content`)** display, **Power Off Tiiny (`/api/v1/sys/shutdown/`)**, and `Qwen/Qwen3.6-35B-A3B` default OCR in [webui.html](go-bridge/webui.html).
 - Added `WITH_WIREGUARD=1` (`kmod-wireguard`, `wireguard-tools`) to [build-openwrt-wr1043nd-v1.sh](go-bridge/build-openwrt-wr1043nd-v1.sh), `GET /router/vpn` in [router_admin.go](go-bridge/router_admin.go), **Remote Access (WireGuard & Tailscale)** card, live **Tiiny CPU/NPU/RAM + Router RAM** progress meters, and **Text-to-Image (`/v1/images/generations`)** UI in [webui.html](go-bridge/webui.html).

@@ -150,3 +150,20 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
 - [scripts/setup-direct-lan-pc.sh](scripts/setup-direct-lan-pc.sh) — Linux workstation static Ethernet & `/etc/hosts` helper
 - [scripts/router-restore.sh](scripts/router-restore.sh) — Safe router restore script (`factory-reset`, `stock-openwrt`, `tplink-stock`)
 - [skills/](skills/) — Reusable agent skills (`tiiny-bridge-ops`, `tiiny-token-budget`, `tiiny-client-setup`)
+
+---
+
+## 9. Ecosystem Research & Roadmap
+Ideas distilled from community Tiiny tools (`0xStian/tiiny-control-panel`, `thezolon/tiiny-studio`, `CooperativePenguinToby/tiiny-web`, `JacopoSmo/tiiny-remote`, `epatel/tiiny-models`):
+
+### Implemented in `tiiny-bridge` + Embedded WebUI
+1. **1-Click System Self-Test (`GET /router/selftest`)** — verifies Router RAM, `usb0`/Tiiny IP, `:39218/device.json`, Auth Token, NPU/running models, and WireGuard/Tailscale with actionable diagnostics.
+2. **Automatic NPU Model Swap (`ensureModelRunning`)** — automatically calls `unload_all` -> `start` when NPU memory is full on client/MCP/WebUI inference requests.
+3. **Extended MCP Tools (`POST /mcp`)** — `tiiny_vault_query` (RAG search over Tiiny Vault) and `tiiny_npu_status` (NPU/CPU/RAM check) alongside `tiiny_health`, `tiiny_stats`, `tiiny_list_models`, `tiiny_model_control`, `tiiny_chat`.
+4. **Quick Chat Controls** — System Prompt, Temperature, `enable_thinking` toggle, `reasoning_content` display, and 1-click HU/EN Translate.
+5. **Multimodal + Store** — Text-to-Image (`/v1/images/generations`), TTS (`/v1/audio/speech`), OCR -> Vault export, `.srt`/`.vtt` subtitles, model benchmark (`tok/s`), and Store model download/delete.
+
+### Future Lightweight Enhancements (Saved for Later)
+- **Idle Model Auto-Unload (`--idle-unload-minutes`)** — automatically unload NPU models after configurable inactivity to save power/heat.
+- **Per-App API Keys & Usage Breakdown** — issue scoped client tokens (`codex`, `claude`, `cursor`) and track token usage per client in `/stats`.
+- **Helper Fast-Model Routing** — optional small helper model for chat titles, follow-ups, and fast summarization beside the primary reasoning model.

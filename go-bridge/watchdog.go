@@ -174,7 +174,8 @@ func (b *Bridge) ensureModelRunning(ctx context.Context, model string) {
 	log.Printf("[autoload] model %q not running; starting on Tiiny...", model)
 	startPath := fmt.Sprintf("/api/v1/models/%s/start", model)
 	sCode, _, sErr := b.callDevice(ctx, base, http.MethodPost, startPath, base.Host, []byte("{}"))
-	if (sErr != nil || sCode >= 400) && b.cfg.PinForceReload {
+	if sErr != nil || sCode >= 400 {
+		log.Printf("[autoload] start failed (http=%d err=%v); swapping via unload_all -> start...", sCode, sErr)
 		_, _, _ = b.callDevice(ctx, base, http.MethodPost, "/api/v1/models/unload_all", base.Host, []byte("{}"))
 		time.Sleep(2 * time.Second)
 		_, _, _ = b.callDevice(ctx, base, http.MethodPost, startPath, base.Host, []byte("{}"))
