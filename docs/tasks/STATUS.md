@@ -58,7 +58,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | N6 | HTTP security headers (CSP) | `EXTENSION-PROPOSAL.md#N6` | done | `b98d448` | `TestUnifiedModelsQuotaRerankConfigAndHeaders` | Browser console check | `applySecurityHeaders` |
 | N7 | Auto self-signed TLS | `EXTENSION-PROPOSAL.md#N7` | done | `0e7d88e` | `TestDynDNSAndSelfSignedCert` | Live HTTPS check | `--tls-auto` |
 | N8 | Audit ring buffer | `EXTENSION-PROPOSAL.md#N8` | done | `0e7d88e` | `TestStructuredLogsMetricsAuditAndReport` | Live `/router/audit` | `auditSnapshot` |
-| N9 | WireGuard peer QR & download-once | `EXTENSION-PROPOSAL.md#N9` | done | `0e7d88e`, `0909213` | `TestEncodeQRSvg` | Live `zbarimg` scan | Explicit click QR + `qr.go` |
+| N9 | WireGuard peer QR & download-once | `EXTENSION-PROPOSAL.md#N9` | done | `0e7d88e`, `0909213` | `TestEncodeQRSvg`, `TestWireGuardAddPeerValidation` | Live `zbarimg` scan | Explicit click QR + `qr.go`; validated peer CIDR/key/name |
 | N11 | Reachability self-test | `EXTENSION-PROPOSAL.md#N11` | done | `eec9c70` | `TestRemoteCLICommands` | Live `/router/selftest` | `cli doctor` + `/router/selftest` |
 | B1 | WebUI `esc()` + XSS delegation | `EXTENSION-PROPOSAL.md#B1` | done | `0909213` | Manual browser check | Live XSS model name | `esc()`, `textContent`, `data-*` |
 | B2 | `hf.co/` OpenWebUI auth injection | `EXTENSION-PROPOSAL.md#B2` | done | `0e7d88e` | `TestHFRoutingAuthAndGuardrails` | Live `hf.co/` chat | `applyTargetAuth` |

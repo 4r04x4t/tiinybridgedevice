@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -16,6 +18,16 @@ import (
 
 const maxTPLinkFirmwareBytes = 8126464 // 0x7C0000
 const tpLinkBootloaderBytes = 131584   // 0x20200
+
+type routerVPNRequest struct {
+	Action       string `json:"action"`
+	Address      string `json:"address"`
+	ListenPort   int    `json:"listen_port"`
+	PeerName     string `json:"peer_name"`
+	ClientPubKey string `json:"client_pubkey"`
+	AllowedIP    string `json:"allowed_ip"`
+	Endpoint     string `json:"endpoint"`
+}
 
 func runCmdTrimmed(name string, args ...string) string {
 	out, err := exec.Command(name, args...).CombinedOutput()
@@ -441,24 +453,17 @@ func (b *Bridge) handleRouterVPN(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodPost {
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		w.Header().Set("Allow", "GET, POST")
+		writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method_not_allowed", "method not allowed")
 		return
 	}
 	if hasWG != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": "wireguard-tools (wg) not installed"}})
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "wireguard_unavailable", "wireguard-tools (wg) not installed")
 		return
 	}
-	var req struct {
-		Action       string `json:"action"`
-		Address      string `json:"address"`
-		ListenPort   int    `json:"listen_port"`
-		PeerName     string `json:"peer_name"`
-		ClientPubKey string `json:"client_pubkey"`
-		AllowedIP    string `json:"allowed_ip"`
-		Endpoint     string `json:"endpoint"`
-	}
+	var req routerVPNRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		w.WriteHeader(http.StatusBadRequest)
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_json", "invalid request body")
 		return
 	}
 	switch req.Action {
@@ -479,7 +484,7 @@ func (b *Bridge) handleRouterVPN(w http.ResponseWriter, r *http.Request) {
 			var gErr error
 			priv, pub, gErr = genWGKeyPair()
 			if gErr != nil {
-				writeJSON(w, http.StatusInternalServerError, map[string]any{"error": gErr.Error()})
+				writeOpenAIError(w, http.StatusInternalServerError, "server_error", "wireguard_keygen_failed", gErr.Error())
 				return
 			}
 			_ = os.WriteFile("/etc/wireguard/router.key", []byte(priv+"\n"), 0600)
@@ -505,13 +510,17 @@ func (b *Bridge) handleRouterVPN(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "address": addr, "listen_port": port, "router_pubkey": pub})
 
 	case "add_peer":
+		if code, message := validateWireGuardPeerRequest(req); code != "" {
+			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", code, message)
+			return
+		}
 		clientPriv := ""
 		clientPub := strings.TrimSpace(req.ClientPubKey)
 		if clientPub == "" {
 			var gErr error
 			clientPriv, clientPub, gErr = genWGKeyPair()
 			if gErr != nil {
-				writeJSON(w, http.StatusInternalServerError, map[string]any{"error": gErr.Error()})
+				writeOpenAIError(w, http.StatusInternalServerError, "server_error", "wireguard_keygen_failed", gErr.Error())
 				return
 			}
 		}
@@ -523,14 +532,17 @@ func (b *Bridge) handleRouterVPN(w http.ResponseWriter, r *http.Request) {
 		if desc == "" {
 			desc = "remote-client"
 		}
-		sec := runCmdTrimmed("uci", "add", "network", "wireguard_wg0")
-		if sec != "" {
-			_ = exec.Command("uci", "set", "network."+sec+".description="+desc).Run()
-			_ = exec.Command("uci", "set", "network."+sec+".public_key="+clientPub).Run()
-			_ = exec.Command("uci", "set", "network."+sec+".route_allowed_ips=1").Run()
-			_ = exec.Command("uci", "add_list", "network."+sec+".allowed_ips="+allowedIP).Run()
-			_ = exec.Command("uci", "commit", "network").Run()
-			_ = exec.Command("/etc/init.d/network", "reload").Run()
+		_, uciErr := exec.LookPath("uci")
+		if uciErr == nil {
+			sec := runCmdTrimmed("uci", "add", "network", "wireguard_wg0")
+			if sec != "" {
+				_ = exec.Command("uci", "set", "network."+sec+".description="+desc).Run()
+				_ = exec.Command("uci", "set", "network."+sec+".public_key="+clientPub).Run()
+				_ = exec.Command("uci", "set", "network."+sec+".route_allowed_ips=1").Run()
+				_ = exec.Command("uci", "add_list", "network."+sec+".allowed_ips="+allowedIP).Run()
+				_ = exec.Command("uci", "commit", "network").Run()
+				_ = exec.Command("/etc/init.d/network", "reload").Run()
+			}
 		}
 		routerPubBytes, _ := os.ReadFile("/etc/wireguard/router.pub")
 		routerPub := strings.TrimSpace(string(routerPubBytes))
@@ -545,15 +557,20 @@ func (b *Bridge) handleRouterVPN(w http.ResponseWriter, r *http.Request) {
 		if clientPriv != "" {
 			privLine = clientPriv
 		}
-		wgPort := runCmdTrimmed("uci", "-q", "get", "network.wg0.listen_port")
+		wgPort := ""
+		if uciErr == nil {
+			wgPort = runCmdTrimmed("uci", "-q", "get", "network.wg0.listen_port")
+		}
 		if wgPort == "" {
 			wgPort = "51820"
 		}
 		allowedList := []string{}
-		if wgAddr := runCmdTrimmed("uci", "-q", "get", "network.wg0.addresses"); wgAddr != "" {
-			if ip, ipNet, pErr := net.ParseCIDR(strings.Fields(wgAddr)[0]); pErr == nil {
-				_ = ip
-				allowedList = append(allowedList, ipNet.String())
+		if uciErr == nil {
+			if wgAddr := runCmdTrimmed("uci", "-q", "get", "network.wg0.addresses"); wgAddr != "" {
+				if ip, ipNet, pErr := net.ParseCIDR(strings.Fields(wgAddr)[0]); pErr == nil {
+					_ = ip
+					allowedList = append(allowedList, ipNet.String())
+				}
 			}
 		}
 		if len(allowedList) == 0 {
@@ -563,9 +580,11 @@ func (b *Bridge) handleRouterVPN(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		if lanIP := runCmdTrimmed("uci", "-q", "get", "network.lan.ipaddr"); lanIP != "" {
-			if ip := net.ParseIP(lanIP).To4(); ip != nil {
-				allowedList = append(allowedList, fmt.Sprintf("%d.%d.%d.0/24", ip[0], ip[1], ip[2]))
+		if uciErr == nil {
+			if lanIP := runCmdTrimmed("uci", "-q", "get", "network.lan.ipaddr"); lanIP != "" {
+				if ip := net.ParseIP(lanIP).To4(); ip != nil {
+					allowedList = append(allowedList, fmt.Sprintf("%d.%d.%d.0/24", ip[0], ip[1], ip[2]))
+				}
 			}
 		}
 		allowedCSV := strings.Join(allowedList, ", ")
@@ -582,8 +601,31 @@ func (b *Bridge) handleRouterVPN(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, respData)
 
 	default:
-		w.WriteHeader(http.StatusBadRequest)
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_vpn_action", "unsupported VPN action")
 	}
+}
+
+func validateWireGuardPeerRequest(req routerVPNRequest) (string, string) {
+	if strings.ContainsAny(req.PeerName, "\n\r'") {
+		return "invalid_peer_name", "peer_name contains invalid control characters"
+	}
+	if strings.ContainsAny(req.Endpoint, "\n\r'") {
+		return "invalid_endpoint", "endpoint contains invalid control characters"
+	}
+	clientPubKey := strings.TrimSpace(req.ClientPubKey)
+	if clientPubKey != "" {
+		decoded, err := base64.StdEncoding.DecodeString(clientPubKey)
+		if err != nil || len(decoded) != 32 || strings.ContainsAny(req.ClientPubKey, "\n\r'") {
+			return "invalid_client_pubkey", "client_pubkey must be standard base64 encoding of exactly 32 bytes"
+		}
+	}
+	allowedIP := strings.TrimSpace(req.AllowedIP)
+	if allowedIP != "" {
+		if _, err := netip.ParsePrefix(allowedIP); err != nil || strings.ContainsAny(req.AllowedIP, "\n\r'") {
+			return "invalid_allowed_ip", "allowed_ip must be a valid IP prefix"
+		}
+	}
+	return "", ""
 }
 
 func (b *Bridge) handleRouterSettings(w http.ResponseWriter, r *http.Request) {
