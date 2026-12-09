@@ -61,6 +61,7 @@ type Config struct {
 	DefaultModel           string
 	HelperModel            string
 	FallbackChain          string
+	MockModel              bool
 	Timeout                time.Duration
 	TLSCert                string
 	TLSKey                 string
@@ -567,6 +568,9 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/v1/batch" || strings.HasPrefix(r.URL.Path, "/v1/batch/") {
 		b.handleBatchAPI(w, r)
+		return
+	}
+	if b.handleMockInference(w, r) {
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/router/modeltest") {
@@ -2011,6 +2015,7 @@ func main() {
 	flag.StringVar(&cfg.DefaultModel, "default-model", os.Getenv("TIINY_DEFAULT_MODEL"), "Fallback model ID when request model is empty")
 	flag.StringVar(&cfg.HelperModel, "helper-model", os.Getenv("TIINY_HELPER_MODEL"), "Optional fast helper model ID when X-Tiiny-Helper: true or model=helper/fast")
 	flag.StringVar(&cfg.FallbackChain, "fallback-chain", os.Getenv("TIINY_FALLBACK_CHAIN"), "Optional fallback model chain, e.g. model-a>model-b")
+	flag.BoolVar(&cfg.MockModel, "mock-model", os.Getenv("TIINY_MOCK_MODEL") == "true", "Enable deterministic tiiny-mock inference for offline CI and app tests")
 	flag.IntVar(&timeoutSec, "timeout", 240, "Upstream response header timeout in seconds")
 	flag.StringVar(&cfg.TLSCert, "tls-cert", os.Getenv("BRIDGE_TLS_CERT"), "Optional TLS cert file")
 	flag.StringVar(&cfg.TLSKey, "tls-key", os.Getenv("BRIDGE_TLS_KEY"), "Optional TLS key file")

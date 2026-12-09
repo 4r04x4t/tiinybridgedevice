@@ -173,6 +173,7 @@ Ideas distilled from community Tiiny tools (`0xStian/tiiny-control-panel`, `thez
 15. **Weak-Model Tool Calling (`Q3`)** — bounded strict-JSON tool emulation, Anthropic/OpenAI normalization, and one malformed-tool-JSON repair retry.
 16. **Structured Output (`Q4` / `X-JSON`)** — JSON Schema prompting, Ollama grammar forwarding, recursive validation, one repair retry, and normalized failure for invalid model output.
 17. **Model-Test Comparison Reporting (`M4`)** — sortable best-value leaderboards, JSON/Markdown/CSV export, saved-suite reruns, and regression comparisons with new-failure detection.
+18. **Deterministic Mock Runtime (`X-MOCK`)** — opt-in `tiiny-mock` OpenAI/Anthropic/Ollama responses for offline CI and app tests, including streams, tools, and JSON-schema requests.
 
 ### Future Lightweight Enhancements (Planned Roadmap)
 - **WireGuard Client QR Code in WebUI:** zero-dependency client-side SVG/canvas QR rendering alongside the `.conf` download/copy controls.
