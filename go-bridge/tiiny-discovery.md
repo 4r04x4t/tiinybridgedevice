@@ -322,3 +322,25 @@ HuggingFace Registry (hf.co/<owner>/<repo>)
   - `model_provider = "tiiny_ollama"`
   - `name = "Tiiny HF-GGUF (<model>)"`
 - Requests to `/webapp/9891/...` are transparently proxied by `handleWebAppPortProxy` to `172.27.3.45:9891`.
+
+### Observed Limitations (From Live Tests & Logs)
+
+1. **Memory Split (`32.1 GiB` Host RAM vs. `48 GB` NPU):**
+   - `wa-openwebui` (`9891`) runs Ollama on CPU + host system RAM (`32.1 GiB`), not on the `48 GB` NPU (`LQ50-48GB`). As a result, `60–96 GB` GGUF models (`GPTOSS-120B`, `Qwen3-Coder-Next-CYBER-Q6`, `DeepSeek-V4.1-Flash`) fail with `HTTP 500` (`requires more system memory than is available`).
+2. **Native NPU Whitelist (`HF_BASE_MODEL_UNSUPPORTED`):**
+   - `/api/v1/models/import` strictly enforces the 6 published NPU toolkits on the Tiiny backend and returns `HTTP 400` (`status: "blocked"`) for other `base_model`s, even if `toolkit_id` is explicitly provided.
+3. **Sharded GGUF Rejection:**
+   - HuggingFace repos split into multiple `.gguf` shards (`00001-of-0000x.gguf`) are rejected by the Ollama `hf.co/` registry (`400: This repository only contains sharded GGUF files`).
+4. **OpenWrt Router Hardware Constraints (`WR1043ND v1`, `24.9 MB` RAM, `400 MHz` MIPS):**
+   - Tight Go GC limits (`GOMEMLIMIT=10MiB`, `GOGC=15`) caused `100% sys` CPU thrashing; tuned to `14MiB`/`50`.
+   - `/tmp` is `tmpfs` in RAM (~`12.2 MB`): uploading a `6.6 MB` `sysupgrade.bin` while `tiiny-bridge` is running causes OOM unless `tiiny-bridge` is stopped and caches are dropped first.
+   - Offline routers lack WAN DNS (`[::1]:53` refused on `/router/hf/search` and `/manage/vault/kb`) and boot with clock `2023/04/27` until synced via `POST /router/time`.
+5. **Upstream Tiiny OS `0.1.39` Endpoint Quirks:**
+   - `zai-org/GLM-OCR` rejects `/v1/chat/completions` (`Model does not support chat`), `Qwen3-TTS-12Hz-1.7B-Base` rejects `"voice": "alloy"` (`custom_voice is not supported`), and `lightx2v/MiniMax-H3-Turbo` returns `HTTP 405` on `POST /v1/videos/generations`.
+
+### Recommended Improvements (Derived from Logs & Events)
+
+1. **Universal `hf.co/` Routing on `/v1`:** Automatically route `hf.co/` models on `/v1/chat/completions` and `/v1/responses` to `172.27.3.45:9891/ollama/v1` so clients never need a separate `base_url`.
+2. **Auto-Start `wa-openwebui` on Demand:** If `/router/hf/ollama/*` receives `openwebui_unreachable`, automatically call `POST /api/v1/webapp/start` (`{"app_container_name":"wa-openwebui"}`) and retry.
+3. **Sharded GGUF Merger Workflow:** Document or automate `llama-gguf-split --merge` + `ollama create` on a host PC or Tiiny container for sharded GGUFs.
+4. **WebUI Polish:** Add 1-click Delete / Quick Test buttons for `hf.co/` models and zero-dependency WireGuard QR code rendering.
