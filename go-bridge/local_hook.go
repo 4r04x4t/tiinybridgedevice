@@ -95,6 +95,8 @@ func writeLocalHookFailure(output io.Writer, reason string) {
 
 func writeLocalHookContext(output io.Writer, context string) int {
 	_ = json.NewEncoder(output).Encode(map[string]any{
+		"decision": "block",
+		"reason":   context,
 		"hookSpecificOutput": map[string]any{
 			"hookEventName":          "UserPromptSubmit",
 			"suppressOriginalPrompt": true,
@@ -135,7 +137,11 @@ func runLocalAgentLoop(baseURL, token, root, sessionID, prompt string) (string, 
 }
 
 func runLocalAgentTask(baseURL, token, root, sessionID, prompt string) (localAgentResult, error) {
-	request := map[string]any{"prompt": prompt, "model": os.Getenv("TIINY_LOCAL_MODEL")}
+	request := map[string]any{
+		"prompt": prompt,
+		"model":  os.Getenv("TIINY_LOCAL_MODEL"),
+		"preset": os.Getenv("TIINY_LOCAL_PRESET"),
+	}
 	client := &http.Client{Timeout: localHookTimeout}
 	for step := 0; step < 8; step++ {
 		response, err := postLocalSession(client, baseURL, token, sessionID, request)
@@ -343,6 +349,7 @@ func installLocalHookSettings(root string) error {
 	settings["statusLine"] = map[string]any{
 		"type": "command", "command": "tiiny-bridge --cli local-status",
 	}
+	settings["respondToBashCommands"] = false
 	if err := os.MkdirAll(filepath.Dir(settingsPath), 0700); err != nil {
 		return err
 	}

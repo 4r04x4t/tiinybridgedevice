@@ -69,7 +69,8 @@ func TestLocalHookFlagOutputAndLongAnswerArtifact(t *testing.T) {
 		t.Fatal(err)
 	}
 	hook := decision["hookSpecificOutput"].(map[string]any)
-	if hook["hookEventName"] != "UserPromptSubmit" || hook["suppressOriginalPrompt"] != true {
+	if decision["decision"] != "block" || decision["reason"] == "" ||
+		hook["hookEventName"] != "UserPromptSubmit" || hook["suppressOriginalPrompt"] != true {
 		t.Fatalf("hook decision = %#v", hook)
 	}
 	contextText := hook["additionalContext"].(string)
@@ -167,7 +168,7 @@ func TestLocalModeExpiryAndInstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, required := range []string{"UserPromptSubmit", "SessionStart", "statusLine", `"Read"`} {
+	for _, required := range []string{"UserPromptSubmit", "SessionStart", "statusLine", "respondToBashCommands", `"Read"`} {
 		if !strings.Contains(string(raw), required) {
 			t.Fatalf("installed settings missing %q: %s", required, raw)
 		}

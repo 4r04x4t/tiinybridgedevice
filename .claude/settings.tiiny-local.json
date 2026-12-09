@@ -27,5 +27,6 @@
   "statusLine": {
     "type": "command",
     "command": "tiiny-bridge --cli local-status"
-  }
+  },
+  "respondToBashCommands": false
 }
