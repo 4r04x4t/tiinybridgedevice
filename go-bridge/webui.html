@@ -4,26 +4,31 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Tiiny Bridge — Control & Firmware Console</title>
+  <script>document.documentElement.dataset.theme = localStorage.getItem('tiiny-theme') || 'classic';</script>
   <style>
-    :root { --bg:#0f172a; --card:#1e293b; --muted:#94a3b8; --text:#f1f5f9; --accent:#38bdf8; --ok:#22c55e; --warn:#f59e0b; --err:#ef4444; --border:#334155; }
+    :root { color-scheme:dark; --bg:#0f172a; --card:#1e293b; --muted:#94a3b8; --text:#f1f5f9; --accent:#38bdf8; --accent-gradient:#38bdf8; --on-accent:#082f49; --ok:#22c55e; --warn:#f59e0b; --err:#ef4444; --border:#334155; }
+    [data-theme="pastel-night"] { --bg:#000000; --card:#0d0d10; --border:#24242b; --text:#f5f5f7; --muted:#a1a1aa; --baby-blue:#89cff0; --pastel-pink:#f8c8dc; --accent:#b9c8ee; --accent-gradient:linear-gradient(135deg, var(--baby-blue), var(--pastel-pink)); --on-accent:#0a0a0c; --ok:#86efac; --warn:#fcd34d; --err:#fca5a5; }
     * { box-sizing:border-box; }
     body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); line-height:1.45; }
-    header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; padding:14px 20px; border-bottom:1px solid var(--border); background:#0b1220; }
+    header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; padding:14px 20px; border-bottom:1px solid var(--border); background:var(--card); }
+    [data-theme="pastel-night"] header { border-top:2px solid transparent; border-image:var(--accent-gradient) 1; }
     header h1 { margin:0; font-size:18px; }
-    .tabs { display:flex; flex-wrap:wrap; gap:8px; padding:12px 20px; border-bottom:1px solid var(--border); background:#111a2e; }
+    .tabs { display:flex; flex-wrap:wrap; gap:8px; padding:12px 20px; border-bottom:1px solid var(--border); background:var(--bg); }
     .tab { background:var(--card); color:var(--text); border:1px solid var(--border); padding:7px 14px; border-radius:8px; cursor:pointer; font-size:13px; }
-    .tab.active { background:var(--accent); color:#082f49; border-color:var(--accent); font-weight:600; }
+    .tab.active { background:var(--accent-gradient); color:var(--on-accent); border-color:var(--accent); font-weight:600; }
     main { max-width:1100px; margin:18px auto; padding:0 16px 40px; }
     .panel { display:none; gap:16px; grid-template-columns:repeat(auto-fit,minmax(310px,1fr)); }
     .panel.active { display:grid; }
     .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:16px; }
     .card h2 { margin:0 0 10px; font-size:15px; color:var(--accent); }
     label { display:block; font-size:12px; color:var(--muted); margin:8px 0 4px; }
-    input, select, textarea { width:100%; padding:8px 10px; border-radius:6px; border:1px solid var(--border); background:#0f172a; color:var(--text); font-size:13px; }
-    button { background:var(--accent); color:#082f49; border:none; border-radius:6px; padding:8px 13px; font-weight:600; cursor:pointer; font-size:13px; margin-top:8px; }
-    button.sec { background:#334155; color:var(--text); }
+    input, select, textarea { width:100%; padding:8px 10px; border-radius:6px; border:1px solid var(--border); background:var(--bg); color:var(--text); font-size:13px; }
+    :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+    button { background:var(--accent-gradient); color:var(--on-accent); border:none; border-radius:6px; padding:8px 13px; font-weight:600; cursor:pointer; font-size:13px; margin-top:8px; }
+    button.sec { background:var(--card); color:var(--text); border:1px solid var(--border); }
     button.warn { background:var(--warn); color:#1c1917; }
-    button.danger { background:var(--err); color:#fff; }
+    button.danger { background:var(--err); color:#0a0a0c; }
+    @media (prefers-reduced-motion:reduce) { * { transition:none !important; animation:none !important; } }
     .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
     pre { background:#0b1220; border:1px solid var(--border); border-radius:6px; padding:10px; overflow:auto; max-height:280px; font-size:12px; white-space:pre-wrap; word-break:break-word; }
     .badge { display:inline-block; padding:2px 8px; border-radius:99px; font-size:11px; font-weight:600; background:#334155; }
@@ -37,9 +42,14 @@
   <header>
     <h1>Tiiny Bridge Console</h1>
     <div class="row">
-      <input id="bridgeToken" type="password" placeholder="Optional Bridge Token" style="width:200px" />
+      <select id="themeSel" aria-label="Color theme" style="width:auto" onchange="setTheme(this.value)">
+        <option value="classic">Classic</option>
+        <option value="pastel-night">Pastel Night</option>
+      </select>
+      <input id="bridgeToken" type="password" placeholder="Optional Bridge Token" style="width:180px" />
       <button class="sec" style="margin-top:0" onclick="saveToken()">Save Token</button>
       <button style="margin-top:0" onclick="refreshAll()">Refresh</button>
+      <button type="button" class="sec" id="supportBtn" commandfor="supportDlg" command="show-modal" style="margin-top:0">❤️ Support</button>
     </div>
   </header>
 
@@ -95,6 +105,7 @@
             <option value="claude">Claude Code (env/launch)</option>
             <option value="opencode">OpenCode (opencode.json)</option>
             <option value="mcp">MCP (mcp_config.json)</option>
+            <option value="tiiny-desktop">Tiiny Desktop App (Remote Relay)</option>
           </select>
           <select id="cfgModel" style="flex:1;min-width:220px" onchange="generateClientConfig(true)"></select>
           <button style="margin-top:0" onclick="generateClientConfig(false)">Generate</button>
@@ -113,9 +124,19 @@
       <div class="card" style="grid-column:1 / -1">
         <h2>Live Bridge Logs (/router/logs)</h2>
         <div class="row">
-          <input id="logFilter" placeholder="Filter logs (e.g. error, codex, autoload)..." style="max-width:260px" />
-          <button class="sec" onclick="loadLogs()">Refresh Logs</button>
-          <button class="sec" onclick="clearLogs()">Clear Logs</button>
+          <input id="logFilter" placeholder="Filter logs (e.g. error, codex, disconnect)..." style="max-width:220px" />
+          <select id="logLevelFilter" style="max-width:120px">
+            <option value="">All Levels</option>
+            <option value="error">error</option>
+            <option value="warn">warn</option>
+            <option value="info">info</option>
+            <option value="debug">debug</option>
+          </select>
+          <button type="button" class="sec" onclick="loadLogs()">Refresh Logs</button>
+          <button type="button" class="sec" id="logSseBtn" onclick="toggleLogStream()">Live SSE</button>
+          <button type="button" class="sec" onclick="document.getElementById('logFilter').value='disconnect';loadLogs()">Disconnects</button>
+          <a href="/router/logs/report" target="_blank" rel="noopener noreferrer" style="color:var(--accent);font-size:12px">Download Report</a>
+          <button type="button" class="sec" onclick="clearLogs()">Clear Logs</button>
         </div>
         <pre id="logsOut">Loading...</pre>
       </div>
@@ -228,6 +249,22 @@
         </div>
         <div id="hfOllamaModels" style="margin-top:8px;display:grid;gap:6px"></div>
         <pre id="hfOllamaOut">The fallback runtime is useful for Llama, Mistral, Phi, Gemma, gpt-oss, and other GGUF repositories.</pre>
+      </div>
+      <div class="card" style="grid-column:1 / -1">
+        <h2>Model Lab — Sequential Benchmark (/router/modeltest)</h2>
+        <div class="row">
+          <select id="mtSuite" style="max-width:170px">
+            <option value="smoke">smoke</option>
+            <option value="multilingual">multilingual (HU)</option>
+            <option value="coding">coding</option>
+            <option value="reasoning">reasoning</option>
+          </select>
+          <input id="mtModels" placeholder="Comma-separated models (e.g. Qwen/Qwen3-Coder-Next, hf.co/...)" style="flex:2;min-width:240px" />
+          <button type="button" onclick="startModelTest()">Run Suite</button>
+          <button type="button" class="sec" onclick="refreshModelTest()">Refresh</button>
+          <button type="button" class="sec" onclick="exportModelTestMd()">Export Markdown</button>
+        </div>
+        <pre id="mtOut">Select a suite and enter model IDs to benchmark sequentially.</pre>
       </div>
     </section>
 
@@ -373,6 +410,7 @@
           <button class="sec" onclick="copyPre('vpnOut')">Copy .conf</button>
         </div>
         <pre id="vpnOut">Checking...</pre>
+        <div id="wgQR" style="margin-top:8px"></div>
       </div>
       <div class="card">
         <h2>HTTPS Proxy &amp; DynDNS (DuckDNS / dynv6)</h2>
@@ -589,7 +627,28 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     </div>
   </dialog>
 
+  <dialog id="supportDlg" style="max-width:560px">
+    <h3 style="margin-top:0">Support tiiny-bridge</h3>
+    <p style="font-size:13px;color:var(--muted)">tiiny-bridge is developed in free time. Double-check the address after pasting, and send only the asset of that network.</p>
+    <div id="supportList" style="display:grid;gap:8px;margin:10px 0">Loading...</div>
+    <div class="row" style="justify-content:space-between;margin-top:12px">
+      <a href="https://github.com/4r04x4t/tiinybridgedevice" target="_blank" rel="noopener noreferrer" style="color:var(--accent);font-size:12px">GitHub Repository</a>
+      <button type="button" class="sec" id="supportCloseBtn" commandfor="supportDlg" command="close">Close</button>
+    </div>
+  </dialog>
+
+  <footer style="padding:14px 20px;border-top:1px solid var(--border);color:var(--muted);font-size:12px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px">
+    <span>tiiny-bridge local adapter</span>
+    <a href="https://github.com/4r04x4t/tiinybridgedevice" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">github.com/4r04x4t/tiinybridgedevice</a>
+  </footer>
+
   <script>
+    const themeSel = document.getElementById('themeSel');
+    if (themeSel) themeSel.value = document.documentElement.dataset.theme || 'classic';
+    function setTheme(t) {
+      document.documentElement.dataset.theme = t;
+      localStorage.setItem('tiiny-theme', t);
+    }
     const tokenEl = document.getElementById('bridgeToken');
     tokenEl.value = localStorage.getItem('tiiny_bridge_token') || '';
     function saveToken() { localStorage.setItem('tiiny_bridge_token', tokenEl.value.trim()); refreshAll(); }
@@ -606,6 +665,9 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       if (id === 'models') loadModels();
       if (id === 'network') { listVaultFiles(); loadRouterWifi(); loadVPN(); loadDynDNS(); }
       if (id === 'telegram') loadTelegram();
+    }
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
     }
     function humanText(data) {
       if (typeof data === 'string') return data;
@@ -637,11 +699,40 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       await api('/api/v1/models/unload_all', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' });
       refreshAll();
     }
+    let logES = null;
     async function loadLogs() {
       const f = (document.getElementById('logFilter')?.value || '').trim();
-      const q = f ? `&filter=${encodeURIComponent(f)}` : '';
-      const res = await api('/router/logs?format=text' + q);
+      const lvl = (document.getElementById('logLevelFilter')?.value || '').trim();
+      const params = new URLSearchParams({ format: 'text' });
+      if (f) params.set('filter', f);
+      if (lvl) params.set('level', lvl);
+      const res = await api('/router/logs?' + params.toString());
       setPre('logsOut', res.data || '(no logs yet)');
+    }
+    function toggleLogStream() {
+      const btn = document.getElementById('logSseBtn');
+      const out = document.getElementById('logsOut');
+      if (logES) {
+        logES.close();
+        logES = null;
+        if (btn) btn.textContent = 'Live SSE';
+        return;
+      }
+      const lvl = (document.getElementById('logLevelFilter')?.value || '').trim();
+      const qs = lvl ? '?level=' + encodeURIComponent(lvl) : '';
+      logES = new EventSource('/router/logs/stream' + qs);
+      if (btn) btn.textContent = 'Stop SSE';
+      logES.onmessage = e => {
+        try {
+          const rec = JSON.parse(e.data);
+          out.textContent = (out.textContent ? out.textContent + '\n' : '') + (rec.line || rec.msg || e.data);
+          out.scrollTop = out.scrollHeight;
+        } catch {}
+      };
+      logES.onerror = () => {
+        if (logES) { logES.close(); logES = null; }
+        if (btn) btn.textContent = 'Live SSE';
+      };
     }
     async function clearLogs() {
       await api('/router/logs', { method:'DELETE' });
@@ -798,7 +889,13 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       fillSelect('modelId', items);
       fillSelect('pinModelId', chatItems.length ? chatItems : items);
       fillSelect('chatModel', chatItems.length ? chatItems : items);
-      fillSelect('cfgModel', chatItems.length ? chatItems : items);
+      let cfgModels = [...(chatItems.length ? chatItems : items)];
+      try {
+        const ol = await api('/router/hf/ollama/models');
+        const olItems = (ol.data?.models || []).map(m => ({ id: m.name || m.model }));
+        if (olItems.length) cfgModels = cfgModels.concat(olItems);
+      } catch (_) {}
+      fillSelect('cfgModel', cfgModels);
       generateClientConfig(true);
       if (ocrItems.length) fillSelect('ocrModel', ocrItems);
       if (imgItems.length) fillSelect('imgModel', imgItems);
@@ -877,10 +974,41 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       res.data.models.forEach(m => {
         const div = document.createElement('div');
         div.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;flex-wrap:wrap';
-        div.innerHTML = `<span><b>${esc(m.id)}</b> <small style="color:var(--muted)">(${esc(m.pipeline_tag || 'model')} · ↓${m.downloads ?? 0})</small></span><span class="row" style="gap:6px"><button class="sec" style="margin-top:0;padding:4px 8px;font-size:11px" onclick="listHFFiles('${esc(m.id)}')">Files</button><button class="sec" style="margin-top:0;padding:4px 8px;font-size:11px" onclick="selectHFImport('${esc(m.id)}')">Inspect</button><button style="margin-top:0;padding:4px 8px;font-size:11px" onclick="installHFRepo('${esc(m.id)}')">Install via Import</button><button style="margin-top:0;padding:4px 8px;font-size:11px" onclick="downloadStoreModel('${esc(m.id)}')">Try Store</button></span>`;
+        const info = document.createElement('span');
+        const b = document.createElement('b');
+        b.textContent = m.id;
+        const sm = document.createElement('small');
+        sm.style.color = 'var(--muted)';
+        sm.textContent = ` (${m.pipeline_tag || 'model'} · ↓${m.downloads ?? 0})`;
+        info.append(b, sm);
+        const actions = document.createElement('span');
+        actions.className = 'row';
+        actions.style.gap = '6px';
+        [['files', 'Files', 'sec'], ['inspect', 'Inspect', 'sec'], ['import', 'Install via Import', ''], ['store', 'Try Store', '']].forEach(([act, label, cls]) => {
+          const btn = document.createElement('button');
+          if (cls) btn.className = cls;
+          btn.type = 'button';
+          btn.style.cssText = 'margin-top:0;padding:4px 8px;font-size:11px';
+          btn.dataset.hfAction = act;
+          btn.dataset.model = m.id;
+          btn.setAttribute('aria-label', `${label} for ${m.id}`);
+          btn.textContent = label;
+          actions.appendChild(btn);
+        });
+        div.append(info, actions);
         box.appendChild(div);
       });
     }
+    document.getElementById('hfResults').addEventListener('click', e => {
+      const btn = e.target.closest('button[data-hf-action]');
+      if (!btn) return;
+      const id = btn.dataset.model;
+      const act = btn.dataset.hfAction;
+      if (act === 'files') listHFFiles(id);
+      else if (act === 'inspect') selectHFImport(id);
+      else if (act === 'import') installHFRepo(id);
+      else if (act === 'store') downloadStoreModel(id);
+    });
     function hfImportPayload() {
       const payload = { hf_url: document.getElementById('hfImportURL').value.trim() };
       const toolkit = document.getElementById('hfImportToolkit').value.trim();
@@ -948,10 +1076,49 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         div.className = 'row';
         div.style.justifyContent = 'space-between';
         const size = model.size ? ` · ${(model.size / 1024 / 1024 / 1024).toFixed(2)} GB` : '';
-        div.innerHTML = `<span><b>${esc(model.name || model.model)}</b><small style="color:var(--muted)">${size}</small></span><button class="sec" style="margin-top:0;padding:4px 8px;font-size:11px" onclick="deleteHFOllama('${esc(model.name || model.model)}')">Delete</button>`;
+        const name = model.name || model.model;
+        const info = document.createElement('span');
+        const b = document.createElement('b');
+        b.textContent = name;
+        const sm = document.createElement('small');
+        sm.style.color = 'var(--muted)';
+        sm.textContent = size;
+        info.append(b, sm);
+        const actions = document.createElement('span');
+        actions.className = 'row';
+        actions.style.cssText = 'margin-top:0;gap:6px';
+        [['test', 'Test'], ['delete', 'Delete']].forEach(([act, label]) => {
+          const btn = document.createElement('button');
+          btn.className = 'sec';
+          btn.type = 'button';
+          btn.style.cssText = 'margin-top:0;padding:4px 8px;font-size:11px';
+          btn.dataset.ollamaAction = act;
+          btn.dataset.model = name;
+          btn.setAttribute('aria-label', `${label} model ${name}`);
+          btn.textContent = label;
+          actions.appendChild(btn);
+        });
+        div.append(info, actions);
         box.appendChild(div);
       });
-      if (!models.length) box.innerHTML = '<div style="color:var(--muted);font-size:12px">No fallback models installed.</div>';
+      if (!models.length) {
+        const empty = document.createElement('div');
+        empty.style.cssText = 'color:var(--muted);font-size:12px';
+        empty.textContent = 'No fallback models installed.';
+        box.appendChild(empty);
+      }
+    }
+    document.getElementById('hfOllamaModels').addEventListener('click', e => {
+      const btn = e.target.closest('button[data-ollama-action]');
+      if (!btn) return;
+      const model = btn.dataset.model;
+      if (btn.dataset.ollamaAction === 'test') testHFOllama(model);
+      else if (btn.dataset.ollamaAction === 'delete') deleteHFOllama(model);
+    });
+    async function testHFOllama(model) {
+      setPre('hfOllamaOut', `Testing ${model}...`);
+      const res = await api('/router/hf/ollama/chat', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ model, messages:[{role:'user', content:'Reply with just: OK'}], stream:false }) });
+      setPre('hfOllamaOut', res.data?.message?.content || res.data);
     }
     async function deleteHFOllama(model) {
       setPre('hfOllamaOut', `Deleting ${model}...`);
@@ -972,8 +1139,24 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const res = await api('/router/hf/files?repo=' + encodeURIComponent(repo));
       if (!res.ok || !res.data?.files) { setPre('hfOut', res.data); return; }
       const box = document.getElementById('hfResults');
-      const links = res.data.files.slice(0, 25).map(f => `<div style="font-size:12px"><a href="${esc(f.download_url)}" target="_blank" style="color:var(--accent)">${esc(f.name)}</a></div>`).join('');
-      box.insertAdjacentHTML('afterbegin', `<div style="padding:8px;border:1px solid var(--accent);border-radius:6px;margin-bottom:6px"><b>${esc(repo)}</b> (${res.data.files.length} files, showing up to 25):${links}</div>`);
+      const wrap = document.createElement('div');
+      wrap.style.cssText = 'padding:8px;border:1px solid var(--accent);border-radius:6px;margin-bottom:6px';
+      const title = document.createElement('b');
+      title.textContent = repo;
+      wrap.append(title, document.createTextNode(` (${res.data.files.length} files, showing up to 25):`));
+      res.data.files.slice(0, 25).forEach(f => {
+        const row = document.createElement('div');
+        row.style.fontSize = '12px';
+        const a = document.createElement('a');
+        a.href = f.download_url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.style.color = 'var(--accent)';
+        a.textContent = f.name;
+        row.appendChild(a);
+        wrap.appendChild(row);
+      });
+      box.prepend(wrap);
       setPre('hfOut', `Loaded ${res.data.files.length} files for ${repo}.`);
     }
     async function startSpecificModel(inputId, outId) {
@@ -1167,12 +1350,131 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       });
       const conf = res.data?.client_conf;
       setPre('vpnOut', conf || res.data);
+      const qrBox = document.getElementById('wgQR');
+      if (qrBox) {
+        qrBox.innerHTML = '';
+        if (res.data?.qr_svg) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'sec';
+          btn.textContent = 'Show WireGuard QR (contains PrivateKey)';
+          btn.addEventListener('click', () => { qrBox.innerHTML = res.data.qr_svg; });
+          qrBox.appendChild(btn);
+        } else if (res.data?.qr_error) {
+          const msg = document.createElement('div');
+          msg.style.cssText = 'color:var(--warn);font-size:12px';
+          msg.textContent = res.data.qr_error;
+          qrBox.appendChild(msg);
+        }
+      }
       const dl = document.getElementById('wgConfDl');
       if (dl && conf) {
         dl.href = URL.createObjectURL(new Blob([conf], { type: 'text/plain' }));
         dl.download = (document.getElementById('wgPeerName').value.trim() || 'wg-peer') + '.conf';
         dl.style.display = 'inline-block';
       }
+    }
+    async function loadSupportInfo() {
+      const box = document.getElementById('supportList');
+      if (!box) return;
+      const res = await api('/router/about?qr=1');
+      box.innerHTML = '';
+      const list = res.data?.donate || [];
+      list.forEach(item => {
+        const row = document.createElement('div');
+        row.style.cssText = 'border:1px solid var(--border);border-radius:6px;padding:8px;display:grid;gap:6px';
+        const top = document.createElement('div');
+        top.className = 'row';
+        top.style.justifyContent = 'space-between';
+        const net = document.createElement('b');
+        net.style.fontSize = '12px';
+        net.textContent = item.network;
+        const btns = document.createElement('span');
+        btns.className = 'row';
+        btns.style.gap = '6px';
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'sec';
+        copyBtn.style.cssText = 'margin-top:0;padding:3px 8px;font-size:11px';
+        copyBtn.textContent = 'Copy';
+        copyBtn.setAttribute('aria-label', `Copy ${item.network} address`);
+        copyBtn.addEventListener('click', () => copyTextWithFallback(item.address, copyBtn));
+        btns.appendChild(copyBtn);
+        if (item.qr_svg) {
+          const qrBtn = document.createElement('button');
+          qrBtn.type = 'button';
+          qrBtn.className = 'sec';
+          qrBtn.style.cssText = 'margin-top:0;padding:3px 8px;font-size:11px';
+          qrBtn.textContent = 'QR';
+          qrBtn.setAttribute('aria-label', `Toggle QR for ${item.network}`);
+          const qrWrap = document.createElement('div');
+          qrWrap.hidden = true;
+          qrBtn.addEventListener('click', () => {
+            qrWrap.hidden = !qrWrap.hidden;
+            if (!qrWrap.innerHTML) qrWrap.innerHTML = item.qr_svg;
+          });
+          btns.appendChild(qrBtn);
+          row.append(top, qrWrap);
+        }
+        top.append(net, btns);
+        const addr = document.createElement('code');
+        addr.style.cssText = 'font-size:11px;word-break:break-all;color:var(--accent)';
+        addr.textContent = item.address;
+        row.insertBefore(top, row.firstChild);
+        row.insertBefore(addr, top.nextSibling);
+        box.appendChild(row);
+      });
+    }
+    function copyTextWithFallback(text, btn) {
+      const done = () => { const prev = btn.textContent; btn.textContent = 'Copied'; setTimeout(() => btn.textContent = prev, 1500); };
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(done).catch(() => fallbackExecCopy(text, done));
+      } else {
+        fallbackExecCopy(text, done);
+      }
+    }
+    function fallbackExecCopy(text, onDone) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); if (onDone) onDone(); } finally { ta.remove(); }
+    }
+    (function initSupportDialog() {
+      const dlg = document.getElementById('supportDlg');
+      const openBtn = document.getElementById('supportBtn');
+      const closeBtn = document.getElementById('supportCloseBtn');
+      if (!dlg || !openBtn) return;
+      openBtn.addEventListener('click', () => {
+        loadSupportInfo();
+        if (!('commandForElement' in HTMLButtonElement.prototype) && !dlg.open) dlg.showModal();
+      });
+      if (closeBtn) {
+        closeBtn.addEventListener('click', () => {
+          if (!('commandForElement' in HTMLButtonElement.prototype) && dlg.open) dlg.close();
+        });
+      }
+    })();
+    let lastModelTestID = '';
+    async function startModelTest() {
+      const suite = document.getElementById('mtSuite').value;
+      const models = (document.getElementById('mtModels').value || '').split(',').map(s => s.trim()).filter(Boolean);
+      if (!models.length) { setPre('mtOut', 'Enter at least one model ID.'); return; }
+      const res = await api('/router/modeltest', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ suite, models }) });
+      if (res.data?.run_id) lastModelTestID = res.data.run_id;
+      setPre('mtOut', res.data);
+    }
+    async function refreshModelTest() {
+      const path = lastModelTestID ? `/router/modeltest/${lastModelTestID}` : '/router/modeltest';
+      const res = await api(path);
+      setPre('mtOut', res.data);
+    }
+    async function exportModelTestMd() {
+      if (!lastModelTestID) { setPre('mtOut', 'Run a modeltest first.'); return; }
+      const res = await api(`/router/modeltest/${lastModelTestID}?format=markdown`);
+      setPre('mtOut', res.data);
     }
     function copyPre(id) {
       const el = document.getElementById(id);
