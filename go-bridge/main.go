@@ -458,6 +458,7 @@ func joinUpstreamURL(base *url.URL, reqPath string, rawQuery string) string {
 }
 
 func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	defer b.recoverMiddleware(w, r)
 	start := time.Now()
 
 	if r.URL.Path == "/" || r.URL.Path == "/ui" {
@@ -1992,9 +1993,9 @@ func main() {
 			}
 		}
 	}()
-	go b.startMonitorLoop(botCtx)
+	b.goSafeLoop(botCtx, "monitor", func() { b.startMonitorLoop(botCtx) })
 	if cfg.DynDNSProvider != "" && !cfg.OfflineMode {
-		go func() {
+		b.goSafeLoop(botCtx, "dyndns", func() {
 			for !isClockSane() {
 				select {
 				case <-botCtx.Done():
@@ -2004,10 +2005,10 @@ func main() {
 				}
 			}
 			b.startDynDNSLoop(botCtx)
-		}()
+		})
 	}
 	if cfg.TGToken != "" && cfg.TGMode != "webhook" && !cfg.OfflineMode {
-		go func() {
+		b.goSafeLoop(botCtx, "telegram", func() {
 			for !isClockSane() {
 				select {
 				case <-botCtx.Done():
@@ -2017,7 +2018,7 @@ func main() {
 				}
 			}
 			b.startTelegramBot(botCtx)
-		}()
+		})
 	}
 	var extraSrvs []*http.Server
 	if cfg.TiinyOSCompat {

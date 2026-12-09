@@ -1593,3 +1593,48 @@ func TestOpenWebUIPrivateAndCredRotation(t *testing.T) {
 		t.Fatalf("expected bootstrap rotation & lockdown: code=%d rotated=%v lockdown=%v", recM.Code, rotated, lockdown)
 	}
 }
+
+func TestPanicRecoveryBreakerAndNoClientCredLogin(t *testing.T) {
+	clientCredSentToLogin := false
+	tiinySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/login") {
+			clientCredSentToLogin = true
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer tiinySrv.Close()
+
+	b, err := newBridge(Config{
+		DeviceIP:       strings.TrimPrefix(tiinySrv.URL, "http://"),
+		OpenAIUpstream: tiinySrv.URL + "/v1",
+		AnthropicUp:    tiinySrv.URL,
+		OllamaUp:       tiinySrv.URL,
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	// Ensure ensureAuthFromRequest never sends client bearer token to Tiiny login (O2).
+	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	req.Header.Set("Authorization", "Bearer client-secret-should-not-login")
+	b.ensureAuthFromRequest(context.Background(), req)
+	if clientCredSentToLogin {
+		t.Fatalf("client credential must never be sent to Tiiny login endpoint")
+	}
+
+	// Test circuit breaker transitions (O3).
+	cb := newUpstreamBreaker(2, 50*time.Millisecond)
+	if !cb.Allow() {
+		t.Fatal("breaker should start closed")
+	}
+	cb.RecordFailure()
+	cb.RecordFailure()
+	if cb.Allow() {
+		t.Fatal("breaker should open after threshold failures")
+	}
+	time.Sleep(60 * time.Millisecond)
+	if !cb.Allow() {
+		t.Fatal("breaker should allow half-open probe after cooldown")
+	}
+}

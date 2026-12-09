@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 type AuthStore struct {
@@ -96,16 +98,37 @@ func extractClientCredential(r *http.Request) string {
 
 // ensureAuthFromRequest exchanges a client-supplied Tiiny password (via Bearer or x-api-key)
 // for a real Tiiny auth_key when no token is loaded yet.
+var (
+	authRefreshMu   sync.Mutex
+	lastAuthRefresh time.Time
+)
+
 func (b *Bridge) ensureAuthFromRequest(ctx context.Context, r *http.Request) {
-	if b.auth.Get() != "" {
+	if b.auth.Get() != "" || strings.TrimSpace(b.cfg.TiinyPassword) == "" {
 		return
 	}
-	cred := extractClientCredential(r)
-	if cred == "" || (b.cfg.BridgeToken != "" && cred == b.cfg.BridgeToken) {
-		return
+	b.refreshTiinyAuthOn401(ctx)
+}
+
+func (b *Bridge) refreshTiinyAuthOn401(ctx context.Context) bool {
+	if strings.TrimSpace(b.cfg.TiinyPassword) == "" {
+		return false
 	}
-	// Try logging in with cred as Tiiny password; if cred is already a token, login fails harmlessly.
-	_, _, _ = b.loginWithPassword(ctx, cred)
+	authRefreshMu.Lock()
+	if time.Since(lastAuthRefresh) < 30*time.Second {
+		authRefreshMu.Unlock()
+		return false
+	}
+	lastAuthRefresh = time.Now()
+	authRefreshMu.Unlock()
+
+	code, _, err := b.loginWithPassword(ctx, b.cfg.TiinyPassword)
+	if err == nil && code < 400 && b.auth.Get() != "" {
+		recordAudit(nil, "tiiny_auth_refresh", "ok", "")
+		return true
+	}
+	recordAudit(nil, "tiiny_auth_refresh", "error", fmt.Sprintf("http=%d err=%v", code, err))
+	return false
 }
 
 func (b *Bridge) handleAuthLogin(w http.ResponseWriter, r *http.Request) {

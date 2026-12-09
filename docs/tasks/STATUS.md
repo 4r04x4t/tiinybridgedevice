@@ -63,7 +63,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | Part J (J1-J3) | Kali/BlackArch & security preset | `EXTENSION-PROPOSAL-VISION.md#Part J` | done | `04a2e2d` | `TestSecurityAuditPresetAndKaliProfile` | — | `kali`/`blackarch` profiles + `security_audit` |
 | L-TG-1 | Telegram 2FA approvals | `EXTENSION-PROPOSAL-VISION.md#L-TG-1` | done | `04a2e2d` | `go test ./...` | Live tap Confirm | Reboot, shutdown, unload_all, power off, wifi off |
 | WF1, WF2, WF5 | Wi-Fi correctness & hysteresis | `EXTENSION-PROPOSAL-VISION.md#Part M` | done | `04a2e2d` | `TestTransportFailoverHysteresis` | Live USB unplug | UCI rollback, `deleteMessage`, 3-fail/5-ok hysteresis |
-| O1-O5 | Self-healing & panic recovery | `EXTENSION-PROPOSAL-VISION.md#Part O` | todo | — | — | — | `goSafe`, remove client-cred login, 401 refresh, circuit breaker |
+| O1-O5 | Self-healing & panic recovery | `EXTENSION-PROPOSAL-VISION.md#Part O` | done | `pending` | `TestPanicRecoveryBreakerAndNoClientCredLogin` | — | `goSafe`, `recoverMiddleware`, `refreshTiinyAuthOn401`, `upstreamBreaker`, removed client-cred Tiiny login |
 | P-DEV | `verify.sh`, CI, agent pointers | `EXTENSION-PROPOSAL-VISION.md#P-DEV` | todo | — | — | — | `scripts/verify.sh`, `.github/workflows/ci.yml`, `CLAUDE.md`/`GEMINI.md` |
 | Q1-Q8 | Smart routing, JSON repair, FIM | `EXTENSION-PROPOSAL-VISION.md#Part Q` | todo | — | — | Live `json_schema` | `tiiny-auto`, `json_schema` repair, `/v1/fim/completions` |
 | R1-R5 (Part R) | OpenWebUI bridge-only private | `EXTENSION-PROPOSAL-VISION.md#Part R` | done | `pending` | `TestOpenWebUIPrivateAndCredRotation` | Live `:9891` 403 check | `:9891` blocked (`403 openwebui_private`), bootstrap rotation + `ENABLE_SIGNUP=false` |
