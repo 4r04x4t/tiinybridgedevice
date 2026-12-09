@@ -1,9 +1,9 @@
 import { db, fetch } from 'sdk';
 import { eq } from 'sdk/db';
 import { allowedUsers } from '../schema.js';
+import { getBridgeConfig } from './kv_secrets.js';
 
-// Fill these in before running `npx tgcloud push`:
-// BRIDGE_URL must be an HTTPS tunnel URL pointing to tiiny-bridge (e.g. Cloudflare Tunnel or Tailscale Funnel).
+// Placeholders only (SV1): real URL and token are stored in `kv` via `/setup` in Telegram.
 export const BRIDGE_URL = 'https://your-tiiny-bridge-tunnel.example.com';
 export const BRIDGE_AUTH_TOKEN = 'CHANGE_ME_BRIDGE_AUTH_TOKEN';
 export const DEFAULT_MODEL = '';
@@ -27,15 +27,18 @@ export async function isUserWhitelisted(userId) {
 }
 
 export async function callBridge(path, method = 'GET', body = null) {
+  const cfg = await getBridgeConfig();
+  const baseUrl = cfg.url || BRIDGE_URL;
+  const token = cfg.token || BRIDGE_AUTH_TOKEN;
   const headers = {
-    Authorization: `Bearer ${BRIDGE_AUTH_TOKEN}`,
+    Authorization: `Bearer ${token}`,
   };
   const init = { method, headers };
   if (body !== null) {
     headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(body);
   }
-  const res = await fetch(`${BRIDGE_URL}${path}`, init);
+  const res = await fetch(`${baseUrl}${path}`, init);
   const text = await res.text();
   if (!res.ok) {
     throw new Error(`Bridge HTTP ${res.status}: ${text}`);

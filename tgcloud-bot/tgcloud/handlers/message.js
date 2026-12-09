@@ -1,6 +1,7 @@
 import { api, db } from 'sdk';
 import { chatHistory } from '../schema.js';
 import { DEFAULT_MODEL, callBridge, isUserWhitelisted } from '../lib/bridge.js';
+import { setBridgeConfig } from '../lib/kv_secrets.js';
 
 async function sendReply(chatId, text) {
   const limit = 4000;
@@ -25,6 +26,19 @@ export default async function (message) {
   }
 
   try {
+    if (text.startsWith('/setup ')) {
+      if (message.message_id) {
+        try { await api.deleteMessage({ chat_id: chatId, message_id: message.message_id }); } catch {}
+      }
+      const parts = text.slice(7).trim().split(/\s+/);
+      if (parts.length < 2) {
+        await sendReply(chatId, 'Usage: /setup <https-bridge-url> <bridge-token> (message deleted automatically)');
+        return;
+      }
+      await setBridgeConfig(parts[0], parts[1], chatId);
+      await sendReply(chatId, `Bridge URL saved to kv (${parts[0]}). Token stored securely and message deleted.`);
+      return;
+    }
     if (text === '/status') {
       const data = await callBridge('/health');
       await sendReply(chatId, JSON.stringify(data, null, 2));
