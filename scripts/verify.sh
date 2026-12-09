@@ -8,8 +8,8 @@ if [ -n "$(git -C "$ROOT" ls-files '*.py')" ]; then
     echo "FAIL: tracked .py files found" >&2
     exit 1
 fi
-if grep -rIl 'python' "$ROOT/scripts" "$ROOT/go-bridge"/*.sh 2>/dev/null | grep -v 'verify\.sh'; then
-    echo "FAIL: python reference found in scripts" >&2
+if grep -rIl 'python' "$ROOT/scripts" "$ROOT/go-bridge"/*.sh "$ROOT/.github" 2>/dev/null | grep -v 'verify\.sh'; then
+    echo "FAIL: python reference found in scripts or GitHub automation" >&2
     exit 1
 fi
 
