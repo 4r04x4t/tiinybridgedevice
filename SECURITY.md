@@ -11,3 +11,4 @@ Weaknesses discovered in the Tiiny Pocket Lab firmware, bundled webapps, or thir
 - **No step-by-step exploit instructions or ready-to-run RCE/exploit payloads** may be published in docs, tests, or scripts.
 - Documented device weaknesses are referenced **by effect and mitigation only** (with CVE IDs where applicable).
 - Run `sh scripts/preflight-secrets.sh` before committing, and `sh scripts/preflight-secrets.sh --tree` in CI.
+

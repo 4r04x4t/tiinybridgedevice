@@ -1,7 +1,7 @@
 # Tiiny Local Bridge — Technical Specification
 
 ## 1. Overview and Goals
-**Tiiny Local Bridge (`tiiny-bridge`)** is a lightweight, zero-dependency **Go** local adapter and network gateway (with a Python 3 reference prototype) that unifies communication between Tiiny AI Pocket Lab endpoints and external clients (OpenAI Codex CLI, DeepSeek/OpenAI/Anthropic/Ollama harnesses, `tiiny-remote`, `tiiny-control-panel`, `tiinyos-linux`, and Telegram).
+**Tiiny Local Bridge (`tiiny-bridge`)** is a lightweight, zero-dependency **Go** local adapter and network gateway that unifies communication between Tiiny AI Pocket Lab endpoints and external clients (OpenAI Codex CLI, DeepSeek/OpenAI/Anthropic/Ollama harnesses, `tiiny-remote`, `tiiny-control-panel`, `tiinyos-linux`, and Telegram).
 
 The primary deployment target is a **stripped-down OpenWrt router** that:
 - Connects to the Tiiny device over **USB-C and/or Wi-Fi**,
@@ -120,7 +120,6 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
 ---
 
 ## 8. Repository Files
-- [bridge.py](bridge.py) — Python 3 reference prototype
 - [codex-config.example.toml](codex-config.example.toml) — Codex CLI configuration
 - [test_bridge.sh](test_bridge.sh) — Live `curl` smoke-test script
 - [go-bridge/main.go](go-bridge/main.go) — Go HTTP/SSE bridge, control-plane router, `529` retry, streaming uploads

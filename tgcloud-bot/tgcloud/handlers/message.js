@@ -46,10 +46,20 @@ export default async function (message) {
       await sendReply(chatId, JSON.stringify(data));
       return;
     }
+    if (text === '/donate' || text === '/about') {
+      const data = await callBridge('/router/about');
+      const lines = [`tiiny-bridge ${data.version || ''}`, `Repo: ${data.repo_url || ''}`, ''];
+      for (const d of (data.donate || [])) {
+        lines.push(`- ${d.network}: ${d.address}`);
+      }
+      await sendReply(chatId, lines.join('\n'));
+      return;
+    }
 
     const prompt = text.startsWith('/ask ') ? text.slice(5).trim() : text;
     if (prompt.startsWith('/')) {
-      await sendReply(chatId, 'Commands: /status, /usage, /models, /interrupt, /ask <prompt>');
+      const data = await callBridge('/router/telegram/command', 'POST', { chat_id: chatId, text: prompt });
+      await sendReply(chatId, data.reply || JSON.stringify(data));
       return;
     }
 

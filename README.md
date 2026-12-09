@@ -1,8 +1,12 @@
 # tiiny-bridge (`tiinybridgedevice`)
 
-Lightweight, zero-dependency **Go** local adapter & router gateway (plus Python 3 reference prototype) for **Tiiny AI Pocket Lab**.
+Lightweight, zero-dependency **Go** local adapter & router gateway for **Tiiny AI Pocket Lab**.
 
 Unifies OpenAI (`/v1/models`, `/v1/chat/completions`, `/v1/responses` adapter), Anthropic (`/anthropic/*`), Ollama (`/ollama/*`), and Tiiny device control-plane (`/api/v1/*`, `/manage/auth/*`, `/manage/wifi/*`, `/manage/vault/*`, `/manage/connector/*`) on a single port, designed for **stripped-down OpenWrt routers** (no DHCP, USB + Wi-Fi failover) with optional **WireGuard split-tunnel**, **built-in Telegram Bot**, **Model Pinning Watchdog**, and **router-side Web Tools** (`--web-tools`).
+
+**Repository:** [github.com/4r04x4t/tiinybridgedevice](https://github.com/4r04x4t/tiinybridgedevice)
+
+> ❤️ **Support the project:** tiiny-bridge is free to use. If it helps you, a donation keeps the work going. See [Support the project](#support-the-project).
 
 ## Documentation
 - **[SPEC.md](SPEC.md)** — Full technical specification & architecture
@@ -40,3 +44,15 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -ldflags="-s -w" -o tiiny-b
 CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat go build -ldflags="-s -w" -o tiiny-bridge-mipsle .
 ```
 
+## Support the project
+
+tiiny-bridge is developed in free time. If it is useful to you, a donation to one of these addresses helps keep it going. Double-check the address after pasting, and send only the asset of that network:
+
+| Network | Address |
+|---|---|
+| Solana | `An7eoFNzfVwudvHJNte8pB2xRh85uP4CN18zERVNWAWj` |
+| Bitcoin (Native SegWit) | `bc1q6syess8m43gsw8zlykkvuvcg0qhxv8dmtvjehm` |
+| Bitcoin (Taproot) | `bc1pfwmanxzpa3d52trthxxvd70m9dmguwt09tzcwufdwptgjr23nevq6g7l9g` |
+| Ethereum / BNB / Polygon / ERC-20 (EVM) | `0x23B12da9f4a224e7Fad4CCa5B17Bb450F3d4ABC4` |
+
+Source code and releases: [github.com/4r04x4t/tiinybridgedevice](https://github.com/4r04x4t/tiinybridgedevice).

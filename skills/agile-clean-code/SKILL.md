@@ -1,6 +1,6 @@
 ---
 name: agile-clean-code
-description: Mandatory Agile Clean Code and anti-spaghetti engineering standards for all coding LLMs working in this repository. Use before writing or refactoring any Go, Python, or shell code.
+description: Mandatory Agile Clean Code and anti-spaghetti engineering standards for all coding LLMs working in this repository. Use before writing or refactoring any Go or shell code. Never use Python (AGENTS.md invariant 11).
 ---
 
 # Agile Clean Code & Anti-Spaghetti Standards
@@ -26,7 +26,7 @@ Every coding LLM working in this repository MUST write clean, modular, readable 
 - **DON'T:** Use cryptic 1-letter variable names outside tiny loop indices, or write comments that merely restate the syntax.
 
 ### Agile Incremental Changes
-- **DO:** Deliver small, working, verifiable slices (edit one cohesive concern, run `go build` / `py_compile` / `bash -n`, update `CHANGELOG.md`).
+- **DO:** Deliver small, working, verifiable slices (edit one cohesive concern, run `go build` / `bash -n`, update `CHANGELOG.md`).
 - **DON'T:** Mix unrelated refactors, formatting churn, and feature work into one giant unverified diff.
 
 ---
@@ -36,5 +36,5 @@ Before finishing any code change, verify:
 1. No duplicated blocks were introduced.
 2. Every new function has a single responsibility and shallow nesting.
 3. Error paths return early and normalize errors cleanly.
-4. Build and smoke checks pass (`go build` via `podman` or `go`, `python3 -m py_compile`, `bash -n`).
+4. Build and smoke checks pass (`go build` via `podman` or `go`, `bash -n`; no Python).
 
