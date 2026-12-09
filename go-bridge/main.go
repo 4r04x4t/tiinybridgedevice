@@ -563,6 +563,14 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b.handleRouterAgents(w, r)
 		return
 	}
+	if r.URL.Path == "/.well-known/agent.json" {
+		b.handleA2AAgentCard(w, r)
+		return
+	}
+	if r.URL.Path == "/a2a/tasks" {
+		b.handleA2ATask(w, r)
+		return
+	}
 	switch r.URL.Path {
 	case "/router/presets":
 		b.handleRouterPresets(w, r)

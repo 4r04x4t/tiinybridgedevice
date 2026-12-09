@@ -172,6 +172,10 @@ func (b *Bridge) handleRouterAgents(w http.ResponseWriter, r *http.Request) {
 		b.handleRouterAgentPattern(w, r)
 		return
 	}
+	if rest == "tiiny-native" {
+		b.handleRouterTiinyNativeAgents(w, r)
+		return
+	}
 	if strings.HasPrefix(rest, "runs") {
 		b.handleRouterAgentRuns(w, r, rest)
 		return

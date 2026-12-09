@@ -194,7 +194,7 @@ func (b *Bridge) dispatchMCP(ctx context.Context, req mcpRequest) *mcpResponse {
 			ID:      req.ID,
 			Result: map[string]any{
 				"protocolVersion": "2024-11-05",
-				"capabilities":    map[string]any{"tools": map[string]any{}},
+				"capabilities":    map[string]any{"tools": map[string]any{}, "resources": map[string]any{}, "prompts": map[string]any{}},
 				"serverInfo":      map[string]any{"name": "tiiny-bridge", "version": "0.2.0"},
 			},
 		}
@@ -202,6 +202,18 @@ func (b *Bridge) dispatchMCP(ctx context.Context, req mcpRequest) *mcpResponse {
 		return nil
 	case "ping":
 		return &mcpResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{}}
+	case "resources/list":
+		return &mcpResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Result:  map[string]any{"resources": b.mcpAgentResources()},
+		}
+	case "prompts/list":
+		return &mcpResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Result:  map[string]any{"prompts": b.mcpAgentPrompts()},
+		}
 	case "tools/list":
 		return &mcpResponse{
 			JSONRPC: "2.0",

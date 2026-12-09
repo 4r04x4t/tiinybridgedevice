@@ -2635,3 +2635,54 @@ func TestMultiAgentPatterns(t *testing.T) {
 		t.Fatalf("debate_verify failed: %d %s", r2.Code, r2.Body.String())
 	}
 }
+
+func TestAgentInterop(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/agents" {
+			_, _ = w.Write([]byte(`{"agents":[{"id":"native-1"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"Interop OK"}}],"usage":{"total_tokens":5}}`))
+	}))
+	defer srv.Close()
+
+	b, err := newBridge(Config{
+		DeviceIP:       srv.URL[7:],
+		OpenAIUpstream: srv.URL + "/v1",
+		DefaultModel:   "local-coder",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	// 1. A2A card & task
+	rc := httptest.NewRecorder()
+	b.ServeHTTP(rc, httptest.NewRequest(http.MethodGet, "/.well-known/agent.json", nil))
+	if rc.Code != http.StatusOK || !strings.Contains(rc.Body.String(), "tiiny-bridge") {
+		t.Fatalf("agent card failed: %d %s", rc.Code, rc.Body.String())
+	}
+	rt := httptest.NewRecorder()
+	b.ServeHTTP(rt, httptest.NewRequest(http.MethodPost, "/a2a/tasks", strings.NewReader(`{"agent":"web","task":"ping"}`)))
+	if rt.Code != http.StatusOK || !strings.Contains(rt.Body.String(), "Interop OK") {
+		t.Fatalf("a2a task failed: %d %s", rt.Code, rt.Body.String())
+	}
+
+	// 2. MCP resources/list & prompts/list
+	resResp := b.dispatchMCP(context.Background(), mcpRequest{JSONRPC: "2.0", ID: 1, Method: "resources/list"})
+	if bRes, _ := json.Marshal(resResp.Result); !strings.Contains(string(bRes), "agent://web") {
+		t.Fatalf("resources/list missing agent://web: %s", string(bRes))
+	}
+	prmResp := b.dispatchMCP(context.Background(), mcpRequest{JSONRPC: "2.0", ID: 2, Method: "prompts/list"})
+	if bPrm, _ := json.Marshal(prmResp.Result); !strings.Contains(string(bPrm), "agent_web") {
+		t.Fatalf("prompts/list missing agent_web: %s", string(bPrm))
+	}
+
+	// 3. Tiiny native agent inventory
+	rn := httptest.NewRecorder()
+	b.ServeHTTP(rn, httptest.NewRequest(http.MethodGet, "/router/agents/tiiny-native", nil))
+	if rn.Code != http.StatusOK || !strings.Contains(rn.Body.String(), "native-1") {
+		t.Fatalf("tiiny-native failed: %d %s", rn.Code, rn.Body.String())
+	}
+}
