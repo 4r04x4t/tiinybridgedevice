@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed the legacy Python 3 prototype `bridge.py`. The project no longer uses Python anywhere (AGENTS.md invariant 11); the Go bridge is the only implementation.
 
 ### Added
+- Added a Telegram live status dashboard (`L-TG-2`) that pins one bounded message per allowed admin chat, edits it once per minute only when values change, and keeps Refresh/Models/Logs actions attached.
 - Added `X-KIOSK`: a dedicated secret read-only token scope and `?kiosk=1` WebUI mode that hides mutating controls, preserves status navigation, and refreshes read-only telemetry periodically.
 - Added opt-in deterministic `tiiny-mock` inference (`X-MOCK`) through `--mock-model` / `TIINY_MOCK_MODEL`, covering OpenAI chat/responses, Anthropic messages, Ollama chat, SSE/NDJSON, tools, structured output, and model listing for offline CI/app tests.
 - Added model-test comparison reporting (`M4`): sortable best-column leaderboards, JSON/Markdown/CSV export, saved-run reruns, regression deltas/new failures, and an accessible responsive Model Lab table.

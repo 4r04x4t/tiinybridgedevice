@@ -2168,6 +2168,9 @@ func main() {
 			b.startTelegramBot(botCtx)
 		}()
 	}
+	if cfg.TGToken != "" && !cfg.OfflineMode {
+		go b.startTelegramStatusLoop(botCtx)
+	}
 	var extraSrvs []*http.Server
 	if cfg.TiinyOSCompat {
 		extraSrvs = b.startTiinyOSCompat(botCtx)
