@@ -1,0 +1,7 @@
+{
+  "smoke": [{"name": "alive", "prompt": "Reply with just: OK", "expect": "(?i)\\bok\\b"}],
+  "multilingual": [{"name": "hungarian", "prompt": "Írj egy rövid mondatot magyarul az árvíztűrő tükörfúrógépről."}],
+  "coding": [{"name": "go_reverse", "prompt": "Write a short Go function to reverse a slice.", "expect": "func"}],
+  "reasoning": [{"name": "widgets", "prompt": "If 3 machines take 3 minutes to make 3 widgets, how many minutes do 100 machines take to make 100 widgets? Reply with the number.", "expect": "\\b3\\b"}]
+}
+

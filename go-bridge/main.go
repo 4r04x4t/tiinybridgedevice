@@ -574,6 +574,9 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/router/wifi":
 		b.handleRouterWifi(w, r)
 		return
+	case "/router/transport":
+		b.handleRouterTransport(w, r)
+		return
 	case "/router/logs":
 		b.handleRouterLogs(w, r)
 		return

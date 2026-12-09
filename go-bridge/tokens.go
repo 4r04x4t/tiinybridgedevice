@@ -53,6 +53,9 @@ func (s *TokenStats) SnapshotWithClients() map[string]any {
 		}
 		out["clients"] = clientsCopy
 	}
+	if d := disconnectStatsSnapshot(); len(d) > 0 {
+		out["disconnects"] = d
+	}
 	return out
 }
 

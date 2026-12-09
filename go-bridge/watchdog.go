@@ -22,15 +22,20 @@ type WatchdogStats struct {
 }
 
 type TransportState struct {
-	mu              sync.RWMutex
-	activeTransport string // "usb" | "wifi" | "default"
-	usbReachable    bool
-	wifiReachable   bool
-	npuBusy         bool
-	lastInferenceAt time.Time
-	devices         []DiscoveredDevice
-	watchdog        WatchdogStats
-	modelMu         sync.Mutex
+	mu               sync.RWMutex
+	activeTransport  string // "usb" | "wifi" | "default"
+	pinnedTransport  string // "auto" | "usb" | "wifi"
+	usbReachable     bool
+	wifiReachable    bool
+	usbFailStreak    int
+	usbSuccessStreak int
+	lastSwitchAt     time.Time
+	switchCount      int64
+	npuBusy          bool
+	lastInferenceAt  time.Time
+	devices          []DiscoveredDevice
+	watchdog         WatchdogStats
+	modelMu          sync.Mutex
 }
 
 // acquireInferenceSlot serializes NPU inference requests so concurrent clients never collide on Tiiny.
@@ -108,19 +113,97 @@ func (b *Bridge) refreshTransport(ctx context.Context) {
 	defer b.state.mu.Unlock()
 	b.state.usbReachable = usbOK
 	b.state.wifiReachable = wifiOK
-
-	switch {
-	case usbOK:
-		b.state.activeTransport = "usb"
-	case wifiOK:
-		b.state.activeTransport = "wifi"
-	case b.deviceURL != nil:
-		b.state.activeTransport = "usb"
-	case b.wifiURL != nil:
-		b.state.activeTransport = "wifi"
-	default:
-		b.state.activeTransport = "default"
+	if usbOK {
+		b.state.usbFailStreak = 0
+		b.state.usbSuccessStreak++
+	} else {
+		b.state.usbSuccessStreak = 0
+		b.state.usbFailStreak++
 	}
+
+	prev := b.state.activeTransport
+	next := prev
+	switch b.state.pinnedTransport {
+	case "usb":
+		if b.deviceURL != nil {
+			next = "usb"
+		}
+	case "wifi":
+		if b.wifiURL != nil {
+			next = "wifi"
+		}
+	default:
+		switch {
+		case prev == "" || prev == "default":
+			if usbOK {
+				next = "usb"
+			} else if wifiOK {
+				next = "wifi"
+			} else if b.deviceURL != nil {
+				next = "usb"
+			} else if b.wifiURL != nil {
+				next = "wifi"
+			} else {
+				next = "default"
+			}
+		case prev == "usb":
+			// Hysteresis: switch to Wi-Fi only after 3 consecutive USB failures.
+			if !usbOK && wifiOK && b.state.usbFailStreak >= 3 {
+				next = "wifi"
+			}
+		case prev == "wifi":
+			// Failback to USB only after 5 consecutive USB successes and 60s dwell.
+			if usbOK && b.state.usbSuccessStreak >= 5 && (b.state.lastSwitchAt.IsZero() || time.Since(b.state.lastSwitchAt) >= 60*time.Second) {
+				next = "usb"
+			}
+		}
+	}
+	if next != prev && prev != "" && prev != "default" {
+		b.state.lastSwitchAt = time.Now()
+		b.state.switchCount++
+		logEvent("warn", "transport", "failover switch", map[string]any{"from": prev, "to": next})
+	}
+	b.state.activeTransport = next
+}
+
+func (b *Bridge) handleRouterTransport(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		b.state.mu.RLock()
+		defer b.state.mu.RUnlock()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"active_transport": b.state.activeTransport,
+			"pinned_transport": b.state.pinnedTransport,
+			"usb_reachable":    b.state.usbReachable,
+			"wifi_reachable":   b.state.wifiReachable,
+			"switch_count":     b.state.switchCount,
+		})
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var body struct {
+		Transport string `json:"transport"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid json"})
+		return
+	}
+	t := strings.ToLower(strings.TrimSpace(body.Transport))
+	if t != "auto" && t != "usb" && t != "wifi" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "transport must be auto|usb|wifi"})
+		return
+	}
+	b.state.mu.Lock()
+	if t == "auto" {
+		b.state.pinnedTransport = ""
+	} else {
+		b.state.pinnedTransport = t
+		b.state.activeTransport = t
+	}
+	b.state.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"pinned_transport": t})
 }
 
 func (b *Bridge) activeDeviceURL() *url.URL {

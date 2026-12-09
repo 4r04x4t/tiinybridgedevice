@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/subtle"
@@ -11,6 +12,7 @@ import (
 	"log"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"strings"
@@ -23,8 +25,9 @@ type tgUpdateResponse struct {
 }
 
 type tgUpdate struct {
-	UpdateID int64      `json:"update_id"`
-	Message  *tgMessage `json:"message"`
+	UpdateID      int64            `json:"update_id"`
+	Message       *tgMessage       `json:"message"`
+	CallbackQuery *tgCallbackQuery `json:"callback_query"`
 }
 
 type tgMessage struct {
@@ -164,6 +167,16 @@ func (b *Bridge) startTelegramBot(ctx context.Context) {
 			if u.UpdateID >= offset {
 				offset = u.UpdateID + 1
 			}
+			if u.CallbackQuery != nil {
+				uid := int64(0)
+				if u.CallbackQuery.From != nil {
+					uid = u.CallbackQuery.From.ID
+				}
+				if allowed[uid] {
+					go b.handleTGCallbackQuery(ctx, tgClient, u.CallbackQuery)
+				}
+				continue
+			}
 			if u.Message == nil || strings.TrimSpace(u.Message.Text) == "" {
 				continue
 			}
@@ -204,16 +217,66 @@ func (b *Bridge) tgGetUpdates(ctx context.Context, client *http.Client, offset i
 	return parsed.Result, nil
 }
 
-func (b *Bridge) tgSendMessage(ctx context.Context, client *http.Client, chatID int64, text string) {
-	const maxLen = 4000
+func utf16RuneUnits(r rune) int {
+	if r > 0xFFFF {
+		return 2
+	}
+	return 1
+}
+
+func utf16Len(s string) int {
+	n := 0
+	for _, r := range s {
+		n += utf16RuneUnits(r)
+	}
+	return n
+}
+
+func splitTelegramChunks(text string, maxUnits int) []string {
+	if maxUnits <= 0 {
+		maxUnits = 4000
+	}
+	var chunks []string
 	for len(text) > 0 {
-		chunk := text
-		if len(chunk) > maxLen {
-			chunk = text[:maxLen]
-			text = text[maxLen:]
-		} else {
-			text = ""
+		if utf16Len(text) <= maxUnits {
+			chunks = append(chunks, text)
+			break
 		}
+		cutByte := 0
+		lastNewline := -1
+		units := 0
+		for i, r := range text {
+			rl := utf16RuneUnits(r)
+			if units+rl > maxUnits {
+				cutByte = i
+				break
+			}
+			if r == '\n' {
+				lastNewline = i + 1
+			}
+			units += rl
+		}
+		if cutByte == 0 {
+			for i := range text {
+				if i > 0 {
+					cutByte = i
+					break
+				}
+			}
+			if cutByte == 0 {
+				cutByte = len(text)
+			}
+		} else if lastNewline > 0 && lastNewline >= cutByte/2 {
+			cutByte = lastNewline
+		}
+		chunks = append(chunks, text[:cutByte])
+		text = text[cutByte:]
+	}
+	return chunks
+}
+
+func (b *Bridge) tgSendMessage(ctx context.Context, client *http.Client, chatID int64, text string) {
+	for _, chunk := range splitTelegramChunks(text, 4000) {
 		payload, _ := json.Marshal(map[string]any{
 			"chat_id": chatID,
 			"text":    chunk,
@@ -248,12 +311,17 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 
 	text := strings.TrimSpace(msg.Text)
 	switch {
-	case text == "/help" || text == "/menu":
+	case text == "/menu":
+		b.tgSendMenu(ctx, tgClient, chatID)
+
+	case text == "/help":
 		b.tgSendMessage(ctx, tgClient, chatID, strings.Join([]string{
 			"Tiiny Bridge Bot Commands:",
 			"Status & Diagnostics: /status /health /selftest /logs /router /npu /sysstatus /sysinfo",
 			"Devices: /devices /use_device <ip>",
 			"Models: /models /running /load <id> /unload <id> /unload_all /interrupt /autostart [id|off]",
+			"HF-GGUF: /hf_models /hf_pull <hf.co/...> /hf_del <id> /hf_ask <model> <prompt>",
+			"Config: /client_config <codex|claude|opencode> [model]",
 			"AI & Media: /ask <p> /web <q> /img <p> /tts <text> /embed <text> (or send Photo=OCR, Voice=ASR)",
 			"Vault & Auth: /login <pw> /vault <q> /vault_files",
 			"Apps & Power: /apps /webapp_start <name> /webapp_stop <name> /power [on|off] /tiiny_reboot /tiiny_shutdown",
@@ -284,14 +352,11 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 		modelID := strings.TrimSpace(strings.TrimPrefix(text, "/unload "))
 		b.tgSendMessage(ctx, tgClient, chatID, b.tgControlModel(ctx, modelID, "stop"))
 
-	case text == "/unload_all":
-		base := b.activeDeviceURL()
-		if base == nil {
-			b.tgSendMessage(ctx, tgClient, chatID, "No Tiiny device configured.")
-			return
-		}
-		c, raw, err := b.callDevice(ctx, base, http.MethodPost, "/api/v1/models/unload_all", base.Host, []byte("{}"))
-		b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("unload_all -> http=%d err=%v %s", c, err, strings.TrimSpace(string(raw))))
+	case strings.HasPrefix(text, "/wifi_connect "):
+		b.tgHandleWifiConnect(ctx, tgClient, chatID, msg.MessageID, strings.TrimSpace(strings.TrimPrefix(text, "/wifi_connect ")))
+
+	case text == "/unload_all" || text == "/tiiny_reboot" || text == "/tiiny_shutdown" || text == "/power off" || text == "/restart" || text == "/router_wifi off":
+		b.tgRequestConfirm(ctx, tgClient, chatID, text)
 
 	case text == "/interrupt":
 		b.tgSendMessage(ctx, tgClient, chatID, b.tgInterruptAll(ctx))
@@ -308,6 +373,10 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 		t := strings.TrimSpace(strings.TrimPrefix(text, "/tts "))
 		b.tgGenerateTTS(ctx, tgClient, chatID, t)
 
+	case strings.HasPrefix(text, "/hf_pull "):
+		m := strings.TrimSpace(strings.TrimPrefix(text, "/hf_pull "))
+		b.tgPullHFOllamaAsync(tgClient, chatID, m)
+
 	case strings.HasPrefix(text, "/web "):
 		query := strings.TrimSpace(strings.TrimPrefix(text, "/web "))
 		b.tgSendMessage(ctx, tgClient, chatID, b.tgWebChat(ctx, query))
@@ -318,14 +387,18 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 
 	default:
 		if strings.HasPrefix(text, "/") {
+			if reply, handled := b.handleTGExtendedCommand(ctx, tgClient, chatID, text); handled {
+				b.tgSendMessage(ctx, tgClient, chatID, reply)
+				return
+			}
 			if reply, handled := b.handleTGAdminCommand(ctx, text); handled {
 				b.tgSendMessage(ctx, tgClient, chatID, reply)
 				return
 			}
-			b.tgSendMessage(ctx, tgClient, chatID, "Unknown command. Send /help")
+			b.tgSendMessage(ctx, tgClient, chatID, "Unknown command. Send /help or /menu")
 			return
 		}
-		b.tgSendMessage(ctx, tgClient, chatID, b.tgChat(ctx, text))
+		b.tgSendMessage(ctx, tgClient, chatID, b.tgChatWithMemory(ctx, chatID, text))
 	}
 }
 
@@ -700,7 +773,11 @@ func (b *Bridge) tgGenerateTTS(ctx context.Context, tgClient *http.Client, chatI
 		return
 	}
 	b.ensureModelRunning(ctx, ttsModel)
-	body, _ := json.Marshal(map[string]any{"model": ttsModel, "input": text, "voice": "alloy"})
+	ttsPayload := map[string]any{"model": ttsModel, "input": text}
+	if !isBaseTTSModel(ttsModel) {
+		ttsPayload["voice"] = "alloy"
+	}
+	body, _ := json.Marshal(ttsPayload)
 	code, raw, err := b.tgCallTiiny(ctx, http.MethodPost, "/v1/audio/speech", b.openaiURL.Host, body)
 	if err != nil || code >= 400 {
 		b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("TTS error (http=%d err=%v): %s", code, err, strings.TrimSpace(string(raw))))
@@ -725,6 +802,13 @@ func (b *Bridge) tgGenerateTTS(ctx context.Context, tgClient *http.Client, chatI
 
 func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string, bool) {
 	switch {
+	case text == "/about" || text == "/donate":
+		var sb strings.Builder
+		sb.WriteString(fmt.Sprintf("tiiny-bridge %s\nRepo: %s\n\nSupport the project:\n", bridgeVersion, projectRepoURL))
+		for _, d := range donationAddresses {
+			sb.WriteString(fmt.Sprintf("- %s: `%s`\n", d.Network, d.Address))
+		}
+		return sb.String(), true
 	case text == "/health":
 		b.state.mu.RLock()
 		usbOK, wifiOK, busy, devIP := b.state.usbReachable, b.state.wifiReachable, b.state.npuBusy, b.cfg.DeviceIP
@@ -755,6 +839,30 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 		return b.tgTiinyGet(ctx, "/api/v1/npu/status", ""), true
 	case text == "/sysstatus":
 		return b.tgTiinyGet(ctx, "/api/v1/sys/status", ""), true
+	case text == "/hf_models":
+		return b.tgLocalJSON(ctx, http.MethodGet, "/router/hf/ollama/models", nil), true
+	case strings.HasPrefix(text, "/hf_del "):
+		m := strings.TrimSpace(strings.TrimPrefix(text, "/hf_del "))
+		return b.tgLocalJSON(ctx, http.MethodDelete, "/router/hf/ollama/delete", map[string]string{"name": m}), true
+	case strings.HasPrefix(text, "/hf_ask "):
+		parts := strings.Fields(strings.TrimSpace(strings.TrimPrefix(text, "/hf_ask ")))
+		if len(parts) < 2 {
+			return "Usage: /hf_ask <hf.co/model> <prompt>", true
+		}
+		return b.tgLocalJSON(ctx, http.MethodPost, "/router/hf/ollama/chat", map[string]any{
+			"model": parts[0], "messages": []map[string]string{{"role": "user", "content": strings.Join(parts[1:], " ")}}, "stream": false,
+		}), true
+	case strings.HasPrefix(text, "/client_config "):
+		parts := strings.Fields(strings.TrimSpace(strings.TrimPrefix(text, "/client_config ")))
+		if len(parts) < 1 {
+			return "Usage: /client_config <codex|claude|opencode> [model]", true
+		}
+		q := "?client=" + url.QueryEscape(parts[0])
+		if len(parts) > 1 {
+			q += "&model=" + url.QueryEscape(parts[1])
+		}
+		raw := b.tgLocalJSON(ctx, http.MethodGet, "/router/client-config"+q, nil)
+		return redactTelegramSecrets(raw) + "\n(Note: secrets are omitted from Telegram history; set env_key locally.)", true
 	case text == "/power":
 		return b.tgTiinyGet(ctx, "/api/v1/sys/ac_power/", ""), true
 	case text == "/power on" || text == "/power off":
@@ -826,7 +934,8 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 		return b.tgLocalJSON(ctx, http.MethodPost, "/router/vpn", map[string]any{"action": "setup_server", "address": "10.66.66.1/24", "listen_port": 51820}), true
 	case text == "/wg_peer" || strings.HasPrefix(text, "/wg_peer "):
 		name := strings.TrimSpace(strings.TrimPrefix(text, "/wg_peer"))
-		return b.tgLocalJSON(ctx, http.MethodPost, "/router/vpn", map[string]any{"action": "add_peer", "peer_name": name}), true
+		raw := b.tgLocalJSON(ctx, http.MethodPost, "/router/vpn", map[string]any{"action": "add_peer", "peer_name": name})
+		return redactWireGuardPeerSecrets(raw), true
 	case strings.HasPrefix(text, "/dyndns "):
 		f := strings.Fields(strings.TrimPrefix(text, "/dyndns "))
 		if len(f) < 3 {
@@ -920,4 +1029,111 @@ func (b *Bridge) tgApplySetting(text string) string {
 
 func (b *Bridge) tgRestartSelf() error {
 	return execCommandRestart()
+}
+
+func (b *Bridge) tgPullHFOllamaAsync(tgClient *http.Client, chatID int64, model string) {
+	if model == "" {
+		b.tgSendMessage(context.Background(), tgClient, chatID, "Usage: /hf_pull <hf.co/owner/repo>")
+		return
+	}
+	b.tgSendMessage(context.Background(), tgClient, chatID, "Started streaming HF pull for "+model+"...")
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		defer cancel()
+		body, _ := json.Marshal(map[string]any{"model": model, "stream": true})
+		req := httptest.NewRequest(http.MethodPost, "/router/hf/ollama/pull", bytes.NewReader(body)).WithContext(ctx)
+		req.Header.Set("Content-Type", "application/json")
+		if b.cfg.BridgeToken != "" {
+			req.Header.Set("Authorization", "Bearer "+b.cfg.BridgeToken)
+		}
+		pr, pw := io.Pipe()
+		rw := &tgPipeResponseWriter{header: make(http.Header), pw: pw}
+		go func() {
+			b.ServeHTTP(rw, req)
+			_ = pw.Close()
+		}()
+		sc := bufio.NewScanner(pr)
+		sc.Buffer(make([]byte, 1024), 256*1024)
+		lastStatus := ""
+		lastUpdate := time.Now()
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			if line == "" {
+				continue
+			}
+			var ev map[string]any
+			if json.Unmarshal([]byte(line), &ev) == nil {
+				if errMsg, _ := ev["error"].(string); errMsg != "" {
+					b.tgSendMessage(context.Background(), tgClient, chatID, "HF pull failed for "+model+": "+errMsg)
+					return
+				}
+				if st, _ := ev["status"].(string); st != "" && st != lastStatus && time.Since(lastUpdate) >= 8*time.Second {
+					lastStatus = st
+					lastUpdate = time.Now()
+					b.tgSendMessage(context.Background(), tgClient, chatID, fmt.Sprintf("[%s] %s", model, st))
+				}
+			}
+		}
+		if rw.status >= 400 {
+			b.tgSendMessage(context.Background(), tgClient, chatID, fmt.Sprintf("HF pull failed for %s (HTTP %d)", model, rw.status))
+			return
+		}
+		b.tgSendMessage(context.Background(), tgClient, chatID, "HF pull finished for "+model+" (status="+lastStatus+")")
+	}()
+}
+
+type tgPipeResponseWriter struct {
+	header http.Header
+	pw     *io.PipeWriter
+	status int
+}
+
+func (w *tgPipeResponseWriter) Header() http.Header { return w.header }
+func (w *tgPipeResponseWriter) WriteHeader(code int) {
+	if w.status == 0 {
+		w.status = code
+	}
+}
+func (w *tgPipeResponseWriter) Write(p []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.pw.Write(p)
+}
+func (w *tgPipeResponseWriter) Flush() {}
+
+func redactTelegramSecrets(raw string) string {
+	var m map[string]any
+	if json.Unmarshal([]byte(raw), &m) != nil {
+		return raw
+	}
+	delete(m, "token")
+	delete(m, "api_key")
+	out, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return raw
+	}
+	return string(out)
+}
+
+func redactWireGuardPeerSecrets(raw string) string {
+	var m map[string]any
+	if json.Unmarshal([]byte(raw), &m) != nil {
+		return raw
+	}
+	delete(m, "qr_svg")
+	if cfg, ok := m["config"].(string); ok {
+		lines := strings.Split(cfg, "\n")
+		for i, line := range lines {
+			if strings.HasPrefix(strings.TrimSpace(line), "PrivateKey") {
+				lines[i] = "PrivateKey = <REDACTED_USE_WEBUI_OR_CLI>"
+			}
+		}
+		m["config"] = strings.Join(lines, "\n")
+	}
+	out, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return raw
+	}
+	return string(out)
 }

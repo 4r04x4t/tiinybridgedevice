@@ -1,0 +1,408 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"time"
+)
+
+type tgCallbackQuery struct {
+	ID      string     `json:"id"`
+	From    *tgUser    `json:"from"`
+	Message *tgMessage `json:"message"`
+	Data    string     `json:"data"`
+}
+
+type tgInlineButton struct {
+	Text         string `json:"text"`
+	CallbackData string `json:"callback_data"`
+}
+
+type tgConvMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+type tgChatState struct {
+	Model        string
+	SystemPrompt string
+	History      []tgConvMessage
+	LastPrompt   string
+	UpdatedAt    time.Time
+}
+
+type pendingConfirm struct {
+	ChatID    int64
+	Command   string
+	ExpiresAt time.Time
+}
+
+var (
+	tgConvMu    sync.Mutex
+	tgConvStore = map[int64]*tgChatState{}
+
+	tgConfirmMu    sync.Mutex
+	tgConfirmStore = map[string]pendingConfirm{}
+)
+
+func getOrCreateTGChatState(chatID int64) *tgChatState {
+	tgConvMu.Lock()
+	defer tgConvMu.Unlock()
+	if st, ok := tgConvStore[chatID]; ok {
+		st.UpdatedAt = time.Now()
+		return st
+	}
+	if len(tgConvStore) >= 20 {
+		var oldestID int64
+		var oldestTime time.Time
+		for id, s := range tgConvStore {
+			if oldestTime.IsZero() || s.UpdatedAt.Before(oldestTime) {
+				oldestID = id
+				oldestTime = s.UpdatedAt
+			}
+		}
+		delete(tgConvStore, oldestID)
+	}
+	st := &tgChatState{UpdatedAt: time.Now()}
+	tgConvStore[chatID] = st
+	return st
+}
+
+func (b *Bridge) tgSendWithKeyboard(ctx context.Context, tgClient *http.Client, chatID int64, text string, rows [][]tgInlineButton) {
+	if b.cfg.TGToken == "" {
+		return
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"chat_id":      chatID,
+		"text":         text,
+		"reply_markup": map[string]any{"inline_keyboard": rows},
+	})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", b.cfg.TGToken), bytes.NewReader(payload))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := tgClient.Do(req)
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+}
+
+func (b *Bridge) tgAnswerCallbackQuery(ctx context.Context, tgClient *http.Client, id, text string) {
+	if b.cfg.TGToken == "" || id == "" {
+		return
+	}
+	payload, _ := json.Marshal(map[string]any{"callback_query_id": id, "text": text})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("https://api.telegram.org/bot%s/answerCallbackQuery", b.cfg.TGToken), bytes.NewReader(payload))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := tgClient.Do(req)
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+}
+
+func (b *Bridge) tgSendMenu(ctx context.Context, tgClient *http.Client, chatID int64) {
+	rows := [][]tgInlineButton{
+		{{Text: "Status", CallbackData: "menu:status"}, {Text: "Models", CallbackData: "menu:models"}, {Text: "Running", CallbackData: "menu:running"}},
+		{{Text: "Logs", CallbackData: "menu:logs"}, {Text: "Benchmark", CallbackData: "menu:bench"}, {Text: "Donate", CallbackData: "menu:donate"}},
+	}
+	b.tgSendWithKeyboard(ctx, tgClient, chatID, "Tiiny Bridge Menu — choose an action or send any message to chat:", rows)
+}
+
+func (b *Bridge) tgRequestConfirm(ctx context.Context, tgClient *http.Client, chatID int64, cmd string) {
+	tok := randID("cfm")
+	if len(tok) > 16 {
+		tok = tok[:16]
+	}
+	tgConfirmMu.Lock()
+	if len(tgConfirmStore) > 32 {
+		tgConfirmStore = map[string]pendingConfirm{}
+	}
+	tgConfirmStore[tok] = pendingConfirm{ChatID: chatID, Command: cmd, ExpiresAt: time.Now().Add(2 * time.Minute)}
+	tgConfirmMu.Unlock()
+	rows := [][]tgInlineButton{{
+		{Text: "Confirm: " + cmd, CallbackData: "cfm:" + tok},
+		{Text: "Cancel", CallbackData: "cxl:" + tok},
+	}}
+	b.tgSendWithKeyboard(ctx, tgClient, chatID, "Confirm destructive action: "+cmd, rows)
+}
+
+func (b *Bridge) handleTGCallbackQuery(ctx context.Context, tgClient *http.Client, cq *tgCallbackQuery) {
+	if cq == nil || cq.Message == nil {
+		return
+	}
+	chatID := cq.Message.Chat.ID
+	data := strings.TrimSpace(cq.Data)
+	b.tgAnswerCallbackQuery(ctx, tgClient, cq.ID, "OK")
+
+	switch {
+	case data == "menu:status":
+		b.tgSendMessage(ctx, tgClient, chatID, b.tgFetchStatus(ctx))
+	case data == "menu:models":
+		b.tgSendMessage(ctx, tgClient, chatID, b.tgFetchModels(ctx))
+	case data == "menu:running":
+		b.tgSendMessage(ctx, tgClient, chatID, b.tgTiinyGet(ctx, "/api/v1/models/running", ""))
+	case data == "menu:logs":
+		b.tgSendMessage(ctx, tgClient, chatID, b.tgLocalJSON(ctx, http.MethodGet, "/router/logs?format=text&limit=25", nil))
+	case data == "menu:bench":
+		b.tgSendMessage(ctx, tgClient, chatID, "Send `/benchmark smoke <model1,model2>` to run sequential benchmark.")
+	case data == "menu:donate":
+		reply, _ := b.handleTGAdminCommand(ctx, "/donate")
+		b.tgSendMessage(ctx, tgClient, chatID, reply)
+	case strings.HasPrefix(data, "cxl:"):
+		tok := strings.TrimPrefix(data, "cxl:")
+		tgConfirmMu.Lock()
+		delete(tgConfirmStore, tok)
+		tgConfirmMu.Unlock()
+		b.tgSendMessage(ctx, tgClient, chatID, "Canceled.")
+	case strings.HasPrefix(data, "cfm:"):
+		tok := strings.TrimPrefix(data, "cfm:")
+		tgConfirmMu.Lock()
+		pend, ok := tgConfirmStore[tok]
+		if ok {
+			delete(tgConfirmStore, tok)
+		}
+		tgConfirmMu.Unlock()
+		if !ok || pend.ChatID != chatID || time.Now().After(pend.ExpiresAt) {
+			b.tgSendMessage(ctx, tgClient, chatID, "Confirmation expired or invalid.")
+			return
+		}
+		b.tgExecuteConfirmed(ctx, tgClient, chatID, pend.Command)
+	}
+}
+
+func (b *Bridge) tgExecuteConfirmed(ctx context.Context, tgClient *http.Client, chatID int64, cmd string) {
+	switch cmd {
+	case "/unload_all":
+		base := b.activeDeviceURL()
+		if base == nil {
+			b.tgSendMessage(ctx, tgClient, chatID, "No Tiiny device configured.")
+			return
+		}
+		c, raw, err := b.callDevice(ctx, base, http.MethodPost, "/api/v1/models/unload_all", base.Host, []byte("{}"))
+		b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("unload_all -> http=%d err=%v %s", c, err, strings.TrimSpace(string(raw))))
+	case "/tiiny_reboot":
+		b.tgSendMessage(ctx, tgClient, chatID, b.tgTiinyPost(ctx, "/api/v1/sys/reboot/", "", map[string]any{}))
+	case "/tiiny_shutdown":
+		b.tgSendMessage(ctx, tgClient, chatID, b.tgTiinyPost(ctx, "/api/v1/sys/shutdown/", "", map[string]any{}))
+	case "/power off":
+		b.tgSendMessage(ctx, tgClient, chatID, b.tgTiinyPost(ctx, "/api/v1/sys/ac_power/", "", map[string]bool{"ac_power": false, "enabled": false}))
+	case "/router_wifi off":
+		b.tgSendMessage(ctx, tgClient, chatID, b.tgLocalJSON(ctx, http.MethodPost, "/router/wifi", map[string]bool{"enabled": false}))
+	case "/restart":
+		b.tgSendMessage(ctx, tgClient, chatID, "Restarting tiiny-bridge...")
+		go func() {
+			time.Sleep(500 * time.Millisecond)
+			_ = b.tgRestartSelf()
+		}()
+	}
+}
+
+func (b *Bridge) tgChatWithMemory(ctx context.Context, chatID int64, prompt string) string {
+	st := getOrCreateTGChatState(chatID)
+	tgConvMu.Lock()
+	model := st.Model
+	sys := st.SystemPrompt
+	hist := append([]tgConvMessage(nil), st.History...)
+	tgConvMu.Unlock()
+
+	if model == "" {
+		model = b.tgPickModel(ctx)
+	}
+	if model == "" {
+		return "No active model found on Tiiny (use /models or /model <id>)."
+	}
+
+	var msgs []tgConvMessage
+	if sys != "" {
+		msgs = append(msgs, tgConvMessage{Role: "system", Content: sys})
+	}
+	msgs = append(msgs, hist...)
+	msgs = append(msgs, tgConvMessage{Role: "user", Content: prompt})
+
+	reqBody, _ := json.Marshal(map[string]any{
+		"model":    model,
+		"messages": msgs,
+		"stream":   false,
+	})
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(reqBody)).WithContext(ctx)
+	req.Header.Set("Content-Type", "application/json")
+	if b.cfg.BridgeToken != "" {
+		req.Header.Set("Authorization", "Bearer "+b.cfg.BridgeToken)
+	}
+	rec := httptest.NewRecorder()
+	b.ServeHTTP(rec, req)
+	if rec.Code >= 400 {
+		return fmt.Sprintf("HTTP %d: %s", rec.Code, strings.TrimSpace(rec.Body.String()))
+	}
+	var resp struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if json.Unmarshal(rec.Body.Bytes(), &resp) != nil || len(resp.Choices) == 0 {
+		return strings.TrimSpace(rec.Body.String())
+	}
+	ans := strings.TrimSpace(resp.Choices[0].Message.Content)
+
+	tgConvMu.Lock()
+	st.LastPrompt = prompt
+	st.History = append(st.History, tgConvMessage{Role: "user", Content: prompt}, tgConvMessage{Role: "assistant", Content: ans})
+	if len(st.History) > 10 {
+		st.History = st.History[len(st.History)-10:]
+	}
+	totalBytes := 0
+	for _, m := range st.History {
+		totalBytes += len(m.Content)
+	}
+	for totalBytes > 8192 && len(st.History) > 2 {
+		totalBytes -= len(st.History[0].Content) + len(st.History[1].Content)
+		st.History = st.History[2:]
+	}
+	tgConvMu.Unlock()
+	return ans
+}
+
+func (b *Bridge) handleTGExtendedCommand(ctx context.Context, tgClient *http.Client, chatID int64, text string) (string, bool) {
+	switch {
+	case text == "/new":
+		st := getOrCreateTGChatState(chatID)
+		tgConvMu.Lock()
+		st.History = nil
+		st.LastPrompt = ""
+		tgConvMu.Unlock()
+		return "Conversation history cleared.", true
+	case strings.HasPrefix(text, "/system "):
+		sys := strings.TrimSpace(strings.TrimPrefix(text, "/system "))
+		st := getOrCreateTGChatState(chatID)
+		tgConvMu.Lock()
+		st.SystemPrompt = sys
+		tgConvMu.Unlock()
+		return "System prompt updated for this chat.", true
+	case strings.HasPrefix(text, "/model "):
+		m := strings.TrimSpace(strings.TrimPrefix(text, "/model "))
+		st := getOrCreateTGChatState(chatID)
+		tgConvMu.Lock()
+		st.Model = m
+		tgConvMu.Unlock()
+		return "Chat model set to: " + m, true
+	case text == "/regenerate":
+		st := getOrCreateTGChatState(chatID)
+		tgConvMu.Lock()
+		last := st.LastPrompt
+		if len(st.History) >= 2 {
+			st.History = st.History[:len(st.History)-2]
+		}
+		tgConvMu.Unlock()
+		if last == "" {
+			return "Nothing to regenerate yet.", true
+		}
+		return b.tgChatWithMemory(ctx, chatID, last), true
+	case text == "/whoami":
+		return fmt.Sprintf("chat_id=%d", chatID), true
+	case text == "/errors":
+		return b.tgLocalJSON(ctx, http.MethodGet, "/router/logs?level=error&format=text&limit=25", nil), true
+	case strings.HasPrefix(text, "/logs "):
+		f := strings.TrimSpace(strings.TrimPrefix(text, "/logs "))
+		return b.tgLocalJSON(ctx, http.MethodGet, "/router/logs?format=text&limit=30&filter="+f, nil), true
+	case text == "/report":
+		return b.tgLocalJSON(ctx, http.MethodGet, "/router/logs/report", nil), true
+	case strings.HasPrefix(text, "/benchmark "):
+		parts := strings.Fields(strings.TrimSpace(strings.TrimPrefix(text, "/benchmark ")))
+		if len(parts) < 2 {
+			return "Usage: /benchmark <smoke|multilingual|coding|reasoning> <model1,model2>", true
+		}
+		return b.tgLocalJSON(ctx, http.MethodPost, "/router/modeltest", map[string]any{"suite": parts[0], "models": strings.Split(parts[1], ",")}), true
+	case strings.HasPrefix(text, "/testmodel "):
+		m := strings.TrimSpace(strings.TrimPrefix(text, "/testmodel "))
+		return b.tgLocalJSON(ctx, http.MethodPost, "/router/modeltest", map[string]any{"suite": "smoke", "models": []string{m}}), true
+	case text == "/preset list" || text == "/presets":
+		return b.tgLocalJSON(ctx, http.MethodGet, "/router/presets", nil), true
+	case strings.HasPrefix(text, "/preset use "):
+		name := strings.TrimSpace(strings.TrimPrefix(text, "/preset use "))
+		presetsMu.Lock()
+		p, ok := presetStore[name]
+		presetsMu.Unlock()
+		if !ok {
+			return "Unknown preset: " + name, true
+		}
+		st := getOrCreateTGChatState(chatID)
+		tgConvMu.Lock()
+		if p.Model != "" {
+			st.Model = p.Model
+		}
+		if p.SystemPrompt != "" {
+			st.SystemPrompt = p.SystemPrompt
+		}
+		tgConvMu.Unlock()
+		return "Applied preset: " + name, true
+	}
+	return "", false
+}
+
+func (b *Bridge) handleRouterTelegramCommand(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var body struct {
+		ChatID int64  `json:"chat_id"`
+		Text   string `json:"text"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 32*1024)).Decode(&body); err != nil || strings.TrimSpace(body.Text) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "text is required"})
+		return
+	}
+	text := strings.TrimSpace(body.Text)
+	if reply, handled := b.handleTGExtendedCommand(r.Context(), b.httpClient, body.ChatID, text); handled {
+		writeJSON(w, http.StatusOK, map[string]any{"reply": reply})
+		return
+	}
+	if reply, handled := b.handleTGAdminCommand(r.Context(), text); handled {
+		writeJSON(w, http.StatusOK, map[string]any{"reply": reply})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"reply": b.tgChatWithMemory(r.Context(), body.ChatID, text)})
+}
+
+func (b *Bridge) tgDeleteMessage(ctx context.Context, tgClient *http.Client, chatID, messageID int64) {
+	if b.cfg.TGToken == "" || messageID == 0 {
+		return
+	}
+	payload, _ := json.Marshal(map[string]any{"chat_id": chatID, "message_id": messageID})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("https://api.telegram.org/bot%s/deleteMessage", b.cfg.TGToken), bytes.NewReader(payload))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := tgClient.Do(req)
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+}
+
+func (b *Bridge) tgHandleWifiConnect(ctx context.Context, tgClient *http.Client, chatID, messageID int64, arg string) {
+	// Immediately delete the user's message so the Wi-Fi password is not retained in Telegram history (WF2).
+	b.tgDeleteMessage(ctx, tgClient, chatID, messageID)
+	parts := strings.SplitN(arg, "|", 2)
+	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" {
+		b.tgSendMessage(ctx, tgClient, chatID, "Usage: /wifi_connect <ssid>|<password> (note: message is deleted automatically; prefer WebUI for passwords)")
+		return
+	}
+	ssid := strings.TrimSpace(parts[0])
+	res := b.tgTiinyPost(ctx, "/api/v1/sys/wifi/wifi_connect", "wifi.api.tiiny", map[string]string{"wifi_name": ssid, "password": parts[1]})
+	b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("Wi-Fi connect requested for SSID %q (password message deleted): %s", ssid, res))
+}
+

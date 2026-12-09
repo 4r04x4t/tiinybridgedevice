@@ -317,6 +317,19 @@ func (b *Bridge) handleRouterTelegram(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func runUCISteps(steps ...[]string) error {
+	for _, args := range steps {
+		if len(args) == 0 {
+			continue
+		}
+		if out, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
+			_ = exec.Command("uci", "revert", "wireless").Run()
+			return fmt.Errorf("%s failed: %w (%s)", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		}
+	}
+	return nil
+}
+
 func (b *Bridge) handleRouterWifi(w http.ResponseWriter, r *http.Request) {
 	_, hasWifi := exec.LookPath("wifi")
 	_, hasUci := exec.LookPath("uci")
@@ -358,22 +371,35 @@ func (b *Bridge) handleRouterWifi(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(`{"error":"invalid_request","message":"Invalid JSON body"}`)))
 		return
 	}
+	var steps [][]string
 	if req.Enabled {
-		_ = exec.Command("uci", "set", "wireless.radio0.disabled=0").Run()
-		_ = exec.Command("uci", "commit", "wireless").Run()
-		_ = exec.Command("/etc/init.d/wpad", "enable").Run()
-		_ = exec.Command("/etc/init.d/wpad", "start").Run()
-		_ = exec.Command("wifi", "reload").Run()
+		steps = [][]string{
+			{"uci", "set", "wireless.radio0.disabled=0"},
+			{"uci", "commit", "wireless"},
+			{"/etc/init.d/wpad", "enable"},
+			{"/etc/init.d/wpad", "start"},
+			{"wifi", "reload"},
+		}
 	} else {
-		_ = exec.Command("uci", "set", "wireless.radio0.disabled=1").Run()
-		_ = exec.Command("uci", "commit", "wireless").Run()
-		_ = exec.Command("wifi", "down").Run()
-		_ = exec.Command("/etc/init.d/wpad", "stop").Run()
-		_ = exec.Command("/etc/init.d/wpad", "disable").Run()
+		steps = [][]string{
+			{"uci", "set", "wireless.radio0.disabled=1"},
+			{"uci", "commit", "wireless"},
+			{"wifi", "down"},
+			{"/etc/init.d/wpad", "stop"},
+			{"/etc/init.d/wpad", "disable"},
+		}
 	}
+	if err := runUCISteps(steps...); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{
+			"error": map[string]any{"message": err.Error(), "type": "server_error", "code": "wifi_uci_failed"},
+		})
+		return
+	}
+	disabled := runCmdTrimmed("uci", "-q", "get", "wireless.radio0.disabled")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"wifi_installed": true,
-		"enabled":        req.Enabled,
+		"enabled":        disabled != "1",
+		"radio0_state":   disabled,
 	})
 }
 
@@ -1332,17 +1358,17 @@ base_url: %s/v1
 api_key: tiiny
 model: %s
 `, baseOrigin, model)
-	case "obsidian", "continue", "zed", "aider":
+	case "obsidian", "continue", "zed", "aider", "kali", "blackarch":
 		filename = client + "-tiiny.json"
 		bObj, _ := json.MarshalIndent(map[string]any{
 			"provider": "openai",
 			"apiBase":  baseOrigin + "/v1",
 			"model":    model,
-			"apiKey":   "tiiny",
+			"apiKey":   "CHANGE_ME",
 		}, "", "  ")
 		cfgText = string(bObj) + "\n"
 	default:
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unsupported client (use codex|claude|opencode|mcp|tiiny-desktop|home-assistant|obsidian|continue|zed|aider)"})
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unsupported client (use codex|claude|opencode|mcp|tiiny-desktop|home-assistant|obsidian|continue|zed|aider|kali|blackarch)"})
 		return
 	}
 

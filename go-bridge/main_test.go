@@ -1457,3 +1457,74 @@ func TestExampleConfigsContainNoLiveSecrets(t *testing.T) {
 		}
 	}
 }
+
+func TestTransportFailoverHysteresis(t *testing.T) {
+	usbUp := true
+	usbSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !usbUp {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	}))
+	defer usbSrv.Close()
+	wifiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	}))
+	defer wifiSrv.Close()
+
+	b, err := newBridge(Config{
+		DeviceIP:       strings.TrimPrefix(usbSrv.URL, "http://"),
+		WifiIP:         strings.TrimPrefix(wifiSrv.URL, "http://"),
+		OpenAIUpstream: "http://127.0.0.1:1/v1",
+		AnthropicUp:    "http://127.0.0.1:1",
+		OllamaUp:       "http://127.0.0.1:1",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+	b.refreshTransport(context.Background())
+	if b.state.activeTransport != "usb" {
+		t.Fatalf("expected initial usb transport, got %q", b.state.activeTransport)
+	}
+
+	usbUp = false
+	b.refreshTransport(context.Background())
+	b.refreshTransport(context.Background())
+	if b.state.activeTransport != "usb" {
+		t.Fatalf("expected hysteresis to hold usb for 2 failures, got %q", b.state.activeTransport)
+	}
+	b.refreshTransport(context.Background())
+	if b.state.activeTransport != "wifi" {
+		t.Fatalf("expected switch to wifi on 3rd failure, got %q", b.state.activeTransport)
+	}
+
+	rec := httptest.NewRecorder()
+	b.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/router/transport", strings.NewReader(`{"transport":"usb"}`)))
+	if rec.Code != http.StatusOK || b.state.activeTransport != "usb" {
+		t.Fatalf("manual transport pin failed: code=%d active=%q", rec.Code, b.state.activeTransport)
+	}
+}
+
+func TestSecurityAuditPresetAndKaliProfile(t *testing.T) {
+	b, err := newBridge(Config{
+		OpenAIUpstream: "http://127.0.0.1:1/v1",
+		AnthropicUp:    "http://127.0.0.1:1",
+		OllamaUp:       "http://127.0.0.1:1",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	b.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/router/client-config?client=kali&model=Qwen/Qwen3-Coder-Next", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "CHANGE_ME") {
+		t.Fatalf("kali client-config failed: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	tgRec := httptest.NewRecorder()
+	b.ServeHTTP(tgRec, httptest.NewRequest(http.MethodPost, "/router/telegram/command", strings.NewReader(`{"chat_id":99,"text":"/preset use security_audit"}`)))
+	if tgRec.Code != http.StatusOK || !strings.Contains(tgRec.Body.String(), "Applied preset: security_audit") {
+		t.Fatalf("security_audit preset failed: code=%d body=%s", tgRec.Code, tgRec.Body.String())
+	}
+}

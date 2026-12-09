@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
@@ -128,6 +129,18 @@ func mcpToolList() []map[string]any {
 					"voice": map[string]any{"type": "string"},
 				},
 				"required": []string{"input"},
+			},
+		},
+		{
+			"name":        "tiiny_model_test",
+			"description": "Run sequential model benchmark suite (smoke|multilingual|coding|reasoning) across one or more models.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"suite":  map[string]any{"type": "string"},
+					"models": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				},
+				"required": []string{"models"},
 			},
 		},
 	}
@@ -292,7 +305,7 @@ func (b *Bridge) executeMCPTool(ctx context.Context, name string, args map[strin
 				return mcpTextResult(fmt.Sprintf("HTTP %d err=%v: %s", code, err, string(raw)), true)
 			}
 			return mcpTextResult(string(raw), false)
-		default:
+			default:
 			return mcpTextResult("Unknown webapp action: "+act, true)
 		}
 
@@ -344,6 +357,31 @@ func (b *Bridge) executeMCPTool(ctx context.Context, name string, args map[strin
 			return mcpTextResult(fmt.Sprintf("TTS failed (http=%d err=%v): %s", code, err, string(raw)), true)
 		}
 		return mcpTextResult(fmt.Sprintf("Synthesized %d audio bytes with model %s", len(raw), model), false)
+
+	case "tiiny_model_test":
+		suite, _ := args["suite"].(string)
+		if suite == "" {
+			suite = "smoke"
+		}
+		rawModels, _ := args["models"].([]any)
+		models := make([]string, 0, len(rawModels))
+		for _, m := range rawModels {
+			if s, ok := m.(string); ok && strings.TrimSpace(s) != "" {
+				models = append(models, strings.TrimSpace(s))
+			}
+		}
+		if len(models) == 0 {
+			return mcpTextResult("Missing required argument: models", true)
+		}
+		body, _ := json.Marshal(map[string]any{"suite": suite, "models": models})
+		req := httptest.NewRequest(http.MethodPost, "/router/modeltest", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if b.cfg.BridgeToken != "" {
+			req.Header.Set("Authorization", "Bearer "+b.cfg.BridgeToken)
+		}
+		rec := httptest.NewRecorder()
+		b.ServeHTTP(rec, req)
+		return mcpTextResult(rec.Body.String(), rec.Code >= 400)
 
 	default:
 		return mcpTextResult("Unknown tool: "+name, true)

@@ -1,0 +1,271 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"time"
+)
+
+type PromptPreset struct {
+	Name         string  `json:"name"`
+	Model        string  `json:"model,omitempty"`
+	SystemPrompt string  `json:"system_prompt,omitempty"`
+	Temperature  float64 `json:"temperature,omitempty"`
+	MaxTokens    int     `json:"max_tokens,omitempty"`
+}
+
+type WebhookSub struct {
+	ID     string   `json:"id"`
+	URL    string   `json:"url"`
+	Events []string `json:"events,omitempty"`
+}
+
+type BatchJob struct {
+	ID         string           `json:"batch_id"`
+	Status     string           `json:"status"`
+	Total      int              `json:"total"`
+	Completed  int              `json:"completed"`
+	CreatedAt  string           `json:"created_at"`
+	FinishedAt string           `json:"finished_at,omitempty"`
+	Results    []map[string]any `json:"results"`
+}
+
+var (
+	presetsMu   sync.Mutex
+	presetStore = map[string]PromptPreset{
+		"concise":        {Name: "concise", SystemPrompt: "Be concise and direct.", Temperature: 0.2, MaxTokens: 512},
+		"coder":          {Name: "coder", SystemPrompt: "You are an expert systems engineer. Provide clean code.", Temperature: 0.1, MaxTokens: 2048},
+		"security_audit": {Name: "security_audit", SystemPrompt: "Analyze authorized security tool outputs/logs defensively: summarize findings, severity, false positives, and concrete remediations.", Temperature: 0.1, MaxTokens: 2048},
+	}
+
+	webhooksMu   sync.Mutex
+	webhookStore = map[string]WebhookSub{}
+
+	batchMu    sync.Mutex
+	batchJobs  = map[string]*BatchJob{}
+	batchOrder []string
+)
+
+func (b *Bridge) handleRouterPresets(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		presetsMu.Lock()
+		out := make([]PromptPreset, 0, len(presetStore))
+		for _, p := range presetStore {
+			out = append(out, p)
+		}
+		presetsMu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]any{"presets": out})
+	case http.MethodPost:
+		var p PromptPreset
+		if err := json.NewDecoder(io.LimitReader(r.Body, 32*1024)).Decode(&p); err != nil || strings.TrimSpace(p.Name) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "preset name is required"})
+			return
+		}
+		p.Name = strings.TrimSpace(p.Name)
+		presetsMu.Lock()
+		if len(presetStore) >= 32 {
+			presetsMu.Unlock()
+			writeJSON(w, http.StatusInsufficientStorage, map[string]any{"error": "preset limit (32) reached"})
+			return
+		}
+		presetStore[p.Name] = p
+		presetsMu.Unlock()
+		writeJSON(w, http.StatusOK, p)
+	case http.MethodDelete:
+		name := strings.TrimSpace(r.URL.Query().Get("name"))
+		presetsMu.Lock()
+		delete(presetStore, name)
+		presetsMu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]any{"deleted": name})
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+func (b *Bridge) handleRouterWebhooks(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		webhooksMu.Lock()
+		out := make([]WebhookSub, 0, len(webhookStore))
+		for _, s := range webhookStore {
+			out = append(out, s)
+		}
+		webhooksMu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]any{"webhooks": out})
+	case http.MethodPost:
+		var req WebhookSub
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&req); err != nil || req.URL == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "webhook url is required"})
+			return
+		}
+		if _, err := validatePublicFetchURL(req.URL, b.cfg.AllowPrivateURLs); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		if req.ID == "" {
+			req.ID = randID("wh")
+		}
+		webhooksMu.Lock()
+		if len(webhookStore) >= 16 {
+			webhooksMu.Unlock()
+			writeJSON(w, http.StatusInsufficientStorage, map[string]any{"error": "webhook limit (16) reached"})
+			return
+		}
+		webhookStore[req.ID] = req
+		webhooksMu.Unlock()
+		recordAudit(r, "webhook_add", "ok", req.ID)
+		writeJSON(w, http.StatusOK, req)
+	case http.MethodDelete:
+		id := strings.TrimSpace(r.URL.Query().Get("id"))
+		webhooksMu.Lock()
+		delete(webhookStore, id)
+		webhooksMu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]any{"deleted": id})
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+func (b *Bridge) fireWebhookEvent(event string, payload map[string]any) {
+	webhooksMu.Lock()
+	var targets []string
+	for _, s := range webhookStore {
+		if len(s.Events) == 0 {
+			targets = append(targets, s.URL)
+			continue
+		}
+		for _, ev := range s.Events {
+			if ev == event || ev == "*" {
+				targets = append(targets, s.URL)
+				break
+			}
+		}
+	}
+	webhooksMu.Unlock()
+	if len(targets) == 0 {
+		return
+	}
+	body, _ := json.Marshal(map[string]any{"event": event, "ts": time.Now().UTC().Format(time.RFC3339), "payload": payload})
+	for _, u := range targets {
+		go func(targetURL string) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
+			if err != nil {
+				return
+			}
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+			if err == nil {
+				_ = resp.Body.Close()
+			}
+		}(u)
+	}
+}
+
+func (b *Bridge) handleBatchAPI(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/v1/batch" {
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 512*1024))
+		if err != nil || len(bytes.TrimSpace(raw)) == 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": "empty batch body", "type": "invalid_request_error", "code": "invalid_batch"}})
+			return
+		}
+		var items []map[string]any
+		sc := bufio.NewScanner(bytes.NewReader(raw))
+		for sc.Scan() {
+			line := bytes.TrimSpace(sc.Bytes())
+			if len(line) == 0 {
+				continue
+			}
+			var item map[string]any
+			if json.Unmarshal(line, &item) == nil {
+				items = append(items, item)
+			}
+			if len(items) >= 50 {
+				break
+			}
+		}
+		if len(items) == 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": "no valid JSONL items", "type": "invalid_request_error", "code": "invalid_batch"}})
+			return
+		}
+		job := &BatchJob{
+			ID:        randID("batch"),
+			Status:    "running",
+			Total:     len(items),
+			CreatedAt: time.Now().UTC().Format(time.RFC3339),
+		}
+		batchMu.Lock()
+		if len(batchOrder) >= 10 {
+			oldest := batchOrder[0]
+			batchOrder = batchOrder[1:]
+			delete(batchJobs, oldest)
+		}
+		batchJobs[job.ID] = job
+		batchOrder = append(batchOrder, job.ID)
+		batchMu.Unlock()
+
+		go func() {
+			for i, item := range items {
+				reqBody, _ := json.Marshal(item)
+				req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(reqBody))
+				req.Header.Set("Content-Type", "application/json")
+				if b.cfg.BridgeToken != "" {
+					req.Header.Set("Authorization", "Bearer "+b.cfg.BridgeToken)
+				}
+				rec := httptest.NewRecorder()
+				b.ServeHTTP(rec, req)
+				var respObj any
+				if json.Unmarshal(rec.Body.Bytes(), &respObj) != nil {
+					respObj = rec.Body.String()
+				}
+				batchMu.Lock()
+				job.Results = append(job.Results, map[string]any{"index": i, "status": rec.Code, "response": respObj})
+				job.Completed = i + 1
+				batchMu.Unlock()
+			}
+			batchMu.Lock()
+			job.Status = "completed"
+			job.FinishedAt = time.Now().UTC().Format(time.RFC3339)
+			batchMu.Unlock()
+			b.fireWebhookEvent("batch.completed", map[string]any{"batch_id": job.ID, "total": job.Total})
+		}()
+		writeJSON(w, http.StatusAccepted, job)
+		return
+	}
+
+	id := strings.TrimPrefix(r.URL.Path, "/v1/batch/")
+	batchMu.Lock()
+	job, ok := batchJobs[id]
+	var cp BatchJob
+	if ok {
+		cp = *job
+	}
+	batchMu.Unlock()
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": map[string]any{"message": "batch not found", "type": "invalid_request_error", "code": "not_found"}})
+		return
+	}
+	if r.URL.Query().Get("format") == "jsonl" {
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		for _, res := range cp.Results {
+			b, _ := json.Marshal(res)
+			_, _ = w.Write(append(b, '\n'))
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, cp)
+}
+

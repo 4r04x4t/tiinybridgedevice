@@ -1,0 +1,359 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+)
+
+type ModelTestPrompt struct {
+	Name   string `json:"name"`
+	Prompt string `json:"prompt"`
+	Expect string `json:"expect,omitempty"`
+}
+
+type ModelTestResult struct {
+	Model            string  `json:"model"`
+	PromptName       string  `json:"prompt_name"`
+	Status           int     `json:"status"`
+	LatencyMS        int64   `json:"latency_ms"`
+	CompletionTokens int64   `json:"completion_tokens"`
+	TokensPerSec     float64 `json:"tokens_per_sec"`
+	Passed           bool    `json:"passed"`
+	Excerpt          string  `json:"excerpt,omitempty"`
+	Error            string  `json:"error,omitempty"`
+}
+
+type ModelTestRun struct {
+	ID         string            `json:"run_id"`
+	Suite      string            `json:"suite"`
+	Models     []string          `json:"models"`
+	Status     string            `json:"status"`
+	StartedAt  string            `json:"started_at"`
+	FinishedAt string            `json:"finished_at,omitempty"`
+	Current    string            `json:"current,omitempty"`
+	Results    []ModelTestResult `json:"results"`
+	cancel     context.CancelFunc
+	subs       map[chan string]struct{}
+}
+
+var (
+	modelTestMu   sync.Mutex
+	modelTestRuns = map[string]*ModelTestRun{}
+	modelTestOrder []string
+	modelTestActive bool
+)
+
+var builtinTestSuites = map[string][]ModelTestPrompt{
+	"smoke": {
+		{Name: "alive", Prompt: "Reply with just: OK", Expect: `(?i)\bok\b`},
+	},
+	"multilingual": {
+		{Name: "hungarian", Prompt: "Írj egy rövid mondatot magyarul az árvíztűrő tükörfúrógépről.", Expect: `(?i)(árvíz|tükör|magyar|\w+)`},
+	},
+	"coding": {
+		{Name: "go_reverse", Prompt: "Write a short Go function to reverse a slice.", Expect: `func`},
+	},
+	"reasoning": {
+		{Name: "widgets", Prompt: "If 3 machines take 3 minutes to make 3 widgets, how many minutes do 100 machines take to make 100 widgets? Reply with the number.", Expect: `\b3\b`},
+	},
+}
+
+func (b *Bridge) handleRouterModelTest(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, "/router/modeltest")
+	path = strings.Trim(path, "/")
+
+	if path == "" {
+		switch r.Method {
+		case http.MethodGet:
+			modelTestMu.Lock()
+			list := make([]*ModelTestRun, 0, len(modelTestOrder))
+			for _, id := range modelTestOrder {
+				if run, ok := modelTestRuns[id]; ok {
+					list = append(list, run)
+				}
+			}
+			modelTestMu.Unlock()
+			writeJSON(w, http.StatusOK, map[string]any{"runs": list})
+		case http.MethodPost:
+			b.startModelTestRun(w, r)
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+		return
+	}
+
+	parts := strings.Split(path, "/")
+	runID := parts[0]
+	isEvents := len(parts) == 2 && parts[1] == "events"
+
+	modelTestMu.Lock()
+	run, ok := modelTestRuns[runID]
+	modelTestMu.Unlock()
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "modeltest run not found"})
+		return
+	}
+
+	if isEvents {
+		b.streamModelTestEvents(w, r, run)
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		if r.URL.Query().Get("format") == "markdown" {
+			w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+			_, _ = w.Write([]byte(formatModelTestMarkdown(run)))
+			return
+		}
+		modelTestMu.Lock()
+		cp := *run
+		modelTestMu.Unlock()
+		writeJSON(w, http.StatusOK, cp)
+	case http.MethodDelete:
+		modelTestMu.Lock()
+		if run.cancel != nil {
+			run.cancel()
+		}
+		run.Status = "canceled"
+		modelTestMu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]any{"run_id": runID, "status": "canceled"})
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+func (b *Bridge) startModelTestRun(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Models        []string          `json:"models"`
+		Suite         string            `json:"suite"`
+		Prompts       []ModelTestPrompt `json:"prompts"`
+		TimeoutPerSec int               `json:"timeout_per_sec"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 128*1024)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid json"})
+		return
+	}
+	if len(req.Models) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "models array is required"})
+		return
+	}
+	prompts := req.Prompts
+	suite := strings.TrimSpace(req.Suite)
+	if len(prompts) == 0 {
+		if suite == "" {
+			suite = "smoke"
+		}
+		p, ok := builtinTestSuites[suite]
+		if !ok {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unknown suite (use smoke|multilingual|coding|reasoning)"})
+			return
+		}
+		prompts = p
+	}
+	if req.TimeoutPerSec <= 0 {
+		req.TimeoutPerSec = 45
+	}
+
+	modelTestMu.Lock()
+	if modelTestActive {
+		modelTestMu.Unlock()
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "another modeltest run is already active"})
+		return
+	}
+	modelTestActive = true
+	runCtx, cancel := context.WithCancel(context.Background())
+	run := &ModelTestRun{
+		ID:        randID("mtest"),
+		Suite:     suite,
+		Models:    req.Models,
+		Status:    "running",
+		StartedAt: time.Now().UTC().Format(time.RFC3339),
+		subs:      map[chan string]struct{}{},
+		cancel:    cancel,
+	}
+	if len(modelTestOrder) >= 10 {
+		oldest := modelTestOrder[0]
+		modelTestOrder = modelTestOrder[1:]
+		delete(modelTestRuns, oldest)
+	}
+	modelTestRuns[run.ID] = run
+	modelTestOrder = append(modelTestOrder, run.ID)
+	modelTestMu.Unlock()
+
+	go b.executeModelTestRun(runCtx, run, prompts, time.Duration(req.TimeoutPerSec)*time.Second)
+	writeJSON(w, http.StatusAccepted, map[string]any{"run_id": run.ID, "status": "running"})
+}
+
+func (b *Bridge) publishModelTestEvent(run *ModelTestRun, ev string) {
+	modelTestMu.Lock()
+	for ch := range run.subs {
+		select {
+		case ch <- ev:
+		default:
+		}
+	}
+	modelTestMu.Unlock()
+}
+
+func (b *Bridge) executeModelTestRun(ctx context.Context, run *ModelTestRun, prompts []ModelTestPrompt, perTimeout time.Duration) {
+	defer func() {
+		modelTestMu.Lock()
+		if run.Status == "running" {
+			run.Status = "completed"
+		}
+		run.FinishedAt = time.Now().UTC().Format(time.RFC3339)
+		run.Current = ""
+		modelTestActive = false
+		for ch := range run.subs {
+			close(ch)
+		}
+		run.subs = map[chan string]struct{}{}
+		modelTestMu.Unlock()
+	}()
+
+	for _, model := range run.Models {
+		if ctx.Err() != nil {
+			return
+		}
+		modelTestMu.Lock()
+		run.Current = model
+		modelTestMu.Unlock()
+		b.publishModelTestEvent(run, fmt.Sprintf(`{"event":"model_start","model":%q}`, model))
+
+		for _, p := range prompts {
+			if ctx.Err() != nil {
+				return
+			}
+			pCtx, pCancel := context.WithTimeout(ctx, perTimeout)
+			t0 := time.Now()
+			body, _ := json.Marshal(map[string]any{
+				"model":      model,
+				"messages":   []map[string]string{{"role": "user", "content": p.Prompt}},
+				"max_tokens": 256,
+				"stream":     false,
+			})
+			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body)).WithContext(pCtx)
+			req.Header.Set("Content-Type", "application/json")
+			if b.cfg.BridgeToken != "" {
+				req.Header.Set("Authorization", "Bearer "+b.cfg.BridgeToken)
+			}
+			rec := httptest.NewRecorder()
+			b.ServeHTTP(rec, req)
+			pCancel()
+			elapsed := time.Since(t0)
+
+			res := ModelTestResult{
+				Model:      model,
+				PromptName: p.Name,
+				Status:     rec.Code,
+				LatencyMS:  elapsed.Milliseconds(),
+			}
+			var parsed map[string]any
+			if json.Unmarshal(rec.Body.Bytes(), &parsed) == nil {
+				if usage, ok := parsed["usage"].(map[string]any); ok {
+					res.CompletionTokens = int64FromAny(usage["completion_tokens"])
+				}
+				if choices, ok := parsed["choices"].([]any); ok && len(choices) > 0 {
+					if c0, ok := choices[0].(map[string]any); ok {
+						if msg, ok := c0["message"].(map[string]any); ok {
+							txt, _ := msg["content"].(string)
+							if len(txt) > 180 {
+								res.Excerpt = txt[:180] + "..."
+							} else {
+								res.Excerpt = txt
+							}
+							if p.Expect == "" {
+								res.Passed = rec.Code == 200 && strings.TrimSpace(txt) != ""
+							} else if re, rErr := regexp.Compile(p.Expect); rErr == nil {
+								res.Passed = rec.Code == 200 && re.MatchString(txt)
+							}
+						}
+					}
+				}
+				if errObj, ok := parsed["error"].(map[string]any); ok {
+					res.Error, _ = errObj["message"].(string)
+				}
+			}
+			if res.CompletionTokens > 0 && elapsed.Seconds() > 0 {
+				res.TokensPerSec = float64(res.CompletionTokens) / elapsed.Seconds()
+			}
+
+			modelTestMu.Lock()
+			run.Results = append(run.Results, res)
+			modelTestMu.Unlock()
+			evBytes, _ := json.Marshal(res)
+			b.publishModelTestEvent(run, string(evBytes))
+		}
+
+		// Always unload NPU model between sequential models to keep RAM/NPU clean.
+		if !strings.HasPrefix(model, "hf.co/") {
+			if base := b.activeDeviceURL(); base != nil {
+				_, _, _ = b.callDevice(context.Background(), base, http.MethodPost, "/api/v1/models/"+model+"/stop", base.Host, []byte(`{}`))
+			}
+		}
+	}
+}
+
+func (b *Bridge) streamModelTestEvents(w http.ResponseWriter, r *http.Request, run *ModelTestRun) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	ch := make(chan string, 16)
+	modelTestMu.Lock()
+	if run.Status != "running" {
+		modelTestMu.Unlock()
+		raw, _ := json.Marshal(run)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", raw)
+		flusher.Flush()
+		return
+	}
+	run.subs[ch] = struct{}{}
+	modelTestMu.Unlock()
+
+	for {
+		select {
+		case <-r.Context().Done():
+			modelTestMu.Lock()
+			delete(run.subs, ch)
+			modelTestMu.Unlock()
+			return
+		case msg, open := <-ch:
+			if !open {
+				return
+			}
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", msg)
+			flusher.Flush()
+		}
+	}
+}
+
+func formatModelTestMarkdown(run *ModelTestRun) string {
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("# ModelTest %s (suite: %s, status: %s)\n\n", run.ID, run.Suite, run.Status))
+	sb.WriteString("| Model | Prompt | Status | Latency (ms) | tok/s | Passed |\n")
+	sb.WriteString("|---|---|---:|---:|---:|:---:|\n")
+	modelTestMu.Lock()
+	for _, r := range run.Results {
+		pass := "❌"
+		if r.Passed {
+			pass = "✅"
+		}
+		sb.WriteString(fmt.Sprintf("| %s | %s | %d | %d | %.1f | %s |\n", r.Model, r.PromptName, r.Status, r.LatencyMS, r.TokensPerSec, pass))
+	}
+	modelTestMu.Unlock()
+	return sb.String()
+}
+
