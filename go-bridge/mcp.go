@@ -9,8 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
-	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -294,243 +292,32 @@ func (b *Bridge) dispatchMCP(ctx context.Context, req mcpRequest) *mcpResponse {
 }
 
 func (b *Bridge) executeMCPTool(ctx context.Context, name string, args map[string]any) map[string]any {
-	switch name {
-	case "route_set":
-		client, _ := args["client"].(string)
-		mode, _ := args["mode"].(string)
-		duration := ""
-		if value, ok := args["for"]; ok {
-			parsed, valid := value.(string)
-			if !valid {
-				return mcpTextResult("Invalid route duration: expected string", true)
-			}
-			duration = parsed
-		}
-		route, err := b.routes.Set(client, mode, duration)
-		if err != nil {
-			return mcpTextResult(err.Error(), true)
-		}
-		out, _ := json.Marshal(route)
-		return mcpTextResult(string(out), false)
-
-	case "tiiny_health":
-		b.refreshTransport(ctx)
-		b.state.mu.RLock()
-		payload := map[string]any{
-			"status":           "ok",
-			"active_transport": b.state.activeTransport,
-			"usb_reachable":    b.state.usbReachable,
-			"wifi_reachable":   b.state.wifiReachable,
-			"tailscale_ip":     detectTailscaleIP(),
-			"watchdog":         b.state.watchdog,
-		}
-		b.state.mu.RUnlock()
-		out, _ := json.MarshalIndent(payload, "", "  ")
-		return mcpTextResult(string(out), false)
-
-	case "tiiny_stats":
-		out, _ := json.MarshalIndent(b.tokens.Snapshot(), "", "  ")
-		return mcpTextResult(string(out), false)
-
-	case "tiiny_list_models":
-		code, raw, err := b.tgCallTiiny(ctx, http.MethodGet, "/v1/models", b.openaiURL.Host, nil)
-		if err != nil {
-			return mcpTextResult("Error: "+err.Error(), true)
-		}
-		if code >= 400 {
-			return mcpTextResult(fmt.Sprintf("HTTP %d: %s", code, string(raw)), true)
-		}
-		if norm, nErr := normalizeModelsBytes(raw); nErr == nil {
-			raw = norm
-		}
-		return mcpTextResult(string(raw), false)
-
-	case "tiiny_model_control":
-		action, _ := args["action"].(string)
-		modelID, _ := args["model_id"].(string)
-		if action == "interrupt_all" {
-			return mcpTextResult(b.tgInterruptAll(ctx), false)
-		}
-		if action == "start" || action == "stop" {
-			return mcpTextResult(b.tgControlModel(ctx, modelID, action), false)
-		}
-		return mcpTextResult("Unsupported action: "+action, true)
-
-	case "tiiny_chat":
-		return b.executeMCPChat(ctx, args)
-
-	case "tiiny_npu_status":
-		base := b.activeDeviceURL()
-		if base == nil {
-			return mcpTextResult("No Tiiny device URL configured", true)
-		}
-		code, raw, err := b.callDevice(ctx, base, http.MethodGet, "/api/v1/npu/status", base.Host, nil)
-		if err != nil || code >= 400 {
-			return mcpTextResult(fmt.Sprintf("NPU status failed (http=%d err=%v): %s", code, err, strings.TrimSpace(string(raw))), true)
-		}
-		return mcpTextResult(string(raw), false)
-
-	case "tiiny_vault_query":
-		q, _ := args["question"].(string)
-		if strings.TrimSpace(q) == "" {
-			return mcpTextResult("Missing required argument: question", true)
-		}
-		base := b.activeDeviceURL()
-		if base == nil {
-			return mcpTextResult("No Tiiny device URL configured", true)
-		}
-		code, raw, err := b.callDevice(ctx, base, http.MethodGet, "/kb/query?question="+url.QueryEscape(strings.TrimSpace(q)), "kb.tiiny.local", nil)
-		if err != nil || code >= 400 {
-			return mcpTextResult(fmt.Sprintf("Vault query failed (http=%d err=%v): %s", code, err, strings.TrimSpace(string(raw))), true)
-		}
-		return mcpTextResult(string(raw), false)
-
-	case "tiiny_sys_status":
-		base := b.activeDeviceURL()
-		if base == nil {
-			return mcpTextResult("No Tiiny device URL configured", true)
-		}
-		_, stRaw, _ := b.callDevice(ctx, base, http.MethodGet, "/api/v1/sys/status", base.Host, nil)
-		_, acRaw, _ := b.callDevice(ctx, base, http.MethodGet, "/api/v1/sys/ac_power/", base.Host, nil)
-		return mcpTextResult(fmt.Sprintf("sys_status=%s\nac_power=%s", strings.TrimSpace(string(stRaw)), strings.TrimSpace(string(acRaw))), false)
-
-	case "tiiny_webapp_control":
-		base := b.activeDeviceURL()
-		if base == nil {
-			return mcpTextResult("No Tiiny device URL configured", true)
-		}
-		act, _ := args["action"].(string)
-		wname, _ := args["name"].(string)
-		switch act {
-		case "list":
-			_, raw, err := b.callDevice(ctx, base, http.MethodGet, "/api/v1/webapp/", base.Host, nil)
-			if err != nil {
-				return mcpTextResult(err.Error(), true)
-			}
-			return mcpTextResult(string(raw), false)
-		case "running":
-			_, raw, err := b.callDevice(ctx, base, http.MethodGet, "/api/v1/webapp/running", base.Host, nil)
-			if err != nil {
-				return mcpTextResult(err.Error(), true)
-			}
-			return mcpTextResult(string(raw), false)
-		case "start", "stop":
-			if strings.TrimSpace(wname) == "" {
-				return mcpTextResult("Missing required argument: name", true)
-			}
-			body, _ := json.Marshal(map[string]string{"name": strings.TrimSpace(wname)})
-			code, raw, err := b.callDevice(ctx, base, http.MethodPost, "/api/v1/webapp/"+act, base.Host, body)
-			if err != nil || code >= 400 {
-				return mcpTextResult(fmt.Sprintf("HTTP %d err=%v: %s", code, err, string(raw)), true)
-			}
-			return mcpTextResult(string(raw), false)
-		default:
-			return mcpTextResult("Unknown action: "+act, true)
-		}
-
-	case "tiiny_generate_image":
-		prompt, _ := args["prompt"].(string)
-		model, _ := args["model"].(string)
-		size, _ := args["size"].(string)
-		if strings.TrimSpace(prompt) == "" {
-			return mcpTextResult("Missing required argument: prompt", true)
-		}
-		if strings.TrimSpace(model) == "" {
-			model = b.pickInstalledModelByType(ctx, "text-to-image", "image")
-		}
-		if strings.TrimSpace(model) == "" {
-			return mcpTextResult("No image generation model installed on Tiiny (pass model explicitly)", true)
-		}
-		if strings.TrimSpace(size) == "" {
-			size = "512x512"
-		}
-		b.ensureModelRunning(ctx, model)
-		body, _ := json.Marshal(map[string]any{"model": model, "prompt": prompt, "n": 1, "size": size})
-		code, raw, err := b.tgCallTiiny(ctx, http.MethodPost, "/v1/images/generations", b.openaiURL.Host, body)
-		if err != nil || code >= 400 {
-			return mcpTextResult(fmt.Sprintf("Image generation failed (http=%d err=%v): %s", code, err, string(raw)), true)
-		}
-		return mcpTextResult(fmt.Sprintf("Generated image (%d bytes) with model %s", len(raw), model), false)
-
-	case "tiiny_tts":
-		input, _ := args["input"].(string)
-		model, _ := args["model"].(string)
-		voice, _ := args["voice"].(string)
-		if strings.TrimSpace(input) == "" {
-			return mcpTextResult("Missing required argument: input", true)
-		}
-		if strings.TrimSpace(model) == "" {
-			model = b.pickInstalledModelByType(ctx, "text-to-speech", "tts")
-		}
-		if strings.TrimSpace(model) == "" {
-			return mcpTextResult("No TTS model installed on Tiiny (pass model explicitly)", true)
-		}
-		b.ensureModelRunning(ctx, model)
-		payload := map[string]any{"model": model, "input": input}
-		if strings.TrimSpace(voice) != "" && !strings.Contains(strings.ToLower(model), "base") {
-			payload["voice"] = voice
-		}
-		body, _ := json.Marshal(payload)
-		code, raw, err := b.tgCallTiiny(ctx, http.MethodPost, "/v1/audio/speech", b.openaiURL.Host, body)
-		if err != nil || code >= 400 {
-			return mcpTextResult(fmt.Sprintf("TTS failed (http=%d err=%v): %s", code, err, string(raw)), true)
-		}
-		return mcpTextResult(fmt.Sprintf("Synthesized %d audio bytes with model %s", len(raw), model), false)
-
-	case "tiiny_model_test":
-		suite, _ := args["suite"].(string)
-		if suite == "" {
-			suite = "smoke"
-		}
-		rawModels, _ := args["models"].([]any)
-		models := make([]string, 0, len(rawModels))
-		for _, m := range rawModels {
-			if s, ok := m.(string); ok && strings.TrimSpace(s) != "" {
-				models = append(models, strings.TrimSpace(s))
-			}
-		}
-		if len(models) == 0 {
-			return mcpTextResult("Missing required argument: models", true)
-		}
-		body, _ := json.Marshal(map[string]any{"suite": suite, "models": models})
-		req := httptest.NewRequest(http.MethodPost, "/router/modeltest", bytes.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		if b.cfg.BridgeToken != "" {
-			req.Header.Set("Authorization", "Bearer "+b.cfg.BridgeToken)
-		}
-		rec := httptest.NewRecorder()
-		b.ServeHTTP(rec, req)
-		return mcpTextResult(rec.Body.String(), rec.Code >= 400)
-
-	case "job_status", "job_result":
-		id, _ := args["job_id"].(string)
-		j, ok := loadAgentJobCheckpoint(id)
-		if !ok {
-			return mcpTextResult("job not found: "+id, true)
-		}
-		out, _ := json.MarshalIndent(j, "", "  ")
-		return mcpTextResult(string(out), false)
-	case "agent_run":
-		agentName, _ := args["agent"].(string)
-		if strings.TrimSpace(agentName) == "" {
-			agentName = "web"
-		}
-		task, _ := args["task"].(string)
-		if strings.TrimSpace(task) == "" {
-			return mcpTextResult("Missing required argument: task", true)
-		}
-		model, _ := args["model"].(string)
-		trace, _ := b.runAgentLoop(ctx, agentName, task, model, "", nil)
-		out, _ := json.MarshalIndent(trace, "", "  ")
-		return mcpTextResult(string(out), trace.Status == "failed")
-	case "local_agent_task":
-		return mcpTextResult("local_agent_task requires `tiiny-bridge --mcp-stdio --mcp-url ...` so PC read-only tools run under the project root", true)
-	default:
+	kind, ok := mcpToolKinds[name]
+	if !ok {
 		if isLocalTokenTool(name) {
 			return executeLocalMCPTool(ctx, resolveProjectRoot(), name, args, b.runBridgeChatForLocalMCP, b.tokens)
 		}
 		return mcpTextResult("Unknown tool: "+name, true)
 	}
+	handlers := [...]mcpToolHandler{
+		b.executeMCPRouteSet,
+		b.executeMCPHealth,
+		b.executeMCPStats,
+		b.executeMCPListModels,
+		b.executeMCPModelControl,
+		b.executeMCPChat,
+		b.executeMCPNPUStatus,
+		b.executeMCPVaultQuery,
+		b.executeMCPSysStatus,
+		b.executeMCPWebAppControl,
+		b.executeMCPGenerateImage,
+		b.executeMCPTTS,
+		b.executeMCPModelTest,
+		b.executeMCPJobStatus,
+		b.executeMCPAgentRun,
+		b.executeMCPLocalAgentTask,
+	}
+	return handlers[kind](ctx, args)
 }
 
 func (b *Bridge) executeMCPChat(ctx context.Context, args map[string]any) map[string]any {
