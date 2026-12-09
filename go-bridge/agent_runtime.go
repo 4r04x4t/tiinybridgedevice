@@ -32,6 +32,7 @@ type AgentDefinition struct {
 	MaxTokens    int      `json:"max_tokens,omitempty"`
 	TimeoutSec   int      `json:"timeout,omitempty"`
 	Egress       string   `json:"egress,omitempty"` // "local" | "web"
+	HTTPHosts    []string `json:"http_hosts,omitempty"`
 	Approvals    []string `json:"approvals,omitempty"`
 	Memory       string   `json:"memory,omitempty"`
 	Output       string   `json:"output,omitempty"`
@@ -382,6 +383,24 @@ func (b *Bridge) buildAgentToolSchemas(def AgentDefinition) []map[string]any {
 			},
 		})
 	}
+	if b.agentToolAllowed(def, "http_request") {
+		out = append(out, map[string]any{
+			"type": "function",
+			"function": map[string]any{
+				"name":        "http_request",
+				"description": "Make an SSRF-safe GET/POST request to an allowlisted public host.",
+				"parameters": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"method": map[string]any{"type": "string"},
+						"url":    map[string]any{"type": "string"},
+						"body":   map[string]any{"type": "string"},
+					},
+					"required": []string{"url"},
+				},
+			},
+		})
+	}
 	return out
 }
 
@@ -391,6 +410,9 @@ func (b *Bridge) executeAgentTool(ctx context.Context, def AgentDefinition, name
 	}
 	if name == "web_search" || name == "web_fetch" {
 		return wrapToolOutputAsData(name, executeBridgeWebTool(ctx, name, argsJSON))
+	}
+	if name == "http_request" {
+		return wrapToolOutputAsData(name, executeAgentHTTPTool(ctx, def, argsJSON))
 	}
 	var args map[string]any
 	_ = json.Unmarshal([]byte(argsJSON), &args)

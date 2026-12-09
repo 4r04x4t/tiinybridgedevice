@@ -2570,3 +2570,38 @@ func TestBuiltinAgents(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentExternalToolsAndRunner(t *testing.T) {
+	// 1. HTTP tool rejects non-allowlisted host and private IPs
+	def := AgentDefinition{
+		Name:      "api-reader",
+		Tools:     []string{"http_request"},
+		Egress:    "web",
+		HTTPHosts: []string{"example.com"},
+	}
+	res1 := executeAgentHTTPTool(context.Background(), def, `{"url":"http://127.0.0.1:9891/"}`)
+	if !strings.Contains(res1, "error:") {
+		t.Fatalf("expected SSRF error for loopback :9891, got %s", res1)
+	}
+	res2 := executeAgentHTTPTool(context.Background(), def, `{"url":"https://evil.org/"}`)
+	if !strings.Contains(res2, "allowlist") {
+		t.Fatalf("expected allowlist error for evil.org, got %s", res2)
+	}
+
+	// 2. External MCP registration
+	if err := registerExternalMCP(ExternalMCPServer{Name: "ext1", URL: "https://mcp.example.com/mcp", Enabled: true}); err != nil {
+		t.Fatalf("registerExternalMCP failed: %v", err)
+	}
+	if len(listExternalMCP()) != 1 {
+		t.Fatalf("expected 1 external MCP server")
+	}
+
+	// 3. PC runner allows only allowlisted commands
+	if _, err := executePCRunnerCommand(context.Background(), t.TempDir(), []string{"echo ok"}, "rm -rf /"); err == nil {
+		t.Fatalf("expected PC runner to reject non-allowlisted command")
+	}
+	out, err := executePCRunnerCommand(context.Background(), t.TempDir(), []string{"echo ok"}, "echo ok")
+	if err != nil || strings.TrimSpace(out) != "ok" {
+		t.Fatalf("expected PC runner allowlisted command to succeed, got out=%q err=%v", out, err)
+	}
+}
