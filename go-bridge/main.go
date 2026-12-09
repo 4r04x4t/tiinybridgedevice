@@ -117,6 +117,7 @@ type Bridge struct {
 	lastAuthRefresh  time.Time
 	healthRegistry   *HealthRegistry
 	circuits         *CircuitBreakers
+	localSessions    *LocalSessionStore
 }
 
 func newBridge(cfg Config) (*Bridge, error) {
@@ -180,6 +181,7 @@ func newBridge(cfg Config) (*Bridge, error) {
 	}
 	bridge.healthRegistry = newHealthRegistry(bridge)
 	bridge.circuits = NewCircuitBreakers()
+	bridge.localSessions = newLocalSessionStore()
 	return bridge, nil
 }
 
@@ -627,6 +629,10 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(r.URL.Path, "/router/modeltest") {
 		b.handleRouterModelTest(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/router/local-session/") {
+		b.handleRouterLocalSession(w, r)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/router/research") {

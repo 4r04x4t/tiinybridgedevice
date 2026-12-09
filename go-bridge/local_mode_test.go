@@ -1,0 +1,133 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestLocalSessionReturnsPCToolCallsAndFinalAnswer(t *testing.T) {
+	var turns int
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		turns++
+		w.Header().Set("Content-Type", "application/json")
+		if turns == 1 {
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"","tool_calls":[{"id":"call-1","function":{"name":"read_file","arguments":"{\"path\":\"main.go\"}"}}]}}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"local answer"}}]}`))
+	}))
+	defer model.Close()
+	bridge, err := newBridge(Config{
+		OpenAIUpstream: model.URL + "/v1",
+		AnthropicUp:    model.URL,
+		OllamaUp:       model.URL,
+		DefaultModel:   "local-model",
+		Timeout:        time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	first := httptest.NewRecorder()
+	bridge.ServeHTTP(first, httptest.NewRequest(http.MethodPost, "/router/local-session/session-1", strings.NewReader(`{"prompt":"review"}`)))
+	if first.Code != http.StatusOK || !strings.Contains(first.Body.String(), `"status":"tool_calls"`) {
+		t.Fatalf("initial session = %d %s", first.Code, first.Body.String())
+	}
+	second := httptest.NewRecorder()
+	bridge.ServeHTTP(second, httptest.NewRequest(http.MethodPost, "/router/local-session/session-1", strings.NewReader(`{"tool_results":[{"id":"call-1","name":"read_file","content":"package main"}]}`)))
+	if second.Code != http.StatusOK || !strings.Contains(second.Body.String(), `"answer":"local answer"`) {
+		t.Fatalf("continued session = %d %s", second.Code, second.Body.String())
+	}
+}
+
+func TestLocalHookFlagOutputAndLongAnswerArtifact(t *testing.T) {
+	root := t.TempDir()
+	if err := enableLocalMode(root, ""); err != nil {
+		t.Fatal(err)
+	}
+	longAnswer := strings.Repeat("x", 9500)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "done", "answer": longAnswer})
+	}))
+	defer server.Close()
+	t.Setenv("TIINY_API_KEY", "test-admin-token")
+	input, _ := json.Marshal(localHookInput{Prompt: "review", SessionID: "session-1", CWD: root})
+	var output bytes.Buffer
+	if code := runLocalHookCommand(server.URL, bytes.NewReader(input), &output); code != 0 {
+		t.Fatalf("hook exit = %d", code)
+	}
+	var decision map[string]any
+	if err := json.Unmarshal(output.Bytes(), &decision); err != nil {
+		t.Fatal(err)
+	}
+	hook := decision["hookSpecificOutput"].(map[string]any)
+	if hook["hookEventName"] != "UserPromptSubmit" || hook["suppressOriginalPrompt"] != true {
+		t.Fatalf("hook decision = %#v", hook)
+	}
+	contextText := hook["additionalContext"].(string)
+	if !strings.Contains(contextText, ".tiiny/answers/") || len(contextText) >= len(longAnswer) {
+		t.Fatalf("long answer preview = %q", contextText)
+	}
+	matches, _ := filepath.Glob(filepath.Join(root, ".tiiny", "answers", "*.md"))
+	if len(matches) != 1 {
+		t.Fatalf("answer artifacts = %#v", matches)
+	}
+}
+
+func TestLocalHookAbsentAndFailurePolicies(t *testing.T) {
+	root := t.TempDir()
+	input, _ := json.Marshal(localHookInput{Prompt: "review", SessionID: "s1", CWD: root})
+	var absent bytes.Buffer
+	if code := runLocalHookCommand("http://127.0.0.1:1", bytes.NewReader(input), &absent); code != 0 {
+		t.Fatalf("disabled hook exit = %d", code)
+	}
+	if absent.Len() != 0 {
+		t.Fatalf("disabled hook wrote %q", absent.String())
+	}
+
+	if err := enableLocalMode(root, ""); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TIINY_API_KEY", "test-admin-token")
+	t.Setenv("TIINY_LOCAL_ON_FAIL", "cloud")
+	var cloud bytes.Buffer
+	runLocalHookCommand("http://127.0.0.1:1", bytes.NewReader(input), &cloud)
+	if cloud.Len() != 0 {
+		t.Fatalf("cloud failure policy wrote %q", cloud.String())
+	}
+	t.Setenv("TIINY_LOCAL_ON_FAIL", "block")
+	var block bytes.Buffer
+	runLocalHookCommand("http://127.0.0.1:1", bytes.NewReader(input), &block)
+	if !strings.Contains(block.String(), `"suppressOriginalPrompt":true`) {
+		t.Fatalf("block failure policy = %s", block.String())
+	}
+}
+
+func TestLocalPCToolsRejectSecretsAndPathEscape(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(root, ".env")
+	_ = os.WriteFile(secret, []byte("TOKEN=never-read"), 0600)
+	for _, call := range []LocalToolCall{
+		{Name: "read_file", Arguments: map[string]any{"path": "../outside"}},
+		{Name: "read_file", Arguments: map[string]any{"path": ".env"}},
+		{Name: "list_dir", Arguments: map[string]any{"path": "../outside"}},
+	} {
+		if _, err := executeLocalPCTool(root, call); err == nil {
+			t.Fatalf("unsafe tool call succeeded: %#v", call)
+		}
+	}
+	content, err := executeLocalPCTool(root, LocalToolCall{Name: "read_file", Arguments: map[string]any{"path": "main.go"}})
+	if err != nil || !strings.Contains(content, "package main") {
+		t.Fatalf("safe read = %q %v", content, err)
+	}
+}

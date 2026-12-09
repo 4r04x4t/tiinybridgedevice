@@ -1,0 +1,41 @@
+# Tiiny Local Mode
+
+Tiiny Local Mode lets a Claude `UserPromptSubmit` hook replace one prompt with a bridge-side local-model answer. The hook never edits project files directly.
+
+## Install
+
+```sh
+export TIINY_API_KEY="<bridge-admin-token>"
+tiiny-bridge --cli local-install
+tiiny-bridge --cli local on
+```
+
+`local-install` merges the shipped hook into `.claude/settings.local.json`, installs the SessionStart reminder and status line, and adds `.tiiny/` to `.gitignore`.
+
+## Controls
+
+```sh
+tiiny-bridge --cli local on
+tiiny-bridge --cli local on --for 2h
+tiiny-bridge --cli local off
+tiiny-bridge --cli local-status
+```
+
+`TIINY_LOCAL_MODE=1` temporarily enables the hook without a state file. Expiry is stored in `.tiiny/local-mode`.
+
+## Hook behavior
+
+- `local-hook` reads the Claude hook JSON from stdin and posts the prompt to `/router/local-session/<session_id>`.
+- The PC client executes only `read_file`, `list_dir`, `grep`, `git_diff`, and `git_log`.
+- Tools are project-root constrained and reject traversal, `.git`, `.env`, credentials, keys, and common secret files.
+- Responses over 9,000 characters are saved under `.tiiny/answers/`.
+- Unified diffs are saved under `.tiiny/patches/`; apply one only after review with `git apply <file>`.
+- The hook emits `hookEventName=UserPromptSubmit` with `suppressOriginalPrompt=true`; when disabled it emits no output.
+
+## Failure and privacy
+
+`TIINY_LOCAL_ON_FAIL` is `block` by default. Set it to `cloud` to emit no block and let the original Claude flow continue. The hook requires `TIINY_API_KEY`; that token is read only from the environment. Session memory is bounded to 20 sessions, 24 messages, and 128 KiB per session.
+
+Local mode has no Claude tool loop, may be slower, and has less reliable tool use and smaller effective context than cloud models. Local prompts and tool results stay off cloud providers, but the local model and bridge see their contents. Markdown rendering by the outer client is not guaranteed.
+
+The full `claude-tiiny` Anthropic gateway is a separate V-LM-3 compatibility path; routing Claude Code to non-Claude models remains unsupported by Anthropic.

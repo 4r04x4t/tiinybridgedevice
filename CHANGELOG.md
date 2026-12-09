@@ -70,6 +70,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed the legacy Python 3 prototype `bridge.py`. The project no longer uses Python anywhere (AGENTS.md invariant 11); the Go bridge is the only implementation.
 
 ### Added
+- Added V-LM-1 Tiiny local hook mode: Claude `UserPromptSubmit`/SessionStart hooks, `local on|off|install`, bounded bridge sessions, read-only PC tools, `.tiiny` patch/answer artifacts, and block/cloud failure policies.
 - Added `tiiny-bridge cli use <local|cloud|auto> --tools ... [--for ...]` (`SW-4`), including prior-mode lookup, exact change summaries, and ready-to-run undo commands.
 - Added SW-5 switch safety: JSON-editable per-client route aliases, local `X-EGRESS=local` enforcement with web-tool suppression, and `coding-agent` quality gating for `auto` helper choices.
 - Added `--vision-model` / `TIINY_VISION_MODEL` for Q1 `tiiny-auto` image requests, with `--default-model` fallback and served-by visibility.

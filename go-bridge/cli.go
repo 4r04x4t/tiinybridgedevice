@@ -65,6 +65,18 @@ func runRemoteCLI(baseURL, token string, args []string) int {
 
 	cmd := args[0]
 	rest := args[1:]
+	switch cmd {
+	case "local-hook":
+		return runLocalHookCommand(baseURL, os.Stdin, os.Stdout)
+	case "local-install":
+		return runLocalInstall()
+	case "local-status":
+		return runLocalStatus()
+	case "local-session-start":
+		return runLocalSessionStart(os.Stdout)
+	case "local":
+		return runLocalControl(rest)
+	}
 	if cmd == "hf-upload" {
 		if len(rest) < 2 {
 			fmt.Fprintln(os.Stderr, "usage: hf-upload <local_merged.gguf> <model_name>")
@@ -371,6 +383,7 @@ Commands:
   client-config <codex|claude|opencode|mcp> [model]
   route [client [local|cloud|auto] [duration]]
   use <local|cloud|auto> --tools <name[,name...]> [--for 2h]
+  local on [--for 2h] | local off | local-install | local-status | local-hook
   power [on|off] | apps | webapp-start <name> | webapp-stop <name>`)
 }
 

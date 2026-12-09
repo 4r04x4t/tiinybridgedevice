@@ -193,6 +193,7 @@ Ideas distilled from community Tiiny tools (`0xStian/tiiny-control-panel`, `thez
 35. **Deterministic Route Expiry** — route TTLs use an injectable store clock and revert to `local` at the exact expiry boundary.
 36. **SW-5 Switch Safety** — per-client JSON alias editing, local egress enforcement, web-tool suppression, and coding-agent quality gating for `auto`.
 37. **One-command Route Switching (`SW-4`)** — `cli use` changes multiple named tool clients, accepts TTLs, prints exact previous/current values, and emits undo commands.
+38. **Tiiny Local Hook (`V-LM-1`)** — Claude hook interception, bounded local agent sessions, default-deny read-only PC tools, `.tiiny` artifacts, expiry, and block/cloud failure policy.
 
 ### Future Lightweight Enhancements (Planned Roadmap)
 - **WireGuard Client QR Code in WebUI:** zero-dependency client-side SVG/canvas QR rendering alongside the `.conf` download/copy controls.

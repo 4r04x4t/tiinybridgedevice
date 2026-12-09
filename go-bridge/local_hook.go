@@ -1,0 +1,360 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const localHookTimeout = 300 * time.Second
+
+type localHookInput struct {
+	Prompt        string `json:"prompt"`
+	SessionID     string `json:"session_id"`
+	CWD           string `json:"cwd"`
+	HookEventName string `json:"hook_event_name"`
+}
+
+type localSessionResponse struct {
+	Status    string          `json:"status"`
+	Answer    string          `json:"answer,omitempty"`
+	Model     string          `json:"model,omitempty"`
+	ToolCalls []LocalToolCall `json:"tool_calls,omitempty"`
+	Usage     any             `json:"usage,omitempty"`
+}
+
+type localModeState struct {
+	Enabled   bool      `json:"enabled"`
+	ExpiresAt time.Time `json:"expires_at,omitempty"`
+}
+
+func runLocalHookCommand(baseURL string, input io.Reader, output io.Writer) int {
+	var hook localHookInput
+	decoder := json.NewDecoder(io.LimitReader(input, 4*1024*1024))
+	if err := decoder.Decode(&hook); err != nil {
+		writeLocalHookFailure(output, "invalid hook JSON: "+err.Error())
+		return 0
+	}
+	root := hook.CWD
+	if root == "" {
+		root, _ = os.Getwd()
+	}
+	enabled, _, err := localModeEnabled(root)
+	if err != nil || !enabled {
+		if err != nil && strings.EqualFold(os.Getenv("TIINY_LOCAL_ON_FAIL"), "block") {
+			writeLocalHookFailure(output, err.Error())
+		}
+		return 0
+	}
+	token := strings.TrimSpace(os.Getenv("TIINY_API_KEY"))
+	if token == "" {
+		return handleLocalHookFailure(output, fmt.Errorf("TIINY_API_KEY is required for Tiiny local mode"))
+	}
+	sessionID := hook.SessionID
+	if sessionID == "" {
+		sessionID = strconv.FormatInt(time.Now().UnixNano(), 10)
+	}
+	answer, err := runLocalAgentLoop(baseURL, token, root, sessionID, hook.Prompt)
+	if err != nil {
+		return handleLocalHookFailure(output, err)
+	}
+	context, err := persistLocalHookAnswer(root, answer)
+	if err != nil {
+		return handleLocalHookFailure(output, err)
+	}
+	return writeLocalHookContext(output, context)
+}
+
+func handleLocalHookFailure(output io.Writer, err error) int {
+	if strings.EqualFold(os.Getenv("TIINY_LOCAL_ON_FAIL"), "cloud") {
+		return 0
+	}
+	writeLocalHookFailure(output, err.Error())
+	return 0
+}
+
+func writeLocalHookFailure(output io.Writer, reason string) {
+	writeLocalHookContext(output, "Tiiny local mode blocked this prompt: "+reason+". Re-enable cloud mode with `tiiny-bridge cli local off`, or fix Tiiny and retry.")
+}
+
+func writeLocalHookContext(output io.Writer, context string) int {
+	_ = json.NewEncoder(output).Encode(map[string]any{
+		"hookSpecificOutput": map[string]any{
+			"hookEventName":          "UserPromptSubmit",
+			"suppressOriginalPrompt": true,
+			"additionalContext":      context,
+		},
+	})
+	return 0
+}
+
+func localModeEnabled(root string) (bool, time.Time, error) {
+	if os.Getenv("TIINY_LOCAL_MODE") == "1" {
+		return true, time.Time{}, nil
+	}
+	raw, err := os.ReadFile(filepath.Join(root, ".tiiny", "local-mode"))
+	if os.IsNotExist(err) {
+		return false, time.Time{}, nil
+	}
+	if err != nil {
+		return false, time.Time{}, err
+	}
+	var state localModeState
+	if err := json.Unmarshal(raw, &state); err != nil {
+		return false, time.Time{}, fmt.Errorf("invalid .tiiny/local-mode: %w", err)
+	}
+	if state.ExpiresAt.IsZero() {
+		return state.Enabled, state.ExpiresAt, nil
+	}
+	if !time.Now().Before(state.ExpiresAt) {
+		_ = os.Remove(filepath.Join(root, ".tiiny", "local-mode"))
+		return false, state.ExpiresAt, nil
+	}
+	return state.Enabled, state.ExpiresAt, nil
+}
+
+func runLocalAgentLoop(baseURL, token, root, sessionID, prompt string) (string, error) {
+	request := map[string]any{"prompt": prompt, "model": os.Getenv("TIINY_LOCAL_MODEL")}
+	client := &http.Client{Timeout: localHookTimeout}
+	for step := 0; step < 8; step++ {
+		response, err := postLocalSession(client, baseURL, token, sessionID, request)
+		if err != nil {
+			return "", err
+		}
+		if response.Status == "done" {
+			return response.Answer, nil
+		}
+		if response.Status != "tool_calls" || len(response.ToolCalls) == 0 {
+			return "", fmt.Errorf("invalid local session response status %q", response.Status)
+		}
+		results := make([]LocalToolResult, 0, len(response.ToolCalls))
+		for _, call := range response.ToolCalls {
+			content, toolErr := executeLocalPCTool(root, call)
+			if toolErr != nil {
+				content = "error: " + toolErr.Error()
+			}
+			results = append(results, LocalToolResult{ID: call.ID, Name: call.Name, Content: content})
+		}
+		request = map[string]any{"tool_results": results}
+	}
+	return "", fmt.Errorf("local agent exceeded its bounded 8-step tool loop")
+}
+
+func postLocalSession(client *http.Client, baseURL, token, sessionID string, payload any) (localSessionResponse, error) {
+	raw, _ := json.Marshal(payload)
+	endpoint := strings.TrimRight(baseURL, "/") + "/router/local-session/" + url.PathEscape(sessionID)
+	request, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(raw))
+	if err != nil {
+		return localSessionResponse{}, err
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("X-EGRESS", "local")
+	response, err := client.Do(request)
+	if err != nil {
+		return localSessionResponse{}, err
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(response.Body, 4*1024*1024+1))
+	if err != nil {
+		return localSessionResponse{}, err
+	}
+	if response.StatusCode >= http.StatusBadRequest {
+		return localSessionResponse{}, fmt.Errorf("bridge HTTP %d: %s", response.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var result localSessionResponse
+	if err := json.Unmarshal(body, &result); err != nil {
+		return localSessionResponse{}, err
+	}
+	return result, nil
+}
+
+func persistLocalHookAnswer(root, answer string) (string, error) {
+	if len(answer) <= 9000 {
+		return withLocalPatchNote(root, answer)
+	}
+	dir := filepath.Join(root, ".tiiny", "answers")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	name := time.Now().UTC().Format("20060102T150405Z") + ".md"
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte(answer), 0600); err != nil {
+		return "", err
+	}
+	preview := answer
+	if len(preview) > 800 {
+		preview = preview[:800] + "..."
+	}
+	return withLocalPatchNote(root, fmt.Sprintf("%s\n\nFull Tiiny answer: %s", preview, filepath.ToSlash(path)))
+}
+
+func withLocalPatchNote(root, answer string) (string, error) {
+	patch := extractUnifiedDiff(answer)
+	if patch == "" {
+		return answer, nil
+	}
+	dir := filepath.Join(root, ".tiiny", "patches")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	matches, _ := filepath.Glob(filepath.Join(dir, "*.diff"))
+	path := filepath.Join(dir, fmt.Sprintf("%03d.diff", len(matches)+1))
+	if err := os.WriteFile(path, []byte(patch), 0600); err != nil {
+		return "", err
+	}
+	return answer + fmt.Sprintf("\n\nProposed patch saved to %s. Review it, then apply explicitly with `git apply %s`.", filepath.ToSlash(path), filepath.ToSlash(path)), nil
+}
+
+func extractUnifiedDiff(answer string) string {
+	fenced := regexp.MustCompile("(?s)```diff\\s*(.*?)```")
+	if match := fenced.FindStringSubmatch(answer); len(match) == 2 {
+		return strings.TrimSpace(match[1]) + "\n"
+	}
+	index := strings.Index(answer, "diff --git ")
+	if index >= 0 {
+		return strings.TrimSpace(answer[index:]) + "\n"
+	}
+	return ""
+}
+
+func runLocalControl(args []string) int {
+	root, _ := os.Getwd()
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: local on [--for duration] | local off | local-install | local-status | local-session-start | local-hook")
+		return 2
+	}
+	switch args[0] {
+	case "on":
+		var duration string
+		for i := 1; i < len(args); i++ {
+			if args[i] == "--for" && i+1 < len(args) {
+				i++
+				duration = args[i]
+			}
+		}
+		if err := enableLocalMode(root, duration); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		ensureTiinyGitignore(root)
+		return 0
+	case "off":
+		_ = os.Remove(filepath.Join(root, ".tiiny", "local-mode"))
+		return 0
+	default:
+		fmt.Fprintln(os.Stderr, "unknown local action")
+		return 2
+	}
+}
+
+func enableLocalMode(root, duration string) error {
+	state := localModeState{Enabled: true}
+	if duration != "" {
+		ttl, err := time.ParseDuration(duration)
+		if err != nil || ttl <= 0 {
+			return fmt.Errorf("invalid --for duration %q", duration)
+		}
+		state.ExpiresAt = time.Now().Add(ttl).UTC()
+	}
+	dir := filepath.Join(root, ".tiiny")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	raw, _ := json.Marshal(state)
+	return os.WriteFile(filepath.Join(dir, "local-mode"), raw, 0600)
+}
+
+func ensureTiinyGitignore(root string) {
+	path := filepath.Join(root, ".gitignore")
+	raw, _ := os.ReadFile(path)
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.TrimSpace(line) == ".tiiny/" {
+			return
+		}
+	}
+	prefix := ""
+	if len(raw) > 0 && raw[len(raw)-1] != '\n' {
+		prefix = "\n"
+	}
+	_ = os.WriteFile(path, append(raw, []byte(prefix+".tiiny/\n")...), 0600)
+}
+
+func runLocalStatus() int {
+	root, _ := os.Getwd()
+	enabled, _, _ := localModeEnabled(root)
+	if enabled {
+		fmt.Println("TIINY LOCAL")
+	}
+	return 0
+}
+
+func runLocalSessionStart(output io.Writer) int {
+	root, _ := os.Getwd()
+	enabled, _, _ := localModeEnabled(root)
+	if !enabled {
+		return 0
+	}
+	_ = json.NewEncoder(output).Encode(map[string]any{
+		"hookSpecificOutput": map[string]any{
+			"hookEventName":     "SessionStart",
+			"additionalContext": "TIINY LOCAL is enabled for this project. Read/search with local tools and never edit files directly from hook mode.",
+		},
+	})
+	return 0
+}
+
+func installLocalHookSettings(root string) error {
+	settingsPath := filepath.Join(root, ".claude", "settings.local.json")
+	settings := map[string]any{}
+	if raw, err := os.ReadFile(settingsPath); err == nil {
+		_ = json.Unmarshal(raw, &settings)
+	}
+	hook := func(command string) []any {
+		return []any{map[string]any{"hooks": []any{map[string]any{
+			"type": "command", "command": command, "timeout": 300, "onFailure": "block",
+		}}}}
+	}
+	settings["hooks"] = mergeClaudeHooks(settings["hooks"], map[string]any{
+		"UserPromptSubmit": hook("tiiny-bridge --cli local-hook"),
+		"SessionStart":     hook("tiiny-bridge --cli local-session-start"),
+	})
+	settings["statusLine"] = map[string]any{
+		"type": "command", "command": "tiiny-bridge --cli local-status",
+	}
+	if err := os.MkdirAll(filepath.Dir(settingsPath), 0700); err != nil {
+		return err
+	}
+	raw, _ := json.MarshalIndent(settings, "", "  ")
+	return os.WriteFile(settingsPath, append(raw, '\n'), 0600)
+}
+
+func mergeClaudeHooks(existing any, additions map[string]any) any {
+	hooks, _ := existing.(map[string]any)
+	if hooks == nil {
+		hooks = make(map[string]any)
+	}
+	for name, value := range additions {
+		hooks[name] = value
+	}
+	return hooks
+}
+
+func runLocalInstall() int {
+	root, _ := os.Getwd()
+	if err := installLocalHookSettings(root); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	ensureTiinyGitignore(root)
+	return 0
+}
