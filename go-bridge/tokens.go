@@ -20,8 +20,18 @@ type TokenStats struct {
 	PromptTokens     int64 `json:"prompt_tokens"`
 	CompletionTokens int64 `json:"completion_tokens"`
 	TotalTokens      int64 `json:"total_tokens"`
-	TrimmedRequests  int64 `json:"trimmed_requests"`
-	clients          map[string]*ClientUsage
+	TrimmedRequests           int64 `json:"trimmed_requests"`
+	EstimatedCloudTokensSaved int64 `json:"estimated_cloud_tokens_saved"`
+	clients                   map[string]*ClientUsage
+}
+
+func (s *TokenStats) RecordSavedTokens(n int) {
+	if s == nil || n <= 0 {
+		return
+	}
+	s.mu.Lock()
+	s.EstimatedCloudTokensSaved += int64(n)
+	s.mu.Unlock()
 }
 
 func (s *TokenStats) Snapshot() map[string]int64 {
@@ -32,7 +42,8 @@ func (s *TokenStats) Snapshot() map[string]int64 {
 		"prompt_tokens":     s.PromptTokens,
 		"completion_tokens": s.CompletionTokens,
 		"total_tokens":      s.TotalTokens,
-		"trimmed_requests":  s.TrimmedRequests,
+		"trimmed_requests":             s.TrimmedRequests,
+		"estimated_cloud_tokens_saved": s.EstimatedCloudTokensSaved,
 	}
 }
 
@@ -44,7 +55,8 @@ func (s *TokenStats) SnapshotWithClients() map[string]any {
 		"prompt_tokens":     s.PromptTokens,
 		"completion_tokens": s.CompletionTokens,
 		"total_tokens":      s.TotalTokens,
-		"trimmed_requests":  s.TrimmedRequests,
+		"trimmed_requests":             s.TrimmedRequests,
+		"estimated_cloud_tokens_saved": s.EstimatedCloudTokensSaved,
 	}
 	if len(s.clients) > 0 {
 		clientsCopy := make(map[string]ClientUsage, len(s.clients))

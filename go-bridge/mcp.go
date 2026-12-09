@@ -30,7 +30,8 @@ type mcpResponse struct {
 }
 
 func mcpToolList() []map[string]any {
-	return []map[string]any{
+	// Note: append local_* token-saving tools below
+	tools := []map[string]any{
 		{
 			"name":        "tiiny_health",
 			"description": "Check Tiiny bridge health, active USB/Wi-Fi transport, Tailscale IP, and Model Watchdog status.",
@@ -144,6 +145,7 @@ func mcpToolList() []map[string]any {
 			},
 		},
 	}
+	return append(tools, mcpLocalTokenToolDefs()...)
 }
 
 func mcpTextResult(text string, isErr bool) map[string]any {
@@ -384,6 +386,9 @@ func (b *Bridge) executeMCPTool(ctx context.Context, name string, args map[strin
 		return mcpTextResult(rec.Body.String(), rec.Code >= 400)
 
 	default:
+		if isLocalTokenTool(name) {
+			return executeLocalMCPTool(ctx, resolveProjectRoot(), name, args, b.runBridgeChatForLocalMCP, b.tokens)
+		}
 		return mcpTextResult("Unknown tool: "+name, true)
 	}
 }
@@ -473,6 +478,19 @@ func runMCPStdio(b *Bridge, remoteURL, bridgeToken string) {
 			continue
 		}
 		if remoteURL != "" {
+			var req mcpRequest
+			if err := json.Unmarshal(line, &req); err == nil && req.Method == "tools/call" {
+				name, _ := req.Params["name"].(string)
+				args, _ := req.Params["arguments"].(map[string]any)
+				if isLocalTokenTool(name) {
+					res := executeLocalMCPTool(context.Background(), resolveProjectRoot(), name, args, func(c context.Context, model, sys, prompt string, maxTok int) (string, error) {
+						return runRemoteChatCompletions(c, client, remoteURL, bridgeToken, model, sys, prompt, maxTok)
+					}, b.tokens)
+					out, _ := json.Marshal(mcpResponse{JSONRPC: "2.0", ID: req.ID, Result: res})
+					fmt.Println(string(out))
+					continue
+				}
+			}
 			respBytes, err := forwardMCPHTTP(client, remoteURL, bridgeToken, line)
 			if err != nil {
 				errResp, _ := json.Marshal(mcpResponse{

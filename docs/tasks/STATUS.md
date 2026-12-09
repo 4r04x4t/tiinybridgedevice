@@ -3,7 +3,7 @@
 Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-hardware`.
 
 | ID | Title | Source | Status | Commit(s) | Tests | Live check needed | Notes |
-|---|---|---|---|---|---|---|---|
+| --- | --- | --- | --- | --- | --- | --- | --- |
 | P1 | Universal `hf.co/` routing on `/v1` | `EXTENSION-PROPOSAL.md#P1` | done | `0e7d88e` | `TestHFRoutingAuthAndGuardrails` | Live `hf.co/` stream | Table-driven `resolveInferenceTarget` |
 | P2 | Auto-start `wa-openwebui` on demand | `EXTENSION-PROPOSAL.md#P2` | done | `0e7d88e` | `TestRouterHFOllamaFallback` | Stopped `wa-openwebui` | Single-flight + 30s up cache |
 | P3 | Memory-fit preflight for GGUF pulls | `EXTENSION-PROPOSAL.md#P3` | done | `0e7d88e` | `TestHFResolveOracleAndSSRF` | Oversize pull | `--ollama-max-model-gb` (default 30) |
@@ -138,7 +138,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | R4 | Tiiny USB `/30` isolation check | `EXTENSION-PROPOSAL-VISION.md#R4` | done | `d9a81c0` | `sh -n scripts/preflight.sh` | Run `preflight.sh` | Documented in `preflight.sh` |
 | R5 | `openwebui_auth_ok` in `/health` | `EXTENSION-PROPOSAL-VISION.md#R5` | done | `d9a81c0` | `go test ./...` | Live `/health` | Exposed in `/health` |
 | R-RES | Deep research `/router/research` | `EXTENSION-PROPOSAL.md#R1` | done | `f788498` | `TestResearchFIMAndPWA` | Live `/router/research` | `research.go` + `/research` |
-| T-AG-4 | MCP tools that save main-model tokens | `EXTENSION-PROPOSAL-VISION.md#T-AG-4` | todo | — | — | Live Claude Code `--mcp-stdio` | `local_*` tools, root allowlist, `CLAUDE.md` & `.claude/agents/local-reader.md` |
+| T-AG-4 | MCP tools that save main-model tokens | `EXTENSION-PROPOSAL-VISION.md#T-AG-4` | done | `T-AG-4` | `TestMCPLocalTokenSavingTools` | Live Claude Code `--mcp-stdio` | `local_*` tools, root allowlist, `CLAUDE.md` & `.claude/agents/local-reader.md` |
 | T-AG-1 | Real Anthropic Messages adapter | `EXTENSION-PROPOSAL-VISION.md#T-AG-1` | todo | — | — | Live Claude Code gateway test | `/anthropic/v1/messages`, `count_tokens`, `models`, SSE + context guard |
 | T-AG-2 | Mode A launcher profile (`claude-tiiny`) | `EXTENSION-PROPOSAL-VISION.md#T-AG-2` | todo | — | — | Live `claude --settings` | `~/.claude/tiiny.json` profile, kill switches, unsupported notice |
 | T-AG-5 | Other agentic program profiles | `EXTENSION-PROPOSAL-VISION.md#T-AG-5` | todo | — | — | Live agent CLI profiles | Codex, OpenCode, Aider, Cline, Continue, Zed, Copilot, Goose, Gemini/Cursor MCP |

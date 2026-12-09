@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Added 7 token-saving local MCP tools (`local_summarize_file`, `local_summarize_dir`, `local_grep_explain`, `local_log_digest`, `local_extract`, `local_draft`, `local_llm`) in [mcp_local_tools.go](go-bridge/mcp_local_tools.go) and [mcp.go](go-bridge/mcp.go) with read-only project-root allowlisting, secret-file exclusion, `estimated_cloud_tokens_saved` tracking in [tokens.go](go-bridge/tokens.go), [CLAUDE.md](CLAUDE.md) delegation guidance, and [.claude/agents/local-reader.md](.claude/agents/local-reader.md) (`T-AG-4`).
+
 ### Security
 - Hardened SSRF protection across `webFetchURL`, `newSafePublicHTTPClient`, and `/router/hf/ollama/pull-url` ([hf_wide.go](go-bridge/hf_wide.go), [webtools.go](go-bridge/webtools.go)): rejects loopback, RFC1918, link-local/metadata, CGNAT (`100.64.0.0/10`), and port `9891` after DNS resolution and on every redirect, with English-only errors (`TestSSRFProtectionAndRedirects`).
 - Fixed R2 OpenWebUI credential rotation lockout risk in [hf_ollama.go](go-bridge/hf_ollama.go): atomic `0600` temp-write + `fsync` + `rename` into `/etc/tiiny-bridge/state/openwebui.cred` now runs before `/api/v1/auths/update/password`, aborts on write failure without `/tmp` fallback, and keeps the new credential on ambiguous post-change errors (`TestOpenWebUIRotationWriteFailureAborts`).

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -1894,5 +1895,87 @@ func TestQ1SmartRoutingAndHeader(t *testing.T) {
 	}
 	if len(gotModels) != 2 || gotModels[0] != "fast-helper" || gotModels[1] != "big-model" {
 		t.Fatalf("unexpected routed models: %#v", gotModels)
+	}
+}
+
+func TestMCPLocalTokenSavingTools(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/models", "/api/v1/models/running":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":[{"id":"test-model","status":"running"}]}`))
+		case "/v1/chat/completions":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"concise local summary"}}],"usage":{"prompt_tokens":12,"completion_tokens":4,"total_tokens":16}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	b, err := newBridge(Config{
+		DeviceIP:       srv.URL[7:],
+		OpenAIUpstream: srv.URL + "/v1",
+		AnthropicUp:    srv.URL,
+		OllamaUp:       srv.URL,
+		DefaultModel:   "test-model",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	root := t.TempDir()
+	t.Setenv("TIINY_MCP_ROOT", root)
+	if err := os.WriteFile(filepath.Join(root, "big.go"), []byte("package demo\nfunc HelloTarget() {}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("SECRET=do-not-read\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify tools/list contains all 7 local_* tools
+	listResp := b.dispatchMCP(context.Background(), mcpRequest{JSONRPC: "2.0", ID: 1, Method: "tools/list"})
+	listBytes, _ := json.Marshal(listResp.Result)
+	for _, toolName := range []string{
+		"local_summarize_file", "local_summarize_dir", "local_grep_explain",
+		"local_log_digest", "local_extract", "local_draft", "local_llm",
+	} {
+		if !strings.Contains(string(listBytes), toolName) {
+			t.Fatalf("missing %s in tools/list", toolName)
+		}
+	}
+
+	// Verify secret file & path escape denial
+	secRes := b.executeMCPTool(context.Background(), "local_summarize_file", map[string]any{"path": ".env"})
+	if isErr, _ := secRes["isError"].(bool); !isErr {
+		t.Fatalf("expected error reading .env, got %#v", secRes)
+	}
+	escRes := b.executeMCPTool(context.Background(), "local_summarize_file", map[string]any{"path": "../../etc/passwd"})
+	if isErr, _ := escRes["isError"].(bool); !isErr {
+		t.Fatalf("expected error on path escape, got %#v", escRes)
+	}
+
+	// Verify valid tool call returns local_tokens & estimated_cloud_tokens_saved
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"local_summarize_file", map[string]any{"path": "big.go", "focus": "HelloTarget"}},
+		{"local_summarize_dir", map[string]any{"path": ".", "glob": "*.go"}},
+		{"local_grep_explain", map[string]any{"pattern": "HelloTarget", "path": "."}},
+		{"local_log_digest", map[string]any{"command_output": "FAIL: TestFoo\nline 2\nline 3"}},
+		{"local_extract", map[string]any{"path": "big.go", "json_schema": `{"type":"object"}`}},
+		{"local_draft", map[string]any{"task": "write readme", "context_paths": []any{"big.go"}}},
+		{"local_llm", map[string]any{"prompt": "hello"}},
+	} {
+		res := b.executeMCPTool(context.Background(), tc.name, tc.args)
+		if isErr, _ := res["isError"].(bool); isErr {
+			t.Fatalf("%s failed: %#v", tc.name, res)
+		}
+		txt := res["content"].([]map[string]any)[0]["text"].(string)
+		if !strings.Contains(txt, "local_tokens") || !strings.Contains(txt, "estimated_cloud_tokens_saved") {
+			t.Fatalf("%s missing savings fields: %s", tc.name, txt)
+		}
 	}
 }
