@@ -22,6 +22,17 @@ type cloudRouteTarget struct {
 	apiKey   string
 }
 
+var cloudAllowedPaths = map[string]bool{
+	"/v1/chat/completions":                true,
+	"/v1/responses":                       true,
+	"/v1/completions":                     true,
+	"/v1/embeddings":                      true,
+	"/v1/models":                          true,
+	"/anthropic/v1/messages":              true,
+	"/anthropic/v1/messages/count_tokens": true,
+	"/anthropic/v1/models":                true,
+}
+
 func (b *Bridge) cloudTarget(r *http.Request) (cloudRouteTarget, error) {
 	switch {
 	case strings.HasPrefix(r.URL.Path, "/anthropic/"), strings.HasPrefix(strings.ToLower(r.Host), "anthropic."):
@@ -90,12 +101,17 @@ func (b *Bridge) applyLocalRouteAndCloudPassthrough(w http.ResponseWriter, r *ht
 	if mode != routeModeCloud {
 		return false
 	}
-	lowerHost := strings.ToLower(r.Host)
-	if !strings.HasPrefix(r.URL.Path, "/v1") &&
-		!strings.HasPrefix(r.URL.Path, "/anthropic/") &&
-		!strings.HasPrefix(r.URL.Path, "/ollama/") &&
-		!strings.HasPrefix(lowerHost, "openai.") &&
-		!strings.HasPrefix(lowerHost, "anthropic.") {
+	if !b.clientAllowsCloud(r) {
+		writeOpenAIError(w, http.StatusForbidden, "permission_error", "cloud_not_allowed", "this client token is not allowed to use cloud routing")
+		recordAudit(r, "cloud_route", "denied", "scope")
+		return true
+	}
+	if b.cloudDailyBudgetExceeded() {
+		writeOpenAIError(w, http.StatusTooManyRequests, "rate_limit_error", "cloud_budget_exceeded", "daily cloud token budget is used up")
+		recordAudit(r, "cloud_route", "denied", "budget")
+		return true
+	}
+	if !cloudAllowedPaths[r.URL.Path] {
 		return false
 	}
 	target, err := b.cloudTarget(r)
@@ -145,10 +161,7 @@ func (b *Bridge) writeCloudResponse(w http.ResponseWriter, r *http.Request, resp
 	}
 	if isStreamingContentType(contentType) {
 		w.WriteHeader(resp.StatusCode)
-		_, err := copyAndFlush(w, resp.Body)
-		if err != nil {
-			logDisconnect(r, start, "cloud_stream", err)
-		}
+		b.copyCloudStream(w, r, resp.Body, start)
 		return
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024+1))
@@ -164,6 +177,9 @@ func (b *Bridge) writeCloudResponse(w http.ResponseWriter, r *http.Request, resp
 		return
 	}
 	if strings.Contains(contentType, "application/json") {
+		if inTok, outTok, ok := parseCloudUsage(raw); ok {
+			b.tokens.RecordCloudUsage(inTok, outTok)
+		}
 		b.tokens.RecordClientUsageFromBytes(detectClientName(r), raw)
 	}
 	w.WriteHeader(resp.StatusCode)
@@ -173,6 +189,109 @@ func (b *Bridge) writeCloudResponse(w http.ResponseWriter, r *http.Request, resp
 func isStreamingContentType(contentType string) bool {
 	return strings.Contains(contentType, "text/event-stream") ||
 		strings.Contains(contentType, "application/x-ndjson")
+}
+
+func (b *Bridge) copyCloudStream(w http.ResponseWriter, r *http.Request, src io.Reader, start time.Time) {
+	usage := &cloudUsageLineRecorder{}
+	_, err := copyAndFlush(w, io.TeeReader(src, usage))
+	usage.Finish()
+	if usage.found {
+		b.tokens.RecordCloudUsage(usage.inputTokens, usage.outputTokens)
+	}
+	if err != nil {
+		logDisconnect(r, start, "cloud_stream", err)
+	}
+}
+
+const maxCloudUsageLineBytes = 8 * 1024
+
+type cloudUsageLineRecorder struct {
+	line         []byte
+	discardLine  bool
+	found        bool
+	inputTokens  int64
+	outputTokens int64
+}
+
+func (r *cloudUsageLineRecorder) Write(p []byte) (int, error) {
+	for _, b := range p {
+		if b == '\n' {
+			r.consumeLine()
+			continue
+		}
+		if r.discardLine {
+			continue
+		}
+		if len(r.line) >= maxCloudUsageLineBytes {
+			r.line = r.line[:0]
+			r.discardLine = true
+			continue
+		}
+		r.line = append(r.line, b)
+	}
+	return len(p), nil
+}
+
+func (r *cloudUsageLineRecorder) consumeLine() {
+	if !r.discardLine {
+		if inTok, outTok, ok := parseCloudUsage(r.line); ok {
+			r.found = true
+			r.inputTokens = inTok
+			r.outputTokens = outTok
+		}
+	}
+	r.line = r.line[:0]
+	r.discardLine = false
+}
+
+func (r *cloudUsageLineRecorder) Finish() {
+	if len(r.line) > 0 || r.discardLine {
+		r.consumeLine()
+	}
+}
+
+type cloudUsageValues struct {
+	PromptTokens     int64 `json:"prompt_tokens"`
+	CompletionTokens int64 `json:"completion_tokens"`
+	InputTokens      int64 `json:"input_tokens"`
+	OutputTokens     int64 `json:"output_tokens"`
+}
+
+type cloudUsageEnvelope struct {
+	Usage   *cloudUsageValues `json:"usage"`
+	Message *struct {
+		Usage *cloudUsageValues `json:"usage"`
+	} `json:"message"`
+}
+
+func parseCloudUsage(raw []byte) (int64, int64, bool) {
+	payload := bytes.TrimSpace(raw)
+	if bytes.HasPrefix(payload, []byte("data:")) {
+		payload = bytes.TrimSpace(payload[len("data:"):])
+	}
+	if len(payload) == 0 || bytes.Equal(payload, []byte("[DONE]")) {
+		return 0, 0, false
+	}
+	var envelope cloudUsageEnvelope
+	if err := json.Unmarshal(payload, &envelope); err != nil {
+		return 0, 0, false
+	}
+	usage := envelope.Usage
+	if usage == nil && envelope.Message != nil {
+		usage = envelope.Message.Usage
+	}
+	if usage == nil {
+		return 0, 0, false
+	}
+	inTok := usage.PromptTokens
+	if usage.InputTokens != 0 {
+		inTok = usage.InputTokens
+	}
+	outTok := usage.CompletionTokens
+	if usage.OutputTokens != 0 {
+		outTok = usage.OutputTokens
+	}
+	return inTok, outTok, true
 }
 
 func copyAndFlush(dst http.ResponseWriter, src io.Reader) (int64, error) {

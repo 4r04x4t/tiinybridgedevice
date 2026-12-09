@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -31,6 +32,21 @@ func newRouteTestBridge(t *testing.T, cfg Config) *Bridge {
 		t.Fatal(err)
 	}
 	return bridge
+}
+
+func setTestRouteMode(t *testing.T, bridge *Bridge, client, mode string) {
+	t.Helper()
+	if _, err := bridge.routes.Set(client, mode, ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func routeTestRequest(bridge *Bridge, method, path, body, token string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	bridge.ServeHTTP(rec, req)
+	return rec
 }
 
 func TestRouteModeValidationAndAdminErrors(t *testing.T) {
@@ -135,6 +151,111 @@ func TestRouteModeCloudRecordsNonStreamingUsage(t *testing.T) {
 	stats := bridge.tokens.Snapshot()
 	if stats["total_tokens"] != 5 {
 		t.Fatalf("usage = %#v", stats)
+	}
+}
+
+func TestCloudRouteDeniedWithoutCloudScope(t *testing.T) {
+	var cloudHits atomic.Int32
+	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cloudHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer cloud.Close()
+	bridge := newRouteTestBridge(t, Config{
+		ClientTokens:        "codex=local-token:cloud=false",
+		CloudOpenAIUpstream: cloud.URL,
+		CloudOpenAIAPIKey:   "cloud-key",
+	})
+	setTestRouteMode(t, bridge, "codex", routeModeCloud)
+
+	rec := routeTestRequest(bridge, http.MethodPost, "/v1/chat/completions", `{}`, "local-token")
+
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), `"code":"cloud_not_allowed"`) {
+		t.Fatalf("cloud scope response = %d %s", rec.Code, rec.Body.String())
+	}
+	if got := cloudHits.Load(); got != 0 {
+		t.Fatalf("cloud hits = %d", got)
+	}
+}
+
+func TestCloudRouteDeniedOverBudget(t *testing.T) {
+	t.Setenv("TIINY_CLOUD_DAILY_TOKEN_BUDGET", "10")
+	var cloudHits atomic.Int32
+	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cloudHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer cloud.Close()
+	bridge := newRouteTestBridge(t, Config{
+		ClientTokens:        "codex=cloud-token:cloud=true",
+		CloudOpenAIUpstream: cloud.URL,
+		CloudOpenAIAPIKey:   "cloud-key",
+	})
+	bridge.tokens.RecordCloudUsage(10, 0)
+	setTestRouteMode(t, bridge, "codex", routeModeCloud)
+
+	rec := routeTestRequest(bridge, http.MethodPost, "/v1/responses", `{}`, "cloud-token")
+
+	if rec.Code != http.StatusTooManyRequests || !strings.Contains(rec.Body.String(), `"code":"cloud_budget_exceeded"`) {
+		t.Fatalf("cloud budget response = %d %s", rec.Code, rec.Body.String())
+	}
+	if got := cloudHits.Load(); got != 0 {
+		t.Fatalf("cloud hits = %d", got)
+	}
+}
+
+func TestCloudRouteRecordsStreamingUsage(t *testing.T) {
+	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":5}}\n\n"))
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer cloud.Close()
+	bridge := newRouteTestBridge(t, Config{
+		ClientTokens:        "codex=cloud-token:cloud=true",
+		CloudOpenAIUpstream: cloud.URL,
+		CloudOpenAIAPIKey:   "cloud-key",
+	})
+	setTestRouteMode(t, bridge, "codex", routeModeCloud)
+
+	rec := routeTestRequest(bridge, http.MethodPost, "/v1/chat/completions", `{"stream":true}`, "cloud-token")
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("cloud stream = %d %s", rec.Code, rec.Body.String())
+	}
+	stats := bridge.tokens.SnapshotWithClients()
+	if got := stats["cloud_tokens"]; got != int64(12) {
+		t.Fatalf("cloud tokens = %v", got)
+	}
+}
+
+func TestCloudRouteKeepsUploadsLocal(t *testing.T) {
+	var cloudHits, localHits atomic.Int32
+	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cloudHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer cloud.Close()
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		localHits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer local.Close()
+	bridge := newRouteTestBridge(t, Config{
+		OpenAIUpstream:      local.URL + "/v1",
+		ClientTokens:        "codex=cloud-token:cloud=true",
+		CloudOpenAIUpstream: cloud.URL,
+		CloudOpenAIAPIKey:   "cloud-key",
+	})
+	setTestRouteMode(t, bridge, "codex", routeModeCloud)
+
+	rec := routeTestRequest(bridge, http.MethodPost, "/v1/files", "file-body", "cloud-token")
+
+	if rec.Code != http.StatusNoContent || localHits.Load() != 1 {
+		t.Fatalf("local upload = %d local_hits=%d %s", rec.Code, localHits.Load(), rec.Body.String())
+	}
+	if got := cloudHits.Load(); got != 0 {
+		t.Fatalf("cloud upload hits = %d", got)
 	}
 }
 
