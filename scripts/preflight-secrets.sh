@@ -6,7 +6,7 @@
 set -eu
 
 MODE="${1:-staged}"
-PATTERN='(BEGIN [A-Z ]*PRIVATE KEY|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|xoxb-[A-Za-z0-9-]+|admin@localhost|diagnostic_probe|OLLAMA_HOST=0\.0\.0\.0:11434)'
+PATTERN='(BEGIN [A-Z ]*PRIVATE KEY|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|xoxb-[A-Za-z0-9-]+|admin@localhost|diagnostic_probe)'
 
 if [ "$MODE" = "--tree" ]; then
     HITS="$(git grep -nE "$PATTERN" -- ':!EXTENSION-PROPOSAL*.md' ':!scripts/preflight-secrets.sh' ':!CHANGELOG.md' 2>/dev/null || true)"

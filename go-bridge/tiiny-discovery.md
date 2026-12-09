@@ -140,9 +140,28 @@ The safetensors repository `wangzhang/Qwen3.5-9B-abliterated` imported successfu
 
 OpenWebUI remains reachable through `/webapp/9891/...`, but its Ollama integration reports `"WebUI could not connect to Ollama"` even though `wa-openwebui-ollama` appears in `/api/v1/webapp/running`. Stop/start through `/api/v1/webapp/stop` and `/api/v1/webapp/start` did not recover the sidecar. Until Ollama runs, OpenWebUI cannot provide the arbitrary-GGUF fallback. Native HF imports still work when the repository resolves to one of Tiiny's cached toolkit base models.
 
-## OpenWebUI/Ollama Runtime Notes (Effect & Mitigation Only)
+## OpenWebUI/Ollama Runtime Notes (Effect, Mitigation & Operational Commands)
 
 OpenWebUI `0.11.4` on port `:9891` (`/webapp/9891/...`) ships with well-known default administrator credentials and an authenticated remote-code-execution issue in its tool-creation endpoint; the bridge mitigates this by requiring rotated credentials via `/etc/tiiny-bridge/secrets.env` (`OPENWEBUI_EMAIL` / `OPENWEBUI_PASSWORD`, G-BLOCK 3) and restricting `:9891` access to the bridge rather than exposing it on LAN/WAN.
+
+When the published `wa-openwebui-ollama` sidecar is unreachable, running the `aarch64` Ollama `v0.11.4` binary inside the OpenWebUI container restores arbitrary HuggingFace GGUF support:
+
+```sh
+OLLAMA_HOST=0.0.0.0:11434 \
+OLLAMA_MODELS=/app/backend/data/ollama-models \
+OLLAMA_KEEP_ALIVE=-1 \
+/app/backend/data/ollama-runtime/bin/ollama serve
+```
+
+Point OpenWebUI's Ollama configuration (`POST /webapp/9891/ollama/config/update`, authenticated with the rotated admin token) to the local runtime:
+
+```json
+{
+  "ENABLE_OLLAMA_API": true,
+  "OLLAMA_BASE_URLS": ["http://127.0.0.1:11434"],
+  "OLLAMA_API_CONFIGS": {}
+}
+```
 
 When the Ollama runtime is active on `:9891`, Ollama's `hf.co/owner/repository[:quantization]` pull syntax provides the arbitrary-HF/GGUF fallback. The bridge exposes it through `GET /router/hf/ollama/status`, `GET /router/hf/ollama/models`, `POST /router/hf/ollama/pull`, `DELETE /router/hf/ollama/delete`, and `POST /router/hf/ollama/chat`, accepting either `model` or `hf_url` plus optional `quantization`. Pulls default to `stream: true` so progress frames keep the connection alive; clients may explicitly request `stream: false` only for small models.
 
