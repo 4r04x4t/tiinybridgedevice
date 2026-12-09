@@ -148,9 +148,20 @@ func (b *Bridge) rotateOpenWebUIBootstrap(ctx context.Context, base *url.URL) (s
 	}
 	_ = uResp.Body.Close()
 	if uResp.StatusCode >= 400 {
-		logEvent("error", "openwebui_cred", fmt.Sprintf("password update returned HTTP %d; keeping new cred on disk and alerting", uResp.StatusCode), nil)
-		recordAudit(nil, "openwebui_cred_rotate", "alert", fmt.Sprintf("http=%d", uResp.StatusCode))
-		return bEmail, newPass, nil
+		rollbackErr := writeOpenWebUICredAtomic(bEmail, bPass)
+		var removeErr error
+		if rollbackErr != nil {
+			removeErr = os.Remove(openWebUICredFilePath())
+		}
+		message := fmt.Sprintf("password update rejected with HTTP %d; restored bootstrap credential", uResp.StatusCode)
+		if rollbackErr != nil && removeErr == nil {
+			message = fmt.Sprintf("password update rejected with HTTP %d; removed the rejected credential file", uResp.StatusCode)
+		} else if rollbackErr != nil {
+			message = fmt.Sprintf("password update rejected with HTTP %d; credential rollback and removal failed", uResp.StatusCode)
+		}
+		logEvent("error", "openwebui_cred", message, nil)
+		recordAudit(nil, "openwebui_cred_rotate", "rejected", fmt.Sprintf("http=%d rollback_err=%v remove_err=%v", uResp.StatusCode, rollbackErr, removeErr))
+		return "", "", &upstreamStatusError{status: uResp.StatusCode, message: message}
 	}
 	recordAudit(nil, "openwebui_cred_rotate", "ok", "")
 	return bEmail, newPass, nil
