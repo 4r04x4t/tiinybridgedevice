@@ -17,6 +17,8 @@ import (
 
 const localHookTimeout = 300 * time.Second
 
+var localModeNow = time.Now
+
 type localHookInput struct {
 	Prompt        string `json:"prompt"`
 	SessionID     string `json:"session_id"`
@@ -115,7 +117,7 @@ func localModeEnabled(root string) (bool, time.Time, error) {
 	if state.ExpiresAt.IsZero() {
 		return state.Enabled, state.ExpiresAt, nil
 	}
-	if !time.Now().Before(state.ExpiresAt) {
+	if !localModeNow().Before(state.ExpiresAt) {
 		_ = os.Remove(filepath.Join(root, ".tiiny", "local-mode"))
 		return false, state.ExpiresAt, nil
 	}
@@ -264,7 +266,7 @@ func enableLocalMode(root, duration string) error {
 		if err != nil || ttl <= 0 {
 			return fmt.Errorf("invalid --for duration %q", duration)
 		}
-		state.ExpiresAt = time.Now().Add(ttl).UTC()
+		state.ExpiresAt = localModeNow().Add(ttl).UTC()
 	}
 	dir := filepath.Join(root, ".tiiny")
 	if err := os.MkdirAll(dir, 0700); err != nil {

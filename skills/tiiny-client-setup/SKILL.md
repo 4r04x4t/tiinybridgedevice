@@ -53,6 +53,15 @@ Important: Always set the harness model name to an **actually loaded Tiiny model
 
 For Mode A (`~/.claude/tiiny.json`), fetch `/router/client-config?client=claude&format=raw` and launch `claude --settings ~/.claude/tiiny.json` with `ANTHROPIC_AUTH_TOKEN` set to a scoped bridge token (or `tiiny-bridge cli token --ttl 1h`). See `go-bridge/agents-setup.md` for Codex `[profiles.tiiny]`, OpenCode, Aider, Cline, Continue, Zed, Copilot, Goose, and Cursor profiles.
 
+### Claude Tiiny Local Hook
+For zero-cloud-token prompt interception in one project:
+```sh
+export TIINY_API_KEY="<bridge-admin-token>"
+tiiny-bridge --cli local-install
+tiiny-bridge --cli local on --for 2h
+```
+The hook is silent while disabled. It returns a `UserPromptSubmit` block decision while enabled, and can be turned off with `tiiny-bridge --cli local off`. It is a read-only local-agent path: changes are proposed under `.tiiny/patches/`, not applied automatically.
+
 ---
 
 ## 4. Ollama-Compatible Clients

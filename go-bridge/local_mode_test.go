@@ -126,8 +126,54 @@ func TestLocalPCToolsRejectSecretsAndPathEscape(t *testing.T) {
 			t.Fatalf("unsafe tool call succeeded: %#v", call)
 		}
 	}
+
 	content, err := executeLocalPCTool(root, LocalToolCall{Name: "read_file", Arguments: map[string]any{"path": "main.go"}})
 	if err != nil || !strings.Contains(content, "package main") {
 		t.Fatalf("safe read = %q %v", content, err)
+	}
+}
+
+func TestLocalModeExpiryAndInstall(t *testing.T) {
+	root := t.TempDir()
+	originalNow := localModeNow
+	now := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
+	localModeNow = func() time.Time { return now }
+	t.Cleanup(func() { localModeNow = originalNow })
+	if err := enableLocalMode(root, "15m"); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(14*time.Minute + 59*time.Second)
+	enabled, _, err := localModeEnabled(root)
+	if err != nil || !enabled {
+		t.Fatalf("mode expired early: enabled=%v err=%v", enabled, err)
+	}
+	now = now.Add(time.Second)
+	enabled, _, err = localModeEnabled(root)
+	if err != nil || enabled {
+		t.Fatalf("mode did not expire: enabled=%v err=%v", enabled, err)
+	}
+
+	claudeDir := filepath.Join(root, ".claude")
+	if err := os.MkdirAll(claudeDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	existing := filepath.Join(claudeDir, "settings.local.json")
+	_ = os.WriteFile(existing, []byte(`{"permissions":{"allow":["Read"]}}`), 0600)
+	if err := installLocalHookSettings(root); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(existing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, required := range []string{"UserPromptSubmit", "SessionStart", "statusLine", `"Read"`} {
+		if !strings.Contains(string(raw), required) {
+			t.Fatalf("installed settings missing %q: %s", required, raw)
+		}
+	}
+	ensureTiinyGitignore(root)
+	ignore, _ := os.ReadFile(filepath.Join(root, ".gitignore"))
+	if !strings.Contains(string(ignore), ".tiiny/") {
+		t.Fatalf(".gitignore missing .tiiny: %s", ignore)
 	}
 }

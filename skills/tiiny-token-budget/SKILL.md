@@ -48,3 +48,9 @@ What they do (`go-bridge/tokens.go`):
 - Prefer MCP `local_*` tools (`local_summarize_file`, `local_summarize_dir`, `local_grep_explain`, `local_log_digest`, `local_extract`, `local_draft`, `local_llm`) over pasting large files/logs into a cloud context.
 - Track `local_tokens`, `cloud_tokens`, and `estimated_cloud_cost_saved_usd` via `GET /stats` (`TIINY_CLOUD_PRICE_PER_M` configurable).
 - Run `coding-agent` in `/router/modeltest` before relying on a local model for tool-heavy agentic loops.
+
+### 6. Tiiny Local Hook Budget
+- Hook mode keeps PC access read-only and limits bridge session memory to 20 sessions, 24 messages, and 128 KiB per session.
+- Long answers move to `.tiiny/answers/` after 9,000 characters; proposed patches move to `.tiiny/patches/`.
+- Use `TIINY_LOCAL_ON_FAIL=block` (default) for strict zero-cloud behavior or `cloud` to let Claude continue when Tiiny is unavailable.
+- Local hook inference contributes to `/stats`; report `local_tokens` and `estimated_cloud_tokens_saved` when summarizing delegated work.
