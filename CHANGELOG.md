@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Added hybrid Anthropic router in [anthropic_adapter.go](go-bridge/anthropic_adapter.go) (`T-AG-3`): routes `claude-*` models to `api.anthropic.com` using `ANTHROPIC_UPSTREAM_API_KEY` from bridge secrets (rejects `claude.ai` subscription OAuth tokens, enforces `cloud=true` token scope and `TIINY_CLOUD_DAILY_TOKEN_BUDGET`), lists cloud models in `/anthropic/v1/models`, and labels gateway modes as unsupported by Anthropic in [webui.html](go-bridge/webui.html).
 - Added local-vs-cloud token savings tracking, configurable `TIINY_CLOUD_PRICE_PER_M` cost-avoided calculation, and `savings_digest` in `/stats` ([tokens.go](go-bridge/tokens.go)), plus the `coding-agent` benchmark suite in [modeltest.go](go-bridge/modeltest.go) (`T-AG-7`).
 - Added ephemeral short-lived client token issuance (`POST /router/tokens/ephemeral`, `tiiny-bridge cli token --ttl 1h` for `apiKeyHelper`), `cloud=true/false` per-token permission checks (`clientAllowsCloud`), and `secrets.env` upstream key loader in [tokens_ephemeral.go](go-bridge/tokens_ephemeral.go), [main.go](go-bridge/main.go), and [cli.go](go-bridge/cli.go) (`T-AG-6`).
 - Added/updated `/router/client-config` profiles in [router_admin.go](go-bridge/router_admin.go) for `codex` (`[profiles.tiiny]`), `aider`, `cline`/`roo`, `continue`, `zed`, `copilot`, `goose`, `gemini-cli`, and `cursor` using env-var placeholders (`T-AG-5`).

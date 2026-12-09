@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -265,6 +266,14 @@ func (b *Bridge) handleAnthropicMessages(w http.ResponseWriter, r *http.Request,
 	}
 
 	model := b.resolveSmartModel(w, reqMap)
+	if hasSubscriptionOAuthToken(r) {
+		writeAnthropicError(w, http.StatusForbidden, "permission_error", "claude.ai subscription OAuth tokens are never proxied; use an Anthropic API key in bridge secrets", 0)
+		return
+	}
+	if isCloudClaudeModel(model) {
+		b.handleAnthropicCloudPassthrough(w, r, body, model)
+		return
+	}
 	if model == "" {
 		model = b.tgPickModel(r.Context())
 	}
@@ -606,5 +615,119 @@ func (b *Bridge) handleAnthropicModels(w http.ResponseWriter, r *http.Request) {
 			"created_at":   "2026-01-01T00:00:00Z",
 		})
 	}
+	if loadUpstreamCloudKey("ANTHROPIC_UPSTREAM_API_KEY") != "" {
+		for _, cid := range []string{"claude-opus-4-20250514", "claude-sonnet-4-20250514", "claude-haiku-4-20250514"} {
+			out = append(out, map[string]any{
+				"id":           cid,
+				"type":         "model",
+				"display_name": cid + " (cloud, unsupported gateway)",
+				"created_at":   "2026-01-01T00:00:00Z",
+			})
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"data": out, "has_more": false})
+}
+
+func isCloudClaudeModel(model string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(model)), "claude-")
+}
+
+func hasSubscriptionOAuthToken(r *http.Request) bool {
+	auth := strings.ToLower(r.Header.Get("Authorization"))
+	xkey := strings.ToLower(r.Header.Get("x-api-key"))
+	return strings.Contains(auth, "sk-ant-oat") || strings.Contains(xkey, "sk-ant-oat")
+}
+
+func (b *Bridge) cloudDailyBudgetExceeded() bool {
+	raw := strings.TrimSpace(os.Getenv("TIINY_CLOUD_DAILY_TOKEN_BUDGET"))
+	if raw == "" {
+		return false
+	}
+	limit, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || limit <= 0 {
+		return false
+	}
+	b.tokens.mu.Lock()
+	used := b.tokens.CloudTotalTokens
+	b.tokens.mu.Unlock()
+	return used >= limit
+}
+
+func (b *Bridge) handleAnthropicCloudPassthrough(w http.ResponseWriter, r *http.Request, body []byte, model string) {
+	if !b.clientAllowsCloud(r) {
+		writeAnthropicError(w, http.StatusForbidden, "permission_error", "client token does not have cloud permission", 0)
+		return
+	}
+	if b.cloudDailyBudgetExceeded() {
+		writeAnthropicError(w, http.StatusTooManyRequests, "rate_limit_error", "daily cloud token budget exceeded", 60)
+		return
+	}
+	upKey := loadUpstreamCloudKey("ANTHROPIC_UPSTREAM_API_KEY")
+	if upKey == "" {
+		writeAnthropicError(w, http.StatusServiceUnavailable, "api_error", "ANTHROPIC_UPSTREAM_API_KEY is not configured in bridge secrets", 0)
+		return
+	}
+	cloudBase := strings.TrimRight(strings.TrimSpace(os.Getenv("TIINY_ANTHROPIC_CLOUD_URL")), "/")
+	if cloudBase == "" {
+		cloudBase = "https://api.anthropic.com"
+	}
+	upReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, cloudBase+"/v1/messages", bytes.NewReader(body))
+	if err != nil {
+		writeAnthropicError(w, http.StatusBadGateway, "api_error", err.Error(), 0)
+		return
+	}
+	upReq.Header.Set("Content-Type", "application/json")
+	upReq.Header.Set("x-api-key", upKey)
+	if v := r.Header.Get("anthropic-version"); v != "" {
+		upReq.Header.Set("anthropic-version", v)
+	} else {
+		upReq.Header.Set("anthropic-version", "2023-06-01")
+	}
+	for _, beta := range r.Header.Values("anthropic-beta") {
+		upReq.Header.Add("anthropic-beta", beta)
+	}
+	resp, err := b.httpClient.Do(upReq)
+	if err != nil {
+		writeAnthropicError(w, http.StatusBadGateway, "api_error", err.Error(), 2)
+		return
+	}
+	defer resp.Body.Close()
+
+	for k, vals := range resp.Header {
+		lk := strings.ToLower(k)
+		if lk == "content-type" || lk == "retry-after" || strings.HasPrefix(lk, "anthropic-") {
+			for _, v := range vals {
+				w.Header().Add(k, v)
+			}
+		}
+	}
+	w.WriteHeader(resp.StatusCode)
+	if strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") {
+		flusher, _ := w.(http.Flusher)
+		buf := make([]byte, 4096)
+		for {
+			n, rErr := resp.Body.Read(buf)
+			if n > 0 {
+				_, _ = w.Write(buf[:n])
+				if flusher != nil {
+					flusher.Flush()
+				}
+			}
+			if rErr != nil {
+				break
+			}
+		}
+		return
+	}
+	rawResp, _ := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	var usageWrap struct {
+		Usage struct {
+			InputTokens  int64 `json:"input_tokens"`
+			OutputTokens int64 `json:"output_tokens"`
+		} `json:"usage"`
+	}
+	if json.Unmarshal(rawResp, &usageWrap) == nil && (usageWrap.Usage.InputTokens > 0 || usageWrap.Usage.OutputTokens > 0) {
+		b.tokens.RecordCloudUsage(usageWrap.Usage.InputTokens, usageWrap.Usage.OutputTokens)
+	}
+	_, _ = w.Write(rawResp)
 }

@@ -103,7 +103,7 @@
         <div class="row">
           <select id="cfgClient" style="max-width:220px" onchange="generateClientConfig()">
             <option value="codex">Codex CLI (~/.codex/config.toml)</option>
-            <option value="claude">Claude Code (env/launch)</option>
+            <option value="claude">Claude Code (~/.claude/tiiny.json — unsupported by Anthropic)</option>
             <option value="opencode">OpenCode (opencode.json)</option>
             <option value="mcp">MCP (mcp_config.json)</option>
             <option value="tiiny-desktop">Tiiny Desktop App (Remote Relay)</option>
@@ -1745,7 +1745,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         ['POST', '/v1/embeddings', 'OpenAI embeddings pass-through']
       ]},
       { cat:'Anthropic & Ollama APIs', items:[
-        ['POST', '/anthropic/v1/messages', 'Anthropic Messages API pass-through', '{"model":"","max_tokens":128,"messages":[{"role":"user","content":"Hi"}]}'],
+        ['POST', '/anthropic/v1/messages', 'Anthropic Messages adapter + optional API-key hybrid (unsupported by Anthropic)', '{"model":"","max_tokens":128,"messages":[{"role":"user","content":"Hi"}]}'],
         ['GET', '/ollama/api/tags', 'Ollama model list'],
         ['POST', '/ollama/api/chat', 'Ollama chat completions'],
         ['POST', '/ollama/api/generate', 'Ollama text generation']

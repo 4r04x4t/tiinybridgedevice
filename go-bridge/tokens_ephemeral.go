@@ -86,14 +86,15 @@ func (b *Bridge) clientAllowsCloud(r *http.Request) bool {
 		return e.Cloud
 	}
 	for _, entry := range strings.Split(b.cfg.ClientTokens, ",") {
-		parts := strings.Split(strings.TrimSpace(entry), ":")
-		if len(parts) < 2 {
+		segs := strings.Split(strings.TrimSpace(entry), ":")
+		kv := strings.SplitN(segs[0], "=", 2)
+		if len(kv) != 2 {
 			continue
 		}
-		if subtle.ConstantTimeCompare([]byte(tok), []byte(strings.TrimSpace(parts[1]))) != 1 {
+		if subtle.ConstantTimeCompare([]byte(tok), []byte(strings.TrimSpace(kv[1]))) != 1 {
 			continue
 		}
-		for _, opt := range parts[2:] {
+		for _, opt := range segs[1:] {
 			if strings.EqualFold(strings.TrimSpace(opt), "cloud=true") || strings.EqualFold(strings.TrimSpace(opt), "cloud=1") {
 				return true
 			}

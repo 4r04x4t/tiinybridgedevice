@@ -2139,7 +2139,7 @@ func TestAPIKeySeparationAndEphemeralToken(t *testing.T) {
 		DeviceIP:       srv.URL[7:],
 		OpenAIUpstream: srv.URL + "/v1",
 		BridgeToken:    "admin-secret",
-		ClientTokens:   "laptop:client-secret:rpm=60,cloud-dev:cloud-secret:cloud=true",
+		ClientTokens:   "laptop=client-secret:rpm=60,cloud-dev=cloud-secret:cloud=true",
 		Timeout:        2 * time.Second,
 	})
 	if err != nil {
@@ -2212,5 +2212,89 @@ func TestTokenSavingsAndCodingAgentSuite(t *testing.T) {
 	}
 	if _, ok := builtinTestSuites["coding-agent"]; !ok {
 		t.Fatalf("expected coding-agent suite in builtinTestSuites")
+	}
+}
+
+func TestHybridAnthropicRouter(t *testing.T) {
+	var sawUpstreamKey, sawBeta, sawVersion string
+	cloudSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sawUpstreamKey = r.Header.Get("x-api-key")
+		sawBeta = r.Header.Get("anthropic-beta")
+		sawVersion = r.Header.Get("anthropic-version")
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("anthropic-ratelimit-requests-remaining", "42")
+		_, _ = w.Write([]byte(`{"id":"msg_cloud","type":"message","role":"assistant","content":[{"type":"text","text":"Cloud OK"}],"usage":{"input_tokens":50,"output_tokens":10}}`))
+	}))
+	defer cloudSrv.Close()
+
+	t.Setenv("TIINY_ANTHROPIC_CLOUD_URL", cloudSrv.URL)
+	t.Setenv("ANTHROPIC_UPSTREAM_API_KEY", "sk-ant-api03-test-upstream")
+	t.Setenv("TIINY_CLOUD_DAILY_TOKEN_BUDGET", "100")
+
+	b, err := newBridge(Config{
+		BridgeToken:  "admin-secret",
+		ClientTokens: "localonly=local-tok:cloud=false,hybrid=cloud-tok:cloud=true",
+		DefaultModel: "local-coder",
+		Timeout:      2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	// 1. OAuth subscription token rejected
+	rOAuth := httptest.NewRecorder()
+	reqOAuth := httptest.NewRequest(http.MethodPost, "/anthropic/v1/messages", strings.NewReader(`{"model":"claude-sonnet-4-20250514","messages":[{"role":"user","content":"hi"}]}`))
+	reqOAuth.Header.Set("Authorization", "Bearer sk-ant-oat01-forbidden")
+	b.ServeHTTP(rOAuth, reqOAuth)
+	if rOAuth.Code != http.StatusUnauthorized && rOAuth.Code != http.StatusForbidden {
+		t.Fatalf("expected rejection for OAuth token, got %d", rOAuth.Code)
+	}
+	// Test with valid bridge auth + OAuth header in x-api-key
+	rOAuth2 := httptest.NewRecorder()
+	reqOAuth2 := httptest.NewRequest(http.MethodPost, "/anthropic/v1/messages", strings.NewReader(`{"model":"claude-sonnet-4-20250514","messages":[{"role":"user","content":"hi"}]}`))
+	reqOAuth2.Header.Set("Authorization", "Bearer cloud-tok")
+	reqOAuth2.Header.Set("x-api-key", "sk-ant-oat01-forbidden")
+	b.ServeHTTP(rOAuth2, reqOAuth2)
+	if rOAuth2.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for OAuth token in x-api-key, got %d %s", rOAuth2.Code, rOAuth2.Body.String())
+	}
+
+	// 2. cloud=false token rejected on claude-*
+	rDeny := httptest.NewRecorder()
+	reqDeny := httptest.NewRequest(http.MethodPost, "/anthropic/v1/messages", strings.NewReader(`{"model":"claude-sonnet-4-20250514","messages":[{"role":"user","content":"hi"}]}`))
+	reqDeny.Header.Set("Authorization", "Bearer local-tok")
+	b.ServeHTTP(rDeny, reqDeny)
+	if rDeny.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cloud=false token, got %d", rDeny.Code)
+	}
+
+	// 3. cloud=true token succeeds, injects upstream key, forwards headers, records cloud tokens
+	rOK := httptest.NewRecorder()
+	reqOK := httptest.NewRequest(http.MethodPost, "/anthropic/v1/messages", strings.NewReader(`{"model":"claude-sonnet-4-20250514","messages":[{"role":"user","content":"hi"}]}`))
+	reqOK.Header.Set("Authorization", "Bearer cloud-tok")
+	reqOK.Header.Set("anthropic-version", "2023-06-01")
+	reqOK.Header.Set("anthropic-beta", "prompt-caching-2024-07-31")
+	b.ServeHTTP(rOK, reqOK)
+	if rOK.Code != http.StatusOK || !strings.Contains(rOK.Body.String(), "Cloud OK") {
+		t.Fatalf("expected 200 cloud passthrough, got %d %s", rOK.Code, rOK.Body.String())
+	}
+	if sawUpstreamKey != "sk-ant-api03-test-upstream" || sawBeta != "prompt-caching-2024-07-31" || sawVersion != "2023-06-01" {
+		t.Fatalf("upstream headers mismatch: key=%q beta=%q ver=%q", sawUpstreamKey, sawBeta, sawVersion)
+	}
+	if rOK.Header().Get("anthropic-ratelimit-requests-remaining") != "42" {
+		t.Fatalf("rate-limit header not forwarded")
+	}
+
+	// 4. Budget exceeded on second call (60 >= 100? Let's do one more call to exceed 100)
+	rOK2 := httptest.NewRecorder()
+	reqOK2 := httptest.NewRequest(http.MethodPost, "/anthropic/v1/messages", strings.NewReader(`{"model":"claude-sonnet-4-20250514","messages":[{"role":"user","content":"hi"}]}`))
+	reqOK2.Header.Set("Authorization", "Bearer cloud-tok")
+	b.ServeHTTP(rOK2, reqOK2)
+	rBudget := httptest.NewRecorder()
+	reqBudget := httptest.NewRequest(http.MethodPost, "/anthropic/v1/messages", strings.NewReader(`{"model":"claude-sonnet-4-20250514","messages":[{"role":"user","content":"hi"}]}`))
+	reqBudget.Header.Set("Authorization", "Bearer cloud-tok")
+	b.ServeHTTP(rBudget, reqBudget)
+	if rBudget.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 when daily cloud budget exceeded, got %d %s", rBudget.Code, rBudget.Body.String())
 	}
 }
