@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isUserAllowed, parseModelCommand, splitMessage } from '../lib/utils.js';
+import { isDangerousCommand, isUserAllowed, parseApprovalCallback, parseModelCommand, splitMessage } from '../lib/utils.js';
 
 test('whitelist is default deny and accepts configured or database IDs', () => {
   assert.equal(isUserAllowed(undefined, [7], []), false);
@@ -20,4 +20,11 @@ test('model command parser is allowlisted', () => {
   assert.equal(parseModelCommand('/unload local-model'), '/unload local-model');
   assert.equal(parseModelCommand('/restart'), null);
   assert.equal(parseModelCommand('/load one extra'), null);
+});
+
+test('serverless approval callbacks are bounded and parsed', () => {
+  assert.equal(isDangerousCommand('/power off'), true);
+  assert.equal(isDangerousCommand('/status'), false);
+  assert.deepEqual(parseApprovalCallback('s4a:abc123'), { action: 'approve', id: 'abc123' });
+  assert.equal(parseApprovalCallback('menu:status'), null);
 });

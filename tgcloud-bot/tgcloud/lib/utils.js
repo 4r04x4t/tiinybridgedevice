@@ -31,3 +31,27 @@ export function parseModelCommand(raw) {
   const match = /^\/(load|unload)\s+(\S+)\s*$/.exec(command);
   return match ? `/${match[1]} ${match[2]}` : null;
 }
+
+export function isDangerousCommand(raw) {
+  const command = String(raw || '').trim();
+  return new Set([
+    '/unload_all',
+    '/tiiny_reboot',
+    '/tiiny_shutdown',
+    '/power off',
+    '/restart',
+    '/router_wifi off',
+  ]).has(command);
+}
+
+export function parseApprovalCallback(raw) {
+  const match = /^(s4a|s4r):(.+)$/.exec(String(raw || ''));
+  if (!match) return null;
+  return { action: match[1] === 's4a' ? 'approve' : 'reject', id: match[2] };
+}
+
+export function parseBridgeApprovalCallback(raw) {
+  const match = /^(cfm|cxl):(.+)$/.exec(String(raw || ''));
+  if (!match) return null;
+  return { action: match[1] === 'cfm' ? 'approve' : 'reject', id: match[2] };
+}

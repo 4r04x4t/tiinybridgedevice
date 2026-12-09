@@ -2,6 +2,8 @@ import { api } from 'sdk';
 import { callBridge, isDuplicateUpdate, isUserWhitelisted, setupBridge } from '../lib/bridge.js';
 import { enqueueInference } from '../lib/queue.js';
 import { splitMessage } from '../lib/utils.js';
+import { isDangerousCommand } from '../lib/utils.js';
+import { requestServerlessApproval } from '../lib/approval.js';
 
 async function sendReply(chatId, text) {
   for (const chunk of splitMessage(text)) {
@@ -71,6 +73,10 @@ export default async function (message, ctx) {
 
     const prompt = text.startsWith('/ask ') ? text.slice(5).trim() : text;
     if (prompt.startsWith('/')) {
+      if (isDangerousCommand(prompt)) {
+        await requestServerlessApproval(chatId, prompt);
+        return;
+      }
       const data = await callBridge('/router/telegram/command', 'POST', { chat_id: chatId, text: prompt });
       await sendReply(chatId, data.reply || JSON.stringify(data));
       return;

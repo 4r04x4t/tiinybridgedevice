@@ -21,3 +21,5 @@ Long inference requests are deduplicated by Telegram update ID and queued throug
 
 The no-build Mini App is in `dist/index.html`. It uses Telegram-verified endpoint calls for Dashboard, Chat, Models, and pending approvals; no bridge token is embedded in static files. Run `node --test tgcloud/tests/*.test.mjs` before `npx tgcloud push`.
 
+Serverless callbacks now forward the bridge menu/approval actions and hold two-minute 2FA confirmations in `kv` for dangerous bot commands. Inline queries are default-deny, use the same bridge runtime, and cache only personalized results.
+
