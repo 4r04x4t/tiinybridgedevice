@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -88,6 +89,7 @@ type Config struct {
 	TiinyOSUpgradeAddr         string
 	MCPStdio                   bool
 	MCPURL                     string
+	routeStatePath             string
 	Debug                      bool
 }
 
@@ -161,6 +163,21 @@ func newBridge(cfg Config) (*Bridge, error) {
 	}
 
 	globalClientTokens = cfg.ClientTokens
+	routes := newClientRouteStore()
+	routePath := cfg.routeStatePath
+	if routePath == "" {
+		stateDir, stateErr := ensurePrivateStateDir()
+		if stateErr != nil {
+			log.Printf("[route-state] private state unavailable; keeping routes in memory: %v", stateErr)
+		} else {
+			routePath = filepath.Join(stateDir, "routes.json")
+		}
+	}
+	if routePath != "" {
+		if err := routes.load(routePath); err != nil {
+			log.Printf("[route-state] unable to load %s; keeping recovered in-memory state: %v", routePath, err)
+		}
+	}
 	bridge := &Bridge{
 		cfg:          cfg,
 		openaiURL:    ou,
@@ -170,7 +187,7 @@ func newBridge(cfg Config) (*Bridge, error) {
 		wifiURL:      wu,
 		state:        &TransportState{activeTransport: "default"},
 		tokens:       &TokenStats{},
-		routes:       newClientRouteStore(),
+		routes:       routes,
 		authFailures: NewAuthFailureLimiter(),
 		npuSem:       make(chan struct{}, 1),
 		adminSem:     make(chan struct{}, 2),

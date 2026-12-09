@@ -55,38 +55,11 @@ func openWebUICredFilePath() string {
 }
 
 func writeOpenWebUICredAtomic(email, password string) error {
-	if err := os.MkdirAll(openWebUICredDir, 0700); err != nil {
-		return fmt.Errorf("create state dir %s: %w", openWebUICredDir, err)
-	}
 	credBytes, err := json.Marshal(map[string]string{"email": email, "password": password})
 	if err != nil {
 		return err
 	}
-	dst := openWebUICredFilePath()
-	tmp := dst + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
-	if err != nil {
-		return fmt.Errorf("open temp cred file: %w", err)
-	}
-	if _, err := f.Write(credBytes); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return fmt.Errorf("write temp cred file: %w", err)
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return fmt.Errorf("fsync temp cred file: %w", err)
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("close temp cred file: %w", err)
-	}
-	if err := os.Rename(tmp, dst); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("rename cred file: %w", err)
-	}
-	return nil
+	return writeFileAtomic(openWebUICredFilePath(), credBytes, 0600)
 }
 
 func (b *Bridge) loadOpenWebUICreds() (string, string) {

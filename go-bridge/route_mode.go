@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -12,9 +14,12 @@ import (
 )
 
 const (
-	routeModeLocal = "local"
-	routeModeCloud = "cloud"
-	routeModeAuto  = "auto"
+	routeModeLocal     = "local"
+	routeModeCloud     = "cloud"
+	routeModeAuto      = "auto"
+	maxRouteClients    = 256
+	maxRouteAliases    = 256
+	maxRouteStateBytes = 4 * 1024 * 1024
 )
 
 type ClientRoute struct {
@@ -24,10 +29,17 @@ type ClientRoute struct {
 }
 
 type ClientRouteStore struct {
-	mu      sync.Mutex
-	routes  map[string]ClientRoute
-	now     func() time.Time
-	aliases map[string]map[string]string
+	mu          sync.Mutex
+	routes      map[string]ClientRoute
+	now         func() time.Time
+	aliases     map[string]map[string]string
+	persistPath string
+	warned      bool
+}
+
+type clientRouteState struct {
+	Routes  []ClientRoute                `json:"routes,omitempty"`
+	Aliases map[string]map[string]string `json:"aliases,omitempty"`
 }
 
 func newClientRouteStore() *ClientRouteStore {
@@ -43,21 +55,18 @@ func (s *ClientRouteStore) SetAliases(client string, aliases map[string]string) 
 	if err != nil {
 		return err
 	}
-	if len(aliases) > 256 {
-		return fmt.Errorf("too many aliases")
-	}
-	normalized := make(map[string]string, len(aliases))
-	for alias, model := range aliases {
-		alias = strings.TrimSpace(alias)
-		model = strings.TrimSpace(model)
-		if alias == "" || model == "" {
-			return fmt.Errorf("alias and model are required")
-		}
-		normalized[alias] = model
+	normalized, err := normalizeRouteAliases(aliases)
+	if err != nil {
+		return err
 	}
 	s.mu.Lock()
+	if !s.canAddClientLocked(client) {
+		s.mu.Unlock()
+		return fmt.Errorf("too many route clients")
+	}
 	s.aliases[client] = normalized
 	s.mu.Unlock()
+	s.persist()
 	return nil
 }
 
@@ -67,8 +76,12 @@ func (s *ClientRouteStore) DeleteAlias(client, alias string) {
 	s.mu.Lock()
 	if entries := s.aliases[client]; entries != nil {
 		delete(entries, alias)
+		if len(entries) == 0 {
+			delete(s.aliases, client)
+		}
 	}
 	s.mu.Unlock()
+	s.persist()
 }
 
 func (s *ClientRouteStore) Aliases(client string) map[string]string {
@@ -151,8 +164,13 @@ func (s *ClientRouteStore) Set(client, mode, duration string) (ClientRoute, erro
 	}
 	route := ClientRoute{Client: client, Mode: mode, ExpiresAt: expiresAt}
 	s.mu.Lock()
+	if !s.canAddClientLocked(client) {
+		s.mu.Unlock()
+		return ClientRoute{}, fmt.Errorf("too many route clients")
+	}
 	s.routes[client] = route
 	s.mu.Unlock()
+	s.persist()
 	return route, nil
 }
 
@@ -185,6 +203,181 @@ func (s *ClientRouteStore) List() []ClientRoute {
 	}
 	sort.Slice(routes, func(i, j int) bool { return routes[i].Client < routes[j].Client })
 	return routes
+}
+
+func (s *ClientRouteStore) load(path string) error {
+	s.mu.Lock()
+	s.persistPath = strings.TrimSpace(path)
+	s.mu.Unlock()
+	file, err := os.Open(s.persistPath)
+	if errorsIsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(file, maxRouteStateBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(raw) > maxRouteStateBytes {
+		return fmt.Errorf("route state file exceeds %d bytes", maxRouteStateBytes)
+	}
+	var state clientRouteState
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &state); err != nil {
+			return err
+		}
+	}
+	routes, aliases := s.normalizeLoadedState(state)
+	s.mu.Lock()
+	s.routes = routes
+	s.aliases = aliases
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *ClientRouteStore) save(path string) error {
+	s.mu.Lock()
+	now := s.now()
+	routes := make([]ClientRoute, 0, len(s.routes))
+	clients := make(map[string]struct{}, maxRouteClients)
+	for client, route := range s.routes {
+		if !route.ExpiresAt.IsZero() && !now.Before(route.ExpiresAt) {
+			continue
+		}
+		if len(clients) >= maxRouteClients {
+			break
+		}
+		clients[client] = struct{}{}
+		routes = append(routes, route)
+	}
+	aliases := make(map[string]map[string]string)
+	for client, entries := range s.aliases {
+		if _, ok := clients[client]; !ok {
+			if len(clients) >= maxRouteClients {
+				continue
+			}
+			clients[client] = struct{}{}
+		}
+		copyEntries := make(map[string]string, len(entries))
+		for alias, model := range entries {
+			if len(copyEntries) >= maxRouteAliases {
+				break
+			}
+			copyEntries[alias] = model
+		}
+		aliases[client] = copyEntries
+	}
+	s.mu.Unlock()
+	sort.Slice(routes, func(i, j int) bool { return routes[i].Client < routes[j].Client })
+	raw, err := json.MarshalIndent(clientRouteState{Routes: routes, Aliases: aliases}, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, raw, 0600)
+}
+
+func (s *ClientRouteStore) persist() {
+	s.mu.Lock()
+	path := s.persistPath
+	s.mu.Unlock()
+	if path == "" {
+		return
+	}
+	err := s.save(path)
+	if err == nil {
+		return
+	}
+	s.mu.Lock()
+	shouldWarn := !s.warned
+	s.warned = true
+	s.mu.Unlock()
+	if shouldWarn {
+		log.Printf("[route-state] write failed; keeping route state in memory: %v", err)
+	}
+}
+
+func (s *ClientRouteStore) normalizeLoadedState(state clientRouteState) (map[string]ClientRoute, map[string]map[string]string) {
+	routes := make(map[string]ClientRoute)
+	aliases := make(map[string]map[string]string)
+	clients := make(map[string]struct{})
+	now := s.now()
+	for _, route := range state.Routes {
+		client, clientErr := normalizeRouteClient(route.Client)
+		mode, modeErr := normalizeRouteMode(route.Mode)
+		if clientErr != nil || modeErr != nil ||
+			(!route.ExpiresAt.IsZero() && !now.Before(route.ExpiresAt)) {
+			continue
+		}
+		if _, ok := clients[client]; !ok {
+			if len(clients) >= maxRouteClients {
+				continue
+			}
+			clients[client] = struct{}{}
+		}
+		route.Client, route.Mode = client, mode
+		routes[client] = route
+	}
+	for client, entries := range state.Aliases {
+		normalizedClient, err := normalizeRouteClient(client)
+		if err != nil {
+			continue
+		}
+		if _, ok := clients[normalizedClient]; !ok {
+			if len(clients) >= maxRouteClients {
+				continue
+			}
+			clients[normalizedClient] = struct{}{}
+		}
+		normalized := make(map[string]string)
+		for alias, model := range entries {
+			alias, model = strings.TrimSpace(alias), strings.TrimSpace(model)
+			if alias != "" && model != "" && len(normalized) < maxRouteAliases {
+				normalized[alias] = model
+			}
+		}
+		aliases[normalizedClient] = normalized
+	}
+	return routes, aliases
+}
+
+func normalizeRouteAliases(aliases map[string]string) (map[string]string, error) {
+	if len(aliases) > maxRouteAliases {
+		return nil, fmt.Errorf("too many aliases")
+	}
+	normalized := make(map[string]string, len(aliases))
+	for alias, model := range aliases {
+		alias = strings.TrimSpace(alias)
+		model = strings.TrimSpace(model)
+		if alias == "" || model == "" {
+			return nil, fmt.Errorf("alias and model are required")
+		}
+		normalized[alias] = model
+	}
+	return normalized, nil
+}
+
+func (s *ClientRouteStore) canAddClientLocked(client string) bool {
+	if _, ok := s.routes[client]; ok {
+		return true
+	}
+	if _, ok := s.aliases[client]; ok {
+		return true
+	}
+	clients := make(map[string]struct{}, len(s.routes)+len(s.aliases))
+	for existing := range s.routes {
+		clients[existing] = struct{}{}
+	}
+	for existing := range s.aliases {
+		clients[existing] = struct{}{}
+	}
+	return len(clients) < maxRouteClients
+}
+
+func errorsIsNotExist(err error) bool {
+	return err != nil && os.IsNotExist(err)
 }
 
 func writeOpenAIError(w http.ResponseWriter, status int, errorType, code, message string) {

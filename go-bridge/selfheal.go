@@ -121,28 +121,7 @@ func writePrivateStateAtomic(name string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	temp, err := os.CreateTemp(dir, "."+name+"-*")
-	if err != nil {
-		return err
-	}
-	tempName := temp.Name()
-	defer os.Remove(tempName)
-	if err := temp.Chmod(0600); err != nil {
-		_ = temp.Close()
-		return err
-	}
-	if _, err := temp.Write(data); err != nil {
-		_ = temp.Close()
-		return err
-	}
-	if err := temp.Sync(); err != nil {
-		_ = temp.Close()
-		return err
-	}
-	if err := temp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tempName, filepath.Join(dir, name))
+	return writeFileAtomic(filepath.Join(dir, name), data, 0600)
 }
 
 func (b *Bridge) saveBridgeState() {

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -15,6 +17,9 @@ import (
 
 func newRouteTestBridge(t *testing.T, cfg Config) *Bridge {
 	t.Helper()
+	if cfg.routeStatePath == "" {
+		cfg.routeStatePath = filepath.Join(t.TempDir(), "routes.json")
+	}
 	if cfg.OpenAIUpstream == "" {
 		cfg.OpenAIUpstream = "http://127.0.0.1:1/v1"
 	}
@@ -559,6 +564,99 @@ func TestRouteModeExpiryUsesInjectedClock(t *testing.T) {
 	}
 }
 
+func TestRouteStorePersistsAndDropsExpired(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "routes.json")
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	store := newClientRouteStore()
+	store.now = func() time.Time { return now }
+	if err := store.load(path); err != nil {
+		t.Fatal(err)
+	}
+	route, err := store.Set("codex", routeModeCloud, "15m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Set("claude", routeModeAuto, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetAliases("codex", map[string]string{
+		"fast/*": "helper-model",
+		"vision": "vision-model",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	store.DeleteAlias("codex", "vision")
+
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0600 {
+		t.Fatalf("route state permissions = %o", got)
+	}
+
+	restored := newClientRouteStore()
+	now = route.ExpiresAt.Add(-time.Nanosecond)
+	restored.now = func() time.Time { return now }
+	if err := restored.load(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := restored.Get("codex").Mode; got != routeModeCloud {
+		t.Fatalf("restored codex mode = %s", got)
+	}
+	if got := restored.Get("claude").Mode; got != routeModeAuto {
+		t.Fatalf("restored claude mode = %s", got)
+	}
+	if resolved, ok := restored.ResolveAlias("codex", "fast/model"); !ok || resolved != "helper-model" {
+		t.Fatalf("restored alias = %q, %v", resolved, ok)
+	}
+
+	afterExpiry := newClientRouteStore()
+	now = route.ExpiresAt
+	afterExpiry.now = func() time.Time { return now }
+	if err := afterExpiry.load(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := afterExpiry.Get("codex").Mode; got != routeModeLocal {
+		t.Fatalf("expired persisted route = %s", got)
+	}
+	if got := afterExpiry.Get("claude").Mode; got != routeModeAuto {
+		t.Fatalf("non-expiring persisted route = %s", got)
+	}
+
+	oversized := clientRouteState{
+		Routes:  make([]ClientRoute, 0, maxRouteClients+20),
+		Aliases: map[string]map[string]string{"codex": {}},
+	}
+	for i := 0; i < maxRouteClients+20; i++ {
+		oversized.Routes = append(oversized.Routes, ClientRoute{
+			Client: fmt.Sprintf("client-%03d", i), Mode: routeModeLocal,
+		})
+	}
+	oversized.Routes = append([]ClientRoute{{Client: "codex", Mode: routeModeAuto}}, oversized.Routes...)
+	for i := 0; i < maxRouteAliases+20; i++ {
+		oversized.Aliases["codex"][fmt.Sprintf("alias-%03d", i)] = "model"
+	}
+	raw, err := json.Marshal(oversized)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	capped := newClientRouteStore()
+	capped.now = func() time.Time { return now }
+	if err := capped.load(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(capped.List()); got > maxRouteClients {
+		t.Fatalf("loaded route clients = %d", got)
+	}
+	if got := len(capped.Aliases("codex")); got > maxRouteAliases {
+		t.Fatalf("loaded aliases = %d", got)
+	}
+}
+
 func TestCloudRouteExpiresBeforeServingRequest(t *testing.T) {
 	var cloudHits, localHits atomic.Int32
 	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -631,6 +729,7 @@ func TestSwitchSafetyAndAliases(t *testing.T) {
 		HelperModel:    "fast-helper",
 		WebTools:       true,
 		Timeout:        time.Second,
+		routeStatePath: filepath.Join(t.TempDir(), "routes.json"),
 	})
 	if err != nil {
 		t.Fatal(err)
