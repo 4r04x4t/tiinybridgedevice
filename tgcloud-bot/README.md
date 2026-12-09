@@ -23,3 +23,5 @@ The no-build Mini App is in `dist/index.html`. It uses Telegram-verified endpoin
 
 Serverless callbacks now forward the bridge menu/approval actions and hold two-minute 2FA confirmations in `kv` for dangerous bot commands. Inline queries are default-deny, use the same bridge runtime, and cache only personalized results.
 
+The tgcloud schema now includes roles/quotas, per-chat settings, bounded chat history, usage, alerts, and pending requests. Mini App endpoints `history` and `settings` expose the per-user state, while `/ask` applies saved model/system settings and prunes each chat to the newest 100 exchanges.
+

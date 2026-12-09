@@ -180,6 +180,7 @@ Ideas distilled from community Tiiny tools (`0xStian/tiiny-control-panel`, `thez
 22. **Serverless Telegram Reliability (`SV3`)** — Telegram update dedupe, durable pending requests, bounded task retries, offline/final-failure notices, and detached bridge-to-Telegram delivery.
 23. **Telegram Mini App (`SV5` / `S5`)** — no-build Dashboard/Chat/Models/Approvals UI, verified serverless endpoints, and pure JavaScript tests for whitelist, UTF-16-safe splitting, and command parsing.
 24. **Serverless Telegram Interactivity (`SV4`)** — callback forwarding, `kv`-held two-minute dangerous-action approvals, bridge approval resolution, and whitelisted personalized inline queries.
+25. **Serverless Data Model (`SV6`)** — roles/quotas, chat settings, 100-entry per-chat history pruning, usage and alert state, plus history/settings Mini App endpoints.
 
 ### Future Lightweight Enhancements (Planned Roadmap)
 - **WireGuard Client QR Code in WebUI:** zero-dependency client-side SVG/canvas QR rendering alongside the `.conf` download/copy controls.
