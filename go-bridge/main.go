@@ -257,19 +257,25 @@ func detectClientName(r *http.Request) string {
 	return "other"
 }
 
-func clientTokenName(r *http.Request) string {
-	if client, ok := bClientTokenFromReq(r); ok {
+func (b *Bridge) clientTokenName(r *http.Request) string {
+	if client, ok := matchClientTokenInList(b.cfg.ClientTokens, extractClientBearerOrKey(r)); ok {
 		return client
 	}
 	if entry, ok := matchEphemeralToken(extractClientBearerOrKey(r)); ok && strings.TrimSpace(entry.Name) != "" {
 		return strings.ToLower(strings.TrimSpace(entry.Name))
 	}
-	if client := strings.TrimSpace(r.Header.Get("X-Tiiny-Client")); client != "" {
+	if client := strings.TrimSpace(r.Header.Get("X-Tiiny-Client")); client != "" && b.isAdminRequest(r) {
 		return strings.ToLower(client)
 	}
 	identity := requestRemoteIP(r.RemoteAddr) + "\x00" + strings.ToLower(strings.TrimSpace(r.Header.Get("User-Agent")))
 	sum := sha256.Sum256([]byte(identity))
 	return "anonymous-" + hex.EncodeToString(sum[:6])
+}
+
+func (b *Bridge) isAdminRequest(r *http.Request) bool {
+	tok := extractClientBearerOrKey(r)
+	return b.cfg.BridgeToken != "" &&
+		subtle.ConstantTimeCompare([]byte(tok), []byte(b.cfg.BridgeToken)) == 1
 }
 
 var globalClientTokens string
@@ -420,7 +426,7 @@ func (b *Bridge) checkBridgeAuth(r *http.Request) bool {
 	if tok == "" {
 		return false
 	}
-	if b.cfg.BridgeToken != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(b.cfg.BridgeToken)) == 1 {
+	if b.isAdminRequest(r) {
 		return true
 	}
 	if isAdminRoute(r.URL.Path) && b.cfg.BridgeToken != "" {
@@ -1154,7 +1160,7 @@ func (b *Bridge) prepareInferenceMap(r *http.Request, reqMap map[string]any) boo
 func (b *Bridge) prepareInferenceMapWithWriter(w http.ResponseWriter, r *http.Request, reqMap map[string]any) bool {
 	changed := false
 	if model, _ := reqMap["model"].(string); model != "" {
-		if aliased, ok := b.routes.ResolveAlias(clientTokenName(r), model); ok {
+		if aliased, ok := b.routes.ResolveAlias(b.clientTokenName(r), model); ok {
 			reqMap["model"] = aliased
 			changed = true
 		}
@@ -1400,7 +1406,7 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 		}
 	}
 	_, scopedClient := bClientTokenFromReq(r)
-	explicitClientRoute := strings.TrimSpace(r.Header.Get("X-Tiiny-Client")) != "" || scopedClient
+	explicitClientRoute := (b.isAdminRequest(r) && strings.TrimSpace(r.Header.Get("X-Tiiny-Client")) != "") || scopedClient
 	if localModel != "" && (w.Header().Get("X-Tiiny-Served-By") == "" || explicitClientRoute) {
 		w.Header().Set("X-Tiiny-Served-By", "local:"+localModel)
 	}
@@ -1695,7 +1701,7 @@ func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, 
 	b.prepareInferenceMapWithWriter(w, r, chatReq)
 	localModel, _ := chatReq["model"].(string)
 	_, scopedClient := bClientTokenFromReq(r)
-	explicitClientRoute := strings.TrimSpace(r.Header.Get("X-Tiiny-Client")) != "" || scopedClient
+	explicitClientRoute := (b.isAdminRequest(r) && strings.TrimSpace(r.Header.Get("X-Tiiny-Client")) != "") || scopedClient
 	if localModel != "" && (w.Header().Get("X-Tiiny-Served-By") == "" || explicitClientRoute) {
 		w.Header().Set("X-Tiiny-Served-By", "local:"+localModel)
 	}

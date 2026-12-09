@@ -273,7 +273,7 @@ func (b *Bridge) handleRouterRouteAliases(w http.ResponseWriter, r *http.Request
 }
 
 func (b *Bridge) enforceLocalEgress(r *http.Request) {
-	if b.routes.Get(clientTokenName(r)).Mode == routeModeLocal {
+	if b.routes.Get(b.clientTokenName(r)).Mode == routeModeLocal {
 		r.Header.Set("X-EGRESS", "local")
 	}
 }

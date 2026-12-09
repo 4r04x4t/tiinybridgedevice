@@ -72,7 +72,7 @@ func (b *Bridge) resolveSmartModel(w http.ResponseWriter, r *http.Request, reqMa
 	if chosen == "" {
 		chosen = b.resolveConfiguredAutoModel(m)
 	}
-	if b.routes.Get(clientTokenName(r)).Mode == routeModeAuto && chosen != "" && !b.codingAgentQualityPassed(chosen) {
+	if b.routes.Get(b.clientTokenName(r)).Mode == routeModeAuto && chosen != "" && !b.codingAgentQualityPassed(chosen) {
 		fallback := strings.TrimSpace(b.cfg.DefaultModel)
 		if fallback != "" && fallback != chosen {
 			chosen = fallback

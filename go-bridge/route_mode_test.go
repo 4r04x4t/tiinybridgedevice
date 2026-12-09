@@ -109,6 +109,7 @@ func TestRouteModeCloudStreamsWithoutForwardingClientCredential(t *testing.T) {
 	bridge := newRouteTestBridge(t, Config{
 		CloudAnthropicUpstream: cloud.URL,
 		CloudAnthropicAPIKey:   "bridge-cloud-key",
+		ClientTokens:           "claude=subscription-oauth:cloud=true",
 	})
 	if _, err := bridge.routes.Set("claude", routeModeCloud, ""); err != nil {
 		t.Fatal(err)
@@ -139,10 +140,12 @@ func TestRouteModeCloudRecordsNonStreamingUsage(t *testing.T) {
 	bridge := newRouteTestBridge(t, Config{
 		CloudOpenAIUpstream: cloud.URL,
 		CloudOpenAIAPIKey:   "openai-key",
+		ClientTokens:        "codex=cloud-token:cloud=true",
 	})
 	_, _ = bridge.routes.Set("codex", routeModeCloud, "")
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"gpt","stream":false}`))
 	req.Header.Set("X-Tiiny-Client", "codex")
+	req.Header.Set("Authorization", "Bearer cloud-token")
 	rec := httptest.NewRecorder()
 	bridge.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -259,6 +262,83 @@ func TestCloudRouteKeepsUploadsLocal(t *testing.T) {
 	}
 }
 
+func TestClientHeaderIgnoredForNonAdmin(t *testing.T) {
+	var cloudHits, localHits atomic.Int32
+	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cloudHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[]}`))
+	}))
+	defer cloud.Close()
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		localHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"c1","choices":[{"message":{"content":"local"}}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`))
+	}))
+	defer local.Close()
+	bridge := newRouteTestBridge(t, Config{
+		OpenAIUpstream:      local.URL + "/v1",
+		CloudOpenAIUpstream: cloud.URL,
+		CloudOpenAIAPIKey:   "cloud-key",
+		DefaultModel:        "big-model",
+		HelperModel:         "fast-helper",
+		ResponsesMode:       "translate",
+	})
+	setTestRouteMode(t, bridge, "codex-laptop", routeModeCloud)
+	req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"tiiny-auto","input":"hi"}`))
+	req.Header.Set("Authorization", "Bearer other-client-token")
+	req.Header.Set("X-Tiiny-Client", "codex-laptop")
+	rec := httptest.NewRecorder()
+
+	bridge.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK || localHits.Load() != 1 {
+		t.Fatalf("non-admin request = %d local_hits=%d %s", rec.Code, localHits.Load(), rec.Body.String())
+	}
+	if got := cloudHits.Load(); got != 0 {
+		t.Fatalf("non-admin cloud hits = %d", got)
+	}
+	if got := rec.Header().Get("X-Tiiny-Served-By"); got != "big-model" {
+		t.Fatalf("non-admin served-by = %q", got)
+	}
+}
+
+func TestClientHeaderHonouredForAdmin(t *testing.T) {
+	var cloudHits, localHits atomic.Int32
+	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cloudHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[]}`))
+	}))
+	defer cloud.Close()
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		localHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[]}`))
+	}))
+	defer local.Close()
+	bridge := newRouteTestBridge(t, Config{
+		BridgeToken:         "admin-token",
+		OpenAIUpstream:      local.URL + "/v1",
+		CloudOpenAIUpstream: cloud.URL,
+		CloudOpenAIAPIKey:   "cloud-key",
+	})
+	setTestRouteMode(t, bridge, "codex-laptop", routeModeCloud)
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"gpt"}`))
+	req.Header.Set("Authorization", "Bearer admin-token")
+	req.Header.Set("X-Tiiny-Client", "codex-laptop")
+	rec := httptest.NewRecorder()
+
+	bridge.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK || cloudHits.Load() != 1 {
+		t.Fatalf("admin request = %d cloud_hits=%d %s", rec.Code, cloudHits.Load(), rec.Body.String())
+	}
+	if got := localHits.Load(); got != 0 {
+		t.Fatalf("admin local hits = %d", got)
+	}
+}
+
 func TestLocalServedByAndSmartModelResolution(t *testing.T) {
 	var receivedModel string
 	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -282,7 +362,7 @@ func TestLocalServedByAndSmartModelResolution(t *testing.T) {
 	if rec.Code != http.StatusOK || receivedModel != "Qwen/local" {
 		t.Fatalf("local response = %d model=%q", rec.Code, receivedModel)
 	}
-	if got := rec.Header().Get("X-Tiiny-Served-By"); got != "local:Qwen/local" {
+	if got := rec.Header().Get("X-Tiiny-Served-By"); got != "Qwen/local" {
 		t.Fatalf("served-by = %q", got)
 	}
 }
@@ -444,14 +524,15 @@ func TestTelegramRouteRequiresAdminChatAndUsesExplicitClient(t *testing.T) {
 }
 
 func TestAnonymousClientTokenNameIsDistinct(t *testing.T) {
+	bridge := newRouteTestBridge(t, Config{})
 	first := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
 	first.RemoteAddr = "192.168.1.10:1000"
 	first.Header.Set("User-Agent", "curl/8.0")
 	second := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
 	second.RemoteAddr = "192.168.1.11:1000"
 	second.Header.Set("User-Agent", "curl/8.0")
-	firstName := clientTokenName(first)
-	secondName := clientTokenName(second)
+	firstName := bridge.clientTokenName(first)
+	secondName := bridge.clientTokenName(second)
 	if firstName == "default" || firstName == secondName || !strings.HasPrefix(firstName, "anonymous-") {
 		t.Fatalf("anonymous names = %q, %q", firstName, secondName)
 	}

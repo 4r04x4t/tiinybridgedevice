@@ -17,6 +17,7 @@ type ephemeralTokenEntry struct {
 	ExpiresAt time.Time
 	Cloud     bool
 }
+
 var (
 	ephemeralMu     sync.Mutex
 	ephemeralTokens = make(map[string]ephemeralTokenEntry)
@@ -78,7 +79,7 @@ func (b *Bridge) clientAllowsCloud(r *http.Request) bool {
 	if tok == "" {
 		return false
 	}
-	if b.cfg.BridgeToken != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(b.cfg.BridgeToken)) == 1 {
+	if b.isAdminRequest(r) {
 		return true
 	}
 	if e, ok := matchEphemeralToken(tok); ok {
