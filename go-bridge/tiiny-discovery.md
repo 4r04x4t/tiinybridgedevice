@@ -276,3 +276,49 @@ There are two distinct paths for downloading models from HuggingFace without usi
      ```
 3. **Via OpenWebUI WebApp Proxy:**
    - The underlying OpenWebUI/Ollama instance is also reachable through the bridge's transparent WebApp proxy at `http://192.168.1.1:11435/webapp/9891/` (e.g. `/webapp/9891/ollama/v1/chat/completions` for OpenAI-compatible clients).
+
+### Deep-Dive: How the Method 1 (OpenWebUI / Ollama HF-GGUF) Mechanism Works
+
+#### 1. Network & Process Architecture
+```text
+Client (Codex CLI / OpenCode / WebUI / --cli / Telegram)
+   │  HTTP (192.168.1.1:11435)
+   ▼
+tiiny-bridge (TP-Link WR1043ND v1, OpenWrt 22.03.5, 24.9 MB RAM)
+   │  USB CDC-NCM (usb0: 172.27.3.46 -> 172.27.3.45:9891)
+   ▼
+wa-openwebui container on Tiiny (OpenWebUI + embedded Ollama backend)
+   │  Direct download over Tiiny's own internet -> NVMe (/app/backend/data/ollama-models/blobs/)
+   ▼
+HuggingFace Registry (hf.co/<owner>/<repo>)
+```
+- **Why port `9891` (`172.27.3.45:9891`)?**
+  - Tiiny's primary API (`172.27.3.45:80` / `api.tiiny`) enforces a strict server-side whitelist (`HF_BASE_MODEL_UNSUPPORTED`) on `/api/v1/models/import`.
+  - However, the `wa-openwebui` WebApp container running on Tiiny exposes a full OpenWebUI + Ollama instance on port **`9891`** with `/ollama/api/pull`, `/ollama/api/tags`, `/ollama/api/chat`, `/ollama/api/delete`, and OpenAI-compatible `/ollama/v1/chat/completions`.
+
+#### 2. Why the `24.9 MB` RAM Router Does Not OOM or Freeze
+- **Zero-Buffering Streaming (`go-bridge/hf_ollama.go`):**
+  - `POST /router/hf/ollama/pull` (`stream: true`) forwards the small JSON request to `172.27.3.45:9891/ollama/api/pull` and streams the small JSON progress lines (`{"status":"pulling ..."}`) directly back to the client.
+  - **Zero bytes of model weights pass through router RAM:** the multi-gigabyte `.gguf` blob is downloaded directly by Tiiny over its own internet connection into `/app/backend/data/ollama-models/blobs/`.
+- **`adminSem` Bypass (`go-bridge/main.go`):**
+  - `/router/hf/ollama/pull` is excluded from the `adminSem` (max 2 concurrent `/router/*` calls) semaphore, so a 30–60 minute GGUF download never blocks `/health`, `/router/logs`, or WebUI refreshes.
+
+#### 3. Under the Hood of `hf.co/<owner>/<repo>[:quant]` Pulls
+1. **Manifest Fetch:** Ollama's native `hf.co/` registry client fetches the repository metadata and GGUF manifest (`"status":"pulling manifest"`).
+2. **Single-File vs. Sharded GGUF:**
+   - Single-file `.gguf` repos (or explicit `:Q4_K_M` tags) download the binary blob (`sha256-...`), verify its SHA-256 digest (`verifying sha256 digest`), and write the local manifest (`writing manifest` -> `{"status":"success"}`).
+   - If no `:quant` tag is given, Ollama registers the model with **`:latest`** (e.g. `hf.co/owner/repo:latest`).
+   - Sharded GGUF repos (`00001-of-0000x.gguf`) are rejected by the HF-Ollama registry (`400: This repository only contains sharded GGUF files`).
+
+#### 4. Memory Model (`32.1 GiB` Host RAM vs `48 GB` NPU)
+- **NPU Memory (`LQ50-48GB`):** `49,024 MB` (~`48 GB`), used exclusively by Tiiny's native NPU runtime.
+- **Host System RAM:** **`32.1 GiB`** (`33.34 GB`), used by Ollama (`llama.cpp`) inside `wa-openwebui` on CPU + system RAM.
+- Consequently, GGUF models **<= ~30 GB** (`1B`–`33B` `Q4_K_M`) load and run reliably, whereas `60–96 GB` GGUFs exceed the `32.1 GiB` host RAM limit.
+
+#### 5. Client Wiring (`Codex CLI` / `OpenCode` / `WebUI` / `--cli` / `Telegram`)
+- `GET`/`POST /router/client-config` (`go-bridge/router_admin.go`) detects the `hf.co/` prefix and automatically generates:
+  - `base_url = "http://<bridge>/webapp/9891/ollama/v1"`
+  - `wire_api = "chat"`
+  - `model_provider = "tiiny_ollama"`
+  - `name = "Tiiny HF-GGUF (<model>)"`
+- Requests to `/webapp/9891/...` are transparently proxied by `handleWebAppPortProxy` to `172.27.3.45:9891`.
