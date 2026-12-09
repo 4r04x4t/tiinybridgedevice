@@ -1530,6 +1530,10 @@ func TestSecurityAuditPresetAndKaliProfile(t *testing.T) {
 }
 
 func TestOpenWebUIPrivateAndCredRotation(t *testing.T) {
+	origDir := openWebUICredDir
+	openWebUICredDir = t.TempDir()
+	defer func() { openWebUICredDir = origDir }()
+
 	rotated := false
 	lockdown := false
 	owuiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1591,6 +1595,46 @@ func TestOpenWebUIPrivateAndCredRotation(t *testing.T) {
 	b.ServeHTTP(recM, reqM)
 	if recM.Code != http.StatusOK || !rotated || !lockdown {
 		t.Fatalf("expected bootstrap rotation & lockdown: code=%d rotated=%v lockdown=%v", recM.Code, rotated, lockdown)
+	}
+}
+
+func TestOpenWebUIRotationWriteFailureAborts(t *testing.T) {
+	origDir := openWebUICredDir
+	openWebUICredDir = "/dev/null/impossible-dir"
+	defer func() { openWebUICredDir = origDir }()
+
+	updateCalled := false
+	owuiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/auths/signin":
+			_, _ = w.Write([]byte(`{"token":"boot-tok"}`))
+		case "/api/v1/auths/update/password":
+			updateCalled = true
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer owuiSrv.Close()
+	u, _ := url.Parse(owuiSrv.URL)
+
+	b, err := newBridge(Config{
+		DeviceIP:                   u.Host,
+		OpenWebUIBootstrapEmail:    "boot@example.invalid",
+		OpenWebUIBootstrapPassword: "boot-pass-only-test",
+		OpenAIUpstream:             "http://127.0.0.1:1/v1",
+		AnthropicUp:                "http://127.0.0.1:1",
+		OllamaUp:                   "http://127.0.0.1:1",
+		Timeout:                    2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+	if _, err := b.openWebUIToken(context.Background(), u); err == nil {
+		t.Fatal("expected error when cred write fails")
+	}
+	if updateCalled {
+		t.Fatal("password update must be aborted when cred file write fails")
 	}
 }
 
