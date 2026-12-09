@@ -239,13 +239,48 @@ func TestMCPClientTokenCannotSetRoute(t *testing.T) {
 }
 
 func TestTelegramRouteRejectsInvalidMode(t *testing.T) {
-	bridge := newRouteTestBridge(t, Config{})
-	bridge.handleTGRouteCommand(context.Background(), bridge.httpClient, 42, "/route sideways")
+	bridge := newRouteTestBridge(t, Config{TGAllowedUsers: "42"})
+	bridge.handleTGRouteCommand(context.Background(), bridge.httpClient, 42, "/route codex sideways")
 	if got := bridge.routes.Get("telegram").Mode; got != routeModeLocal {
 		t.Fatalf("invalid Telegram mode changed route: %s", got)
 	}
-	bridge.handleTGRouteCommand(context.Background(), bridge.httpClient, 42, "/route cloud 15m")
-	if got := bridge.routes.Get("telegram").Mode; got != routeModeLocal {
+	bridge.handleTGRouteCommand(context.Background(), bridge.httpClient, 42, "/route codex cloud 15m")
+	if got := bridge.routes.Get("codex").Mode; got != routeModeLocal {
 		t.Fatalf("cloud route changed before confirmation: %s", got)
+	}
+	bridge.tgExecuteConfirmed(context.Background(), bridge.httpClient, 42, "/route codex auto 5m")
+	if got := bridge.routes.Get("codex").Mode; got != routeModeAuto {
+		t.Fatalf("confirmed route mode = %s", got)
+	}
+}
+
+func TestTelegramRouteRequiresAdminChatAndUsesExplicitClient(t *testing.T) {
+	bridge := newRouteTestBridge(t, Config{TGAllowedUsers: "7"})
+	tgConfirmMu.Lock()
+	beforeApprovals := len(tgConfirmStore)
+	tgConfirmMu.Unlock()
+	bridge.handleTGRouteCommand(context.Background(), bridge.httpClient, 42, "/route codex cloud 5m")
+	if got := bridge.routes.Get("codex").Mode; got != routeModeLocal {
+		t.Fatalf("non-admin changed route to %s", got)
+	}
+	tgConfirmMu.Lock()
+	approvals := len(tgConfirmStore)
+	tgConfirmMu.Unlock()
+	if approvals != beforeApprovals {
+		t.Fatalf("non-admin created %d route confirmations", approvals-beforeApprovals)
+	}
+}
+
+func TestAnonymousClientTokenNameIsDistinct(t *testing.T) {
+	first := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	first.RemoteAddr = "192.168.1.10:1000"
+	first.Header.Set("User-Agent", "curl/8.0")
+	second := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	second.RemoteAddr = "192.168.1.11:1000"
+	second.Header.Set("User-Agent", "curl/8.0")
+	firstName := clientTokenName(first)
+	secondName := clientTokenName(second)
+	if firstName == "default" || firstName == secondName || !strings.HasPrefix(firstName, "anonymous-") {
+		t.Fatalf("anonymous names = %q, %q", firstName, secondName)
 	}
 }

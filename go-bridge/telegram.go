@@ -340,7 +340,7 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 			"Status & Diagnostics: /status /health /selftest /logs /router /npu /sysstatus /sysinfo",
 			"Devices: /devices /use_device <ip>",
 			"Models: /models /running /load <id> /unload <id> /unload_all /interrupt /autostart [id|off]",
-			"Routing: /route [local|cloud|auto] [duration]",
+			"Routing: /route [client [local|cloud|auto] [duration]]",
 			"HF-GGUF: /hf_models /hf_pull <hf.co/...> /hf_del <id> /hf_ask <model> <prompt>",
 			"Config: /client_config <codex|claude|opencode> [model]",
 			"AI & Media: /ask <p> /web <q> /img <p> /tts <text> /embed <text> (or send Photo=OCR, Voice=ASR)",

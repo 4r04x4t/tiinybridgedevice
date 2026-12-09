@@ -86,7 +86,7 @@ func applyCloudHeaders(dst, src *http.Request, target cloudRouteTarget) {
 }
 
 func (b *Bridge) applyLocalRouteAndCloudPassthrough(w http.ResponseWriter, r *http.Request, start time.Time) bool {
-	mode := b.routes.Get(detectClientName(r)).Mode
+	mode := b.routes.Get(clientTokenName(r)).Mode
 	if mode != routeModeCloud {
 		return false
 	}

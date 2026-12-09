@@ -134,7 +134,8 @@ func (b *Bridge) tgRequestConfirm(ctx context.Context, tgClient *http.Client, ch
 		{Text: "Confirm: " + cmd, CallbackData: "cfm:" + tok},
 		{Text: "Cancel", CallbackData: "cxl:" + tok},
 	}}
-	b.tgSendWithKeyboard(ctx, tgClient, chatID, "Confirm destructive action: "+cmd, rows)
+	label := "Confirm action: "
+	b.tgSendWithKeyboard(ctx, tgClient, chatID, label+cmd, rows)
 }
 
 func (b *Bridge) handleTGCallbackQuery(ctx context.Context, tgClient *http.Client, cq *tgCallbackQuery) {
@@ -186,13 +187,19 @@ func (b *Bridge) handleTGCallbackQuery(ctx context.Context, tgClient *http.Clien
 }
 
 func (b *Bridge) tgExecuteConfirmed(ctx context.Context, tgClient *http.Client, chatID int64, cmd string) {
-	if strings.HasPrefix(cmd, "/route cloud") {
+	if strings.HasPrefix(cmd, "/route ") {
 		fields := strings.Fields(cmd)
-		duration := ""
-		if len(fields) == 3 {
-			duration = fields[2]
+		if len(fields) < 3 || len(fields) > 4 {
+			b.tgSendMessage(ctx, tgClient, chatID, "Invalid route confirmation.")
+			return
 		}
-		route, err := b.routes.Set("telegram", routeModeCloud, duration)
+		client := fields[1]
+		mode := fields[2]
+		duration := ""
+		if len(fields) == 4 {
+			duration = fields[3]
+		}
+		route, err := b.routes.Set(client, mode, duration)
 		if err != nil {
 			b.tgSendMessage(ctx, tgClient, chatID, err.Error())
 			return
@@ -383,20 +390,33 @@ func (b *Bridge) handleTGExtendedCommand(ctx context.Context, tgClient *http.Cli
 }
 
 func (b *Bridge) handleTGRouteCommand(ctx context.Context, tgClient *http.Client, chatID int64, text string) {
+	if !parseAllowedUsers(b.cfg.TGAllowedUsers)[chatID] {
+		b.tgSendMessage(ctx, tgClient, chatID, "Permission denied: /route is admin-only.")
+		return
+	}
 	fields := strings.Fields(text)
 	if len(fields) == 1 {
 		route := b.routes.Get("telegram")
 		b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("Route: %s", route.Mode))
 		return
 	}
-	if len(fields) > 3 {
-		b.tgSendMessage(ctx, tgClient, chatID, "Usage: /route <local|cloud|auto> [duration]")
+	if len(fields) == 2 {
+		route := b.routes.Get(fields[1])
+		b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("Route for %s: %s", route.Client, route.Mode))
 		return
 	}
-	mode, err := normalizeRouteMode(fields[1])
+	if len(fields) > 4 {
+		b.tgSendMessage(ctx, tgClient, chatID, "Usage: /route <client> <local|cloud|auto> [duration]")
+		return
+	}
+	client, err := normalizeRouteClient(fields[1])
+	mode := ""
+	if err == nil {
+		mode, err = normalizeRouteMode(fields[2])
+	}
 	duration := ""
-	if len(fields) == 3 {
-		duration = fields[2]
+	if len(fields) == 4 {
+		duration = fields[3]
 	}
 	if err == nil {
 		_, err = parseRouteExpiry(duration)
@@ -405,16 +425,9 @@ func (b *Bridge) handleTGRouteCommand(ctx context.Context, tgClient *http.Client
 		b.tgSendMessage(ctx, tgClient, chatID, err.Error())
 		return
 	}
-	if mode == routeModeCloud {
-		b.tgRequestConfirm(ctx, tgClient, chatID, strings.Join(fields, " "))
-		return
-	}
-	route, err := b.routes.Set("telegram", mode, duration)
-	if err != nil {
-		b.tgSendMessage(ctx, tgClient, chatID, err.Error())
-		return
-	}
-	b.tgSendMessage(ctx, tgClient, chatID, "Route set to "+route.Mode)
+	_ = client
+	_ = mode
+	b.tgRequestConfirm(ctx, tgClient, chatID, strings.Join(fields, " "))
 }
 
 func (b *Bridge) handleRouterTelegramCommand(w http.ResponseWriter, r *http.Request) {

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
@@ -231,6 +232,7 @@ func detectClientName(r *http.Request) string {
 	if c := strings.TrimSpace(r.Header.Get("X-Tiiny-Client")); c != "" {
 		return strings.ToLower(c)
 	}
+
 	if name, ok := bClientTokenFromReq(r); ok {
 		return name
 	}
@@ -250,6 +252,21 @@ func detectClientName(r *http.Request) string {
 		return "unknown"
 	}
 	return "other"
+}
+
+func clientTokenName(r *http.Request) string {
+	if client, ok := bClientTokenFromReq(r); ok {
+		return client
+	}
+	if entry, ok := matchEphemeralToken(extractClientBearerOrKey(r)); ok && strings.TrimSpace(entry.Name) != "" {
+		return strings.ToLower(strings.TrimSpace(entry.Name))
+	}
+	if client := strings.TrimSpace(r.Header.Get("X-Tiiny-Client")); client != "" {
+		return strings.ToLower(client)
+	}
+	identity := requestRemoteIP(r.RemoteAddr) + "\x00" + strings.ToLower(strings.TrimSpace(r.Header.Get("User-Agent")))
+	sum := sha256.Sum256([]byte(identity))
+	return "anonymous-" + hex.EncodeToString(sum[:6])
 }
 
 var globalClientTokens string

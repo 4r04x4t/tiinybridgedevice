@@ -186,6 +186,7 @@ Ideas distilled from community Tiiny tools (`0xStian/tiiny-control-panel`, `thez
 28. **Component Health Registry (`O2`)** — scheduled probes and three-per-hour repair budgets for device, auth, model, OpenWebUI, clock, DynDNS, memory, tmpfs, and Telegram, exposed through health and self-test responses with audit/incident alerts.
 29. **Circuit Breakers and Degraded Mode (`O3`)** — per-upstream open/half-open state, five-failure threshold, 30-second probe window, fast normalized `503`, and P8 fallback with `X-Tiiny-Degraded`.
 30. **MCP Authorization Scope** — tool definitions advertise read-only/destructive hints, and `/mcp` side-effecting tools require the admin bridge token (direct U4 execution remains separately approval-gated).
+31. **Telegram Route Scope (`SW-1` follow-up)** — explicit per-client names, admin-chat gating, confirmation for every mode, and anonymous per-client hash keys.
 
 ### Future Lightweight Enhancements (Planned Roadmap)
 - **WireGuard Client QR Code in WebUI:** zero-dependency client-side SVG/canvas QR rendering alongside the `.conf` download/copy controls.
