@@ -786,6 +786,7 @@ func (b *Bridge) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":             "ok",
 		"repo_url":           projectRepoURL,
+		"clock_sane":         isClockSane(),
 		"npu_busy":           npuBusy,
 		"idle_unload_min":    b.cfg.IdleUnloadMinutes,
 		"local_domain":       b.cfg.LocalDomain,
@@ -1738,6 +1739,39 @@ func envOr(key, def string) string {
 	return def
 }
 
+func isClockSane() bool {
+	return time.Now().Year() >= 2025
+}
+
+func (b *Bridge) syncClockFromDevice(ctx context.Context) {
+	if isClockSane() {
+		return
+	}
+	base := b.activeDeviceURL()
+	if base == nil {
+		return
+	}
+	pCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(pCtx, http.MethodGet, joinUpstreamURL(base, "/api/v1/sys/status", ""), nil)
+	if err != nil {
+		return
+	}
+	resp, err := b.httpClient.Do(req)
+	if err != nil {
+		return
+	}
+	_ = resp.Body.Close()
+	if dateHdr := resp.Header.Get("Date"); dateHdr != "" {
+		if t, pErr := http.ParseTime(dateHdr); pErr == nil && t.Year() >= 2025 {
+			var tv syscall.Timeval
+			tv.Sec = t.Unix()
+			_ = syscall.Settimeofday(&tv)
+			log.Printf("[clock] synced system clock from Tiiny Date header: %s", t.UTC().Format(time.RFC3339))
+		}
+	}
+}
+
 func main() {
 	var cfg Config
 	var timeoutSec int
@@ -1872,6 +1906,10 @@ func main() {
 
 	botCtx, botCancel := context.WithCancel(context.Background())
 	defer botCancel()
+	if !isClockSane() {
+		log.Printf("[clock] WARNING: system clock %s is before 2025; attempting sync from Tiiny", time.Now().UTC().Format(time.RFC3339))
+		b.syncClockFromDevice(botCtx)
+	}
 	if cfg.TiinyPassword != "" && b.auth.Get() == "" {
 		if code, _, lErr := b.loginWithPassword(botCtx, cfg.TiinyPassword); lErr == nil && code < 400 && b.auth.Get() != "" {
 			log.Println("[auth] auto-login succeeded; Tiiny token captured in memory")
@@ -1881,7 +1919,17 @@ func main() {
 	}
 	go b.startMonitorLoop(botCtx)
 	if cfg.DynDNSProvider != "" && !cfg.OfflineMode {
-		go b.startDynDNSLoop(botCtx)
+		go func() {
+			for !isClockSane() {
+				select {
+				case <-botCtx.Done():
+					return
+				case <-time.After(15 * time.Second):
+					b.syncClockFromDevice(botCtx)
+				}
+			}
+			b.startDynDNSLoop(botCtx)
+		}()
 	}
 	if cfg.TGToken != "" && cfg.TGMode != "webhook" && !cfg.OfflineMode {
 		go b.startTelegramBot(botCtx)
