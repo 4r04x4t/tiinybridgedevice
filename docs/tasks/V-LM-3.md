@@ -1,5 +1,7 @@
 # V-LM-3 — Full local Claude gateway
 
+Source: `../../EXTENSION-PROPOSAL-VISION.md`, Part V.
+
 ## Goal
 
 Ship a `claude-tiiny` launcher for `ANTHROPIC_BASE_URL=<bridge>/anthropic`.

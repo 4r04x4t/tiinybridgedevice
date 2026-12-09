@@ -1,5 +1,7 @@
 # V-LM-1 — Tiiny local hook mode
 
+Source: `../../EXTENSION-PROPOSAL-VISION.md`, Part V.
+
 ## Goal
 
 Provide a Claude `UserPromptSubmit` hook that switches one project to Tiiny local mode without requiring a cloud token.

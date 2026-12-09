@@ -1,5 +1,7 @@
 # V-LM-4 — Local mode tests and docs
 
+Source: `../../EXTENSION-PROPOSAL-VISION.md`, Part V.
+
 ## Goal
 
 Lock down V-LM-1 behavior and document local-mode setup, privacy, limits, and unsupported paths.

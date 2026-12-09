@@ -1,5 +1,7 @@
 # V-LM-2 — Tiiny MCP delegation
 
+Source: `../../EXTENSION-PROPOSAL-VISION.md`, Part V.
+
 ## Goal
 
 Add `/tiiny-delegate` and `local_agent_task(task, paths)` for cheap read/search/summary/draft/analysis work.
