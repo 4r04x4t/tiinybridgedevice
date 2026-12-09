@@ -12,6 +12,8 @@ import (
 	"time"
 )
 
+const maxProxyStreamLineBytes = 32 * 1024
+
 type proxyPipeline struct {
 	targetURL        string
 	hostHeader       string
@@ -384,17 +386,27 @@ func (b *Bridge) writeProxyStreamResponse(
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(response.StatusCode)
 	flusher, _ := w.(http.Flusher)
-	reader := bufio.NewReader(response.Body)
+	reader := bufio.NewReaderSize(response.Body, maxProxyStreamLineBytes)
 	clientName := detectClientName(r)
+	discardLongLine := false
 	for {
-		line, err := reader.ReadBytes('\n')
+		line, err := reader.ReadSlice('\n')
 		if len(line) > 0 {
-			b.tokens.RecordStreamLineUsage(clientName, line)
+			if !discardLongLine && err != bufio.ErrBufferFull {
+				b.tokens.RecordStreamLineUsage(clientName, line)
+			}
+			if err == bufio.ErrBufferFull {
+				discardLongLine = true
+			}
 			_, _ = w.Write(line)
 			if flusher != nil {
 				flusher.Flush()
 			}
 		}
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		discardLongLine = false
 		if err != nil {
 			if err != io.EOF {
 				logDisconnect(r, start, "sse_stream", err)

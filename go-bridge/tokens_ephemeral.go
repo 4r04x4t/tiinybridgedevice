@@ -18,6 +18,8 @@ type ephemeralTokenEntry struct {
 	Cloud     bool
 }
 
+const maxEphemeralTokens = 256
+
 var (
 	ephemeralMu     sync.Mutex
 	ephemeralTokens = make(map[string]ephemeralTokenEntry)
@@ -46,6 +48,17 @@ func issueEphemeralToken(name string, ttl time.Duration, cloud bool) (string, ti
 		if now.After(v.ExpiresAt) {
 			delete(ephemeralTokens, k)
 		}
+	}
+	if len(ephemeralTokens) >= maxEphemeralTokens {
+		var oldestKey string
+		var oldestExpiry time.Time
+		for key, entry := range ephemeralTokens {
+			if oldestExpiry.IsZero() || entry.ExpiresAt.Before(oldestExpiry) {
+				oldestKey = key
+				oldestExpiry = entry.ExpiresAt
+			}
+		}
+		delete(ephemeralTokens, oldestKey)
 	}
 	ephemeralTokens[tok] = ephemeralTokenEntry{Name: name, ExpiresAt: exp, Cloud: cloud}
 	ephemeralMu.Unlock()
