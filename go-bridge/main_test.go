@@ -1638,6 +1638,27 @@ func TestOpenWebUIRotationWriteFailureAborts(t *testing.T) {
 	}
 }
 
+func TestSSRFProtectionAndRedirects(t *testing.T) {
+	blockedURLs := []string{
+		"http://127.0.0.1:8080/secret",
+		"http://169.254.169.254/latest/meta-data/",
+		"http://100.64.0.1:11435/health",
+		"http://192.168.1.1/router/info",
+		"http://example.com:9891/api/v1/auths/signin",
+	}
+	for _, u := range blockedURLs {
+		if _, err := webFetchURL(context.Background(), u); err == nil {
+			t.Fatalf("expected SSRF block for %s", u)
+		}
+	}
+
+	c := newSafePublicHTTPClient(2*time.Second, false)
+	redirReq, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:80/", nil)
+	if err := c.CheckRedirect(redirReq, []*http.Request{redirReq}); err == nil {
+		t.Fatal("expected CheckRedirect to block loopback target")
+	}
+}
+
 func TestPanicRecoveryBreakerAndNoClientCredLogin(t *testing.T) {
 	clientCredSentToLogin := false
 	tiinySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

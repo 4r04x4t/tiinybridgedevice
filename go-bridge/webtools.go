@@ -59,11 +59,11 @@ func webSearchDDG(ctx context.Context, query string) (string, error) {
 }
 
 func webFetchURL(ctx context.Context, rawURL string) (string, error) {
-	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
-		return "", fmt.Errorf("érvénytelen URL: %s", rawURL)
+	u, err := validatePublicFetchURL(rawURL, false)
+	if err != nil {
+		return "", err
 	}
-	c := &http.Client{Timeout: 12 * time.Second}
+	c := newSafePublicHTTPClient(12*time.Second, false)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return "", err
@@ -88,7 +88,7 @@ func webFetchURL(ctx context.Context, rawURL string) (string, error) {
 		s = s[:6000] + "..."
 	}
 	if s == "" {
-		return "(Üres vagy nem szöveges oldal)", nil
+		return "(empty or non-text page)", nil
 	}
 	return s, nil
 }

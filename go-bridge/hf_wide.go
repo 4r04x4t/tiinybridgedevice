@@ -238,24 +238,75 @@ func (b *Bridge) handleRouterHFCompatible(w http.ResponseWriter, r *http.Request
 	})
 }
 
+func isBlockedSSRFIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
+		return true
+	}
+	// Block CGNAT 100.64.0.0/10 (Tailscale/ISP shared address space)
+	if ip4 := ip.To4(); ip4 != nil && ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127 {
+		return true
+	}
+	return false
+}
+
 func validatePublicFetchURL(rawURL string, allowPrivate bool) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
 		return nil, fmt.Errorf("invalid http/https URL")
 	}
+	if u.Port() == "9891" {
+		return nil, fmt.Errorf("port 9891 is forbidden by SSRF policy")
+	}
 	if allowPrivate {
 		return u, nil
 	}
 	host := u.Hostname()
-	if strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".local") {
+	if strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".local") || strings.HasSuffix(strings.ToLower(host), ".internal") {
 		return nil, fmt.Errorf("private/local URLs are blocked by SSRF policy")
 	}
-	if ip := net.ParseIP(host); ip != nil {
-		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
-			return nil, fmt.Errorf("private IP URLs are blocked by SSRF policy")
-		}
+	if ip := net.ParseIP(host); ip != nil && isBlockedSSRFIP(ip) {
+		return nil, fmt.Errorf("private/metadata IP URLs are blocked by SSRF policy")
 	}
 	return u, nil
+}
+
+func newSafePublicHTTPClient(timeout time.Duration, allowPrivate bool) *http.Client {
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	tr := &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, fmt.Errorf("invalid address: %w", err)
+			}
+			if port == "9891" {
+				return nil, fmt.Errorf("port 9891 is forbidden by SSRF policy")
+			}
+			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+			if err != nil || len(ips) == 0 {
+				return nil, fmt.Errorf("DNS resolution failed for %s", host)
+			}
+			for _, ipAddr := range ips {
+				if !allowPrivate && isBlockedSSRFIP(ipAddr.IP) {
+					return nil, fmt.Errorf("resolved IP %s is blocked by SSRF policy", ipAddr.IP.String())
+				}
+			}
+			return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+		},
+	}
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: tr,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return fmt.Errorf("too many redirects")
+			}
+			_, err := validatePublicFetchURL(req.URL.String(), allowPrivate)
+			return err
+		},
+	}
 }
 
 func (b *Bridge) streamGGUFToOllama(ctx context.Context, src io.Reader, size int64, modelName string) (int, []byte, error) {
@@ -320,7 +371,7 @@ func (b *Bridge) handleRouterHFOllamaPullURL(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	headReq, _ := http.NewRequestWithContext(r.Context(), http.MethodHead, u.String(), nil)
-	if headResp, hErr := (&http.Client{Timeout: 10 * time.Second}).Do(headReq); hErr == nil {
+	if headResp, hErr := newSafePublicHTTPClient(10*time.Second, b.cfg.AllowPrivateURLs).Do(headReq); hErr == nil {
 		_ = headResp.Body.Close()
 		if headResp.ContentLength > b.ollamaMaxModelBytes() {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": fmt.Sprintf("GGUF size (%d GB) exceeds %d GB host RAM limit", headResp.ContentLength/(1024*1024*1024), b.ollamaMaxModelBytes()/(1024*1024*1024)), "type": "invalid_request_error", "code": "model_too_large"}})
