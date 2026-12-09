@@ -1799,8 +1799,7 @@ func (b *Bridge) syncClockFromDevice(ctx context.Context) {
 	_ = resp.Body.Close()
 	if dateHdr := resp.Header.Get("Date"); dateHdr != "" {
 		if t, pErr := http.ParseTime(dateHdr); pErr == nil && t.Year() >= 2025 {
-			var tv syscall.Timeval
-			tv.Sec = t.Unix()
+			tv := syscall.NsecToTimeval(t.UnixNano())
 			_ = syscall.Settimeofday(&tv)
 			log.Printf("[clock] synced system clock from Tiiny Date header: %s", t.UTC().Format(time.RFC3339))
 		}
