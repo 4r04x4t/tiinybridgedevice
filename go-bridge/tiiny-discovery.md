@@ -255,3 +255,24 @@ There are two distinct paths for downloading models from HuggingFace without usi
 | `Unrestricted/GPTOSS-120B-Uncensored-HauhauCS-Aggressive:latest` | 60.88 GB | PASS (`200`) | FAIL (`500`) | Exceeds `32.1 GiB` RAM / unable to load |
 | `v3gax/Qwen3-Coder-Next-Uncensored-CYBER-Q6-GGUF:latest` | 61.12 GB | PASS (`200`) | FAIL (`500`) | Requires `63.0 GiB` > `32.1 GiB` RAM |
 | `staccs/DeepSeek-V4.1-Flash-1017-abliterated-pqhaz-lecore-vq11cal-GGUF:latest` | 96.32 GB | PASS (`200`) | FAIL (`500`) | Exceeds `32.1 GiB` RAM / unable to load |
+
+### How to Access & Use Downloaded HF GGUF Models
+
+1. **Via Embedded WebUI:**
+   - Open `http://192.168.1.1:11435/` -> **HF / Ollama GGUF** section to list, pull, chat with, or delete downloaded `hf.co/...` models.
+2. **Via Bridge REST API (`curl` / Scripts):**
+   - **List:** `GET http://192.168.1.1:11435/router/hf/ollama/models`
+   - **Chat:**
+     ```sh
+     curl -s -X POST http://192.168.1.1:11435/router/hf/ollama/chat \
+       -H "Content-Type: application/json" \
+       -d '{"model":"hf.co/pranil00/ONIX-deepseek-coder-33b-instruct-GGUF:latest","messages":[{"role":"user","content":"Hello"}],"stream":false}'
+     ```
+   - **Delete:**
+     ```sh
+     curl -s -X DELETE http://192.168.1.1:11435/router/hf/ollama/delete \
+       -H "Content-Type: application/json" \
+       -d '{"name":"hf.co/Unrestricted/GPTOSS-120B-Uncensored-HauhauCS-Aggressive:latest"}'
+     ```
+3. **Via OpenWebUI WebApp Proxy:**
+   - The underlying OpenWebUI/Ollama instance is also reachable through the bridge's transparent WebApp proxy at `http://192.168.1.1:11435/webapp/9891/` (e.g. `/webapp/9891/ollama/v1/chat/completions` for OpenAI-compatible clients).
