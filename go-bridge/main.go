@@ -770,6 +770,34 @@ func detectTailscaleIP() string {
 	return ""
 }
 
+func readFreeRAMKB() int64 {
+	raw, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return 0
+	}
+	for _, ln := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(ln, "MemAvailable:") || strings.HasPrefix(ln, "MemFree:") {
+			var kb int64
+			for _, f := range strings.Fields(ln) {
+				if _, err := fmt.Sscanf(f, "%d", &kb); err == nil && kb > 0 {
+					return kb
+				}
+			}
+		}
+	}
+	return 0
+}
+
+func lastErrorLogLine() string {
+	recs := globalLogBuf.SnapshotRecords()
+	for i := len(recs) - 1; i >= 0; i-- {
+		if recs[i].Level == "error" {
+			return recs[i].Line
+		}
+	}
+	return ""
+}
+
 func (b *Bridge) handleHealth(w http.ResponseWriter, r *http.Request) {
 	b.refreshTransport(r.Context())
 
@@ -783,10 +811,17 @@ func (b *Bridge) handleHealth(w http.ResponseWriter, r *http.Request) {
 	devIP, wifiIP := b.cfg.DeviceIP, b.cfg.WifiIP
 	b.state.mu.RUnlock()
 
+	b.owuiMu.Lock()
+	owuiUp := time.Now().Before(b.owuiKnownUp)
+	b.owuiMu.Unlock()
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":             "ok",
 		"repo_url":           projectRepoURL,
 		"clock_sane":         isClockSane(),
+		"openwebui_up":       owuiUp,
+		"free_ram_kb":        readFreeRAMKB(),
+		"last_error":         lastErrorLogLine(),
 		"npu_busy":           npuBusy,
 		"idle_unload_min":    b.cfg.IdleUnloadMinutes,
 		"local_domain":       b.cfg.LocalDomain,

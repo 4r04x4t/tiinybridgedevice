@@ -1,0 +1,356 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+)
+
+type cliResult struct {
+	code int
+	raw  []byte
+	err  error
+}
+
+type cliCommand struct {
+	usage string
+	run   func(doReq func(string, string, any) (int, []byte, error), rest []string) (cliResult, int)
+}
+
+func runRemoteCLI(baseURL, token string, args []string) int {
+	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if baseURL == "" {
+		baseURL = "http://127.0.0.1:11435"
+	}
+	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+		printCLIHelp()
+		return 0
+	}
+
+	client := &http.Client{Timeout: 120 * time.Second}
+	doReq := func(method, path string, body any) (int, []byte, error) {
+		var rdr io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rdr = bytes.NewReader(b)
+		}
+		req, err := http.NewRequest(method, baseURL+path, rdr)
+		if err != nil {
+			return 0, nil, err
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return 0, nil, err
+		}
+		defer resp.Body.Close()
+		raw, err := io.ReadAll(resp.Body)
+		return resp.StatusCode, raw, err
+	}
+
+	cmd := args[0]
+	rest := args[1:]
+	if cmd == "hf-upload" {
+		if len(rest) < 2 {
+			fmt.Fprintln(os.Stderr, "usage: hf-upload <local_merged.gguf> <model_name>")
+			return 2
+		}
+		return runCLIUploadGGUF(baseURL, token, rest[0], rest[1])
+	}
+
+	table := map[string]cliCommand{
+		"health": {run: func(do func(string, string, any) (int, []byte, error), _ []string) (cliResult, int) {
+			c, b, e := do(http.MethodGet, "/health", nil)
+			return cliResult{c, b, e}, -1
+		}},
+		"doctor": {run: func(do func(string, string, any) (int, []byte, error), _ []string) (cliResult, int) {
+			c, b, e := do(http.MethodGet, "/router/selftest", nil)
+			return cliResult{c, b, e}, -1
+		}},
+		"about": {run: func(do func(string, string, any) (int, []byte, error), _ []string) (cliResult, int) {
+			c, b, e := do(http.MethodGet, "/router/about", nil)
+			return cliResult{c, b, e}, -1
+		}},
+		"donate": {run: func(do func(string, string, any) (int, []byte, error), _ []string) (cliResult, int) {
+			c, b, e := do(http.MethodGet, "/router/about", nil)
+			return cliResult{c, b, e}, -1
+		}},
+		"modeltest": {usage: "modeltest <smoke|multilingual|coding|reasoning> <model1,model2,...>", run: func(do func(string, string, any) (int, []byte, error), r []string) (cliResult, int) {
+			if len(r) < 2 {
+				return cliResult{}, 2
+			}
+			models := strings.Split(r[1], ",")
+			c, b, e := do(http.MethodPost, "/router/modeltest", map[string]any{"suite": r[0], "models": models})
+			return cliResult{c, b, e}, -1
+		}},
+		"status": {run: func(do func(string, string, any) (int, []byte, error), _ []string) (cliResult, int) {
+			c, b, e := do(http.MethodGet, "/api/v1/sys/status", nil)
+			return cliResult{c, b, e}, -1
+		}},
+		"npu": {run: func(do func(string, string, any) (int, []byte, error), _ []string) (cliResult, int) {
+			c, b, e := do(http.MethodGet, "/api/v1/npu/status", nil)
+			return cliResult{c, b, e}, -1
+		}},
+		"stats": {run: func(do func(string, string, any) (int, []byte, error), _ []string) (cliResult, int) {
+			c, b, e := do(http.MethodGet, "/stats", nil)
+			return cliResult{c, b, e}, -1
+		}},
+		"logs": {run: func(do func(string, string, any) (int, []byte, error), r []string) (cliResult, int) {
+			follow := false
+			level := ""
+			var terms []string
+			for _, arg := range r {
+				switch {
+				case arg == "--follow" || arg == "-f":
+					follow = true
+				case strings.HasPrefix(arg, "--level="):
+					level = strings.TrimPrefix(arg, "--level=")
+				default:
+					terms = append(terms, arg)
+				}
+			}
+			if follow {
+				q := "?"
+				if level != "" {
+					q += "level=" + url.QueryEscape(level)
+				}
+				return cliResult{code: followSSELogs(baseURL+"/router/logs/stream"+q, token)}, 0
+			}
+			q := "?format=text"
+			if level != "" {
+				q += "&level=" + url.QueryEscape(level)
+			}
+			if len(terms) > 0 {
+				q += "&filter=" + url.QueryEscape(strings.Join(terms, " "))
+			}
+			c, b, e := do(http.MethodGet, "/router/logs"+q, nil)
+			return cliResult{c, b, e}, -1
+		}},
+		"models": {run: func(do func(string, string, any) (int, []byte, error), _ []string) (cliResult, int) {
+			c, b, e := do(http.MethodGet, "/api/v1/models", nil)
+			return cliResult{c, b, e}, -1
+		}},
+		"load": {usage: "load <model_id>", run: func(do func(string, string, any) (int, []byte, error), r []string) (cliResult, int) {
+			if len(r) < 1 {
+				return cliResult{}, 2
+			}
+			c, b, e := do(http.MethodPost, "/api/v1/models/"+r[0]+"/start", map[string]any{})
+			return cliResult{c, b, e}, -1
+		}},
+		"unload": {usage: "unload <model_id>", run: func(do func(string, string, any) (int, []byte, error), r []string) (cliResult, int) {
+			if len(r) < 1 {
+				return cliResult{}, 2
+			}
+			c, b, e := do(http.MethodPost, "/api/v1/models/"+r[0]+"/stop", map[string]any{})
+			return cliResult{c, b, e}, -1
+		}},
+		"unload-all": {run: func(do func(string, string, any) (int, []byte, error), _ []string) (cliResult, int) {
+			c, b, e := do(http.MethodPost, "/api/v1/models/unload_all", map[string]any{})
+			return cliResult{c, b, e}, -1
+		}},
+		"hf-models": {run: func(do func(string, string, any) (int, []byte, error), _ []string) (cliResult, int) {
+			c, b, e := do(http.MethodGet, "/router/hf/ollama/models", nil)
+			return cliResult{c, b, e}, -1
+		}},
+		"hf-pull": {usage: "hf-pull <hf.co/owner/repo[:quant]>", run: func(do func(string, string, any) (int, []byte, error), r []string) (cliResult, int) {
+			if len(r) < 1 {
+				return cliResult{}, 2
+			}
+			c, b, e := do(http.MethodPost, "/router/hf/ollama/pull", map[string]any{"model": r[0], "stream": false})
+			return cliResult{c, b, e}, -1
+		}},
+		"hf-del": {usage: "hf-del <hf.co/owner/repo:tag>", run: func(do func(string, string, any) (int, []byte, error), r []string) (cliResult, int) {
+			if len(r) < 1 {
+				return cliResult{}, 2
+			}
+			c, b, e := do(http.MethodDelete, "/router/hf/ollama/delete", map[string]any{"name": r[0]})
+			return cliResult{c, b, e}, -1
+		}},
+		"ask": {usage: "ask <model> <prompt...>", run: func(do func(string, string, any) (int, []byte, error), r []string) (cliResult, int) {
+			if len(r) < 2 {
+				return cliResult{}, 2
+			}
+			c, b, e := do(http.MethodPost, "/v1/chat/completions", map[string]any{
+				"model":    r[0],
+				"messages": []map[string]string{{"role": "user", "content": strings.Join(r[1:], " ")}},
+				"stream":   false,
+			})
+			return cliResult{c, b, e}, -1
+		}},
+		"client-config": {usage: "client-config <codex|claude|opencode|mcp> [model]", run: func(do func(string, string, any) (int, []byte, error), r []string) (cliResult, int) {
+			if len(r) < 1 {
+				return cliResult{}, 2
+			}
+			q := "?client=" + url.QueryEscape(r[0]) + "&format=raw"
+			if len(r) > 1 {
+				q += "&model=" + url.QueryEscape(r[1])
+			}
+			c, b, e := do(http.MethodGet, "/router/client-config"+q, nil)
+			return cliResult{c, b, e}, -1
+		}},
+		"power": {run: func(do func(string, string, any) (int, []byte, error), r []string) (cliResult, int) {
+			if len(r) == 0 {
+				c, b, e := do(http.MethodGet, "/api/v1/sys/ac_power/", nil)
+				return cliResult{c, b, e}, -1
+			}
+			on := strings.EqualFold(r[0], "on") || r[0] == "true"
+			c, b, e := do(http.MethodPost, "/api/v1/sys/ac_power/", map[string]bool{"ac_power": on, "enabled": on})
+			return cliResult{c, b, e}, -1
+		}},
+		"apps": {run: func(do func(string, string, any) (int, []byte, error), _ []string) (cliResult, int) {
+			c, b, e := do(http.MethodGet, "/api/v1/webapp/", nil)
+			return cliResult{c, b, e}, -1
+		}},
+		"webapp-start": {usage: "webapp-start <app_container_name>", run: func(do func(string, string, any) (int, []byte, error), r []string) (cliResult, int) {
+			if len(r) < 1 {
+				return cliResult{}, 2
+			}
+			c, b, e := do(http.MethodPost, "/api/v1/webapp/start", map[string]string{"app_container_name": r[0]})
+			return cliResult{c, b, e}, -1
+		}},
+		"webapp-stop": {usage: "webapp-stop <app_container_name>", run: func(do func(string, string, any) (int, []byte, error), r []string) (cliResult, int) {
+			if len(r) < 1 {
+				return cliResult{}, 2
+			}
+			c, b, e := do(http.MethodPost, "/api/v1/webapp/stop", map[string]string{"app_container_name": r[0]})
+			return cliResult{c, b, e}, -1
+		}},
+	}
+
+	spec, ok := table[cmd]
+	if !ok {
+		fmt.Fprintf(os.Stderr, "unknown command: %s\n", cmd)
+		printCLIHelp()
+		return 2
+	}
+	res, exitEarly := spec.run(doReq, rest)
+	if exitEarly >= 0 {
+		if spec.usage != "" {
+			fmt.Fprintln(os.Stderr, "usage: "+spec.usage)
+		}
+		return exitEarly
+	}
+	if res.err != nil {
+		fmt.Fprintf(os.Stderr, "request error: %v\n", res.err)
+		return 1
+	}
+	fmt.Println(string(bytes.TrimSpace(res.raw)))
+	if res.code >= 400 {
+		return 1
+	}
+	return 0
+}
+
+func printCLIHelp() {
+	fmt.Println(`tiiny-bridge --cli --url http://192.168.1.1:11435 [--token <tok>] <command> [args]
+Commands:
+  health | doctor | about | donate | status | npu | stats | logs [filter]
+  models | load <id> | unload <id> | unload-all
+  hf-models | hf-pull <hf.co/owner/repo> | hf-del <id> | hf-upload <file.gguf> <name>
+  ask <model> <prompt...> | modeltest <suite> <m1,m2>
+  client-config <codex|claude|opencode|mcp> [model]
+  power [on|off] | apps | webapp-start <name> | webapp-stop <name>`)
+}
+
+func followSSELogs(streamURL, token string) int {
+	req, err := http.NewRequest(http.MethodGet, streamURL, nil)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "request: %v\n", err)
+		return 1
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := (&http.Client{}).Do(req)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "stream error: %v\n", err)
+		return 1
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		fmt.Fprintf(os.Stderr, "stream HTTP %d\n", resp.StatusCode)
+		return 1
+	}
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(make([]byte, 1024), 256*1024)
+	for sc.Scan() {
+		ln := sc.Text()
+		if strings.HasPrefix(ln, "data:") {
+			fmt.Println(strings.TrimSpace(strings.TrimPrefix(ln, "data:")))
+		}
+	}
+	return 0
+}
+
+func runCLIUploadGGUF(baseURL, token, filePath, modelName string) int {
+	f, err := os.Open(filePath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "open %s: %v\n", filePath, err)
+		return 1
+	}
+	defer f.Close()
+	h := sha256.New()
+	size, err := io.Copy(h, f)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "hash %s: %v\n", filePath, err)
+		return 1
+	}
+	digest := "sha256:" + hex.EncodeToString(h.Sum(nil))
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		fmt.Fprintf(os.Stderr, "seek %s: %v\n", filePath, err)
+		return 1
+	}
+	fmt.Printf("Uploading %s (%d bytes, %s)...\n", filePath, size, digest)
+	req, err := http.NewRequest(http.MethodPost, baseURL+"/webapp/9891/ollama/api/blobs/"+digest, f)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "request: %v\n", err)
+		return 1
+	}
+	req.ContentLength = size
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := (&http.Client{}).Do(req)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "upload error: %v\n", err)
+		return 1
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		fmt.Fprintf(os.Stderr, "blob upload failed: HTTP %d\n", resp.StatusCode)
+		return 1
+	}
+	createBody, _ := json.Marshal(map[string]any{"model": modelName, "files": map[string]string{filePath: digest}})
+	creq, _ := http.NewRequest(http.MethodPost, baseURL+"/webapp/9891/ollama/api/create", bytes.NewReader(createBody))
+	creq.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		creq.Header.Set("Authorization", "Bearer "+token)
+	}
+	cresp, err := (&http.Client{}).Do(creq)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "create error: %v\n", err)
+		return 1
+	}
+	defer cresp.Body.Close()
+	raw, _ := io.ReadAll(cresp.Body)
+	fmt.Println(string(bytes.TrimSpace(raw)))
+	if cresp.StatusCode >= 400 {
+		return 1
+	}
+	return 0
+}
+
