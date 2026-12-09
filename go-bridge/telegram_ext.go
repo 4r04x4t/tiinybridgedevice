@@ -302,91 +302,168 @@ func (b *Bridge) tgChatWithMemory(ctx context.Context, chatID int64, prompt stri
 }
 
 func (b *Bridge) handleTGExtendedCommand(ctx context.Context, tgClient *http.Client, chatID int64, text string) (string, bool) {
-	switch {
-	case text == "/new":
-		st := getOrCreateTGChatState(chatID)
-		tgConvMu.Lock()
-		st.History = nil
-		st.LastPrompt = ""
-		tgConvMu.Unlock()
-		return "Conversation history cleared.", true
-	case strings.HasPrefix(text, "/system "):
-		sys := strings.TrimSpace(strings.TrimPrefix(text, "/system "))
-		st := getOrCreateTGChatState(chatID)
-		tgConvMu.Lock()
-		st.SystemPrompt = sys
-		tgConvMu.Unlock()
-		return "System prompt updated for this chat.", true
-	case strings.HasPrefix(text, "/model "):
-		m := strings.TrimSpace(strings.TrimPrefix(text, "/model "))
-		st := getOrCreateTGChatState(chatID)
-		tgConvMu.Lock()
-		st.Model = m
-		tgConvMu.Unlock()
-		return "Chat model set to: " + m, true
-	case strings.HasPrefix(text, "/agent "):
-		rest := strings.TrimSpace(strings.TrimPrefix(text, "/agent "))
-		parts := strings.SplitN(rest, " ", 2)
-		if len(parts) < 2 || strings.TrimSpace(parts[1]) == "" {
-			return "Usage: /agent <name> <task>", true
+	kind, argument, ok := parseTGExtendedCommand(text)
+	if !ok {
+		return "", false
+	}
+	switch kind {
+	case tgExtendedNew, tgExtendedSystem, tgExtendedModel, tgExtendedRegenerate, tgExtendedWhoAmI:
+		return b.handleTGConversationCommand(ctx, chatID, kind, argument), true
+	case tgExtendedAgent:
+		return b.handleTGAgentCommand(ctx, argument), true
+	case tgExtendedErrors, tgExtendedLogs, tgExtendedReport, tgExtendedBenchmark,
+		tgExtendedTestModel, tgExtendedResearch, tgExtendedPresetList:
+		return b.handleTGLocalCommand(ctx, kind, argument), true
+	case tgExtendedPresetUse:
+		return handleTGPresetUseCommand(chatID, argument), true
+	}
+	return "", false
+}
+
+type tgExtendedCommandKind uint8
+
+const (
+	tgExtendedNew tgExtendedCommandKind = iota
+	tgExtendedSystem
+	tgExtendedModel
+	tgExtendedAgent
+	tgExtendedRegenerate
+	tgExtendedWhoAmI
+	tgExtendedErrors
+	tgExtendedLogs
+	tgExtendedReport
+	tgExtendedBenchmark
+	tgExtendedTestModel
+	tgExtendedResearch
+	tgExtendedPresetList
+	tgExtendedPresetUse
+)
+
+var tgExtendedCommandMatchers = []struct {
+	exact  string
+	prefix string
+	kind   tgExtendedCommandKind
+}{
+	{exact: "/new", kind: tgExtendedNew},
+	{prefix: "/system ", kind: tgExtendedSystem},
+	{prefix: "/model ", kind: tgExtendedModel},
+	{prefix: "/agent ", kind: tgExtendedAgent},
+	{exact: "/regenerate", kind: tgExtendedRegenerate},
+	{exact: "/whoami", kind: tgExtendedWhoAmI},
+	{exact: "/errors", kind: tgExtendedErrors},
+	{prefix: "/logs ", kind: tgExtendedLogs},
+	{exact: "/report", kind: tgExtendedReport},
+	{prefix: "/benchmark ", kind: tgExtendedBenchmark},
+	{prefix: "/testmodel ", kind: tgExtendedTestModel},
+	{prefix: "/research ", kind: tgExtendedResearch},
+	{exact: "/preset list", kind: tgExtendedPresetList},
+	{exact: "/presets", kind: tgExtendedPresetList},
+	{prefix: "/preset use ", kind: tgExtendedPresetUse},
+}
+
+func parseTGExtendedCommand(text string) (tgExtendedCommandKind, string, bool) {
+	for _, matcher := range tgExtendedCommandMatchers {
+		if matcher.exact != "" && text == matcher.exact {
+			return matcher.kind, "", true
 		}
-		trace, _ := b.runAgentLoop(ctx, parts[0], parts[1], "", "", nil)
-		return fmt.Sprintf("[agent:%s | %s | %d tok]\n%s", trace.Agent, trace.Status, trace.TotalTokens, trace.Result), true
-	case text == "/regenerate":
-		st := getOrCreateTGChatState(chatID)
+		if matcher.prefix != "" && strings.HasPrefix(text, matcher.prefix) {
+			return matcher.kind, strings.TrimSpace(strings.TrimPrefix(text, matcher.prefix)), true
+		}
+	}
+	return 0, "", false
+}
+
+func (b *Bridge) handleTGConversationCommand(ctx context.Context, chatID int64, kind tgExtendedCommandKind, argument string) string {
+	if kind == tgExtendedWhoAmI {
+		return fmt.Sprintf("chat_id=%d", chatID)
+	}
+	state := getOrCreateTGChatState(chatID)
+	switch kind {
+	case tgExtendedNew:
 		tgConvMu.Lock()
-		last := st.LastPrompt
-		if len(st.History) >= 2 {
-			st.History = st.History[:len(st.History)-2]
+		state.History = nil
+		state.LastPrompt = ""
+		tgConvMu.Unlock()
+		return "Conversation history cleared."
+	case tgExtendedSystem:
+		tgConvMu.Lock()
+		state.SystemPrompt = argument
+		tgConvMu.Unlock()
+		return "System prompt updated for this chat."
+	case tgExtendedModel:
+		tgConvMu.Lock()
+		state.Model = argument
+		tgConvMu.Unlock()
+		return "Chat model set to: " + argument
+	case tgExtendedRegenerate:
+		tgConvMu.Lock()
+		last := state.LastPrompt
+		if len(state.History) >= 2 {
+			state.History = state.History[:len(state.History)-2]
 		}
 		tgConvMu.Unlock()
 		if last == "" {
-			return "Nothing to regenerate yet.", true
+			return "Nothing to regenerate yet."
 		}
-		return b.tgChatWithMemory(ctx, chatID, last), true
-	case text == "/whoami":
-		return fmt.Sprintf("chat_id=%d", chatID), true
-	case text == "/errors":
-		return b.tgLocalJSON(ctx, http.MethodGet, "/router/logs?level=error&format=text&limit=25", nil), true
-	case strings.HasPrefix(text, "/logs "):
-		f := strings.TrimSpace(strings.TrimPrefix(text, "/logs "))
-		return b.tgLocalJSON(ctx, http.MethodGet, "/router/logs?format=text&limit=30&filter="+f, nil), true
-	case text == "/report":
-		return b.tgLocalJSON(ctx, http.MethodGet, "/router/logs/report", nil), true
-	case strings.HasPrefix(text, "/benchmark "):
-		parts := strings.Fields(strings.TrimSpace(strings.TrimPrefix(text, "/benchmark ")))
-		if len(parts) < 2 {
-			return "Usage: /benchmark <smoke|multilingual|coding|reasoning> <model1,model2>", true
-		}
-		return b.tgLocalJSON(ctx, http.MethodPost, "/router/modeltest", map[string]any{"suite": parts[0], "models": strings.Split(parts[1], ",")}), true
-	case strings.HasPrefix(text, "/testmodel "):
-		m := strings.TrimSpace(strings.TrimPrefix(text, "/testmodel "))
-		return b.tgLocalJSON(ctx, http.MethodPost, "/router/modeltest", map[string]any{"suite": "smoke", "models": []string{m}}), true
-	case strings.HasPrefix(text, "/research "):
-		q := strings.TrimSpace(strings.TrimPrefix(text, "/research "))
-		return b.tgLocalJSON(ctx, http.MethodPost, "/router/research", map[string]any{"query": q}), true
-	case text == "/preset list" || text == "/presets":
-		return b.tgLocalJSON(ctx, http.MethodGet, "/router/presets", nil), true
-	case strings.HasPrefix(text, "/preset use "):
-		name := strings.TrimSpace(strings.TrimPrefix(text, "/preset use "))
-		presetsMu.Lock()
-		p, ok := presetStore[name]
-		presetsMu.Unlock()
-		if !ok {
-			return "Unknown preset: " + name, true
-		}
-		st := getOrCreateTGChatState(chatID)
-		tgConvMu.Lock()
-		if p.Model != "" {
-			st.Model = p.Model
-		}
-		if p.SystemPrompt != "" {
-			st.SystemPrompt = p.SystemPrompt
-		}
-		tgConvMu.Unlock()
-		return "Applied preset: " + name, true
+		return b.tgChatWithMemory(ctx, chatID, last)
 	}
-	return "", false
+	return ""
+}
+
+func (b *Bridge) handleTGAgentCommand(ctx context.Context, argument string) string {
+	parts := strings.SplitN(argument, " ", 2)
+	if len(parts) < 2 || strings.TrimSpace(parts[1]) == "" {
+		return "Usage: /agent <name> <task>"
+	}
+	trace, _ := b.runAgentLoop(ctx, parts[0], parts[1], "", "", nil)
+	return fmt.Sprintf("[agent:%s | %s | %d tok]\n%s", trace.Agent, trace.Status, trace.TotalTokens, trace.Result)
+}
+
+func (b *Bridge) handleTGLocalCommand(ctx context.Context, kind tgExtendedCommandKind, argument string) string {
+	switch kind {
+	case tgExtendedErrors:
+		return b.tgLocalJSON(ctx, http.MethodGet, "/router/logs?level=error&format=text&limit=25", nil)
+	case tgExtendedLogs:
+		return b.tgLocalJSON(ctx, http.MethodGet, "/router/logs?format=text&limit=30&filter="+argument, nil)
+	case tgExtendedReport:
+		return b.tgLocalJSON(ctx, http.MethodGet, "/router/logs/report", nil)
+	case tgExtendedBenchmark:
+		parts := strings.Fields(argument)
+		if len(parts) < 2 {
+			return "Usage: /benchmark <smoke|multilingual|coding|reasoning> <model1,model2>"
+		}
+		return b.tgLocalJSON(ctx, http.MethodPost, "/router/modeltest", map[string]any{
+			"suite": parts[0], "models": strings.Split(parts[1], ","),
+		})
+	case tgExtendedTestModel:
+		return b.tgLocalJSON(ctx, http.MethodPost, "/router/modeltest", map[string]any{
+			"suite": "smoke", "models": []string{argument},
+		})
+	case tgExtendedResearch:
+		return b.tgLocalJSON(ctx, http.MethodPost, "/router/research", map[string]any{"query": argument})
+	case tgExtendedPresetList:
+		return b.tgLocalJSON(ctx, http.MethodGet, "/router/presets", nil)
+	}
+	return ""
+}
+
+func handleTGPresetUseCommand(chatID int64, name string) string {
+	presetsMu.Lock()
+	preset, ok := presetStore[name]
+	presetsMu.Unlock()
+	if !ok {
+		return "Unknown preset: " + name
+	}
+	state := getOrCreateTGChatState(chatID)
+	tgConvMu.Lock()
+	if preset.Model != "" {
+		state.Model = preset.Model
+	}
+	if preset.SystemPrompt != "" {
+		state.SystemPrompt = preset.SystemPrompt
+	}
+	tgConvMu.Unlock()
+	return "Applied preset: " + name
 }
 
 func (b *Bridge) handleTGRouteCommand(ctx context.Context, tgClient *http.Client, chatID int64, text string) {
