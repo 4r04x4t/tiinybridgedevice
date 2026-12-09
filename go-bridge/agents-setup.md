@@ -17,6 +17,14 @@ Use your local Tiiny device (NPU models and `hf.co/` Ollama models) to save clou
 | **B. Temporary Switch** | Hybrid router (`T-AG-3`) + `/model <local-id>` then `/model opus` | Per task | Unsupported gateway |
 | **C. Subagents Local, Main Cloud** | Hybrid router + `CLAUDE_CODE_SUBAGENT_MODEL=<local-id>` / `ANTHROPIC_DEFAULT_HAIKU_MODEL=<local-id>` | High on read-heavy subagents | Unsupported gateway |
 
+## Switching the main model
+
+- `POST /router/route` selects `local`, `cloud`, or `auto` per client; Telegram changes require an admin chat and confirmation.
+- `local` forcibly sets `X-EGRESS: local` and disables bridge-injected web tools. It is the supported privacy boundary for sensitive coding work.
+- `GET`/`POST`/`DELETE /router/route/aliases?client=<name>` manage per-tool exact or longest-prefix aliases as JSON (`aliases: { "model-pattern*": "local-model" }`).
+- `auto` uses `tiiny-auto`; for short/helper choices it falls back to the default model until that candidate has a completed, passing `coding-agent` benchmark.
+- Claude Code gateway modes A–C remain unsupported by Anthropic. MCP delegation (Mode D) is the supported path; OAuth subscription tokens are never accepted for cloud passthrough.
+
 ### Mode D (MCP Delegation — Supported)
 ```json
 {

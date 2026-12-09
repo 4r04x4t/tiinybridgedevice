@@ -305,3 +305,101 @@ func TestRouteModeExpiryUsesInjectedClock(t *testing.T) {
 		t.Fatalf("expired route remained in list: %#v", routes)
 	}
 }
+
+func TestSwitchSafetyAndAliases(t *testing.T) {
+	var seenModel, seenEgress string
+	var sawTools bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/models/running":
+			_, _ = w.Write([]byte(`{"running":["local-model","fast-helper","big-model"]}`))
+		case "/v1/chat/completions":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			seenModel, _ = body["model"].(string)
+			_, sawTools = body["tools"]
+			seenEgress = r.Header.Get("X-EGRESS")
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+	bridge, err := newBridge(Config{
+		DeviceIP:       strings.TrimPrefix(upstream.URL, "http://"),
+		OpenAIUpstream: upstream.URL + "/v1",
+		AnthropicUp:    upstream.URL,
+		OllamaUp:       upstream.URL,
+		BridgeToken:    "admin-token",
+		DefaultModel:   "big-model",
+		HelperModel:    "fast-helper",
+		WebTools:       true,
+		Timeout:        time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	aliasBody := strings.NewReader(`{"client":"codex","aliases":{"gpt-*":"local-model"}}`)
+	aliasReq := httptest.NewRequest(http.MethodPost, "/router/route/aliases", aliasBody)
+	aliasReq.RemoteAddr = "127.0.0.1:1234"
+	aliasReq.Header.Set("Authorization", "Bearer admin-token")
+	aliasRec := httptest.NewRecorder()
+	bridge.ServeHTTP(aliasRec, aliasReq)
+	if aliasRec.Code != http.StatusOK {
+		t.Fatalf("alias update = %d %s", aliasRec.Code, aliasRec.Body.String())
+	}
+	_, _ = bridge.routes.Set("codex", routeModeLocal, "")
+	localReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"gpt-mini","messages":[{"role":"user","content":"hello"}]}`))
+	localReq.Header.Set("X-Tiiny-Client", "codex")
+	localReq.Header.Set("Authorization", "Bearer admin-token")
+	localRec := httptest.NewRecorder()
+	bridge.ServeHTTP(localRec, localReq)
+	if localRec.Code != http.StatusOK || seenModel != "local-model" || sawTools || seenEgress != "local" {
+		t.Fatalf("local route model=%q tools=%v egress=%q code=%d", seenModel, sawTools, seenEgress, localRec.Code)
+	}
+
+	bridge.cfg.WebTools = false
+	_, _ = bridge.routes.Set("codex", routeModeAuto, "")
+	autoReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"tiiny-auto","messages":[{"role":"user","content":"hi"}]}`))
+	autoReq.Header.Set("X-Tiiny-Client", "codex")
+	autoReq.Header.Set("Authorization", "Bearer admin-token")
+	guarded := httptest.NewRecorder()
+	bridge.ServeHTTP(guarded, autoReq)
+	if seenModel != "big-model" || guarded.Header().Get("X-Tiiny-Quality-Guard") != "default-model" {
+		t.Fatalf("unverified helper selected: model=%q quality=%q", seenModel, guarded.Header().Get("X-Tiiny-Quality-Guard"))
+	}
+
+	modelTestMu.Lock()
+	const runID = "switch-quality-test"
+	modelTestRuns[runID] = &ModelTestRun{
+		ID:     runID,
+		Suite:  "coding-agent",
+		Status: "completed",
+		Results: []ModelTestResult{{
+			Model: "fast-helper", PromptName: "agent", Passed: true, Status: http.StatusOK,
+		}},
+	}
+	modelTestOrder = append(modelTestOrder, runID)
+	modelTestMu.Unlock()
+	t.Cleanup(func() {
+		modelTestMu.Lock()
+		delete(modelTestRuns, runID)
+		for i, id := range modelTestOrder {
+			if id == runID {
+				modelTestOrder = append(modelTestOrder[:i], modelTestOrder[i+1:]...)
+				break
+			}
+		}
+		modelTestMu.Unlock()
+	})
+	passed := httptest.NewRecorder()
+	passedReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"tiiny-auto","messages":[{"role":"user","content":"hi"}]}`))
+	passedReq.Header.Set("X-Tiiny-Client", "codex")
+	passedReq.Header.Set("Authorization", "Bearer admin-token")
+	bridge.ServeHTTP(passed, passedReq)
+	if seenModel != "fast-helper" {
+		t.Fatalf("quality-passed helper not selected: %q", seenModel)
+	}
+}

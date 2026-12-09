@@ -451,7 +451,7 @@ func (b *Bridge) handleAnthropicMessages(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	model := b.resolveSmartModel(w, reqMap)
+	model := b.resolveSmartModel(w, r, reqMap)
 	if hasSubscriptionOAuthToken(r) {
 		writeAnthropicError(w, http.StatusForbidden, "permission_error", "claude.ai subscription OAuth tokens are never proxied; use an Anthropic API key in bridge secrets", 0)
 		return

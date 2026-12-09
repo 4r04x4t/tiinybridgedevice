@@ -718,6 +718,9 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/router/client-config":
 		b.handleRouterClientConfig(w, r)
 		return
+	case "/router/route/aliases":
+		b.handleRouterRouteAliases(w, r)
+		return
 	case "/router/route":
 		b.handleRouterRoute(w, r)
 		return
@@ -801,6 +804,7 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b.handleWebAppPortProxy(w, r)
 		return
 	}
+	b.enforceLocalEgress(r)
 	if b.applyLocalRouteAndCloudPassthrough(w, r, start) {
 		return
 	}
@@ -866,7 +870,8 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b.proxyWithHost(w, r, b.ollamaURL, b.ollamaURL.Host, trimmed, start)
 	case r.URL.Path == "/v1/responses" && r.Method == http.MethodPost && b.cfg.ResponsesMode == "translate":
 		b.handleResponsesViaChat(w, r, start)
-	case r.URL.Path == "/v1/chat/completions" && r.Method == http.MethodPost && b.cfg.WebTools && !b.cfg.OfflineMode:
+	case r.URL.Path == "/v1/chat/completions" && r.Method == http.MethodPost && b.cfg.WebTools && !b.cfg.OfflineMode &&
+		!strings.EqualFold(r.Header.Get("X-EGRESS"), "local"):
 		b.handleChatWithWebTools(w, r, start)
 	default:
 		b.proxyOpenAI(w, r, start)
@@ -1142,6 +1147,12 @@ func (b *Bridge) prepareInferenceMap(r *http.Request, reqMap map[string]any) boo
 
 func (b *Bridge) prepareInferenceMapWithWriter(w http.ResponseWriter, r *http.Request, reqMap map[string]any) bool {
 	changed := false
+	if model, _ := reqMap["model"].(string); model != "" {
+		if aliased, ok := b.routes.ResolveAlias(clientTokenName(r), model); ok {
+			reqMap["model"] = aliased
+			changed = true
+		}
+	}
 	if b.cfg.HelperModel != "" {
 		curM, _ := reqMap["model"].(string)
 		if strings.EqualFold(r.Header.Get("X-Tiiny-Helper"), "true") || strings.EqualFold(curM, "helper") || strings.EqualFold(curM, "fast") {
@@ -1161,7 +1172,7 @@ func (b *Bridge) prepareInferenceMapWithWriter(w http.ResponseWriter, r *http.Re
 	if b.applyComputePlan(r, reqMap) {
 		changed = true
 	}
-	if sm := b.resolveSmartModel(w, reqMap); sm != "" && sm != reqMap["model"] {
+	if sm := b.resolveSmartModel(w, r, reqMap); sm != "" && sm != reqMap["model"] {
 		reqMap["model"] = sm
 		changed = true
 	}
@@ -1437,6 +1448,9 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 		}
 		if inst := r.Header.Get("X-Tiiny-Model-Instance"); inst != "" {
 			upReq.Header.Set("X-Tiiny-Model-Instance", inst)
+		}
+		if egress := r.Header.Get("X-EGRESS"); egress != "" {
+			upReq.Header.Set("X-EGRESS", egress)
 		}
 		b.applyTargetAuth(upReq, r, authKind)
 
@@ -1718,6 +1732,9 @@ func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, 
 		}
 		upReq.Host = hostHeader
 		upReq.Header.Set("Content-Type", "application/json")
+		if egress := r.Header.Get("X-EGRESS"); egress != "" {
+			upReq.Header.Set("X-EGRESS", egress)
+		}
 		b.applyTargetAuth(upReq, r, authKind)
 
 		resp, err = b.httpClient.Do(upReq)

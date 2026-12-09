@@ -11,7 +11,7 @@ import (
 
 // --- Q1: Smart routing (tiiny-auto) ---
 
-func (b *Bridge) resolveSmartModel(w http.ResponseWriter, reqMap map[string]any) string {
+func (b *Bridge) resolveSmartModel(w http.ResponseWriter, r *http.Request, reqMap map[string]any) string {
 	m, _ := reqMap["model"].(string)
 	if !strings.EqualFold(strings.TrimSpace(m), "tiiny-auto") {
 		return m
@@ -72,10 +72,48 @@ func (b *Bridge) resolveSmartModel(w http.ResponseWriter, reqMap map[string]any)
 	if chosen == "" {
 		chosen = b.resolveConfiguredAutoModel(m)
 	}
+	if b.routes.Get(clientTokenName(r)).Mode == routeModeAuto && chosen != "" && !b.codingAgentQualityPassed(chosen) {
+		fallback := strings.TrimSpace(b.cfg.DefaultModel)
+		if fallback != "" && fallback != chosen {
+			chosen = fallback
+			if w != nil {
+				w.Header().Set("X-Tiiny-Quality-Guard", "default-model")
+			}
+		}
+	}
 	if chosen != "" && w != nil {
 		w.Header().Set("X-Tiiny-Served-By", chosen)
 	}
 	return chosen
+}
+
+func (b *Bridge) codingAgentQualityPassed(model string) bool {
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return false
+	}
+	modelTestMu.Lock()
+	defer modelTestMu.Unlock()
+	for index := len(modelTestOrder) - 1; index >= 0; index-- {
+		run := modelTestRuns[modelTestOrder[index]]
+		if run == nil || run.Suite != "coding-agent" || run.Status != "completed" {
+			continue
+		}
+		found := false
+		for _, result := range run.Results {
+			if result.Model != model {
+				continue
+			}
+			found = true
+			if !result.Passed {
+				return false
+			}
+		}
+		if found {
+			return true
+		}
+	}
+	return false
 }
 
 // --- X-FIM: Fill-In-the-Middle completions (/v1/fim/completions) ---

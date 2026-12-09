@@ -67,6 +67,9 @@ func (b *Bridge) newProxyAttemptRequest(src *http.Request, targetURL, hostHeader
 	if instance := src.Header.Get("X-Tiiny-Model-Instance"); instance != "" {
 		req.Header.Set("X-Tiiny-Model-Instance", instance)
 	}
+	if egress := src.Header.Get("X-EGRESS"); egress != "" {
+		req.Header.Set("X-EGRESS", egress)
+	}
 	b.applyTargetAuth(req, src, authKind)
 	return req, nil
 }
