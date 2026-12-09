@@ -138,3 +138,21 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | R4 | Tiiny USB `/30` isolation check | `EXTENSION-PROPOSAL-VISION.md#R4` | done | `d9a81c0` | `sh -n scripts/preflight.sh` | Run `preflight.sh` | Documented in `preflight.sh` |
 | R5 | `openwebui_auth_ok` in `/health` | `EXTENSION-PROPOSAL-VISION.md#R5` | done | `d9a81c0` | `go test ./...` | Live `/health` | Exposed in `/health` |
 | R-RES | Deep research `/router/research` | `EXTENSION-PROPOSAL.md#R1` | done | `f788498` | `TestResearchFIMAndPWA` | Live `/router/research` | `research.go` + `/research` |
+| T-AG-4 | MCP tools that save main-model tokens | `EXTENSION-PROPOSAL-VISION.md#T-AG-4` | todo | — | — | Live Claude Code `--mcp-stdio` | `local_*` tools, root allowlist, `CLAUDE.md` & `.claude/agents/local-reader.md` |
+| T-AG-1 | Real Anthropic Messages adapter | `EXTENSION-PROPOSAL-VISION.md#T-AG-1` | todo | — | — | Live Claude Code gateway test | `/anthropic/v1/messages`, `count_tokens`, `models`, SSE + context guard |
+| T-AG-2 | Mode A launcher profile (`claude-tiiny`) | `EXTENSION-PROPOSAL-VISION.md#T-AG-2` | todo | — | — | Live `claude --settings` | `~/.claude/tiiny.json` profile, kill switches, unsupported notice |
+| T-AG-5 | Other agentic program profiles | `EXTENSION-PROPOSAL-VISION.md#T-AG-5` | todo | — | — | Live agent CLI profiles | Codex, OpenCode, Aider, Cline, Continue, Zed, Copilot, Goose, Gemini/Cursor MCP |
+| T-AG-6 | API keys separation & ephemeral tokens | `EXTENSION-PROPOSAL-VISION.md#T-AG-6` | todo | — | — | Live `apiKeyHelper` | `x-api-key` + `Bearer`, `cli token --ttl`, upstream keys in `0600` secrets |
+| T-AG-7 | Savings view & coding-agent test suite | `EXTENSION-PROPOSAL-VISION.md#T-AG-7` | todo | — | — | Live `/stats` & Telegram digest | Local vs cloud tokens, cost avoided, `coding-agent` test suite |
+| T-AG-3 | Hybrid router (local + Anthropic API key) | `EXTENSION-PROPOSAL-VISION.md#T-AG-3` | todo | — | — | Live hybrid `/model` switch | `claude-*` passthrough with `ANTHROPIC_UPSTREAM_API_KEY` only (no OAuth proxy) |
+| T-AG-8 | Agent setup docs, skills & safety notes | `EXTENSION-PROPOSAL-VISION.md#T-AG-8` | todo | — | — | — | `go-bridge/agents-setup.md`, `skills/*`, unsupported-by-Anthropic warning |
+| U1 | Generic server-side agent loop | `EXTENSION-PROPOSAL-VISION.md#U1` | todo | — | — | Live `tiiny-agent` stream | Unified loop + SSE + injection guard; replaces `handleChatWithWebTools` |
+| U2 | Agents as data (`/router/agents` + WebUI) | `EXTENSION-PROPOSAL-VISION.md#U2` | todo | — | — | Live WebUI Agents tab | `/router/agents` CRUD, config export/import, WebUI Agents tab |
+| U8 | Observability for agents | `EXTENSION-PROPOSAL-VISION.md#U8` | todo | — | — | Live SSE run trace | Bounded traces, redacted args, Markdown/JSON export, replay, `/metrics` |
+| U4 | Durable, long-running agent jobs | `EXTENSION-PROPOSAL-VISION.md#U4` | todo | — | — | Live approval + resume | Step checkpoints, resume/cancel, L-TG-1 approval gate, NPU priority |
+| U3 | Agent triggers (cron, webhook, TG, events) | `EXTENSION-PROPOSAL-VISION.md#U3` | todo | — | — | Live webhook/cron trigger | Schedule, `POST /router/agents/<name>/run`, Telegram, events, MCP |
+| U7 | Built-in agents | `EXTENSION-PROPOSAL-VISION.md#U7` | todo | — | — | Live built-in agent runs | `research`, `ops`, `briefing`, `model-scout`, `inbox`, `code-review`, `security-triage`, `telegram-assistant`, `web` |
+| U6 | Tools agents can use | `EXTENSION-PROPOSAL-VISION.md#U6` | todo | — | — | Live `tiiny-bridge runner` | Bridge tools, external MCP, SSRF-safe HTTP allowlist, opt-in PC runner |
+| U5 | Multi-agent patterns | `EXTENSION-PROPOSAL-VISION.md#U5` | todo | — | — | Live planner->worker->reviewer | Planner->workers->reviewer, optional hybrid planner, opt-in debate |
+| U9 | Agent interoperability | `EXTENSION-PROPOSAL-VISION.md#U9` | todo | — | — | Live A2A / MCP resources | Responses built-in tools, MCP resources/prompts, A2A card, Tiiny store inventory |
+| U10 | Safety rules for the runtime | `EXTENSION-PROPOSAL-VISION.md#U10` | todo | — | — | Live `X-EGRESS: local` test | Default-deny tools, recursion depth, `egress: local`, secret redaction |
