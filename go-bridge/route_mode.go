@@ -26,10 +26,14 @@ type ClientRoute struct {
 type ClientRouteStore struct {
 	mu     sync.Mutex
 	routes map[string]ClientRoute
+	now    func() time.Time
 }
 
 func newClientRouteStore() *ClientRouteStore {
-	return &ClientRouteStore{routes: make(map[string]ClientRoute)}
+	return &ClientRouteStore{
+		routes: make(map[string]ClientRoute),
+		now:    time.Now,
+	}
 }
 
 func normalizeRouteClient(client string) (string, error) {
@@ -51,6 +55,10 @@ func normalizeRouteMode(mode string) (string, error) {
 }
 
 func parseRouteExpiry(value string) (time.Time, error) {
+	return parseRouteExpiryAt(value, time.Now())
+}
+
+func parseRouteExpiryAt(value string, now time.Time) (time.Time, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return time.Time{}, nil
@@ -59,7 +67,7 @@ func parseRouteExpiry(value string) (time.Time, error) {
 	if err != nil || duration <= 0 {
 		return time.Time{}, fmt.Errorf("invalid for duration %q", value)
 	}
-	return time.Now().Add(duration).UTC(), nil
+	return now.Add(duration).UTC(), nil
 }
 
 func (s *ClientRouteStore) Set(client, mode, duration string) (ClientRoute, error) {
@@ -71,7 +79,7 @@ func (s *ClientRouteStore) Set(client, mode, duration string) (ClientRoute, erro
 	if err != nil {
 		return ClientRoute{}, err
 	}
-	expiresAt, err := parseRouteExpiry(duration)
+	expiresAt, err := parseRouteExpiryAt(duration, s.now())
 	if err != nil {
 		return ClientRoute{}, err
 	}
@@ -90,7 +98,7 @@ func (s *ClientRouteStore) Get(client string) ClientRoute {
 	if !ok {
 		return ClientRoute{Client: client, Mode: routeModeLocal}
 	}
-	if !route.ExpiresAt.IsZero() && time.Now().After(route.ExpiresAt) {
+	if !route.ExpiresAt.IsZero() && !s.now().Before(route.ExpiresAt) {
 		delete(s.routes, client)
 		return ClientRoute{Client: client, Mode: routeModeLocal}
 	}
@@ -100,10 +108,10 @@ func (s *ClientRouteStore) Get(client string) ClientRoute {
 func (s *ClientRouteStore) List() []ClientRoute {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := time.Now()
+	now := s.now()
 	routes := make([]ClientRoute, 0, len(s.routes))
 	for client, route := range s.routes {
-		if !route.ExpiresAt.IsZero() && now.After(route.ExpiresAt) {
+		if !route.ExpiresAt.IsZero() && !now.Before(route.ExpiresAt) {
 			delete(s.routes, client)
 			continue
 		}

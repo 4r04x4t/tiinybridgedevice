@@ -284,3 +284,24 @@ func TestAnonymousClientTokenNameIsDistinct(t *testing.T) {
 		t.Fatalf("anonymous names = %q, %q", firstName, secondName)
 	}
 }
+
+func TestRouteModeExpiryUsesInjectedClock(t *testing.T) {
+	store := newClientRouteStore()
+	now := time.Date(2026, 12, 9, 8, 0, 0, 0, time.UTC)
+	store.now = func() time.Time { return now }
+	route, err := store.Set("codex", routeModeCloud, "15m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = route.ExpiresAt.Add(-time.Nanosecond)
+	if got := store.Get("codex").Mode; got != routeModeCloud {
+		t.Fatalf("route expired early: %s", got)
+	}
+	now = route.ExpiresAt
+	if got := store.Get("codex").Mode; got != routeModeLocal {
+		t.Fatalf("route did not revert at expiry: %s", got)
+	}
+	if routes := store.List(); len(routes) != 0 {
+		t.Fatalf("expired route remained in list: %#v", routes)
+	}
+}
