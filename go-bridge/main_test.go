@@ -1051,6 +1051,45 @@ func TestRemoteCLICommands(t *testing.T) {
 	}
 }
 
+func TestCLIUseSwitchCommand(t *testing.T) {
+	routes := map[string]string{"codex": routeModeLocal, "claude": routeModeAuto}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer admin-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.Method {
+		case http.MethodGet:
+			client := r.URL.Query().Get("client")
+			writeJSON(w, http.StatusOK, ClientRoute{Client: client, Mode: routes[client]})
+		case http.MethodPost:
+			var body struct {
+				Client string `json:"client"`
+				Mode   string `json:"mode"`
+				For    string `json:"for"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			routes[body.Client] = body.Mode
+			writeJSON(w, http.StatusOK, ClientRoute{Client: body.Client, Mode: body.Mode, ExpiresAt: time.Now().Add(time.Hour)})
+		}
+	}))
+	defer server.Close()
+
+	code := runRemoteCLI(server.URL, "admin-token", []string{
+		"use", "cloud", "--tools", "codex,claude", "--for", "2h",
+	})
+	if code != 0 {
+		t.Fatalf("cli use exit = %d", code)
+	}
+	if routes["codex"] != routeModeCloud || routes["claude"] != routeModeCloud {
+		t.Fatalf("routes = %#v", routes)
+	}
+	mode, clients, duration, err := parseCLIUseArgs([]string{"auto", "--tools=codex", "--for=30m"})
+	if err != nil || mode != routeModeAuto || len(clients) != 1 || clients[0] != "codex" || duration != "30m" {
+		t.Fatalf("parsed use = %q %#v %q err=%v", mode, clients, duration, err)
+	}
+}
+
 func TestTelegramUTF8Split(t *testing.T) {
 	cases := []struct {
 		name     string

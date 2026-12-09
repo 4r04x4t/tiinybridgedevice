@@ -226,6 +226,13 @@ func runRemoteCLI(baseURL, token string, args []string) int {
 			c, b, e := do(http.MethodPost, "/router/route", body)
 			return cliResult{c, b, e}, -1
 		}},
+		"use": {usage: "use <local|cloud|auto> --tools <name[,name...]> [--for 2h]", run: func(do func(string, string, any) (int, []byte, error), r []string) (cliResult, int) {
+			mode, clients, duration, err := parseCLIUseArgs(r)
+			if err != nil {
+				return cliResult{code: http.StatusBadRequest, raw: []byte(err.Error())}, 2
+			}
+			return runCLIUseSwitch(do, mode, clients, duration), -1
+		}},
 		"power": {run: func(do func(string, string, any) (int, []byte, error), r []string) (cliResult, int) {
 			if len(r) == 0 {
 				c, b, e := do(http.MethodGet, "/api/v1/sys/ac_power/", nil)
@@ -363,7 +370,94 @@ Commands:
   ask <model> <prompt...> | modeltest <suite> <m1,m2>
   client-config <codex|claude|opencode|mcp> [model]
   route [client [local|cloud|auto] [duration]]
+  use <local|cloud|auto> --tools <name[,name...]> [--for 2h]
   power [on|off] | apps | webapp-start <name> | webapp-stop <name>`)
+}
+
+func parseCLIUseArgs(args []string) (mode string, clients []string, duration string, err error) {
+	if len(args) == 0 {
+		return "", nil, "", fmt.Errorf("usage: use <local|cloud|auto> --tools <name[,name...]> [--for 2h]")
+	}
+	mode, err = normalizeRouteMode(args[0])
+	if err != nil {
+		return "", nil, "", err
+	}
+	for index := 1; index < len(args); index++ {
+		switch {
+		case args[index] == "--tools" && index+1 < len(args):
+			index++
+			clients = append(clients, splitCommaList(args[index])...)
+		case strings.HasPrefix(args[index], "--tools="):
+			clients = append(clients, splitCommaList(strings.TrimPrefix(args[index], "--tools="))...)
+		case args[index] == "--for" && index+1 < len(args):
+			index++
+			duration = args[index]
+		case strings.HasPrefix(args[index], "--for="):
+			duration = strings.TrimPrefix(args[index], "--for=")
+		default:
+			return "", nil, "", fmt.Errorf("unknown use option %q", args[index])
+		}
+	}
+	clients = uniqueNonEmptyStrings(clients)
+	if len(clients) == 0 {
+		return "", nil, "", fmt.Errorf("--tools is required")
+	}
+	if _, err := parseRouteExpiry(duration); err != nil && duration != "" {
+		return "", nil, "", err
+	}
+	return mode, clients, duration, nil
+}
+
+func splitCommaList(value string) []string {
+	return strings.Split(strings.TrimSpace(value), ",")
+}
+
+func uniqueNonEmptyStrings(values []string) []string {
+	seen := make(map[string]bool, len(values))
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(strings.ToLower(value))
+		if value == "" || seen[value] {
+			continue
+		}
+		seen[value] = true
+		result = append(result, value)
+	}
+	return result
+}
+
+func runCLIUseSwitch(do func(string, string, any) (int, []byte, error), mode string, clients []string, duration string) cliResult {
+	changes := make([]map[string]any, 0, len(clients))
+	for _, client := range clients {
+		code, raw, err := do(http.MethodGet, "/router/route?client="+url.QueryEscape(client), nil)
+		if err != nil || code >= http.StatusBadRequest {
+			return cliResult{code: code, raw: raw, err: err}
+		}
+		var previous ClientRoute
+		_ = json.Unmarshal(raw, &previous)
+		payload := map[string]any{"client": client, "mode": mode}
+		if duration != "" {
+			payload["for"] = duration
+		}
+		code, raw, err = do(http.MethodPost, "/router/route", payload)
+		if err != nil || code >= http.StatusBadRequest {
+			return cliResult{code: code, raw: raw, err: err}
+		}
+		var current ClientRoute
+		_ = json.Unmarshal(raw, &current)
+		changes = append(changes, map[string]any{
+			"client":       client,
+			"previous":     previous.Mode,
+			"current":      current.Mode,
+			"expires_at":   current.ExpiresAt,
+			"undo_command": "tiiny-bridge cli use " + previous.Mode + " --tools " + client,
+		})
+	}
+	raw, _ := json.MarshalIndent(map[string]any{
+		"changes": changes,
+		"note":    "Undo commands restore the previous mode without restoring a previous temporary TTL.",
+	}, "", "  ")
+	return cliResult{code: http.StatusOK, raw: raw}
 }
 
 func followSSELogs(streamURL, token string) int {
