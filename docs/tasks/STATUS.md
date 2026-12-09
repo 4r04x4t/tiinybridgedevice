@@ -88,7 +88,15 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | G-AUTO-2 | Clock sync before DynDNS/TLS | `EXTENSION-PROPOSAL-VISION.md#G-AUTO` | done | `a360b01`, `69a6e34` | `go test ./...` | Cold boot offline | `syncClockFromDevice` + `NsecToTimeval` |
 | G-AUTO-3 | Boot wait + gated Telegram start | `EXTENSION-PROPOSAL-VISION.md#G-AUTO` | done | `536afa6` | `go test ./...` | Cold boot with Tiiny | `waitForDeviceBoot` |
 | G-AUTO-10 | Extended `/health` & `cli doctor` | `EXTENSION-PROPOSAL-VISION.md#G-AUTO` | done | `eec9c70` | `TestRemoteCLICommands` | Live `/health` | `clock_sane`, `openwebui_up`, `free_ram_kb`, `last_error` |
-| G-AUTO-4..9,11,12 | 24h soak, AC recovery, safe update | `EXTENSION-PROPOSAL-VISION.md#G-AUTO` | needs-hardware | — | — | 24h soak on router | Requires WR1043ND hardware soak |
+| G-AUTO-4 | 24h router soak test | `EXTENSION-PROPOSAL-VISION.md#G-AUTO` | needs-hardware | — | — | 24h soak on router | Requires WR1043ND hardware |
+| G-AUTO-5 | AC power-loss recovery | `EXTENSION-PROPOSAL-VISION.md#G-AUTO` | needs-hardware | — | — | Unplug/replug test | Requires WR1043ND + Tiiny hardware |
+| G-AUTO-6 | USB re-plug hotplug recovery | `EXTENSION-PROPOSAL-VISION.md#G-AUTO` | needs-hardware | — | — | Unplug/replug `usb0` | Requires WR1043ND + Tiiny hardware |
+| G-AUTO-7 | Watchdog auto-heal on freeze | `EXTENSION-PROPOSAL-VISION.md#G-AUTO` | done | `0e7d88e` | `go test ./...` | Live freeze test | `watchdog.go` pin & failover |
+| G-AUTO-8 | Safe sysupgrade config preserve | `EXTENSION-PROPOSAL-VISION.md#G-AUTO` | needs-hardware | — | — | Live sysupgrade | `/etc/tiiny-bridge/` preserved |
+| G-AUTO-9 | Flash wear / log size cap | `EXTENSION-PROPOSAL-VISION.md#G-AUTO` | done | `0e7d88e` | `TestStructuredLogsMetricsAuditAndReport` | — | Bounded ring buffers in RAM |
+| G-AUTO-11 | Remote log bundle download | `EXTENSION-PROPOSAL-VISION.md#G-AUTO` | done | `0e7d88e` | `TestStructuredLogsMetricsAuditAndReport` | — | `GET /router/logs/report` |
+| G-AUTO-12 | Safe rollback on bad config | `EXTENSION-PROPOSAL-VISION.md#G-AUTO` | needs-hardware | — | — | Live rollback | `scripts/router-restore.sh` |
+| G-TEST | Pre-LAN hardware checklist | `EXTENSION-PROPOSAL-VISION.md#G-TEST` | needs-hardware | — | — | Live G-TEST on router | Owner runs pre-LAN checks on WR1043ND |
 | K1 | Remove exploit material from tree | `EXTENSION-PROPOSAL-VISION.md#K1` | done | `50fbd3e`, `f5d7dd5`, `0049efa` | `preflight-secrets.sh --tree` | Owner `git filter-repo` | Tree clean; history scrub commands given |
 | K2 | Secret & exploit scanner + `.gitignore` | `EXTENSION-PROPOSAL-VISION.md#K2` | done | `ccbc2ef` | `preflight-secrets.sh --tree` | — | `scripts/preflight-secrets.sh` |
 | K3 | Placeholder-only config test | `EXTENSION-PROPOSAL-VISION.md#K3` | done | `9779363` | `TestExampleConfigsContainNoLiveSecrets` | — | Asserts no live secrets in configs |
@@ -106,7 +114,12 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | L6 | Request ID correlation | `EXTENSION-PROPOSAL-VISION.md#L6` | done | `0e7d88e` | `TestStructuredLogsMetricsAuditAndReport` | — | `X-Tiiny-Request-Id` |
 | L7 | Diagnostic report bundle | `EXTENSION-PROPOSAL-VISION.md#L7` | done | `0e7d88e` | `TestStructuredLogsMetricsAuditAndReport` | — | `GET /router/logs/report` |
 | L8 | WebUI SSE log viewer & CLI `--follow` | `EXTENSION-PROPOSAL-VISION.md#L8` | done | `0e7d88e`, `0909213` | `go test ./...` | Live browser SSE | `EventSource` + `cli logs --follow` |
-| M1-M6 | Sequential model test runner & Model Lab | `EXTENSION-PROPOSAL-VISION.md#Part D` | done | `0e7d88e`, `0909213` | `TestModelTestSequentialRunner` | Live multi-model run | `modeltest.go`, suites, Markdown export |
+| M1 | Model test suite definitions | `EXTENSION-PROPOSAL-VISION.md#Part D` | done | `0e7d88e` | `TestModelTestSequentialRunner` | Live multi-model run | `builtinTestSuites` in `modeltest.go` |
+| M2 | Sequential model test runner | `EXTENSION-PROPOSAL-VISION.md#Part D` | done | `0e7d88e` | `TestModelTestSequentialRunner` | Live multi-model run | `POST /router/modeltest` |
+| M3 | Model Lab WebUI tab | `EXTENSION-PROPOSAL-VISION.md#Part D` | done | `0909213` | Manual | Live Model Lab | Model Lab table in `webui.html` |
+| M4 | Regression baseline compare | `EXTENSION-PROPOSAL-VISION.md#Part D` | in-progress | `0e7d88e` | `TestModelTestSequentialRunner` | — | Run storage active; auto-diff alert pending |
+| M5 | Markdown benchmark export | `EXTENSION-PROPOSAL-VISION.md#Part D` | done | `0e7d88e` | `TestModelTestSequentialRunner` | — | `GET /router/modeltest/<id>?format=md` |
+| M6 | Telegram `/modeltest` command | `EXTENSION-PROPOSAL-VISION.md#Part D` | done | `0e7d88e` | `go test ./...` | Live `/modeltest` | Telegram runner trigger |
 | V2 | Webhooks & JSONL Batch API | `EXTENSION-PROPOSAL-VISION.md#V2` | done | `0e7d88e` | `TestPresetsWebhooksBatchAndTelegramParity` | Live `/v1/batch` | `automation.go` |
 | V3 | Prompt presets library | `EXTENSION-PROPOSAL-VISION.md#V3` | done | `0e7d88e` | `TestPresetsWebhooksBatchAndTelegramParity` | — | `/router/presets` |
 | F1 | Dual NPU+CPU `--compute-plan` | `EXTENSION-PROPOSAL-VISION.md#F1` | done | `0e7d88e` | `TestPipelinesComputePlanAndVaultRAG` | Live dual compute | `applyComputePlan` |
@@ -115,7 +128,8 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | F9 | Home network AI profiles | `EXTENSION-PROPOSAL-VISION.md#F9` | done | `0e7d88e` | `TestSecurityAuditPresetAndKaliProfile` | — | `home-assistant`, `obsidian`, `continue`, `zed`, `aider` |
 | Part I | Pastel Night WebUI theme | `EXTENSION-PROPOSAL-VISION.md#Part I` | done | `0909213` | Manual | Check 375px + desktop | Pre-paint `localStorage`, WCAG AA |
 | J1 | Kali / BlackArch client profiles | `EXTENSION-PROPOSAL-VISION.md#J1` | done | `0e7d88e` | `TestSecurityAuditPresetAndKaliProfile` | — | `kali` / `blackarch` profiles |
-| J2-J3 | `security_audit` preset | `EXTENSION-PROPOSAL-VISION.md#J2` | done | `0e7d88e` | `TestSecurityAuditPresetAndKaliProfile` | — | Defensive tool-output analysis preset |
+| J2 | `security_audit` defensive preset | `EXTENSION-PROPOSAL-VISION.md#J2` | done | `0e7d88e` | `TestSecurityAuditPresetAndKaliProfile` | — | Defensive tool-output analysis preset |
+| J3 | Defensive-only audit guardrails | `EXTENSION-PROPOSAL-VISION.md#J3` | done | `0e7d88e` | `TestSecurityAuditPresetAndKaliProfile` | — | Refuses offensive exploit generation |
 | J4 | Engagement Vault KB isolation | `EXTENSION-PROPOSAL-VISION.md#J4` | in-progress | — | — | — | Needs per-engagement namespace |
 | L-TG-1 | Telegram 2FA approvals | `EXTENSION-PROPOSAL-VISION.md#L-TG-1` | done | `0e7d88e` | `go test ./...` | Live tap Confirm | Reboot, shutdown, unload_all, power off, wifi off |
 | L-TG-2 | Pinned live status message | `EXTENSION-PROPOSAL-VISION.md#L-TG-2` | in-progress | — | — | Live pinned message | Deferred to live Telegram phase |
@@ -127,7 +141,8 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | O1 | `goSafe` + HTTP panic recovery | `EXTENSION-PROPOSAL-VISION.md#O1` | done | `1fd82fa`, `97c11ca` | `TestPanicRecoveryBreakerAndNoClientCredLogin` | — | All goroutines routed via `goSafe` |
 | O2 | Remove client-cred login + 401 refresh | `EXTENSION-PROPOSAL-VISION.md#O2` | done | `1fd82fa` | `TestPanicRecoveryBreakerAndNoClientCredLogin` | Live `401` refresh | `refreshTiinyAuthOn401` |
 | O3 | Upstream circuit breakers | `EXTENSION-PROPOSAL-VISION.md#O3` | done | `1fd82fa` | `TestPanicRecoveryBreakerAndNoClientCredLogin` | — | `upstreamBreaker` |
-| O4-O5 | Atomic state & crash forensics | `EXTENSION-PROPOSAL-VISION.md#O4` | done | `1fd82fa` | `go test ./...` | — | `bridge-state.json` + `/tmp/tiiny-bridge-crash.log` |
+| O4 | Atomic bridge-state persistence | `EXTENSION-PROPOSAL-VISION.md#O4` | done | `1fd82fa` | `go test ./...` | — | `bridge-state.json` atomic write |
+| O5 | Crash forensics log | `EXTENSION-PROPOSAL-VISION.md#O5` | done | `1fd82fa` | `go test ./...` | — | `/tmp/tiiny-bridge-crash.log` |
 | P-DEV | `verify.sh`, CI, agent pointers | `EXTENSION-PROPOSAL-VISION.md#P-DEV` | done | `b98d448` | `scripts/verify.sh` | — | `verify.sh`, `CLAUDE.md`, `GEMINI.md` |
 | Q1 | Smart routing `tiiny-auto` | `EXTENSION-PROPOSAL-VISION.md#Q1` | done | `b4c8582` | `TestQ1SmartRoutingAndHeader` | Live `tiiny-auto` | Tools/vision/length routing + `X-Tiiny-Served-By` |
 | Q4 / X-JSON | `json_schema` validation & repair | `EXTENSION-PROPOSAL-VISION.md#Q4` | in-progress | — | — | — | Repair loop not wired yet |
@@ -155,4 +170,97 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | U6 | Tools agents can use | `EXTENSION-PROPOSAL-VISION.md#U6` | done | `97c5e80` | `TestAgentExternalToolsAndRunner` | Live `tiiny-bridge runner` | Bridge tools, external MCP, SSRF-safe HTTP allowlist, opt-in PC runner |
 | U5 | Multi-agent patterns | `EXTENSION-PROPOSAL-VISION.md#U5` | done | `7db2c85` | `TestMultiAgentPatterns` | Live planner->worker->reviewer | Planner->workers->reviewer, optional hybrid planner, opt-in debate |
 | U9 | Agent interoperability | `EXTENSION-PROPOSAL-VISION.md#U9` | done | `1c32eb1` | `TestAgentInterop` | Live A2A / MCP resources | Responses built-in tools, MCP resources/prompts, A2A card, Tiiny store inventory |
-| U10 | Safety rules for the runtime | `EXTENSION-PROPOSAL-VISION.md#U10` | done | `U10` | `TestAgentSafetyRules` | Live `X-EGRESS: local` test | Default-deny tools, recursion depth, `egress: local`, secret redaction |
+| U10 | Safety rules for the runtime | `EXTENSION-PROPOSAL-VISION.md#U10` | done | `ce54f26` | `TestAgentSafetyRules` | Live `X-EGRESS: local` test | Default-deny tools, recursion depth, `egress: local`, secret redaction |
+| S-MCP-1 | MCP tool registry | `EXTENSION-PROPOSAL-VISION.md#S-MCP-1` | done | `0e7d88e` | `TestMCPLocalTokenSavingTools` | — | Unified `mcpToolList()` |
+| S-MCP-2 | MCP stdio transport (`--mcp-stdio`) | `EXTENSION-PROPOSAL-VISION.md#S-MCP-2` | done | `0e7d88e` | `TestRemoteCLICommands` | — | `runMCPStdio` |
+| S-MCP-3 | MCP job status/result tools | `EXTENSION-PROPOSAL-VISION.md#S-MCP-3` | done | `364ad7d` | `TestAgentDurableJobsAndApprovals` | — | `job_status`, `job_result` |
+| S-MCP-4 | MCP HTTP transport (`POST /mcp`) | `EXTENSION-PROPOSAL-VISION.md#S-MCP-4` | done | `0e7d88e` | `go test ./...` | — | `handleMCPHTTP` |
+| S-MCP-5 | MCP resources & prompts | `EXTENSION-PROPOSAL-VISION.md#S-MCP-5` | done | `1c32eb1` | `TestAgentInterop` | — | `resources/list`, `prompts/list` |
+| S-MCP-6 | MCP bridge tools parity | `EXTENSION-PROPOSAL-VISION.md#S-MCP-6` | done | `0e7d88e` | `go test ./...` | — | `tiiny_chat`, `tiiny_health`, `tiiny_stats`, etc. |
+| S-MCP-7 | External MCP server aggregation | `EXTENSION-PROPOSAL-VISION.md#S-MCP-7` | done | `97c5e80` | `TestAgentExternalToolsAndRunner` | — | `registerExternalMCP`, `listExternalMCP` |
+| S-MCP-8 | MCP auth & scope enforcement | `EXTENSION-PROPOSAL-VISION.md#S-MCP-8` | done | `c51f843` | `TestPreLANBlockers` | — | Protected by `checkBridgeAuth` |
+| S-MCP-9 | MCP setup docs (`mcp-setup.md`) | `EXTENSION-PROPOSAL-VISION.md#S-MCP-9` | done | `0e7d88e` | — | — | `go-bridge/mcp-setup.md` |
+| E-TG-1 | Telegram streaming `editMessageText` | `EXTENSION-PROPOSAL-VISION.md#E-TG` | done | `f788498` | `go test ./...` | Live Telegram | Same as `T2` |
+| E-TG-2 | Telegram inline keyboards | `EXTENSION-PROPOSAL-VISION.md#E-TG` | done | `0e7d88e` | `go test ./...` | Live `/menu` | Same as `T1` |
+| E-TG-3 | Telegram per-chat memory | `EXTENSION-PROPOSAL-VISION.md#E-TG` | done | `0e7d88e` | `TestPresetsWebhooksBatchAndTelegramParity` | Live multi-turn | Same as `T3` |
+| E-TG-4 | Telegram UTF-16 chunking | `EXTENSION-PROPOSAL-VISION.md#E-TG` | done | `0e7d88e` | `TestTelegramUTF8Split` | — | Same as `T0a` |
+| E-TG-5 | Telegram media (photo/voice/TTS) | `EXTENSION-PROPOSAL-VISION.md#E-TG` | done | `0e7d88e` | `go test ./...` | Live media | Same as `T5` |
+| E-TG-6 | Telegram `setMyCommands` | `EXTENSION-PROPOSAL-VISION.md#E-TG` | done | `f788498` | `go test ./...` | Live `/` | Same as `T6` |
+| E-TG-7 | Telegram proactive alerts | `EXTENSION-PROPOSAL-VISION.md#E-TG` | needs-hardware | — | — | Live Telegram | Same as `T7` |
+| E-TG-8 | Telegram role tiers | `EXTENSION-PROPOSAL-VISION.md#E-TG` | needs-hardware | — | — | Live multi-user | Same as `T8` |
+| E-TG-9 | Telegram modular refactor | `EXTENSION-PROPOSAL-VISION.md#E-TG` | done | `0e7d88e` | `go test ./...` | — | Same as `T9` |
+| E-TG-10 | Telegram destructive 2FA | `EXTENSION-PROPOSAL-VISION.md#E-TG` | done | `0e7d88e` | `go test ./...` | Live Confirm | Same as `T0c` / `L-TG-1` |
+| S2 | Serverless webhook receiver | `EXTENSION-PROPOSAL.md#S2` | done | `341c2f6` | `node --check` | `npx tgcloud run` | `tgcloud-bot` message handler |
+| S3 | Serverless KV state | `EXTENSION-PROPOSAL.md#S3` | done | `5fa3d8c` | `node --check` | `npx tgcloud run` | `kv_secrets.js` |
+| S4 | Serverless health cron | `EXTENSION-PROPOSAL.md#S4` | done | `5fa3d8c` | `node --check` | `npx tgcloud tasks` | `bridge_health.js` |
+| S5 | Serverless Mini App UI | `EXTENSION-PROPOSAL.md#S5` | in-progress | — | — | `npx tgcloud push` | Same as `SV5` |
+| H1 | Quickstart & README polish | `EXTENSION-PROPOSAL.md#H1` | done | `0e7d88e` | — | — | `README.md` |
+| H2 | Architecture & endpoint table | `EXTENSION-PROPOSAL.md#H2` | done | `0e7d88e` | — | — | `README.md` & `SPEC.md` |
+| H3 | Function size & clean code audit | `EXTENSION-PROPOSAL.md#H3` | done | `0e7d88e` | `go vet ./...` | — | Modularized files |
+| H4 | `test_bridge.sh` live smoke suite | `EXTENSION-PROPOSAL.md#H4` | needs-hardware | — | `bash -n test_bridge.sh` | Live `test_bridge.sh` | Requires live router |
+| H5 | OpenWrt `procd` init hardening | `EXTENSION-PROPOSAL.md#H5` | done | `c51f843` | `sh -n tiiny-bridge.openwrt` | — | `tiiny-bridge.openwrt` |
+| H6 | Build & release script | `EXTENSION-PROPOSAL.md#H6` | done | `0e7d88e` | `sh -n build-openwrt-wr1043nd-v1.sh` | — | ImageBuilder script |
+| X1 | Virtual `Host:` subdomain dispatch | `EXTENSION-PROPOSAL.md#X1` | done | `0e7d88e` | `TestHostBasedRouting` | — | `domains.go` |
+| K1-skill | `tiiny-bridge-ops` skill | `EXTENSION-PROPOSAL.md#K1` | done | `0e7d88e` | — | — | `skills/tiiny-bridge-ops/SKILL.md` |
+| K2-skill | `tiiny-client-setup` & `tiiny-token-budget` | `EXTENSION-PROPOSAL.md#K2` | done | `e6fdfca` | — | — | `skills/` |
+| R1-res | Research query planner | `EXTENSION-PROPOSAL.md#R1` | done | `f788498` | `TestResearchFIMAndPWA` | Live `/router/research` | `research.go` |
+| R2-res | Research web search & fetch | `EXTENSION-PROPOSAL.md#R2` | done | `f788498` | `TestResearchFIMAndPWA` | — | `research.go` + SSRF checks |
+| R3-res | Research citation synthesis | `EXTENSION-PROPOSAL.md#R3` | done | `f788498` | `TestResearchFIMAndPWA` | — | `research.go` |
+| R4-res | Research WebUI & Telegram view | `EXTENSION-PROPOSAL.md#R4` | done | `0909213` | Manual | Live `/research` | `webui.html` |
+| N10 | WebUI onboarding wizard | `EXTENSION-PROPOSAL.md#N10` | needs-hardware | — | — | Fresh boot wizard | Same as `W8` |
+| N12 | TLS/DynDNS auto-setup | `EXTENSION-PROPOSAL.md#N12` | done | `0e7d88e` | `TestDynDNSAndSelfSignedCert` | Live HTTPS | `https_dyndns.go` |
+| N13 | Secret preflight scanner | `EXTENSION-PROPOSAL.md#N13` | done | `ccbc2ef` | `preflight-secrets.sh` | — | `scripts/preflight-secrets.sh` |
+| N14 | `SECURITY.md` disclosure policy | `EXTENSION-PROPOSAL.md#N14` | done | `cbf45d9` | — | — | `SECURITY.md` |
+| E1 | OpenAI error normalization | `EXTENSION-PROPOSAL.md#E1` | done | `0e7d88e` | `TestNormalizeErrorBytes` | — | `normalizeErrorBytes` |
+| E2 | `529` overloaded backoff retry | `EXTENSION-PROPOSAL.md#E2` | done | `0e7d88e` | `go test ./...` | — | Retry loop in `main.go` |
+| E3 | Streaming upload pass-through | `EXTENSION-PROPOSAL.md#E3` | done | `0e7d88e` | `TestMultipartASRAutoLoadAndHelperResponses` | — | No RAM buffering |
+| E4 | Offline mode clear errors | `EXTENSION-PROPOSAL.md#E4` | done | `0e7d88e` | `TestOfflineModeDisablesWebTools` | — | `--offline` |
+| E5 | Tailscale-only bind mode | `EXTENSION-PROPOSAL.md#E5` | done | `0e7d88e` | `go test ./...` | Live Tailscale | `--tailscale-only` |
+| V1 | Token-efficient agent docs | `EXTENSION-PROPOSAL-VISION.md#V1` | done | `0e7d88e` | — | — | `AGENTS.md` |
+| V2-vis | Vision roadmap & master order | `EXTENSION-PROPOSAL-VISION.md#V2` | done | `0e7d88e` | — | — | `EXTENSION-PROPOSAL-VISION.md` |
+| V3-vis | Clean code skill | `EXTENSION-PROPOSAL-VISION.md#V3` | done | `0e7d88e` | — | — | `skills/agile-clean-code/SKILL.md` |
+| V4 | Continuous changelog discipline | `EXTENSION-PROPOSAL-VISION.md#V4` | done | `0e7d88e` | — | — | `CHANGELOG.md` |
+| H-WIDE-6 | HF model metadata cache | `EXTENSION-PROPOSAL-VISION.md#H-WIDE-6` | done | `0e7d88e` | `TestHFResolveOracleAndSSRF` | — | `hf_wide.go` |
+| H-WIDE-8 | HF GGUF WebUI modal & search | `EXTENSION-PROPOSAL-VISION.md#H-WIDE-8` | done | `0909213` | Manual | Live HF search | `webui.html` |
+| L3 | Disconnect reason classification | `EXTENSION-PROPOSAL-VISION.md#L3` | done | `0e7d88e` | `TestClassifyDisconnectReason` | — | `logbuf.go` |
+| F4 | Tiiny native app discovery | `EXTENSION-PROPOSAL-VISION.md#F4` | done | `0e7d88e` | `go test ./...` | Live Tiiny | `discover.go` |
+| F5 | Multimodal OCR/TTS/ASR routing | `EXTENSION-PROPOSAL-VISION.md#F5` | done | `0e7d88e` | `TestMultipartASRAutoLoadAndHelperResponses` | Live media | `main.go` |
+| F6 | Remote CLI (`--cli`) | `EXTENSION-PROPOSAL-VISION.md#F6` | done | `0e7d88e` | `TestRemoteCLICommands` | — | `cli.go` |
+| F7 | TiinyOS desktop relay | `EXTENSION-PROPOSAL-VISION.md#F7` | done | `90a791b` | `go test ./...` | Live TiinyOS | `tiinyos.go` |
+| F8 | Direct LAN PC setup script | `EXTENSION-PROPOSAL-VISION.md#F8` | done | `0e7d88e` | `bash -n setup-direct-lan-pc.sh` | — | `scripts/setup-direct-lan-pc.sh` |
+| F10 | QR code SVG generator | `EXTENSION-PROPOSAL-VISION.md#F10` | done | `0e7d88e` | `TestEncodeQRSvg` | — | `qr.go` |
+| X-MOCK | Offline mock upstream mode | `EXTENSION-PROPOSAL-VISION.md#X-MOCK` | in-progress | — | — | — | Synthetic mock responses for CI |
+| X-REDACT | PII/secret log redaction | `EXTENSION-PROPOSAL-VISION.md#X-REDACT` | done | `ce54f26` | `TestAgentSafetyRules` | — | `redactToolArgs` + secret preflight |
+| X-KIOSK | Read-only kiosk WebUI mode | `EXTENSION-PROPOSAL-VISION.md#X-KIOSK` | in-progress | — | — | — | Read-only UI flag |
+| X-BOTCORE | Shared bot core for TG/CLI | `EXTENSION-PROPOSAL-VISION.md#X-BOTCORE` | done | `0e7d88e` | `go test ./...` | — | `telegram_ext.go` |
+| X-EGRESS | Local-only egress enforcement | `EXTENSION-PROPOSAL-VISION.md#X-EGRESS` | done | `ce54f26` | `TestAgentSafetyRules` | — | `egress: local` in `agent_runtime.go` |
+| X-SCENARIOS | End-to-end scenario matrix | `EXTENSION-PROPOSAL-VISION.md#X-SCENARIOS` | needs-hardware | — | — | Live 40-scenario run | Requires real router + Tiiny |
+| J5 | Read-only project root allowlist | `EXTENSION-PROPOSAL-VISION.md#J5` | done | `e213d3a` | `TestMCPLocalTokenSavingTools` | — | `safeProjectPath` |
+| J6 | Secret-file exclusion in tools | `EXTENSION-PROPOSAL-VISION.md#J6` | done | `e213d3a` | `TestMCPLocalTokenSavingTools` | — | `isDeniedSecretPath` |
+| J7 | Audit trail for security tools | `EXTENSION-PROPOSAL-VISION.md#J7` | done | `0e7d88e` | `TestStructuredLogsMetricsAuditAndReport` | — | `auditSnapshot` |
+| J8 | Triage agent (`security-triage`) | `EXTENSION-PROPOSAL-VISION.md#J8` | done | `857bf59` | `TestBuiltinAgents` | — | `agent_builtin.go` |
+| J9 | Kali/BlackArch docs | `EXTENSION-PROPOSAL-VISION.md#J9` | done | `0e7d88e` | — | — | `go-bridge/agents-setup.md` |
+| L-TG-3 | Telegram alerts (`P11`/`T7`) | `EXTENSION-PROPOSAL-VISION.md#L-TG-3` | needs-hardware | — | — | Live Telegram | Requires bot token |
+| L-TG-4 | Telegram `/hf_pull` streaming | `EXTENSION-PROPOSAL-VISION.md#L-TG-4` | done | `0e7d88e` | `go test ./...` | Live `/hf_pull` | `tgPullHFOllamaAsync` |
+| L-TG-5 | Telegram forwarded content | `EXTENSION-PROPOSAL-VISION.md#L-TG-5` | in-progress | — | — | Live forward | Forwarded-message handler pending |
+| L-TG-6 | Telegram topic/agent command | `EXTENSION-PROPOSAL-VISION.md#L-TG-6` | done | `3e84314` | `go test ./...` | Live `/agent` | `/agent` in `telegram_ext.go` |
+| L-TG-7 | Telegram `/client_config` redact | `EXTENSION-PROPOSAL-VISION.md#L-TG-7` | done | `0e7d88e` | `go test ./...` | — | `redactTelegramSecrets` |
+| L-TG-8 | Telegram `/ask` & `/models` | `EXTENSION-PROPOSAL-VISION.md#L-TG-8` | done | `0e7d88e` | `go test ./...` | Live `/ask` | `telegram.go` |
+| L-TG-9 | Telegram `/load` & `/unload` | `EXTENSION-PROPOSAL-VISION.md#L-TG-9` | done | `0e7d88e` | `go test ./...` | Live `/load` | `telegram.go` |
+| L-TG-10 | Telegram `/usage` & `/status` | `EXTENSION-PROPOSAL-VISION.md#L-TG-10` | done | `0e7d88e` | `go test ./...` | Live `/status` | `telegram.go` |
+| L-TG-11 | Telegram `/web` search | `EXTENSION-PROPOSAL-VISION.md#L-TG-11` | done | `0e7d88e` | `go test ./...` | Live `/web` | `telegram.go` |
+| L-TG-12 | Telegram `/interrupt` | `EXTENSION-PROPOSAL-VISION.md#L-TG-12` | done | `0e7d88e` | `go test ./...` | Live `/interrupt` | `telegram.go` |
+| L-TG-13 | Telegram `/new` & `/regenerate` | `EXTENSION-PROPOSAL-VISION.md#L-TG-13` | done | `0e7d88e` | `TestPresetsWebhooksBatchAndTelegramParity` | Live `/new` | `telegram_ext.go` |
+| L-TG-14 | Telegram webhook + polling modes | `EXTENSION-PROPOSAL-VISION.md#L-TG-14` | done | `0e7d88e` | `go test ./...` | Live webhook | `telegram.go` |
+| WF4 | Wi-Fi client list & signal | `EXTENSION-PROPOSAL-VISION.md#WF4` | needs-hardware | — | — | Live `KEEP_WIFI=1` | Requires OpenWrt Wi-Fi |
+| WF7 | Wi-Fi scan UI | `EXTENSION-PROPOSAL-VISION.md#WF7` | needs-hardware | — | — | Live WebUI scan | Requires live Wi-Fi |
+| WF8 | Wi-Fi secret redaction in logs | `EXTENSION-PROPOSAL-VISION.md#WF8` | done | `0e7d88e` | `go test ./...` | — | `WF2` password msg delete |
+| WF9 | Transport status `/router/transport` | `EXTENSION-PROPOSAL-VISION.md#WF9` | done | `0e7d88e` | `TestTransportFailoverHysteresis` | — | `watchdog.go` |
+| WF10 | Direct PC Ethernet script | `EXTENSION-PROPOSAL-VISION.md#WF10` | done | `0e7d88e` | `bash -n setup-direct-lan-pc.sh` | — | `scripts/setup-direct-lan-pc.sh` |
+| P-OPS | Ops agent & allowlisted repair | `EXTENSION-PROPOSAL-VISION.md#P-OPS` | done | `857bf59` | `TestBuiltinAgents` | Live `ops` agent | `agent_builtin.go` (`ops`) |
+| Q2 | Model capability profiles | `EXTENSION-PROPOSAL-VISION.md#Q2` | done | `0e7d88e` | `TestRouterClientConfig` | — | `router_admin.go` profiles |
+| Q3 | Tool-call normalization | `EXTENSION-PROPOSAL-VISION.md#Q3` | in-progress | — | — | — | Repair retry pending |
+| Q5 | Context compaction | `EXTENSION-PROPOSAL-VISION.md#Q5` | done | `1077ba9` | `TestAnthropicMessagesAdapter` | — | `applyAnthropicContextGuard` |
+| Q6 | Streaming usage & latency stats | `EXTENSION-PROPOSAL-VISION.md#Q6` | done | `1077ba9` | `TestAnthropicMessagesAdapter` | — | `tokens.go` |
+| Q7 | FIM completions `/v1/fim/completions` | `EXTENSION-PROPOSAL-VISION.md#Q7` | done | `f788498` | `TestResearchFIMAndPWA` | Live FIM | Same as `X-FIM` |
+| Q8 | Prompt caching / prefix hints | `EXTENSION-PROPOSAL-VISION.md#Q8` | done | `1077ba9` | `TestAnthropicMessagesAdapter` | — | Safely accepts `cache_control` |
