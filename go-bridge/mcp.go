@@ -522,6 +522,8 @@ func (b *Bridge) executeMCPTool(ctx context.Context, name string, args map[strin
 		trace, _ := b.runAgentLoop(ctx, agentName, task, model, "", nil)
 		out, _ := json.MarshalIndent(trace, "", "  ")
 		return mcpTextResult(string(out), trace.Status == "failed")
+	case "local_agent_task":
+		return mcpTextResult("local_agent_task requires `tiiny-bridge --mcp-stdio --mcp-url ...` so PC read-only tools run under the project root", true)
 	default:
 		if isLocalTokenTool(name) {
 			return executeLocalMCPTool(ctx, resolveProjectRoot(), name, args, b.runBridgeChatForLocalMCP, b.tokens)
@@ -632,6 +634,12 @@ func runMCPStdio(b *Bridge, remoteURL, bridgeToken string) {
 				name, _ := req.Params["name"].(string)
 				args, _ := req.Params["arguments"].(map[string]any)
 				if isLocalTokenTool(name) {
+					if name == "local_agent_task" {
+						res := executeLocalAgentTaskMCP(context.Background(), client, remoteURL, bridgeToken, resolveProjectRoot(), args, b.tokens)
+						out, _ := json.Marshal(mcpResponse{JSONRPC: "2.0", ID: req.ID, Result: res})
+						fmt.Println(string(out))
+						continue
+					}
 					res := executeLocalMCPTool(context.Background(), resolveProjectRoot(), name, args, func(c context.Context, model, sys, prompt string, maxTok int) (string, error) {
 						return runRemoteChatCompletions(c, client, remoteURL, bridgeToken, model, sys, prompt, maxTok)
 					}, b.tokens)

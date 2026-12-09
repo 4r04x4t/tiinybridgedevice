@@ -39,3 +39,7 @@ tiiny-bridge --cli local-status
 Local mode has no Claude tool loop, may be slower, and has less reliable tool use and smaller effective context than cloud models. Local prompts and tool results stay off cloud providers, but the local model and bridge see their contents. Markdown rendering by the outer client is not guaranteed.
 
 The full `claude-tiiny` Anthropic gateway is a separate V-LM-3 compatibility path; routing Claude Code to non-Claude models remains unsupported by Anthropic.
+
+## Delegation
+
+Use `.claude/commands/tiiny-delegate.md` or `local_agent_task(task, paths)` over `--mcp-stdio` for read-heavy summaries, searches, drafts, and analysis. The PC-side bridge process executes the five allowed read-only tools under the project root, reports `local_tokens` and `estimated_cloud_tokens_saved`, and saves any proposed patch under `.tiiny/patches/`. It never edits source files.

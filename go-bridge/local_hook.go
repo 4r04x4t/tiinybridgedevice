@@ -34,6 +34,11 @@ type localSessionResponse struct {
 	Usage     any             `json:"usage,omitempty"`
 }
 
+type localAgentResult struct {
+	Answer string
+	Usage  any
+}
+
 type localModeState struct {
 	Enabled   bool      `json:"enabled"`
 	ExpiresAt time.Time `json:"expires_at,omitempty"`
@@ -125,18 +130,23 @@ func localModeEnabled(root string) (bool, time.Time, error) {
 }
 
 func runLocalAgentLoop(baseURL, token, root, sessionID, prompt string) (string, error) {
+	result, err := runLocalAgentTask(baseURL, token, root, sessionID, prompt)
+	return result.Answer, err
+}
+
+func runLocalAgentTask(baseURL, token, root, sessionID, prompt string) (localAgentResult, error) {
 	request := map[string]any{"prompt": prompt, "model": os.Getenv("TIINY_LOCAL_MODEL")}
 	client := &http.Client{Timeout: localHookTimeout}
 	for step := 0; step < 8; step++ {
 		response, err := postLocalSession(client, baseURL, token, sessionID, request)
 		if err != nil {
-			return "", err
+			return localAgentResult{}, err
 		}
 		if response.Status == "done" {
-			return response.Answer, nil
+			return localAgentResult{Answer: response.Answer, Usage: response.Usage}, nil
 		}
 		if response.Status != "tool_calls" || len(response.ToolCalls) == 0 {
-			return "", fmt.Errorf("invalid local session response status %q", response.Status)
+			return localAgentResult{}, fmt.Errorf("invalid local session response status %q", response.Status)
 		}
 		results := make([]LocalToolResult, 0, len(response.ToolCalls))
 		for _, call := range response.ToolCalls {
@@ -148,7 +158,7 @@ func runLocalAgentLoop(baseURL, token, root, sessionID, prompt string) (string, 
 		}
 		request = map[string]any{"tool_results": results}
 	}
-	return "", fmt.Errorf("local agent exceeded its bounded 8-step tool loop")
+	return localAgentResult{}, fmt.Errorf("local agent exceeded its bounded 8-step tool loop")
 }
 
 func postLocalSession(client *http.Client, baseURL, token, sessionID string, payload any) (localSessionResponse, error) {

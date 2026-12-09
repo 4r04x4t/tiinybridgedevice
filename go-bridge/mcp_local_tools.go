@@ -112,12 +112,24 @@ func mcpLocalTokenToolDefs() []map[string]any {
 				"required": []string{"prompt"},
 			},
 		},
+		{
+			"name":        "local_agent_task",
+			"description": "Run a complete task on the local bridge model with read-only PC tools and optional project paths.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"task":  map[string]any{"type": "string"},
+					"paths": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				},
+				"required": []string{"task"},
+			},
+		},
 	}
 }
 func isLocalTokenTool(name string) bool {
 	switch name {
 	case "local_summarize_file", "local_summarize_dir", "local_grep_explain",
-		"local_log_digest", "local_extract", "local_draft", "local_llm":
+		"local_log_digest", "local_extract", "local_draft", "local_llm", "local_agent_task":
 		return true
 	default:
 		return false
@@ -498,9 +510,63 @@ func executeLocalMCPTool(ctx context.Context, root, name string, args map[string
 		stats.RecordSavedTokens(saved)
 	}
 	out, _ := json.MarshalIndent(map[string]any{
-		"result":                     reply,
-		"local_tokens":               localTokens,
+		"result":                       reply,
+		"local_tokens":                 localTokens,
 		"estimated_cloud_tokens_saved": saved,
 	}, "", "  ")
 	return mcpTextResult(string(out), false)
+}
+
+func executeLocalAgentTaskMCP(ctx context.Context, client *http.Client, remoteURL, bridgeToken, root string, args map[string]any, stats *TokenStats) map[string]any {
+	task, _ := args["task"].(string)
+	if strings.TrimSpace(task) == "" {
+		return mcpTextResult("task is required", true)
+	}
+	paths := []string{}
+	if rawPaths, ok := args["paths"].([]any); ok {
+		for _, value := range rawPaths {
+			if path, ok := value.(string); ok && strings.TrimSpace(path) != "" {
+				paths = append(paths, strings.TrimSpace(path))
+			}
+		}
+	}
+	for _, path := range paths {
+		if _, err := safeProjectPath(root, path); err != nil {
+			return mcpTextResult(err.Error(), true)
+		}
+	}
+	prompt := "Task: " + task
+	if len(paths) > 0 {
+		prompt += "\nFocus paths: " + strings.Join(paths, ", ")
+	}
+	prompt += "\nUse PC read-only tools only. Return a compact result and any proposed unified diff; do not claim files were edited."
+	result, err := runLocalAgentTask(remoteURL, bridgeToken, root, randID("local_task"), prompt)
+	if err != nil {
+		return mcpTextResult("Local agent task error: "+err.Error(), true)
+	}
+	rendered, err := persistLocalHookAnswer(root, result.Answer)
+	if err != nil {
+		return mcpTextResult("Local agent result persistence error: "+err.Error(), true)
+	}
+	localTokens := localUsageTokens(result.Usage)
+	if stats != nil && localTokens > 0 {
+		stats.RecordSavedTokens(localTokens)
+	}
+	out, _ := json.MarshalIndent(map[string]any{
+		"result":                       rendered,
+		"local_tokens":                 localTokens,
+		"estimated_cloud_tokens_saved": localTokens,
+	}, "", "  ")
+	_ = ctx
+	_ = client
+	return mcpTextResult(string(out), false)
+}
+
+func localUsageTokens(usage any) int {
+	raw, _ := json.Marshal(usage)
+	var parsed struct {
+		TotalTokens int `json:"total_tokens"`
+	}
+	_ = json.Unmarshal(raw, &parsed)
+	return parsed.TotalTokens
 }

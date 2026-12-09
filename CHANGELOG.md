@@ -70,6 +70,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed the legacy Python 3 prototype `bridge.py`. The project no longer uses Python anywhere (AGENTS.md invariant 11); the Go bridge is the only implementation.
 
 ### Added
+- Added V-LM-2 MCP delegation through `local_agent_task(task, paths)`, a `/tiiny-delegate` project command, and PC-side read-only tool execution with patch artifacts and token-savings metrics.
 - Added V-LM-4 local-mode hardening: deterministic TTL/install tests, hook failure-policy coverage, PC path/secret allowlist tests, and setup/token-budget skill guidance.
 - Added V-LM-1 Tiiny local hook mode: Claude `UserPromptSubmit`/SessionStart hooks, `local on|off|install`, bounded bridge sessions, read-only PC tools, `.tiiny` patch/answer artifacts, and block/cloud failure policies.
 - Added `tiiny-bridge cli use <local|cloud|auto> --tools ... [--for ...]` (`SW-4`), including prior-mode lookup, exact change summaries, and ready-to-run undo commands.

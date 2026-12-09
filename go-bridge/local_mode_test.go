@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -171,9 +172,52 @@ func TestLocalModeExpiryAndInstall(t *testing.T) {
 			t.Fatalf("installed settings missing %q: %s", required, raw)
 		}
 	}
+
 	ensureTiinyGitignore(root)
 	ignore, _ := os.ReadFile(filepath.Join(root, ".gitignore"))
 	if !strings.Contains(string(ignore), ".tiiny/") {
 		t.Fatalf(".gitignore missing .tiiny: %s", ignore)
+	}
+}
+
+func TestLocalAgentTaskMCPUsesPCReadOnlyTools(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var turns int
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		turns++
+		w.Header().Set("Content-Type", "application/json")
+		if turns == 1 {
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"","tool_calls":[{"id":"read-1","function":{"name":"read_file","arguments":"{\"path\":\"main.go\"}"}}]}}],"usage":{"total_tokens":12}}`))
+			return
+		}
+		_, _ = w.Write([]byte("{\"choices\":[{\"message\":{\"content\":\"Summary: package main\\n```diff\\ndiff --git a/main.go b/main.go\\n--- a/main.go\\n+++ b/main.go\\n@@ -1 +1 @@\\n-package main\\n+package main\\n```\"}}],\"usage\":{\"total_tokens\":20}}"))
+	}))
+	defer model.Close()
+	bridge, err := newBridge(Config{
+		OpenAIUpstream: model.URL + "/v1",
+		AnthropicUp:    model.URL,
+		OllamaUp:       model.URL,
+		DefaultModel:   "local-model",
+		Timeout:        time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := httptest.NewServer(bridge)
+	defer remote.Close()
+	stats := &TokenStats{}
+	result := executeLocalAgentTaskMCP(context.Background(), remote.Client(), remote.URL, "", root, map[string]any{
+		"task":  "summarise main.go",
+		"paths": []any{"main.go"},
+	}, stats)
+	if result["isError"] == true {
+		t.Fatalf("local_agent_task failed: %#v", result)
+	}
+	content := result["content"].([]map[string]any)[0]["text"].(string)
+	if !strings.Contains(content, "estimated_cloud_tokens_saved") || !strings.Contains(content, ".tiiny/patches/") {
+		t.Fatalf("delegation result = %s", content)
 	}
 }
