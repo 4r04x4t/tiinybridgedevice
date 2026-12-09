@@ -73,3 +73,115 @@ func TestFixedHostClientRejectsRedirectAwayFromHuggingFace(t *testing.T) {
 		t.Fatal("redirect away from fixed Hugging Face host was accepted")
 	}
 }
+
+func TestSafeDialBlocksPrivateAddressClasses(t *testing.T) {
+	tests := []struct {
+		name    string
+		ip      string
+		blocked bool
+	}{
+		{"IPv4 loopback", "127.0.0.1", true},
+		{"RFC1918 10", "10.23.45.67", true},
+		{"RFC1918 172", "172.20.0.1", true},
+		{"RFC1918 192", "192.168.50.1", true},
+		{"link local", "169.254.10.2", true},
+		{"CGNAT start", "100.64.0.1", true},
+		{"CGNAT end", "100.127.255.254", true},
+		{"IPv6 loopback", "::1", true},
+		{"IPv6 ULA", "fd12:3456::1", true},
+		{"IPv6 link local", "fe80::1234", true},
+		{"mapped IPv4 loopback", "::ffff:127.0.0.1", true},
+		{"mapped IPv4 private", "::ffff:10.0.0.8", true},
+		{"public IPv4", "203.0.113.8", false},
+		{"public IPv6", "2001:4860:4860::8888", false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			dialed := false
+			lookup := func(context.Context, string) ([]net.IPAddr, error) {
+				return []net.IPAddr{{IP: net.ParseIP(test.ip)}}, nil
+			}
+			dial := func(context.Context, string, string) (net.Conn, error) {
+				dialed = true
+				left, right := net.Pipe()
+				_ = right.Close()
+				return left, nil
+			}
+			safeDial := safeDialContextFunc(false, lookup, dial)
+			conn, err := safeDial(context.Background(), "tcp", "public.example:443")
+			if conn != nil {
+				_ = conn.Close()
+			}
+			if test.blocked {
+				if err == nil || !strings.Contains(err.Error(), "private/local target") {
+					t.Fatalf("blocked address error = %v", err)
+				}
+				if dialed {
+					t.Fatal("blocked address was dialed")
+				}
+				return
+			}
+			if err != nil || !dialed {
+				t.Fatalf("public address err=%v dialed=%v", err, dialed)
+			}
+		})
+	}
+}
+
+func TestSafeDialForbidsOpenWebUIBackendPort(t *testing.T) {
+	lookupCalled, dialCalled := false, false
+	safeDial := safeDialContextFunc(
+		false,
+		func(context.Context, string) ([]net.IPAddr, error) {
+			lookupCalled = true
+			return []net.IPAddr{{IP: net.ParseIP("203.0.113.8")}}, nil
+		},
+		func(context.Context, string, string) (net.Conn, error) {
+			dialCalled = true
+			return nil, context.Canceled
+		},
+	)
+
+	_, err := safeDial(context.Background(), "tcp", "public.example:9891")
+	if err == nil || !strings.Contains(err.Error(), "9891") {
+		t.Fatalf("port 9891 error = %v", err)
+	}
+	if lookupCalled || dialCalled {
+		t.Fatalf("forbidden port performed network work: lookup=%v dial=%v", lookupCalled, dialCalled)
+	}
+}
+
+func TestSafePublicHTTPClientRejectsExcessiveRedirectChain(t *testing.T) {
+	client := newSafePublicHTTPClient(time.Second, false)
+	req, _ := http.NewRequest(http.MethodGet, "https://public.example/final", nil)
+	via := make([]*http.Request, 10)
+	for i := range via {
+		via[i] = req
+	}
+	err := client.CheckRedirect(req, via)
+	if err == nil || !strings.Contains(err.Error(), "too many redirects") {
+		t.Fatalf("redirect limit error = %v", err)
+	}
+}
+
+func TestValidatePublicFetchURLRejectsLocalTargets(t *testing.T) {
+	blocked := []string{
+		"http://localhost/",
+		"http://router.local/",
+		"http://service.internal/",
+		"http://[::1]/",
+		"http://[fd00::1]/",
+		"http://[::ffff:10.0.0.1]/",
+		"http://public.example:9891/",
+		"file:///etc/hosts",
+	}
+	for _, raw := range blocked {
+		if _, err := validatePublicFetchURL(raw, false); err == nil {
+			t.Fatalf("local target was accepted: %s", raw)
+		}
+	}
+	if _, err := validatePublicFetchURL("https://public.example/model", false); err != nil {
+		t.Fatalf("public target rejected: %v", err)
+	}
+}
