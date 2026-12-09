@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -32,6 +33,11 @@ type Config struct {
 	OpenAIUpstream       string
 	AnthropicUp          string
 	OllamaUp             string
+	OllamaPort           string
+	OllamaMaxModelGB     int
+	AllowPrivateURLs     bool
+	AllowWANAdmin        bool
+	ComputePlan          string
 	TiinyAPIKey          string
 	TiinyPassword        string
 	BridgeToken          string
@@ -78,9 +84,13 @@ type Bridge struct {
 	deviceURL  *url.URL
 	wifiURL    *url.URL
 	state      *TransportState
-	npuSem     chan struct{}
-	adminSem   chan struct{}
-	tokens     *TokenStats
+	npuSem       chan struct{}
+	adminSem     chan struct{}
+	pullSem      chan struct{}
+	owuiMu       sync.Mutex
+	owuiKnownUp  time.Time
+	owuiStarting chan struct{}
+	tokens       *TokenStats
 	auth       *AuthStore
 	httpClient *http.Client
 }
@@ -137,6 +147,7 @@ func newBridge(cfg Config) (*Bridge, error) {
 		tokens:     &TokenStats{},
 		npuSem:     make(chan struct{}, 1),
 		adminSem:   make(chan struct{}, 2),
+		pullSem:    make(chan struct{}, 1),
 		auth:       newAuthStore(cfg.TiinyAPIKey),
 		httpClient: &http.Client{Transport: transport},
 	}, nil
@@ -373,8 +384,42 @@ func (b *Bridge) checkBridgeAuth(r *http.Request) bool {
 	if b.cfg.BridgeToken != "" && tok == b.cfg.BridgeToken {
 		return true
 	}
+	if isAdminRoute(r.URL.Path) && b.cfg.BridgeToken != "" {
+		return false
+	}
 	_, ok := matchClientTokenInList(b.cfg.ClientTokens, tok)
 	return ok
+}
+
+func isAdminRoute(path string) bool {
+	if path == "/router/about" {
+		return false
+	}
+	return strings.HasPrefix(path, "/router/") ||
+		strings.HasPrefix(path, "/api/v1/sys/") ||
+		strings.Contains(path, "/unload_all")
+}
+
+func isLANOrLoopback(remoteAddr string) bool {
+	if remoteAddr == "" || remoteAddr == "192.0.2.1:1234" {
+		return true
+	}
+	host := remoteAddr
+	if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
+		host = h
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() {
+		return true
+	}
+	// Allow Tailscale / CGNAT 100.64.0.0/10
+	if ip4 := ip.To4(); ip4 != nil && ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127 {
+		return true
+	}
+	return false
 }
 
 func (b *Bridge) applyUpstreamAuth(dst *http.Request, src *http.Request) {
@@ -420,6 +465,22 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b.handleHealth(w, r)
 		return
 	}
+	reqID := strings.TrimSpace(r.Header.Get("X-Tiiny-Request-Id"))
+	if reqID == "" {
+		reqID = strings.TrimSpace(r.Header.Get("X-Request-Id"))
+	}
+	if reqID == "" {
+		reqID = randID("req")
+	}
+	w.Header().Set("X-Tiiny-Request-Id", reqID)
+	if r.URL.Path == "/router/about" {
+		b.handleRouterAbout(w, r)
+		return
+	}
+	if r.URL.Path == "/metrics" {
+		b.handleMetrics(w, r)
+		return
+	}
 	if r.URL.Path == "/stats" {
 		writeJSON(w, http.StatusOK, b.tokens.SnapshotWithClients())
 		return
@@ -429,6 +490,11 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !b.cfg.AllowWANAdmin && isAdminRoute(r.URL.Path) && !isLANOrLoopback(r.RemoteAddr) {
+		recordAudit(r, "admin_wan_block", "denied", r.RemoteAddr)
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": map[string]any{"message": "admin routes are restricted to LAN/RFC1918/VPN clients", "type": "permission_error", "code": "admin_lan_only"}})
+		return
+	}
 	if !b.checkBridgeAuth(r) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
@@ -445,14 +511,37 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b.handleMCPHTTP(w, r)
 		return
 	}
-	if strings.HasPrefix(r.URL.Path, "/router/") {
+	if isLongRunningAdminRoute(r.URL.Path) {
+		if !b.acquirePullSlot(r.Context()) {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": map[string]any{"message": "pull already in progress", "type": "server_error", "code": "pull_busy"}})
+			return
+		}
+		defer b.releasePullSlot()
+	} else if strings.HasPrefix(r.URL.Path, "/router/") {
 		if !b.acquireAdminSlot(r.Context()) {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": map[string]any{"message": "router busy", "type": "server_error", "code": "router_busy"}})
 			return
 		}
 		defer b.releaseAdminSlot()
 	}
+	if r.URL.Path == "/v1/batch" || strings.HasPrefix(r.URL.Path, "/v1/batch/") {
+		b.handleBatchAPI(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/router/modeltest") {
+		b.handleRouterModelTest(w, r)
+		return
+	}
 	switch r.URL.Path {
+	case "/router/presets":
+		b.handleRouterPresets(w, r)
+		return
+	case "/router/webhooks":
+		b.handleRouterWebhooks(w, r)
+		return
+	case "/router/pipelines":
+		b.handleRouterPipelines(w, r)
+		return
 	case "/router/info":
 		b.handleRouterInfo(w, r)
 		return
@@ -468,11 +557,26 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/router/telegram":
 		b.handleRouterTelegram(w, r)
 		return
+	case "/router/telegram/command":
+		b.handleRouterTelegramCommand(w, r)
+		return
 	case "/router/wifi":
 		b.handleRouterWifi(w, r)
 		return
 	case "/router/logs":
 		b.handleRouterLogs(w, r)
+		return
+	case "/router/logs/level":
+		b.handleRouterLogsLevel(w, r)
+		return
+	case "/router/logs/stream":
+		b.handleRouterLogsStream(w, r)
+		return
+	case "/router/logs/report":
+		b.handleRouterLogsReport(w, r)
+		return
+	case "/router/audit":
+		b.handleRouterAudit(w, r)
 		return
 	case "/router/vpn":
 		b.handleRouterVPN(w, r)
@@ -539,6 +643,21 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/router/hf/ollama/chat":
 		b.handleRouterHFOllamaChat(w, r)
+		return
+	case "/router/hf/resolve":
+		b.handleRouterHFResolve(w, r)
+		return
+	case "/router/hf/compatible":
+		b.handleRouterHFCompatible(w, r)
+		return
+	case "/router/hf/ollama/pull-url":
+		b.handleRouterHFOllamaPullURL(w, r)
+		return
+	case "/router/hf/ollama/sharded":
+		b.handleRouterHFOllamaSharded(w, r)
+		return
+	case "/router/models/library":
+		b.handleRouterModelsLibrary(w, r)
 		return
 	case "/router/factory-reset":
 		b.handleRouterFactoryReset(w, r)
@@ -657,6 +776,7 @@ func (b *Bridge) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":             "ok",
+		"repo_url":           projectRepoURL,
 		"npu_busy":           npuBusy,
 		"idle_unload_min":    b.cfg.IdleUnloadMinutes,
 		"local_domain":       b.cfg.LocalDomain,
@@ -818,10 +938,101 @@ func (b *Bridge) prepareInferenceMap(r *http.Request, reqMap map[string]any) boo
 		}
 		changed = true
 	}
+	if b.applyComputePlan(r, reqMap) {
+		changed = true
+	}
+	if b.injectVaultRAGIfRequested(r, reqMap) {
+		changed = true
+	}
 	if m, _ := reqMap["model"].(string); strings.TrimSpace(m) != "" {
-		b.ensureModelRunning(r.Context(), strings.TrimSpace(m))
+		trimmed := strings.TrimSpace(m)
+		if strings.Contains(r.URL.Path, "audio/speech") && isBaseTTSModel(trimmed) {
+			if _, hasVoice := reqMap["voice"]; hasVoice {
+				delete(reqMap, "voice")
+				changed = true
+			}
+		}
+		if !strings.HasPrefix(trimmed, "hf.co/") {
+			b.ensureModelRunning(r.Context(), trimmed)
+		}
 	}
 	return changed
+}
+
+type inferencePrefixRoute struct {
+	prefix   string
+	authKind string
+	path     string
+}
+
+var inferencePrefixRoutes = []inferencePrefixRoute{
+	{prefix: "hf.co/", authKind: "openwebui", path: "/ollama/v1/chat/completions"},
+}
+
+func isBaseTTSModel(model string) bool {
+	lower := strings.ToLower(strings.TrimSpace(model))
+	return lower == "qwen3-tts-base" || strings.HasSuffix(lower, "-base") || strings.HasSuffix(lower, "_base")
+}
+
+func isLongRunningAdminRoute(path string) bool {
+	return path == "/router/hf/ollama/pull" || path == "/router/logs/stream" || strings.HasSuffix(path, "/events")
+}
+
+func (b *Bridge) acquirePullSlot(ctx context.Context) bool {
+	if b.pullSem == nil {
+		return true
+	}
+	select {
+	case b.pullSem <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	case <-time.After(10 * time.Second):
+		return false
+	}
+}
+
+func (b *Bridge) releasePullSlot() {
+	if b.pullSem == nil {
+		return
+	}
+	select {
+	case <-b.pullSem:
+	default:
+	}
+}
+
+func (b *Bridge) ollamaPort() string {
+	if strings.TrimSpace(b.cfg.OllamaPort) != "" {
+		return strings.TrimSpace(b.cfg.OllamaPort)
+	}
+	return openWebUIPort
+}
+
+func (b *Bridge) resolveInferenceTarget(model, reqPath string) (targetURL, hostHeader, authKind string) {
+	trimmed := strings.TrimSpace(model)
+	for _, route := range inferencePrefixRoutes {
+		if strings.HasPrefix(trimmed, route.prefix) && (strings.Contains(reqPath, "chat/completions") || strings.Contains(reqPath, "/responses")) {
+			if base := b.activeDeviceURL(); base != nil {
+				hostPort := net.JoinHostPort(base.Hostname(), b.ollamaPort())
+				return "http://" + hostPort + route.path, hostPort, route.authKind
+			}
+		}
+	}
+	return "", "", "tiiny"
+}
+
+func (b *Bridge) applyTargetAuth(dst *http.Request, src *http.Request, authKind string) {
+	if authKind == "openwebui" {
+		if base := b.activeDeviceURL(); base != nil {
+			owuiBase := b.openWebUIBase(base)
+			if tok, err := b.openWebUIToken(dst.Context(), owuiBase); err == nil && tok != "" {
+				dst.Header.Set("Authorization", "Bearer "+tok)
+				return
+			}
+		}
+	}
+	b.applyUpstreamAuth(dst, src)
 }
 
 // peekMultipartModel reads at most 4 KB of a multipart/form-data body to extract the "model" field
@@ -881,6 +1092,7 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 	if r.Method == http.MethodPost && isInferencePath(r.URL.Path) {
 		release, ok := b.acquireInferenceSlot(r.Context())
 		if !ok {
+			logDisconnect(r, start, "npu_queue", r.Context().Err())
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write(normalizeErrorBytes(http.StatusServiceUnavailable, []byte(`{"error":"request_cancelled","message":"Request cancelled while waiting in NPU queue"}`)))
@@ -897,6 +1109,7 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 		}
 	}
 	var rawReq []byte
+	authKind := "tiiny"
 	if r.Body != nil && !isLargeUpload {
 		var err error
 		rawReq, err = io.ReadAll(r.Body)
@@ -912,6 +1125,13 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 				if b.prepareInferenceMap(r, reqMap) {
 					if updated, mErr := json.Marshal(reqMap); mErr == nil {
 						rawReq = updated
+					}
+				}
+				if m, _ := reqMap["model"].(string); m != "" {
+					if tURL, tHost, ak := b.resolveInferenceTarget(m, r.URL.Path); tURL != "" {
+						targetURL = tURL
+						hostHeader = tHost
+						authKind = ak
 					}
 				}
 			}
@@ -952,10 +1172,11 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 		if inst := r.Header.Get("X-Tiiny-Model-Instance"); inst != "" {
 			upReq.Header.Set("X-Tiiny-Model-Instance", inst)
 		}
-		b.applyUpstreamAuth(upReq, r)
+		b.applyTargetAuth(upReq, r, authKind)
 
 		resp, err = b.httpClient.Do(upReq)
 		if err != nil {
+			logDisconnect(r, start, "upstream_do", err)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
@@ -1012,6 +1233,9 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 				}
 			}
 			if err != nil {
+				if err != io.EOF {
+					logDisconnect(r, start, "sse_stream", err)
+				}
 				break
 			}
 		}
@@ -1023,6 +1247,7 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 
 	rawResp, err := io.ReadAll(resp.Body)
 	if err != nil {
+		logDisconnect(r, start, "upstream_read", err)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadGateway)
 		_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
@@ -1090,8 +1315,16 @@ func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, 
 
 	chatReq := responsesToChatRequest(reqMap)
 	b.prepareInferenceMap(r, chatReq)
-	chatBytes, _ := json.Marshal(chatReq)
 	targetURL, hostHeader := b.effectiveTarget(b.openaiURL, "/v1/chat/completions", "")
+	authKind := "tiiny"
+	if m, _ := chatReq["model"].(string); m != "" {
+		if tURL, tHost, ak := b.resolveInferenceTarget(m, "/v1/responses"); tURL != "" {
+			targetURL = tURL
+			hostHeader = tHost
+			authKind = ak
+		}
+	}
+	chatBytes, _ := json.Marshal(chatReq)
 
 	var resp *http.Response
 	for attempt := 1; attempt <= 3; attempt++ {
@@ -1104,10 +1337,11 @@ func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, 
 		}
 		upReq.Host = hostHeader
 		upReq.Header.Set("Content-Type", "application/json")
-		b.applyUpstreamAuth(upReq, r)
+		b.applyTargetAuth(upReq, r, authKind)
 
 		resp, err = b.httpClient.Do(upReq)
 		if err != nil {
+			logDisconnect(r, start, "upstream_do", err)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
@@ -1510,6 +1744,10 @@ func main() {
 	flag.StringVar(&cfg.OpenAIUpstream, "openai-upstream", envOr("TIINY_OPENAI_UPSTREAM", "http://openai.api.tiiny/v1"), "Tiiny OpenAI upstream URL")
 	flag.StringVar(&cfg.AnthropicUp, "anthropic-upstream", envOr("TIINY_ANTHROPIC_UPSTREAM", "http://anthropic.api.tiiny"), "Tiiny Anthropic upstream URL")
 	flag.StringVar(&cfg.OllamaUp, "ollama-upstream", envOr("TIINY_OLLAMA_UPSTREAM", "http://ollama.api.tiiny"), "Tiiny Ollama upstream URL")
+	flag.StringVar(&cfg.OllamaPort, "ollama-port", envOr("TIINY_OLLAMA_PORT", "9891"), "OpenWebUI Ollama port on Tiiny device")
+	flag.IntVar(&cfg.OllamaMaxModelGB, "ollama-max-model-gb", 30, "Max Ollama GGUF model size in GB before preflight rejects")
+	flag.BoolVar(&cfg.AllowPrivateURLs, "allow-private-urls", false, "Allow private/LAN URLs in pull-url (disabled by default for SSRF protection)")
+	flag.StringVar(&cfg.ComputePlan, "compute-plan", os.Getenv("TIINY_COMPUTE_PLAN"), "Dual compute pool config (e.g. npu=Qwen/Qwen3-Coder-Next,cpu=hf.co/bartowski/Llama-3.2-1B-Instruct-GGUF:Q4_K_M)")
 	flag.StringVar(&cfg.TiinyAPIKey, "tiiny-key", os.Getenv("TIINY_API_KEY"), "Tiiny API key (optional fallback/injection)")
 	flag.StringVar(&cfg.TiinyPassword, "tiiny-password", os.Getenv("TIINY_PASSWORD"), "Optional Tiiny device password for automatic login/token fetch at startup")
 	flag.StringVar(&cfg.BridgeToken, "bridge-token", os.Getenv("BRIDGE_AUTH_TOKEN"), "Optional bearer token required from remote clients")
@@ -1550,8 +1788,54 @@ func main() {
 	flag.StringVar(&cfg.TiinyOSUpgradeAddr, "tiinyos-upgrade-addr", envOr("TIINYOS_UPGRADE_ADDR", "0.0.0.0:5555"), "TCP listen address for TiinyOS firmware upgrade relay")
 	flag.BoolVar(&cfg.MCPStdio, "mcp-stdio", false, "Run as an MCP (Model Context Protocol) JSON-RPC 2.0 stdio server")
 	flag.StringVar(&cfg.MCPURL, "mcp-url", os.Getenv("TIINY_MCP_URL"), "Optional remote bridge URL when using --mcp-stdio (e.g. http://192.168.1.250:11435)")
+	cliMode := false
+	cliURL := envOr("TIINY_BRIDGE_URL", "http://127.0.0.1:11435")
+	cliTokenEnv := envOr("BRIDGE_AUTH_TOKEN", "")
+	cliTokenFlag := ""
+	cliTokenFile := ""
+	flag.BoolVar(&cliMode, "cli", false, "Run as a remote CLI client against --url")
+	flag.StringVar(&cliURL, "url", cliURL, "Target tiiny-bridge URL for --cli")
+	flag.StringVar(&cliTokenFlag, "token", "", "Optional bearer token for --cli (prefer BRIDGE_AUTH_TOKEN or --token-file)")
+	flag.StringVar(&cliTokenFile, "token-file", "", "Optional file containing bearer token for --cli")
+	showVersion := false
+	logLevel := envOr("BRIDGE_LOG_LEVEL", "info")
+	logLines := 250
+	flag.BoolVar(&showVersion, "version", false, "Print version and repository URL, then exit")
+	flag.StringVar(&logLevel, "log-level", logLevel, "Log level: debug | info | warn | error")
+	flag.IntVar(&logLines, "log-lines", logLines, "Max log lines retained in memory ring buffer")
 	flag.BoolVar(&cfg.Debug, "debug", false, "Enable request/latency debug logging")
+	origUsage := flag.Usage
+	flag.Usage = func() {
+		origUsage()
+		fmt.Fprintf(os.Stderr, "\nRepository: %s\n", projectRepoURL)
+	}
 	flag.Parse()
+	setGlobalLogLevel(logLevel)
+	configureLogBuffer(logLines)
+	if showVersion {
+		fmt.Printf("tiiny-bridge %s (%s)\n", bridgeVersion, projectRepoURL)
+		return
+	}
+
+	args := flag.Args()
+	if cliMode || (len(args) > 0 && args[0] == "cli") {
+		if !cliMode && len(args) > 0 && args[0] == "cli" {
+			args = args[1:]
+		}
+		tok := cliTokenEnv
+		if cliTokenFile != "" {
+			if b, fErr := os.ReadFile(cliTokenFile); fErr == nil {
+				tok = strings.TrimSpace(string(b))
+			} else {
+				log.Fatalf("failed to read --token-file: %v", fErr)
+			}
+		} else if cliTokenFlag != "" {
+			fmt.Fprintln(os.Stderr, "warning: --token exposes secret in process list; prefer BRIDGE_AUTH_TOKEN or --token-file")
+			tok = cliTokenFlag
+		}
+		os.Exit(runRemoteCLI(cliURL, tok, args))
+	}
+
 	log.SetOutput(io.MultiWriter(os.Stderr, globalLogBuf))
 
 	cfg.Timeout = time.Duration(timeoutSec) * time.Second
@@ -1572,7 +1856,6 @@ func main() {
 	if err != nil {
 		log.Fatalf("init error: %v", err)
 	}
-
 	if cfg.MCPStdio {
 		runMCPStdio(b, cfg.MCPURL, cfg.BridgeToken)
 		return
@@ -1606,8 +1889,8 @@ func main() {
 	}
 
 	go func() {
-		log.Printf("tiiny-bridge (Go) listening on %s -> openai=%s responses_mode=%s tiiny_key=%s bridge_auth=%v",
-			cfg.ListenAddr, cfg.OpenAIUpstream, cfg.ResponsesMode, maskSecret(cfg.TiinyAPIKey), cfg.BridgeToken != "")
+		log.Printf("tiiny-bridge (Go) listening on %s -> openai=%s responses_mode=%s tiiny_key=%s bridge_auth=%v repo=%s",
+			cfg.ListenAddr, cfg.OpenAIUpstream, cfg.ResponsesMode, maskSecret(cfg.TiinyAPIKey), cfg.BridgeToken != "", projectRepoURL)
 		var serveErr error
 		if cfg.TLSAuto && (cfg.TLSCert == "" || cfg.TLSKey == "") {
 			cfg.TLSCert, cfg.TLSKey = persistentTLSCertPaths()

@@ -2,15 +2,20 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestNormalizeErrorBytes(t *testing.T) {
@@ -1010,5 +1015,421 @@ func TestRouterClientConfig(t *testing.T) {
 		!strings.Contains(cfg, `[projects."/home/ot4/Documents/DECOMPILE_OLAHACTION"]`) ||
 		!strings.Contains(cfg, `base_url = "http://192.168.1.1:11435/v1"`) {
 		t.Fatalf("unexpected codex config:\n%s", cfg)
+	}
+}
+
+func TestRemoteCLICommands(t *testing.T) {
+	b, err := newBridge(Config{
+		BridgeToken:    "cli-secret",
+		OpenAIUpstream: "http://127.0.0.1:1/v1",
+		AnthropicUp:    "http://127.0.0.1:1",
+		OllamaUp:       "http://127.0.0.1:1",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+	srv := httptest.NewServer(b)
+	defer srv.Close()
+
+	if code := runRemoteCLI(srv.URL, "cli-secret", []string{"health"}); code != 0 {
+		t.Fatalf("cli health failed with %d", code)
+	}
+	if code := runRemoteCLI(srv.URL, "cli-secret", []string{"stats"}); code != 0 {
+		t.Fatalf("cli stats failed with %d", code)
+	}
+	if code := runRemoteCLI(srv.URL, "cli-secret", []string{"client-config", "codex", "hf.co/test/model:latest"}); code != 0 {
+		t.Fatalf("cli client-config failed with %d", code)
+	}
+	if code := runRemoteCLI(srv.URL, "cli-secret", []string{"unknown-cmd"}); code != 2 {
+		t.Fatalf("expected exit code 2 for unknown command, got %d", code)
+	}
+}
+
+func TestTelegramUTF8Split(t *testing.T) {
+	cases := []struct {
+		name     string
+		input    string
+		maxUnits int
+	}{
+		{"hungarian", "Árvíztűrő tükörfúrógép\nMásodik sor ékezetekkel: áéíóöőúüű.", 20},
+		{"emoji_surrogate", strings.Repeat("🚀🔥✅🎉", 12) + "\n" + strings.Repeat("👍", 15), 20},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			chunks := splitTelegramChunks(tc.input, tc.maxUnits)
+			if len(chunks) < 2 {
+				t.Fatalf("expected at least 2 chunks, got %d", len(chunks))
+			}
+			for i, c := range chunks {
+				if utf16Len(c) > tc.maxUnits {
+					t.Fatalf("chunk %d exceeds maxUnits (%d > %d): %q", i, utf16Len(c), tc.maxUnits, c)
+				}
+				if !utf8.ValidString(c) {
+					t.Fatalf("chunk %d is not valid UTF-8: %q", i, c)
+				}
+			}
+			if strings.Join(chunks, "") != tc.input {
+				t.Fatalf("joined chunks do not match input")
+			}
+		})
+	}
+}
+
+func TestEncodeQRSvg(t *testing.T) {
+	svg := encodeQRSvg("[Interface]\nPrivateKey = abc\n")
+	if !strings.HasPrefix(svg, "<svg ") || !strings.HasSuffix(svg, "</svg>") {
+		t.Fatalf("unexpected QR SVG output: %q", svg)
+	}
+	if !strings.Contains(svg, "<path ") && !strings.Contains(svg, "<rect ") {
+		t.Fatalf("expected QR SVG geometry elements, got: %q", svg)
+	}
+}
+
+func TestClassifyDisconnectReason(t *testing.T) {
+	if cat, _ := classifyDisconnectReason(context.Canceled, nil); cat != "client_canceled" {
+		t.Fatalf("expected client_canceled, got %q", cat)
+	}
+	if cat, _ := classifyDisconnectReason(nil, io.ErrUnexpectedEOF); cat != "unexpected_eof" {
+		t.Fatalf("expected unexpected_eof, got %q", cat)
+	}
+	if cat, _ := classifyDisconnectReason(nil, context.DeadlineExceeded); cat != "upstream_timeout" {
+		t.Fatalf("expected upstream_timeout, got %q", cat)
+	}
+}
+
+func TestDonationAddressesMatchREADME(t *testing.T) {
+	raw, err := os.ReadFile("../README.md")
+	if err != nil {
+		t.Fatalf("read README.md: %v", err)
+	}
+	re := regexp.MustCompile(`(?m)^\|\s*([^|]+?)\s*\|\s*` + "`" + `([^` + "`" + `]+)` + "`" + `\s*\|$`)
+	matches := re.FindAllStringSubmatch(string(raw), -1)
+	if len(matches) != len(donationAddresses) {
+		t.Fatalf("README donation row count %d != Go donationAddresses count %d", len(matches), len(donationAddresses))
+	}
+	for i, m := range matches {
+		if m[1] != donationAddresses[i].Network || m[2] != donationAddresses[i].Address {
+			t.Fatalf("mismatch at %d: README=(%q, %q) Go=(%q, %q)", i, m[1], m[2], donationAddresses[i].Network, donationAddresses[i].Address)
+		}
+	}
+}
+
+func TestHFRoutingAuthAndGuardrails(t *testing.T) {
+	var gotAuth string
+	var gotMaxTokens float64
+	owuiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/auths/signin":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"token":"owui-secret-jwt"}`))
+		case "/ollama/v1/chat/completions":
+			gotAuth = r.Header.Get("Authorization")
+			var payload map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			gotMaxTokens, _ = payload["max_tokens"].(float64)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"c1","choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer owuiSrv.Close()
+	u, _ := url.Parse(owuiSrv.URL)
+
+	b, err := newBridge(Config{
+		DeviceIP:        u.Hostname(),
+		OllamaPort:      u.Port(),
+		OpenAIUpstream:  "http://127.0.0.1:1/v1",
+		AnthropicUp:     "http://127.0.0.1:1",
+		OllamaUp:        "http://127.0.0.1:1",
+		TiinyAPIKey:     "tiiny-npu-key",
+		MaxOutputTokens: 256,
+		Timeout:         2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"hf.co/bartowski/Llama-3.2-1B-Instruct-GGUF:Q4_K_M","messages":[{"role":"user","content":"hi"}],"max_tokens":999}`))
+	rec := httptest.NewRecorder()
+	b.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if gotAuth != "Bearer owui-secret-jwt" {
+		t.Fatalf("expected OpenWebUI token, got %q", gotAuth)
+	}
+	if gotMaxTokens != 256 {
+		t.Fatalf("expected guardrail max_tokens=256, got %v", gotMaxTokens)
+	}
+
+	aboutReq := httptest.NewRequest(http.MethodGet, "/router/about", nil)
+	aboutRec := httptest.NewRecorder()
+	b.ServeHTTP(aboutRec, aboutReq)
+	if aboutRec.Code != http.StatusOK || !strings.Contains(aboutRec.Body.String(), projectRepoURL) {
+		t.Fatalf("unexpected /router/about response: code=%d body=%s", aboutRec.Code, aboutRec.Body.String())
+	}
+	_ = errors.New("import used")
+}
+
+func TestStructuredLogsMetricsAuditAndReport(t *testing.T) {
+	b, err := newBridge(Config{
+		OpenAIUpstream: "http://127.0.0.1:1/v1",
+		AnthropicUp:    "http://127.0.0.1:1",
+		OllamaUp:       "http://127.0.0.1:1",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+	setGlobalLogLevel("info")
+	logEvent("info", "inference", "test event", map[string]any{"model": "m1"})
+	recordAudit(nil, "test_action", "ok", "unit")
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/router/logs?level=info&contains=test+event", nil)
+	b.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Header().Get("X-Tiiny-Request-Id") == "" {
+		t.Fatalf("logs or request-id failed: code=%d id=%q", rec.Code, rec.Header().Get("X-Tiiny-Request-Id"))
+	}
+
+	mRec := httptest.NewRecorder()
+	b.ServeHTTP(mRec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if mRec.Code != http.StatusOK || !strings.Contains(mRec.Body.String(), "tiiny_requests_total") {
+		t.Fatalf("metrics failed: code=%d body=%s", mRec.Code, mRec.Body.String())
+	}
+
+	rRec := httptest.NewRecorder()
+	b.ServeHTTP(rRec, httptest.NewRequest(http.MethodGet, "/router/logs/report", nil))
+	if rRec.Code != http.StatusOK || !strings.Contains(rRec.Body.String(), "test_action") {
+		t.Fatalf("report failed: code=%d body=%s", rRec.Code, rRec.Body.String())
+	}
+}
+
+func TestHFResolveOracleAndSSRF(t *testing.T) {
+	hfSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/models/org/sharded-gguf":
+			_, _ = w.Write([]byte(`{"siblings":[{"rfilename":"model-Q4_K_M-00001-of-00002.gguf","size":1000},{"rfilename":"model-Q4_K_M-00002-of-00002.gguf","size":1000}]}`))
+		case "/api/models/org/small-gguf":
+			_, _ = w.Write([]byte(`{"siblings":[{"rfilename":"model-Q4_K_M.gguf","size":1000}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer hfSrv.Close()
+	origHF := hfBaseURL
+	hfBaseURL = hfSrv.URL
+	defer func() { hfBaseURL = origHF }()
+
+	b, err := newBridge(Config{
+		OpenAIUpstream: "http://127.0.0.1:1/v1",
+		AnthropicUp:    "http://127.0.0.1:1",
+		OllamaUp:       "http://127.0.0.1:1",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	rec1 := httptest.NewRecorder()
+	b.ServeHTTP(rec1, httptest.NewRequest(http.MethodPost, "/router/hf/resolve", strings.NewReader(`{"repo":"org/sharded-gguf"}`)))
+	if rec1.Code != http.StatusOK || !strings.Contains(rec1.Body.String(), `"needs_merge"`) {
+		t.Fatalf("expected needs_merge verdict, got %d: %s", rec1.Code, rec1.Body.String())
+	}
+
+	rec2 := httptest.NewRecorder()
+	b.ServeHTTP(rec2, httptest.NewRequest(http.MethodPost, "/router/hf/resolve", strings.NewReader(`{"repo":"org/small-gguf"}`)))
+	if rec2.Code != http.StatusOK || !strings.Contains(rec2.Body.String(), `"ollama_runnable"`) {
+		t.Fatalf("expected ollama_runnable verdict, got %d: %s", rec2.Code, rec2.Body.String())
+	}
+
+	ssrfRec := httptest.NewRecorder()
+	b.ServeHTTP(ssrfRec, httptest.NewRequest(http.MethodPost, "/router/hf/ollama/pull-url", strings.NewReader(`{"url":"http://127.0.0.1:8080/a.gguf","model":"test"}`)))
+	if ssrfRec.Code != http.StatusBadRequest || !strings.Contains(ssrfRec.Body.String(), "ssrf_blocked") {
+		t.Fatalf("expected SSRF block, got %d: %s", ssrfRec.Code, ssrfRec.Body.String())
+	}
+}
+
+func TestModelTestSequentialRunner(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/models/running":
+			_, _ = w.Write([]byte(`{"running":["m1"]}`))
+		case strings.HasSuffix(r.URL.Path, "/start"), strings.HasSuffix(r.URL.Path, "/stop"):
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		case r.URL.Path == "/v1/chat/completions":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"c1","choices":[{"message":{"content":"OK"}}],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	b, err := newBridge(Config{
+		DeviceIP:       strings.TrimPrefix(srv.URL, "http://"),
+		OpenAIUpstream: srv.URL + "/v1",
+		AnthropicUp:    srv.URL,
+		OllamaUp:       srv.URL,
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	b.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/router/modeltest", strings.NewReader(`{"suite":"smoke","models":["m1"]}`)))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("expected 202, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var startResp map[string]string
+	_ = json.Unmarshal(rec.Body.Bytes(), &startResp)
+	runID := startResp["run_id"]
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		gRec := httptest.NewRecorder()
+		b.ServeHTTP(gRec, httptest.NewRequest(http.MethodGet, "/router/modeltest/"+runID, nil))
+		if strings.Contains(gRec.Body.String(), `"status":"completed"`) {
+			mdRec := httptest.NewRecorder()
+			b.ServeHTTP(mdRec, httptest.NewRequest(http.MethodGet, "/router/modeltest/"+runID+"?format=markdown", nil))
+			if mdRec.Code != http.StatusOK || !strings.Contains(mdRec.Body.String(), "| m1 |") {
+				t.Fatalf("unexpected markdown: %s", mdRec.Body.String())
+			}
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("modeltest run %s did not complete in time", runID)
+}
+
+func TestPresetsWebhooksBatchAndTelegramParity(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/models/running":
+			_, _ = w.Write([]byte(`{"running":["m1"]}`))
+		case "/v1/chat/completions":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"c1","choices":[{"message":{"content":"hello from memory"}}],"usage":{"prompt_tokens":2,"completion_tokens":3,"total_tokens":5}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	b, err := newBridge(Config{
+		DeviceIP:       strings.TrimPrefix(srv.URL, "http://"),
+		OpenAIUpstream: srv.URL + "/v1",
+		AnthropicUp:    srv.URL,
+		OllamaUp:       srv.URL,
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	pRec := httptest.NewRecorder()
+	b.ServeHTTP(pRec, httptest.NewRequest(http.MethodPost, "/router/presets", strings.NewReader(`{"name":"fast","model":"m1","system_prompt":"hi"}`)))
+	if pRec.Code != http.StatusOK {
+		t.Fatalf("preset save failed: %d %s", pRec.Code, pRec.Body.String())
+	}
+
+	bRec := httptest.NewRecorder()
+	b.ServeHTTP(bRec, httptest.NewRequest(http.MethodPost, "/v1/batch", strings.NewReader("{\"model\":\"m1\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}\n")))
+	if bRec.Code != http.StatusAccepted {
+		t.Fatalf("batch start failed: %d %s", bRec.Code, bRec.Body.String())
+	}
+
+	tgRec := httptest.NewRecorder()
+	b.ServeHTTP(tgRec, httptest.NewRequest(http.MethodPost, "/router/telegram/command", strings.NewReader(`{"chat_id":42,"text":"/preset use fast"}`)))
+	if tgRec.Code != http.StatusOK || !strings.Contains(tgRec.Body.String(), "Applied preset: fast") {
+		t.Fatalf("telegram forwarder failed: %d %s", tgRec.Code, tgRec.Body.String())
+	}
+}
+
+func TestPipelinesComputePlanAndVaultRAG(t *testing.T) {
+	var gotModel string
+	var gotSys string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/models/running":
+			_, _ = w.Write([]byte(`{"running":["cpu-small"]}`))
+		case strings.HasPrefix(r.URL.Path, "/kb/"):
+			_, _ = w.Write([]byte(`{"results":[{"text":"Tiiny has 48GB NPU"}]}`))
+		case r.URL.Path == "/v1/chat/completions":
+			var m map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&m)
+			gotModel, _ = m["model"].(string)
+			if msgs, ok := m["messages"].([]any); ok && len(msgs) > 0 {
+				if m0, ok := msgs[0].(map[string]any); ok {
+					gotSys, _ = m0["content"].(string)
+				}
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"c1","choices":[{"message":{"content":"48GB NPU"}}],"usage":{"prompt_tokens":2,"completion_tokens":2,"total_tokens":4}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	b, err := newBridge(Config{
+		DeviceIP:       strings.TrimPrefix(srv.URL, "http://"),
+		OpenAIUpstream: srv.URL + "/v1",
+		AnthropicUp:    srv.URL,
+		OllamaUp:       srv.URL,
+		ComputePlan:    "npu=big-35b,cpu=cpu-small",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"cpu","rag":true,"messages":[{"role":"user","content":"What NPU?"}]}`))
+	rec := httptest.NewRecorder()
+	b.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || gotModel != "cpu-small" || !strings.Contains(gotSys, "48GB NPU") {
+		t.Fatalf("compute-plan/RAG failed: code=%d model=%q sys=%q body=%s", rec.Code, gotModel, gotSys, rec.Body.String())
+	}
+
+	pRec := httptest.NewRecorder()
+	b.ServeHTTP(pRec, httptest.NewRequest(http.MethodPost, "/router/pipelines", strings.NewReader(`{"name":"vault_qa","input":"NPU?"}`)))
+	if pRec.Code != http.StatusOK || !strings.Contains(pRec.Body.String(), "48GB NPU") {
+		t.Fatalf("pipeline failed: code=%d body=%s", pRec.Code, pRec.Body.String())
+	}
+}
+
+func TestPreLANBlockers(t *testing.T) {
+	b, err := newBridge(Config{
+		BridgeToken:    "admin-secret",
+		ClientTokens:   "codex=client-secret",
+		OpenAIUpstream: "http://127.0.0.1:1/v1",
+		AnthropicUp:    "http://127.0.0.1:1",
+		OllamaUp:       "http://127.0.0.1:1",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	// Non-RFC1918 WAN IP must be blocked from admin routes (G-BLOCK 4)
+	wanReq := httptest.NewRequest(http.MethodGet, "/router/info", nil)
+	wanReq.RemoteAddr = "8.8.8.8:5555"
+	wanReq.Header.Set("Authorization", "Bearer admin-secret")
+	wanRec := httptest.NewRecorder()
+	b.ServeHTTP(wanRec, wanReq)
+	if wanRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for WAN admin request, got %d", wanRec.Code)
+	}
+
+	// Client token must not access admin routes when BridgeToken is set (G-BLOCK 4)
+	cliAdminReq := httptest.NewRequest(http.MethodGet, "/router/info", nil)
+	cliAdminReq.RemoteAddr = "192.168.1.50:5555"
+	cliAdminReq.Header.Set("Authorization", "Bearer client-secret")
+	cliAdminRec := httptest.NewRecorder()
+	b.ServeHTTP(cliAdminRec, cliAdminReq)
+	if cliAdminRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for client token on admin route, got %d", cliAdminRec.Code)
 	}
 }
