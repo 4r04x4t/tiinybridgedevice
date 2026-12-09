@@ -209,6 +209,7 @@ var staticMCPSideEffectTools = map[string]bool{
 	"tiiny_tts":            true,
 	"tiiny_model_test":     true,
 	"agent_run":            true,
+	"local_agent_task":     true,
 }
 
 func mcpToolSideEffect(name string, args map[string]any) bool {

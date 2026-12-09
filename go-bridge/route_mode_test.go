@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -211,6 +212,7 @@ func TestMCPClientTokenCannotSetRoute(t *testing.T) {
 		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
 			t.Fatalf("decode MCP response: %v: %s", err, recorder.Body.String())
 		}
+
 		return response
 	}
 
@@ -235,6 +237,55 @@ func TestMCPClientTokenCannotSetRoute(t *testing.T) {
 	}
 	if route := bridge.routes.Get("codex"); route.Mode != routeModeCloud {
 		t.Fatalf("admin route mode = %s", route.Mode)
+	}
+}
+
+func TestMCPSideEffectPermissionsAreTableDriven(t *testing.T) {
+	bridge := newRouteTestBridge(t, Config{
+		BridgeToken:  "admin-token",
+		ClientTokens: "codex=client-token",
+	})
+	call := func(token, tool string, args map[string]any) map[string]any {
+		requestBody, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{"name": tool, "arguments": args},
+		})
+		request := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(requestBody))
+		request.Header.Set("Authorization", "Bearer "+token)
+		recorder := httptest.NewRecorder()
+		bridge.ServeHTTP(recorder, request)
+		var response struct {
+			Result map[string]any `json:"result"`
+		}
+		_ = json.Unmarshal(recorder.Body.Bytes(), &response)
+		return response.Result
+	}
+	cases := []struct {
+		name string
+		args map[string]any
+	}{
+		{"route_set", map[string]any{"client": "codex", "mode": "cloud"}},
+		{"tiiny_webapp_control", map[string]any{"action": "start", "name": "app"}},
+		{"agent_run", map[string]any{"task": "test"}},
+		{"local_agent_task", map[string]any{"task": "summarise", "paths": []any{"main.go"}}},
+	}
+	for _, test := range cases {
+		clientResult := call("client-token", test.name, test.args)
+		content, _ := clientResult["content"].([]any)
+		text, _ := content[0].(map[string]any)["text"].(string)
+		if clientResult["isError"] != true || !strings.Contains(text, "permission_error") {
+			t.Fatalf("%s client result = %#v", test.name, clientResult)
+		}
+		adminResult := call("admin-token", test.name, test.args)
+		adminContent, _ := adminResult["content"].([]any)
+		adminText, _ := adminContent[0].(map[string]any)["text"].(string)
+		if strings.Contains(adminText, "permission_error") {
+			t.Fatalf("%s admin request was permission denied: %#v", test.name, adminResult)
+		}
+	}
+	readOnly := call("client-token", "tiiny_stats", map[string]any{})
+	if readOnly["isError"] == true {
+		t.Fatalf("client read-only MCP tool denied: %#v", readOnly)
 	}
 }
 

@@ -178,7 +178,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | S-MCP-5 | MCP resources & prompts | `EXTENSION-PROPOSAL-VISION.md#S-MCP-5` | done | `1c32eb1` | `TestAgentInterop` | — | `resources/list`, `prompts/list` |
 | S-MCP-6 | MCP bridge tools parity | `EXTENSION-PROPOSAL-VISION.md#S-MCP-6` | done | `0e7d88e` | `go test ./...` | — | `tiiny_chat`, `tiiny_health`, `tiiny_stats`, etc. |
 | S-MCP-7 | External MCP server aggregation | `EXTENSION-PROPOSAL-VISION.md#S-MCP-7` | done | `97c5e80` | `TestAgentExternalToolsAndRunner` | — | `registerExternalMCP`, `listExternalMCP` |
-| S-MCP-8 | MCP auth & scope enforcement | `EXTENSION-PROPOSAL-VISION.md#S-MCP-8` | done | `c51f843`, `d17a81b` | `TestMCPClientTokenCannotSetRoute`, `TestMCPCallTools` | — | Read-only annotations + admin-only side effects |
+| S-MCP-8 | MCP auth & scope enforcement | `EXTENSION-PROPOSAL-VISION.md#S-MCP-8` | done | `c51f843`, `d17a81b` | `TestMCPSideEffectPermissionsAreTableDriven`, `TestMCPClientTokenCannotSetRoute` | — | Admin-only route/webapp/agent/local-task effects; read-only stays available |
 | S-MCP-9 | MCP setup docs (`mcp-setup.md`) | `EXTENSION-PROPOSAL-VISION.md#S-MCP-9` | done | `0e7d88e` | — | — | `go-bridge/mcp-setup.md` |
 | E-TG-1 | Telegram streaming `editMessageText` | `EXTENSION-PROPOSAL-VISION.md#E-TG` | done | `f788498` | `go test ./...` | Live Telegram | Same as `T2` |
 | E-TG-2 | Telegram inline keyboards | `EXTENSION-PROPOSAL-VISION.md#E-TG` | done | `0e7d88e` | `go test ./...` | Live `/menu` | Same as `T1` |
