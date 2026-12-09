@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed the legacy Python 3 prototype `bridge.py`. The project no longer uses Python anywhere (AGENTS.md invariant 11); the Go bridge is the only implementation.
 
 ### Added
+- Added tgcloud reliability (`SV3`): 24-hour update dedupe in `kv`, durable pending inference requests, task-based 30s/2m/10m/1h retries, explicit offline/final-failure notices, and asynchronous bridge delivery via `X-Tiiny-Telegram-Chat-ID`.
 - Added Telegram forward-to-process (`L-TG-5`) for forwarded text, photos, voice/audio, and UTF-8 documents, with bounded Summarize/Translate/Tasks/Explain/Vault/Reply actions and a 10-minute in-memory action menu.
 - Added a Telegram live status dashboard (`L-TG-2`) that pins one bounded message per allowed admin chat, edits it once per minute only when values change, and keeps Refresh/Models/Logs actions attached.
 - Added `X-KIOSK`: a dedicated secret read-only token scope and `?kiosk=1` WebUI mode that hides mutating controls, preserves status navigation, and refreshes read-only telemetry periodically.

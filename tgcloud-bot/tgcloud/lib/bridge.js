@@ -22,7 +22,7 @@ export async function isUserWhitelisted(userId) {
   return rows.length > 0;
 }
 
-export async function callBridge(path, method = 'GET', body = null) {
+export async function callBridge(path, method = 'GET', body = null, extraHeaders = {}) {
   const [url, token] = await Promise.all([
     kv.get('bridge_url'),
     kv.get('bridge_auth_token'),
@@ -32,11 +32,27 @@ export async function callBridge(path, method = 'GET', body = null) {
   }
   const headers = {
     Authorization: `Bearer ${token}`,
+    ...extraHeaders,
   };
   const init = { method, headers };
   if (body !== null) {
     headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(body);
+  }
+
+  export async function isDuplicateUpdate(updateID) {
+    if (!updateID) {
+      return false;
+    }
+    const key = `upd:${updateID}`;
+    try {
+      return (await kv.add(key, 1, { ttl: 86400 })) === false;
+    } catch (error) {
+      if (await kv.get(key)) {
+        return true;
+      }
+      throw error;
+    }
   }
   const res = await fetch(`${String(url).replace(/\/+$/, '')}${path}`, init);
   const text = await res.text();

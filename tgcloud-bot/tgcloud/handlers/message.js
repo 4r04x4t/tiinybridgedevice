@@ -1,6 +1,6 @@
-import { api, db } from 'sdk';
-import { chatHistory } from '../schema.js';
-import { DEFAULT_MODEL, callBridge, isUserWhitelisted, setupBridge } from '../lib/bridge.js';
+import { api } from 'sdk';
+import { callBridge, isDuplicateUpdate, isUserWhitelisted, setupBridge } from '../lib/bridge.js';
+import { enqueueInference } from '../lib/queue.js';
 
 async function sendReply(chatId, text) {
   const limit = 4000;
@@ -12,9 +12,12 @@ async function sendReply(chatId, text) {
   }
 }
 
-export default async function (message) {
+export default async function (message, ctx) {
   const userId = message.from?.id;
   if (!(await isUserWhitelisted(userId))) {
+    return;
+  }
+  if (await isDuplicateUpdate(ctx?.update?.update_id)) {
     return;
   }
 
@@ -73,22 +76,8 @@ export default async function (message) {
       return;
     }
 
-    const body = {
-      model: DEFAULT_MODEL,
-      messages: [{ role: 'user', content: prompt }],
-      stream: false,
-    };
-    const resp = await callBridge('/v1/chat/completions', 'POST', body);
-    const reply = resp?.choices?.[0]?.message?.content || '(Empty model response)';
-
-    await db.insert(chatHistory).values({
-      userId,
-      prompt,
-      reply,
-      createdAt: Math.floor(Date.now() / 1000),
-    }).run();
-
-    await sendReply(chatId, reply);
+    await enqueueInference(userId, chatId, prompt);
+    await sendReply(chatId, 'Request queued; Tiiny Bridge will answer here when it is ready.');
   } catch (err) {
     await sendReply(chatId, `Error: ${err.message}`);
   }

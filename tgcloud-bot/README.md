@@ -17,3 +17,5 @@ This folder implements an optional **Telegram Serverless (`tgcloud`)** frontend 
    ```
 3. From an authorized Telegram account, run `/setup <https-url> <token>`. The bridge URL and bearer token are stored in `kv`; never commit or deploy them in source. Any command that runs before `/setup` fails with a clear setup instruction.
 
+Long inference requests are deduplicated by Telegram update ID and queued through the `bridge_reply` task. The task retries after 30 seconds, 2 minutes, 10 minutes, and 1 hour, keeps only pending/failed request state in SQLite, and uses the bridge's asynchronous `X-Tiiny-Telegram-Chat-ID` delivery so the serverless handler returns immediately.
+
