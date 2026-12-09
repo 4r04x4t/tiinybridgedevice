@@ -1032,3 +1032,432 @@ Q2 → Q1 → Q4 → Q3 → Q5 → Q7 → Q6 → Q8.
 - Not verified on hardware; presence of a route ≠ feature done. Each needs review and its own commit.
 
 **Not found in the code yet:** P2 single-flight/backoff for OpenWebUI start (B4), P4 quirk table, P7 unified `/v1/models` with `owned_by`, P8 fallback chain, P9 quotas/rate limits, P13 rerank, P15 config export/import, L1 levelled structured logging, L6 request IDs, T2 streaming edits/typing, T4 `parse_mode`, T6 `setMyCommands`, N3b token management endpoint, N6 CSP headers, L-TG-1 Telegram approvals, WF5 hysteresis, X-FIM, R1 research engine, panic recovery (O1), Tiiny token refresh on `401` (O2), all of Part N (serverless), Part J (security tooling), Part M WF1/WF3/WF4/WF6–WF10.
+
+---
+
+## Part R — OpenWebUI as a bridge-only private backend (owner decision, 2026-12-09)
+
+**Decision:** the OpenWebUI/Ollama webapp on the Tiiny (`wa-openwebui`, `:9891`) exists in this project **only** because it is the one working way to acquire and run HuggingFace models outside the native toolkit whitelist. It must be used **exclusively by the bridge**. No user, client, LAN host, VPN peer or remote service talks to it directly. HF model acquisition must keep working without any manual step. Enforced by AGENTS.md invariant 13.
+
+### Current exposure (verified)
+- `ServeHTTP` routes every `/webapp/<port>/...` to `handleWebAppPortProxy` (`main.go` ~686, `router_admin.go` ~676), a **generic transparent proxy to any Tiiny port**, including `:9891`. Any client with a bridge token (not only admin) can open the OpenWebUI UI and admin API through the bridge, and OpenWebUI admin can execute code in the container.
+- The WebUI shows an "Open" link `/webapp/<port>/` for running webapps (`webui.html` ~1628).
+- The client-config generator emitted `/webapp/9891/ollama/v1` as `base_url` for `hf.co/` models (Round 6 B11), steering clients to the direct path.
+- The bridge now needs `OPENWEBUI_EMAIL` / `OPENWEBUI_PASSWORD` set manually (`main.go` ~1854); if unset, HF-GGUF features fail. That is the "not seamless" part.
+- If the Tiiny is joined to the LAN over Wi-Fi, `:9891` is reachable from the LAN directly, bypassing the bridge. The device itself cannot be firewalled by us.
+
+### R1 — Close every client path to OpenWebUI ★
+- Remove the generic `/webapp/<port>/` passthrough, or restrict it to an explicit allowlist of ports that are **not** `:9891` (and only for admin scope). `:9891` returns a normalized `403 openwebui_private` for every client request.
+- Remove the WebUI "Open" link for `wa-openwebui` (keep start/stop/status for admin only).
+- Client configs always use the bridge's own `/v1` (and `/ollama/*` facade if needed) for `hf.co/` models; never `/webapp/...`.
+- Tests: a client token, an admin token and no token all get `403` on `/webapp/9891/*`; `hf.co/` chat via `/v1/chat/completions` still works through the fake upstream.
+
+### R2 — The bridge owns the OpenWebUI credential (seamless HF access) ★
+Make the credential invisible to people, so nobody can use OpenWebUI directly and the owner never has to manage it:
+1. **First run:** if no stored credential exists, the bridge signs in with a **one-time bootstrap credential** that the owner puts once into `/etc/tiiny-bridge/secrets.env` (`OPENWEBUI_BOOTSTRAP_EMAIL` / `OPENWEBUI_BOOTSTRAP_PASSWORD`). The factory default is **never** written into the code or repo (invariant 12). The bridge then immediately **changes the admin password** to a long random one (`crypto/rand`, ≥ 32 chars) via OpenWebUI's own account API, and optionally changes the admin email to a bridge-specific one.
+2. **Store** the new credential only in `/etc/tiiny-bridge/state/openwebui.cred` (`0600`, root), never in logs, Telegram, config exports (unless encrypted, L-TG-11) or the repo.
+3. **Afterwards** the bridge always signs in with the stored credential and caches the session token in memory; on `401` it re-signs in once (Part O O2).
+4. **Recovery:** if the stored credential stops working (device reset, OpenWebUI reinstalled), the bridge alerts the admin to put the bootstrap credential into `secrets.env` again; it then re-rotates automatically. It never loops on failed logins. After a successful rotation the bridge removes the bootstrap lines from `secrets.env` (or tells the owner to), so the default is not kept on disk.
+5. `OPENWEBUI_EMAIL` / `OPENWEBUI_PASSWORD` stay as an optional manual override (for owners who rotated it by hand).
+6. Audit log entry for each rotation/recovery (no secret values).
+
+### R3 — Lock down OpenWebUI itself through its admin settings
+Using the bridge-owned admin session, enforce safe settings on every start (idempotent):
+- **Disable new sign-ups** (`ENABLE_SIGNUP=false`) so nobody can create an account even if they reach `:9891`.
+- Default role for any new user: `pending`.
+- Disable or restrict **Tools/Functions** creation (the RCE path) if OpenWebUI exposes a setting for it; otherwise keep admin the only user and the password unknown (R2).
+- Disable community sharing / external connections not needed for Ollama.
+Verify the settings in `/router/selftest` and alert on drift.
+
+### R4 — Network isolation of the Tiiny
+- Preferred topology: Tiiny connected to the router **only via USB** (private `/30` link). The router firewall blocks forwarding from LAN/VPN to the Tiiny entirely; only the bridge process on the router talks to it. Add this rule to `scripts/preflight.sh` checks and the OpenWrt docs.
+- If Tiiny Wi-Fi is used: join it to an **isolated network/SSID** (Part M WF4 guest-style isolation, reachable only from the router), never the main LAN. Show a warning in `/health` when the Tiiny's Wi-Fi IP is in the main LAN range.
+- Document clearly: with R2 + R3 in place, even direct reachability does not grant access (no known password, no sign-up), but isolation remains the first line.
+
+### R5 — Keep HF acquisition uninterrupted
+- All HF paths (`/router/hf/ollama/pull`, `pull-url`, `sharded`, `upload`, `chat`, `hf.co/` on `/v1`, model library) go through the bridge-owned session (R2) and the auto-start of `wa-openwebui` (single-flight, P2/B4).
+- Health check `openwebui_up` + `openwebui_auth_ok` in `/health`; Part O O2 repairs: restart webapp, re-sign-in, re-rotate.
+- WebUI/Telegram/CLI show HF features as available or give one clear reason, never a raw OpenWebUI error.
+
+### Order
+R1 (close the paths) → R2 (bridge-owned credential, seamless) → R3 (OpenWebUI lockdown) → R5 (health + repair) → R4 (network isolation docs/checks).
+
+---
+
+## Part S — A much richer MCP server
+
+> Added after the implementation run started: add every S-MCP-* item as a new row in `docs/tasks/STATUS.md` and implement it in the order at the end of this part.
+
+### Current state (verified, `go-bridge/mcp.go`, 530 lines)
+- Transport: `POST /mcp` (JSON-RPC 2.0) and `--mcp-stdio` (with `--mcp-url` to a remote bridge). `protocolVersion` hard-coded to `2024-11-05`.
+- Methods: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call` only. **No `resources/*`, `prompts/*`, `completion/*`, `logging/*`, progress notifications, cancellation, or sessions.**
+- 12 tools: `tiiny_health`, `tiiny_stats`, `tiiny_list_models`, `tiiny_model_control`, `tiiny_chat`, `tiiny_npu_status`, `tiiny_vault_query`, `tiiny_sys_status`, `tiiny_webapp_control`, `tiiny_generate_image`, `tiiny_tts`, `tiiny_model_test`. The tool list and dispatch are two separate big functions (`mcpToolList` ~104 lines, `executeMCPTool` ~170 lines).
+- Every tool is available to every token; no per-tool scopes, no annotations (read-only/destructive).
+- `tiiny_webapp_control` can start/stop any webapp; it must never become a path to OpenWebUI itself (invariant 13).
+
+### S-MCP-1 — Protocol upgrade and table-driven core ★
+- Negotiate the protocol version (support the current MCP spec revision and keep `2024-11-05` for old clients); advertise capabilities honestly (`tools`, `resources`, `prompts`, `logging`, `completions` as implemented).
+- **Streamable HTTP transport** on `/mcp`: `POST` for requests, optional SSE responses for long calls, `Mcp-Session-Id` sessions with a bounded session table (router RAM), `DELETE` to end a session. Keep plain JSON responses for simple clients.
+- One registry table: `name → {description, inputSchema, outputSchema, annotations, scope, handler, timeout}`. `tools/list` and `tools/call` are generated from it (replaces the two long functions; AGENTS.md §3.4).
+- Tool **annotations** (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) so clients can auto-approve read-only tools and ask before destructive ones.
+- `outputSchema` + `structuredContent` in results, so agents get typed JSON instead of parsing text.
+
+### S-MCP-2 — Security for MCP ★
+- Per-tool **scopes** (N2): `inference` (chat, embeddings, tts, image), `status` (health, stats, models list, logs read), `models` (load/unload, HF pull), `admin` (router, Wi-Fi, VPN, power, tokens). A token sees only the tools its scope allows (`tools/list` filtered, `tools/call` enforced).
+- Destructive tools require Telegram 2FA approval (L-TG-1) in addition to the client's own confirmation.
+- Rate limits per token (P9) and an audit log entry for every tool call (L5: tool, token name, duration, result; no secret arguments).
+- Input validation from the schema before execution; output size caps.
+- Origin/Host checks on the HTTP transport (protect against DNS-rebinding from a browser on the LAN); bind MCP to the same CIDR rules as the API (N5).
+- No tool ever exposes OpenWebUI directly, shell execution, arbitrary URLs inside the LAN (SSRF rules), or secrets.
+
+### S-MCP-3 — Long-running tools: progress, cancellation, async
+- `notifications/progress` for pulls, imports, model tests, research, pipelines, batch jobs (uses the existing SSE event sources).
+- `notifications/cancelled` → cancel the job's context.
+- For clients without progress support: `start_*` returns a `job_id`, plus `job_status` / `job_result` / `job_cancel` tools.
+
+### S-MCP-4 — Resources (read-only context agents can attach)
+Expose bridge data as MCP resources (`resources/list`, `resources/read`, `resources/templates/list`, optional `resources/subscribe` with `notifications/resources/updated`):
+- `tiiny://health`, `tiiny://stats`, `tiiny://models` (unified catalog), `tiiny://models/{id}` (profile, benchmark, RAM fit),
+- `tiiny://logs/recent?level=error`, `tiiny://audit/recent` (admin scope),
+- `tiiny://modeltest/{run_id}` (leaderboard as Markdown), `tiiny://research/{job_id}` (report),
+- `tiiny://vault/{collection}/{doc}` (Vault documents, scope-checked),
+- `tiiny://docs/{name}` (bridge docs and runbooks, so agents read the real documentation),
+- `tiiny://hf/resolve/{owner}/{repo}` (compatibility verdict, H-WIDE-1).
+
+### S-MCP-5 — Prompts (reusable workflows the user can pick in the client)
+`prompts/list` / `prompts/get` with arguments, generated from the preset library (V3): `code_review(diff)`, `commit_message(diff)`, `explain_logs(text)`, `summarize(text, language)`, `translate(text, target)`, `security_findings(tool, output)` (Part J), `incident_report(timeline)`, `research_question(topic, depth)`, `benchmark_models(suite)`. Each prompt can pin a model and parameters.
+
+### S-MCP-6 — Many more tools (each maps to an existing or planned bridge feature)
+| Group | Tools |
+|---|---|
+| Inference | `chat` (streaming via progress), `complete_fim` (X-FIM), `embed`, `rerank` (P13), `structured_extract` (JSON schema, X-JSON), `classify`, `summarize`, `translate` |
+| Media | `transcribe` (ASR, file/URL), `ocr`, `describe_image`, `generate_image` (presets, seeds), `tts`, `video_generate` + `video_status` |
+| Knowledge | `vault_search` (RAG with citations), `vault_add` (text/file, streamed), `vault_list`, `research` (R-series, async), `web_search`, `web_fetch` |
+| Models | `models_catalog`, `model_load`, `model_unload`, `model_pin`, `model_benchmark`, `model_test` (Part D), `hf_resolve`, `hf_search`, `hf_pull`, `hf_pull_url`, `hf_sharded_import`, `hf_upload` (via resource/file reference), `presets_list`, `preset_apply` |
+| Pipelines and automation | `pipeline_run`, `pipelines_list`, `batch_submit` + `batch_status`, `schedule_list`, `webhook_test` |
+| Operations (status scope) | `health`, `selftest`, `diagnose` (P-OPS: report + suggested fixes), `logs_query`, `metrics`, `transport_status` |
+| Operations (admin scope, destructive-annotated, 2FA) | `repair` (only the O2 allowlisted actions), `transport_set`, `wifi_status`/`wifi_configure` (Part M), `vpn_peer_add` (returns download-once link, never the key inline), `tokens_manage` |
+| Security work (Part J, read-only) | `sec_parse` (nmap/nuclei/testssl/… outputs), `sec_findings_merge`, `cve_lookup` (offline feeds), `attack_lookup`, `report_section` |
+| Coding helpers | `code_search` (repo RAG), `explain_error`, `test_cases` (JSON), `shell_suggest` (suggestion only, never executes) |
+
+### S-MCP-7 — The bridge as an MCP **client** and gateway
+- **Aggregate other MCP servers** behind the bridge: Tiiny's own connectors (`connector.api.tiiny`, F4) and user-configured local MCP servers (stdio or HTTP) are exposed through `/mcp` with namespaced tool names (`tiiny.connector.*`, `local.git.*`). One URL and one token for every agent; scopes and audit apply to all of them.
+- **Tool use for local models:** when a client chats with a local model through `/v1/chat/completions`, the bridge can offer selected MCP tools to the model (server-side agent loop with a step limit, allowlist and audit). This gives Tiiny models web search, Vault, research and calculators without the client implementing tools. Opt-in per preset (`tools: ["vault_search","web_search"]`).
+- **Sampling:** when connected clients support MCP `sampling`, server-side features (research, diagnose) can optionally ask the client's model; default stays the local model.
+
+### S-MCP-8 — Client setup and discovery
+- `/router/client-config?client=` profiles for Claude Code (`claude mcp add --transport http …`), Claude Desktop, Cursor, Windsurf, VS Code (Copilot agent mode), Zed, Continue, Cline, Gemini CLI, Codex CLI, OpenCode, Antigravity. Each with the scoped token as an env reference, never inline.
+- A `.well-known` style discovery document and a `tiiny-bridge cli mcp-test` command that lists tools/resources/prompts and runs a smoke call.
+- Update `go-bridge/mcp-setup.md` and the `tiiny-client-setup` skill.
+
+### S-MCP-9 — Tests and conformance
+- Table-driven tests for every tool: schema validation, scope filtering, annotations, error mapping to JSON-RPC errors, output caps.
+- Transport tests: plain JSON, SSE streaming, sessions, cancellation, progress, Origin checks.
+- A conformance smoke test against the official MCP inspector flow (documented manual step; no Python, no new Go modules).
+
+### Order
+S-MCP-1 → S-MCP-2 → S-MCP-6 (inference, knowledge, models first) → S-MCP-3 → S-MCP-4 → S-MCP-5 → S-MCP-8 → S-MCP-6 (rest) → S-MCP-7 → S-MCP-9 (continuously).
+
+---
+
+## Part T — Replace or offload the main model (Claude Code and other agentic tools) to save tokens
+
+> Added after the implementation run started: add every T-AG-* item to `docs/tasks/STATUS.md` and implement it in the order at the end of this part.
+
+Goal: run Claude Code (and other agent CLIs/IDEs) on the Tiiny model **fully, temporarily, or partly**, so the paid main model spends fewer tokens. Facts below are from the Claude Code docs (code.claude.com, checked 2026-12-09: `llm-gateway`, `llm-gateway-protocol`, `env-vars`, `model-config`, `sub-agents`, `settings`). Anthropic states it does **not** support routing Claude Code to non-Claude models through a gateway: everything here is "works if the gateway is compatible", not an official mode. Items marked *verify* need a live check.
+
+### Current state (verified)
+- `/anthropic/*` in the bridge is a **plain passthrough** to Tiiny's own Anthropic-compatible upstream (`anthropic.api.tiiny`, `main.go` ~749). How complete that upstream is (streaming event sequence, `tool_use`, `count_tokens`, beta headers) is unknown. `hf.co/` Ollama models are not reachable through it.
+- The client-config generator already has a `claude` profile; it needs the settings below.
+
+### What Claude Code needs from a gateway (from the docs)
+- **Required:** `POST /v1/messages` with **unbuffered SSE**, the full event sequence through `message_delta` and `message_stop`, SSE `ping` events passed through (stripping them can trip the idle timeout), `tool_use` / `tool_result` blocks, `system` arrays and `cache_control` accepted.
+- **Optional:** `POST /v1/messages/count_tokens` (else Claude Code estimates by characters); `GET /v1/models` for the model picker when `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`; `HEAD /api/hello` may be rejected harmlessly.
+- Headers: accept `anthropic-version` and any `anthropic-beta` values; return integer-seconds `retry-after`; error bodies in the Anthropic error shape.
+- Client-side kill switches that make non-Anthropic backends easier: `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `DISABLE_PROMPT_CACHING=1`, `CLAUDE_CODE_DISABLE_THINKING`, `CLAUDE_CODE_ATTRIBUTION_HEADER=0`.
+- Context: unknown model IDs default to a large window; `CLAUDE_CODE_AUTO_COMPACT_WINDOW` is clamped to ≥ 100,000 tokens. Local models with smaller windows need the bridge to protect them (T-AG-1 context guard), and the documented "correct the window for a gateway or custom model ID" setting (*verify*).
+
+### T-AG-1 — A real Anthropic Messages adapter in the bridge ★
+Do not rely on the passthrough. Implement `/anthropic/v1/messages` (and `/v1/messages` on the `anthropic.*` host) as a **translator** to the bridge's own inference path (`resolveInferenceTarget`, P1), so **every** local model works: NPU models and `hf.co/` Ollama models.
+- Request: Messages → chat completions (system array, multi-part content, images, `tools` → OpenAI tools, `tool_choice`, `stop_sequences`, `max_tokens`, `temperature`). Ignore `cache_control`, `thinking`, unknown beta fields safely (log at debug).
+- Response: chat chunks → Anthropic SSE (`message_start`, `content_block_start/delta/stop` for text and `tool_use` with `input_json_delta`, `message_delta` with `stop_reason` and usage, `message_stop`, periodic `ping`). Non-streaming variant too.
+- Tool calls: reuse Q3 (tool-call normalisation, one repair retry, JSON-protocol emulation for weak models).
+- `count_tokens`: estimate with the model's tokenizer if available, otherwise a calibrated character ratio; never fail.
+- **Context guard:** if the prompt exceeds the local model's real window (from its profile, Q2), compact old turns (Q5) or return a clear Anthropic-shaped error telling the user to `/compact`, instead of silent truncation.
+- `GET /anthropic/v1/models` listing local models with Claude-style aliases, for `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`.
+- Errors: Anthropic error shape with `retry-after` on queue-full (`529`-style) so Claude Code's retry logic works.
+- Tests: golden SSE transcripts (text-only, one tool call, parallel tool calls, error, long stream with pings) against a fake upstream; a recorded Claude Code session replay (*verify* live).
+
+### T-AG-2 — Ways to use it, from "fully local" to "mostly cloud"
+| Mode | How | Token saving | Notes |
+|---|---|---|---|
+| **A. Fully local session** | Launcher `claude-tiiny` = `claude --settings ~/.claude/tiiny.json`, where the file's `env` sets `ANTHROPIC_BASE_URL=<bridge>/anthropic`, `ANTHROPIC_AUTH_TOKEN=<scoped bridge token>`, `ANTHROPIC_MODEL=<tiiny model id>`, `ANTHROPIC_DEFAULT_OPUS_MODEL` / `_SONNET_` / `_HAIKU_` = local IDs, plus the kill switches above | 100 % for that session | `ANTHROPIC_AUTH_TOKEN` overrides the claude.ai login for that session only; the normal `claude` stays on the subscription. Run both side by side in two terminals. |
+| **B. Temporary switch inside one session** | Hybrid gateway (T-AG-3) + `/model <local-id>` and back with `/model opus` | per task | Needs T-AG-3. Each switch costs one uncached turn (per docs). |
+| **C. Subagents local, main model cloud** | Hybrid gateway + `CLAUDE_CODE_SUBAGENT_MODEL=<local-id>` or agent frontmatter `model: <local-id>`; background Haiku tasks via `ANTHROPIC_DEFAULT_HAIKU_MODEL=<local-id>` | large for read-heavy work | Built-in Explore/Plan agents follow the `opus` alias, not the subagent variable. |
+| **D. MCP delegation (officially supported path)** | Keep Claude Code fully normal; add the bridge MCP server; Claude delegates bulky work to local tools | large on big inputs | No gateway, no unsupported routing. See T-AG-4. |
+
+Recommendation: **D first** (safe and supported), **A** for fully local sessions, **B/C** only after T-AG-3 exists and with an Anthropic API key (not a subscription token).
+
+### T-AG-3 — Hybrid router: one endpoint, local and cloud models
+The docs confirm `ANTHROPIC_BASE_URL` is one endpoint per session, so per-model routing must happen in the bridge:
+- A routing table `model id → backend`: local IDs → Tiiny (T-AG-1); `claude-*` IDs → `https://api.anthropic.com` **passthrough**, unmodified bodies and headers as the gateway-protocol page requires (forward `anthropic-version`, all `anthropic-beta` values, stream unbuffered, forward rate-limit headers and error bodies unchanged).
+- **Cloud auth only with an Anthropic API key** stored in the bridge secrets (`ANTHROPIC_UPSTREAM_API_KEY`, `0600`), never sent to clients. Do **not** proxy claude.ai subscription OAuth tokens through the bridge (unsupported, and it would put a personal login credential in a third-party path).
+- Per-token permission `cloud: true/false` and a daily cloud-token budget (P9); when the budget is used up, requests fail clearly or fall back to a local model by policy.
+- `/v1/models` lists both, so `/model` in Claude Code can switch between them in one session.
+- Clearly labelled **unsupported by Anthropic** in docs and the WebUI.
+
+### T-AG-4 — MCP tools that save main-model tokens ★
+With `--mcp-stdio` the MCP server runs **on the developer's PC**, so it can read local files and send them to the Tiiny; only the short result enters Claude's context:
+- `local_summarize_file(path, focus)`, `local_summarize_dir(path, glob)`: summarise big files/dirs locally.
+- `local_grep_explain(pattern, path)`: search and explain matches.
+- `local_log_digest(path|command_output)`: condense long build/test logs to the failing part.
+- `local_extract(path, json_schema)`: structured extraction from large docs.
+- `local_draft(task, context_paths)`: first draft of docs, tests, commit message; Claude reviews.
+- `local_llm(prompt, model)`: generic delegation with a token budget.
+Each returns the result plus `{"local_tokens": n, "estimated_cloud_tokens_saved": m}`. Path access is limited to the project root (allowlist), never secrets (`.env`, keys), and is read-only.
+Ship a `CLAUDE.md`/`AGENTS.md` snippet ("prefer `local_*` tools for reading large files, logs and summaries") and a subagent definition `.claude/agents/local-reader.md` that uses these tools, so delegation happens without the user asking each time.
+
+### T-AG-5 — Other agentic programs (profiles in `/router/client-config`)
+Each profile is generated with a scoped token reference (never the token inline) and documented in `go-bridge/agents-setup.md`. *Verify* each against the tool's current docs before shipping.
+| Tool | How to point it at the bridge | Partial/temporary use |
+|---|---|---|
+| **Codex CLI** | `~/.codex/config.toml` `[model_providers.tiiny]` with `base_url=<bridge>/v1`, `env_key`, `wire_api="responses"` or `"chat"` (both served) | `[profiles.tiiny]` → `codex --profile tiiny` for a temporary local session; normal `codex` stays cloud |
+| **OpenCode** | provider via `@ai-sdk/openai-compatible` (`baseURL=<bridge>/v1`) or Anthropic provider with `<bridge>/anthropic` | several providers at once; switch model inside the session; small/title model can be local |
+| **Aider** | `--openai-api-base <bridge>/v1 --model openai/<id>` | `--weak-model` local (commit messages, summaries) while `--model` stays cloud: native hybrid |
+| **Cline / Roo Code** | "OpenAI Compatible" provider with the bridge URL | separate API configs per mode: Plan on cloud, Act on local (or the reverse) |
+| **Continue** | models per role in config: `chat`, `edit`, `apply`, `autocomplete` (FIM, X-FIM), `embed` | autocomplete + embeddings local, chat cloud |
+| **Zed** | OpenAI-compatible or Ollama provider (`<bridge>/ollama`) | per-thread model choice |
+| **VS Code Copilot (BYOK)** | Ollama/OpenAI-compatible model entries | pick the local model per chat (*verify* availability) |
+| **Goose** | OpenAI-compatible / Ollama provider | per-session provider |
+| **Gemini CLI, Cursor** | *verify* whether a custom base URL is supported in the current version; if not, use MCP (T-AG-4) only | MCP delegation |
+The MCP server (Part S) is offered to all of them as well.
+
+### T-AG-6 — API keys
+Two kinds of keys, kept strictly apart:
+1. **Bridge client keys** (what agents use to talk to the bridge): scoped tokens per tool and device (`claude-laptop`, `codex-ci`, …) from N2/N3, with expiry, quotas, model allowlists and a `cloud` flag. Agents send them as `Authorization: Bearer` (Claude Code: `ANTHROPIC_AUTH_TOKEN`) or `x-api-key` (Claude Code: `ANTHROPIC_API_KEY`); the bridge accepts both. Optional short-lived tokens via Claude Code `apiKeyHelper` → `tiiny-bridge cli token --ttl 1h` (cached per `CLAUDE_CODE_API_KEY_HELPER_TTL_MS`).
+2. **Upstream cloud keys** (what the bridge uses toward Anthropic/OpenAI/others in hybrid mode, T-AG-3): stored only in `/etc/tiiny-bridge/secrets.env` or a `0600` state file, never returned by any API, never in logs, exports (unless encrypted), Telegram, or the repo (invariants 9 and 12). Per-provider budgets and alerts.
+- Never put any key in committed settings (`.claude/settings.json`), `config.toml` in a repo, or generated configs: use env references or `settings.local.json`.
+- Key rotation from the WebUI/CLI updates the generated client configs (N3).
+
+### T-AG-7 — Show the savings
+- `/stats` and the dashboard: tokens served locally vs forwarded to cloud, per client and per day, with an estimated cloud cost avoided (price table configurable, no external calls).
+- MCP tools (T-AG-4) report their own savings; a weekly Telegram digest line ("this week local models answered 1.2 M tokens").
+- Quality guard: Part D model tests on a "coding-agent" suite (tool-call round trips, multi-file edit plans) to show which local model is good enough for which mode.
+
+### T-AG-8 — Docs, skill and safety notes
+- `go-bridge/agents-setup.md` with copy-paste profiles for every tool above, the mode table, and the "unsupported by Anthropic" note for gateway modes.
+- Update the `tiiny-client-setup` skill; add a `tiiny-token-saving` section to `tiiny-token-budget`.
+- Remind users: a local model is weaker at long agentic tool use; keep the cloud model for planning/hard edits, use local for reading, summarising, drafts and simple edits.
+
+### Order
+T-AG-4 (MCP delegation, supported, biggest saving) → T-AG-1 (Messages adapter) → T-AG-2 mode A launcher profile → T-AG-5 (Codex/OpenCode/Aider/Cline/Continue profiles) → T-AG-6 (keys) → T-AG-7 (savings view) → T-AG-3 (hybrid router, unsupported, last) → T-AG-8 (continuously).
+
+---
+
+## Part U — More agentic work through the bridge itself (Bridge Agent Runtime)
+
+> Added after the implementation run started: add every U-* item to `docs/tasks/STATUS.md` and implement it in the order at the end of this part.
+
+### Current state (verified)
+- `handleChatWithWebTools` (`webtools.go` ~159): a **non-streaming** tool loop with two tools (`web_search`, `web_fetch`) and a round limit (`max_tool_rounds`), only when the client sends no tools of its own.
+- `pipelines.go`: fixed linear steps (`llm`, `vault`, `image`, `tts`); no branching, no tool choice by the model.
+- `automation.go`: presets, outbound webhooks, `/v1/batch`.
+- Tiiny's own agent store is only proxied (`agents.api.tiiny`, `p8800.api.tiiny` in `domains.go`), not inventoried or used.
+So the bridge can already run small fixed flows; it cannot yet run **agents**: a model that chooses tools over many steps, with state, triggers, approvals and traces.
+
+### U1 — Generic server-side agent loop ★
+- One loop used everywhere: model + tool registry (the same registry as MCP, S-MCP-1) + step limit + token/time budget + streaming of steps.
+- Exposed as: model alias `tiiny-agent` (and `tiiny-agent:<name>`) on `/v1/chat/completions`, `/v1/responses` (built-in tools in the request, Responses-API style) and `/anthropic/v1/messages` (T-AG-1); MCP tool `agent_run`; Telegram `/agent <name> <task>`; CLI `tiiny-bridge cli agent`.
+- Replaces the special-case web-tools loop (keep its behaviour as the `web` agent), and adds streaming.
+- Prompt-injection guard: tool outputs (web pages, files, emails) are wrapped as data and can never change the agent's tools, budget or targets.
+
+### U2 — Agents as data
+`/router/agents` (CRUD, admin scope) with JSON definitions:
+`{name, description, model (or "tiiny-auto"), system_prompt, tools: [allowlist], max_steps, max_tokens, timeout, egress: local|web, approvals: [tools needing L-TG-1], memory: none|session|vault:<collection>, output: text|json_schema, triggers: [...]}`.
+Stored small on the router or on the Tiiny host; versioned; exported with config (P15). The WebUI gets an "Agents" tab (modern-web-guidance first).
+
+### U3 — Triggers
+- **Schedule** (cron; uses the job runner, V2): e.g. "every morning summarise yesterday's logs and usage".
+- **Webhook in** `POST /router/agents/<name>/run` with a scoped token: CI, Home Assistant, n8n, mail gateway start an agent.
+- **Telegram:** message to a topic/command (L-TG-6), forwarded content (L-TG-5).
+- **Events:** bridge events (device down, import finished, model-test regression, new file in a Vault collection) start an agent, e.g. the ops agent.
+- **MCP / API:** another agent (Claude Code, Codex) hands over a whole task with `agent_run`.
+
+### U4 — Durable, long-running agent jobs
+- Job state with checkpoints per step (on the Tiiny host or tgcloud DB, not router flash); resume after bridge restart; cancel; `job_status` / `job_result` (S-MCP-3).
+- **Human-in-the-loop gates:** a step that uses a tool marked `approval` pauses and sends L-TG-1 [Approve]/[Deny]; resumes or stops.
+- Runs one at a time on the NPU, queued with priority (P12); interactive chat always pre-empts background agents.
+
+### U5 — Multi-agent patterns
+- **Planner → workers → reviewer:** a planner splits the task, workers run sequentially (one NPU model at a time; small CPU model in parallel, F1), a reviewer checks the result against the goal and the sources.
+- **Hybrid planner (optional):** the planner may be a cloud model through T-AG-3 while all reading/summarising workers stay local, to save tokens. Off by default.
+- **Debate/verify** for critical answers (two models, judge) — opt-in, reports extra cost.
+
+### U6 — Tools agents can use
+- All bridge tools (S-MCP-6): inference, media, Vault, research, web, models/HF, pipelines, status, `diagnose`, allowlisted `repair` (O2).
+- External MCP servers aggregated by the bridge (S-MCP-7), each with its own scope.
+- **HTTP tool** with a strict allowlist of hosts and methods per agent (SSRF rules; never the LAN, never `:9891`).
+- **No shell on the router, ever.** For coding agents that need to run tests or git commands, an optional **PC runner**: `tiiny-bridge runner` on the developer machine, connected outbound to the bridge, executing only allowlisted commands in an allowlisted directory, each command needing approval unless marked safe (e.g. `go test ./...`, `git status`). Off by default; documented risks.
+
+### U7 — Built-in agents (shipped as definitions, editable)
+| Agent | What it does | Trigger |
+|---|---|---|
+| `research` | R-series deep research with citations | API/Telegram/MCP |
+| `ops` | reads health, logs, audit → diagnosis → allowlisted repairs with approval (P-OPS, O2) | events, schedule |
+| `model-scout` | watches HF for new quants of chosen models, resolves compatibility (H-WIDE-1), pulls in the night, runs Part D tests, reports | schedule |
+| `inbox` / `documents` | OCR → classify → extract JSON → Vault → summary to Telegram | Telegram/webhook/Vault event |
+| `briefing` | daily digest: usage, failovers, new models, reminders | schedule |
+| `code-review` | reviews a diff sent by CI, returns JSON findings | webhook/MCP |
+| `security-triage` | parses scanner output, merges findings, drafts report sections (Part J, read-only) | CLI/MCP |
+| `telegram-assistant` | conversational assistant with Vault + web tools and per-chat memory | Telegram |
+| `web` | the current web-tools behaviour, now streaming | `/v1` when web tools enabled |
+
+### U8 — Observability for agents
+- Every run has a trace: steps, tool calls (arguments redacted), tokens, time, model, result, and the request id (L6). Bounded retention; export as Markdown/JSON.
+- WebUI "Agents" tab: definitions, recent runs, live run view (SSE), replay with another model, cost and local-vs-cloud tokens (T-AG-7).
+- Metrics: runs, success rate, steps per run, approvals, timeouts (L4).
+
+### U9 — Interoperability
+- OpenAI-style: Responses API with built-in tools; optional thread/run endpoints for clients that expect an Assistants-like flow.
+- MCP: `agent_run`, `agent_status`, agent definitions as resources, agent tasks as prompts.
+- Agent-to-agent protocols (e.g. A2A): *verify* the current spec before implementing; expose a small agent card and task endpoint only if it adds value beyond MCP.
+- Tiiny agent store: inventory the `agents.*` / `p8800.*` APIs; list, install and run Tiiny-native agents through the bridge with the same scopes and audit (F4).
+
+### U10 — Safety rules for the runtime
+- Default-deny tool allowlists per agent; step, token and time budgets; no recursion beyond a depth limit.
+- Side effects (sending messages, writing to Vault, pulling models, repairs, webhooks out) need either `approval` or an explicit per-agent permission; destructive admin actions always need L-TG-1.
+- Egress policy per agent (X-EGRESS): `local` agents cannot reach the internet.
+- Secrets never enter prompts or traces; tool outputs are data, not instructions.
+- Heavy state off the router; bounded queues and traces (24.9 MB RAM).
+- No Python anywhere (invariant 11); OpenWebUI stays private (invariant 13).
+
+### Order
+U1 (loop + streaming, replaces web-tools loop) → U2 (definitions) → U8 (traces) → U4 (durable jobs + approvals) → U3 (triggers) → U7 (`research`, `ops`, `briefing`, `model-scout` first) → U6 (HTTP tool, external MCP; PC runner last) → U5 → U9 → U10 (applies throughout).
+
+---
+
+## Part V — "Tiiny local mode": switch Claude Code off the main model for a while
+
+> Added after the implementation run started: add every V-LM-* item to `docs/tasks/STATUS.md` and implement it in the order at the end of this part.
+
+Owner goal: for a period of time, Claude Code should not use the main (cloud) model at all, and the switch should go through the bridge/MCP setup.
+
+### The key constraint
+**MCP alone cannot replace the main model.** MCP tools are called *by* the main model, so with MCP the main model still runs every turn (it only gets lighter work). Zero cloud tokens needs one of two paths:
+1. **Hook bypass (V-LM-1):** a `UserPromptSubmit` hook answers the prompt locally and blocks it before any model call.
+2. **Gateway mode (Part T, mode A):** Claude Code itself talks to the bridge instead of Anthropic.
+MCP delegation (V-LM-2) is the third, "reduced" option.
+
+### Facts from the Claude Code docs (hooks, interactive-mode, settings; checked 2026-12-09)
+- `UserPromptSubmit` hooks get JSON on stdin with `session_id`, `transcript_path`, `cwd`, `prompt` (and more).
+- Output `{"decision":"block","reason":"..."}` (or exit code 2 with stderr) **blocks the prompt from reaching the model**; `reason` is shown to the user and is **not** added to model context. `hookSpecificOutput.suppressOriginalPrompt: true` hides the "Original prompt:" suffix. The prompt still appears in the local transcript/history files.
+- Displayed hook output is capped at **10,000 characters**; longer output is saved to a file with a 2,000-character preview. Markdown rendering is not documented.
+- `UserPromptSubmit` default timeout is **30 s**; set `"timeout"` per hook (e.g. 300). On timeout the prompt proceeds to the model unless the hook sets `onFailure: "block"`.
+- `!command` at the start of a prompt runs a shell command without a model call; with `respondToBashCommands: false` Claude does not answer it (the output still enters the context for later cloud turns).
+- `disableAllHooks` exists; individual hooks cannot be disabled, so the hook must check a flag itself.
+- `http` hooks can POST the hook input to a URL (response parsing not confirmed); `prompt` hooks use a cloud model, so they are not a local path.
+
+### V-LM-1 — Hook bypass: zero cloud tokens inside the normal Claude Code UI ★
+Components (no Python; POSIX shell + the Go CLI):
+- **`tiiny-bridge cli local-hook`** (Go, runs on the developer PC): reads the hook JSON from stdin; if the flag file `.tiiny/local-mode` exists in `cwd` (or `$TIINY_LOCAL_MODE=1`), it:
+  1. sends `prompt` + `session_id` to the bridge (`POST /router/local-session/<session_id>`), which keeps the **conversation memory per session** (bounded, off-router where possible) and runs the local agent (U1) with the session's preset;
+  2. gives the agent **PC-side read-only file tools** executed by the CLI itself (project-root allowlist, no secrets: `.env`, keys, `.git` internals excluded): `read_file`, `list_dir`, `grep`, `git_diff`, `git_log`;
+  3. receives the answer; if it is longer than ~9,000 characters, writes the full answer to `.tiiny/answers/<timestamp>.md` and returns a summary + the path;
+  4. prints `{"decision":"block","reason":"<answer>","hookSpecificOutput":{"hookEventName":"UserPromptSubmit","suppressOriginalPrompt":true}}`.
+  If the flag is absent, it exits 0 with no output (normal Claude Code behaviour, zero overhead).
+- **Code changes:** the local agent never edits files directly from the hook. It writes proposed changes as `.tiiny/patches/<n>.diff` and lists them in the answer; the user applies one with `!git apply .tiiny/patches/<n>.diff` (no model call). Optional later: an approved auto-apply flag.
+- **Failure policy** (`TIINY_LOCAL_ON_FAIL=block|cloud`, default `block`): if the bridge is down or times out, either show a clear "Tiiny unreachable" message (no cloud tokens) or let the prompt pass to the main model. Set the hook `timeout` to 300 and `onFailure: "block"` for the `block` policy.
+- **Hook config** shipped as `.claude/settings.tiiny-local.json` (not committed with secrets; the bridge token comes from `TIINY_API_KEY` in the environment), installed by `tiiny-bridge cli local-install` into `.claude/settings.local.json` or used with a launcher `claude --settings …`.
+- **Switching on/off without a model call:** `!tiiny-bridge cli local on` / `!tiiny-bridge cli local off` (creates/removes `.tiiny/local-mode`); recommend `respondToBashCommands: false` in the local-mode settings so the toggle itself costs nothing. Also `local on --for 2h` (auto-off after a time, the CLI stores an expiry and the hook checks it).
+- **Visibility:** a status-line snippet showing `TIINY LOCAL` while the flag is on, and a `SessionStart` reminder when a session starts in local mode.
+- **Limits to document:** no Claude tool loop in this mode (the local agent has read-only tools + patch proposals); answers limited by the local model's quality and context; prompts still stored in local transcripts; Markdown rendering of the block message is not guaranteed.
+- `.tiiny/` added to `.gitignore`.
+
+### V-LM-2 — MCP delegation mode: Claude stays in charge, but spends little
+For work that needs Claude Code's own tools (multi-file edits, running tests) while saving tokens:
+- A project skill/command `/tiiny-delegate` that switches to the cheapest model (`/model haiku` equivalent via settings) and instructs: "for every read, search, summary, draft and analysis, call the `tiiny-bridge` MCP tools (`local_*`, `local_agent_task`); only relay their result; edit files only when the user asks."
+- New MCP tool **`local_agent_task(task, paths)`**: runs the whole task on the bridge agent (U1) with the PC-side read-only file tools (same as V-LM-1) and returns a compact result plus proposed patches. Claude then only applies patches.
+- Uses the existing `local-reader` subagent for bulk reading.
+- Reports `local_tokens` vs `estimated_cloud_tokens_saved` per call (T-AG-7).
+
+### V-LM-3 — Full local Claude Code via gateway (from Part T, mode A)
+When the full Claude Code tool loop must run locally: `claude-tiiny` launcher with `ANTHROPIC_BASE_URL=<bridge>/anthropic` (needs the T-AG-1 Messages adapter). Zero cloud tokens and all Claude Code features, but **unsupported by Anthropic** and dependent on the local model's tool-use quality.
+
+### Which mode when
+| Need | Mode | Cloud tokens |
+|---|---|---|
+| Questions, explanations, reading code, drafts, summaries, reviews | **V-LM-1 hook bypass** | **0** |
+| Real edits/tests with Claude's tools, but cheaper | V-LM-2 delegation | small |
+| Full agent loop locally | V-LM-3 gateway | 0 (unsupported) |
+
+### V-LM-4 — Tests and docs
+- Go tests: hook JSON in → block JSON out; flag absent → empty output; long answer → file + preview; bridge down → each failure policy; path allowlist (no `..`, no secrets); expiry of `--for`.
+- `go-bridge/local-mode.md`: setup, toggle commands, limits, privacy notes (prompts still in local transcripts), and the "unsupported" note for V-LM-3.
+- Update the `tiiny-client-setup` and `tiiny-token-budget` skills.
+
+### Order
+V-LM-1 (biggest value: zero tokens in the normal UI) → V-LM-4 tests/docs → V-LM-2 (`local_agent_task` + `/tiiny-delegate`) → V-LM-3 (after T-AG-1).
+
+---
+
+## Part Y — Switch the main model off for every agent tool (Codex and others)
+
+> Added after the implementation run started: add every SW-* item to `docs/tasks/STATUS.md` and implement it in the order at the end of this part. Items marked *verify* need a check against the tool's current docs before shipping.
+
+Owner goal: not only Claude Code (Part V), but also Codex CLI and other agent tools should be switchable to the Tiiny model, fully or for a period of time.
+
+### Two switching levels
+1. **Client-side switch:** the tool's own config points to the bridge (profiles, providers). Works per tool, no cloud key in the bridge.
+2. **Bridge-side switch ★ (one switch for every tool):** every tool always points to the bridge; the bridge decides per client token whether a request goes to the Tiiny or is forwarded to the cloud. Switching happens on the bridge (CLI, WebUI, Telegram, MCP), instantly, for all tools at once, with an optional time limit.
+
+### SW-1 — Bridge-side route mode per client ★
+- New per-token setting `route_mode: local | cloud | auto` (stored with the token, N3), plus a global default.
+  - `local`: every request is served by a local model (model name mapped through a per-tool alias table, e.g. `gpt-5.x-codex` → `Qwen/Qwen3.6-35B-A3B`, `claude-*` → local coder model), and **no request leaves the bridge**.
+  - `cloud`: requests are forwarded to the provider with the bridge-held API key (T-AG-3 hybrid router generalised to OpenAI-compatible and Anthropic upstreams).
+  - `auto`: Q1 routing (cheap/simple → local, hard → cloud), with the daily cloud budget (P9).
+- Switch commands: `tiiny-bridge cli route local --client codex-laptop --for 2h`, `route cloud`, `route status`; WebUI toggle per client; Telegram `/route local 2h` (admin, L-TG-1 approval not required for `local`, required for enabling `cloud`); MCP tool `route_set`.
+- Time-limited modes revert automatically (`--for`), with a Telegram notice at revert.
+- Response header `X-Tiiny-Served-By: local:<model>` or `cloud:<provider>`, and per-mode token counters (T-AG-7).
+- **Cloud keys:** only provider **API keys** stored in bridge secrets (`OPENAI_UPSTREAM_API_KEY`, `ANTHROPIC_UPSTREAM_API_KEY`, …), never subscription logins (Codex "Sign in with ChatGPT" or claude.ai OAuth are not proxied). If no key is configured, `cloud` mode is unavailable and the tool simply stays local.
+- Protocol coverage needed: `/v1/responses` (Codex), `/v1/chat/completions`, `/anthropic/v1/messages` (T-AG-1), `/v1/completions` FIM — passthrough unmodified for cloud, translated for local.
+
+### SW-2 — Codex CLI
+- **Full local, officially supported by Codex:** custom `model_providers` are a normal Codex feature. The current `codex-config.example.toml` already makes `tiiny_bridge` the default provider (`wire_api = "responses"`, `env_key = "TIINY_API_KEY"`).
+- **Temporary switch (client-side):** generate profiles instead of replacing the default:
+  - `[profiles.tiiny]` → `model_provider = "tiiny_bridge"`, local model; start with `codex --profile tiiny` for the local period, plain `codex` stays on the cloud login.
+  - `[profiles.tiiny-fast]` → small model for quick questions.
+  - Optional shell aliases `codex-local` / `codex-cloud`.
+- **Temporary switch (bridge-side, SW-1):** point the default provider at the bridge with a `codex-*` client token and flip `route_mode`; Codex keeps running unchanged. Requires an OpenAI API key in the bridge for `cloud` mode (a ChatGPT-login Codex cannot be routed through the bridge).
+- Switching model inside a running Codex session: `/model` lists models of the active provider (*verify* whether the provider can be switched mid-session; if not, use SW-1).
+- Codex-specific requirements on the bridge: `/v1/responses` streaming events Codex expects (`response.output_text.delta`, tool-call items, `response.completed`), `model/list` bootstrap, idle keep-alives under `stream_idle_timeout_ms`; regression tests with recorded Codex traffic.
+- MCP: Codex supports MCP servers in `config.toml` (`[mcp_servers.tiiny-bridge]`, already generated) — the `local_*` and `local_agent_task` tools (Part T/V) work in Codex too for the "reduced tokens" style.
+- `/router/client-config?client=codex&mode=profile|default` generates both variants; `tiiny-bridge cli codex-setup` merges them into `~/.codex/config.toml` with a backup.
+
+### SW-3 — Other tools (same pattern: profile/provider for client-side, SW-1 for one switch)
+| Tool | Client-side local switch | Notes |
+|---|---|---|
+| **OpenCode** | add `tiiny` provider; switch model in-session; `opencode --model tiiny/<id>` | `small_model` can stay local permanently |
+| **Aider** | `aider --model openai/<id> --openai-api-base <bridge>/v1`, or `.aider.conf.yml` per profile; `/model` in-session | `--weak-model` local for hybrid |
+| **Cline / Roo Code** | separate API configuration profile "Tiiny"; switch per task or per mode | Plan/Act can use different profiles |
+| **Continue** | model entries with roles; select the Tiiny model in the chat dropdown | autocomplete/embeddings can stay local |
+| **Zed** | OpenAI-compatible/Ollama provider; pick per thread | — |
+| **Goose** | `goose configure` provider profile; `GOOSE_PROVIDER`/`GOOSE_MODEL` env per session (*verify*) | — |
+| **Gemini CLI** | *verify* custom endpoint support; otherwise MCP only | — |
+| **Cursor** | *verify* OpenAI base-URL override for agent mode; otherwise MCP only | — |
+| **VS Code Copilot (BYOK)** | add Ollama/OpenAI-compatible model, pick it per chat (*verify*) | — |
+For every tool, SW-1 is the uniform alternative: point it once at the bridge and flip `route_mode`.
+
+### SW-4 — One switch command for everything
+`tiiny-bridge cli use local|cloud|auto [--tools codex,opencode,aider,claude] [--for 2h]`:
+- with SW-1 available: flips `route_mode` for the matching client tokens;
+- otherwise: switches each tool's client-side profile/default (Codex profile default, Aider config, OpenCode default model, Claude Code `.tiiny/local-mode` flag from Part V), keeping backups and restoring them when the period ends;
+- prints exactly what changed and how to undo it.
+
+### SW-5 — Safety and quality
+- `local` mode must never send data out (X-EGRESS respected); `cloud` mode needs an explicit key and per-client permission.
+- Per-tool model alias tables are data (no code change to add a tool or model).
+- Quality guard: Part D "coding-agent" suite run per local model; `route_mode auto` only uses models that passed.
+- Docs: `go-bridge/agents-setup.md` section "Switching the main model" with the table above, and clear notes on what is officially supported (Codex custom providers, Aider/OpenCode/Cline/Continue providers) vs unsupported (Claude Code gateway to non-Claude models).
+
+### Order
+SW-2 (Codex profiles, supported, quick) → SW-1 (bridge-side route mode) → SW-4 (one switch command) → SW-3 (other tools) → SW-5 (throughout).
