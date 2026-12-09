@@ -6,8 +6,7 @@ START=95
 STOP=10
 USE_PROCD=1
 
-PROG=/usr/bin/tiiny-bridge
-[ -x /tmp/tiiny-bridge ] && PROG=/tmp/tiiny-bridge
+PROG="${TIINY_BRIDGE_BIN:-/usr/bin/tiiny-bridge}"
 LISTEN_ADDR="127.0.0.1:11435"    # Default loopback-only; set BRIDGE_AUTH_TOKEN before binding 0.0.0.0 or LAN IP
 BRIDGE_LOCAL_DOMAIN="tiiny-bridge.local" # Advertised local mDNS/LAN domain in /health
 BRIDGE_OFFLINE="false"           # Set "true" for Direct PC-to-Router offline Ethernet mode
