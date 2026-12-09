@@ -102,6 +102,7 @@ type Bridge struct {
 	tokens       *TokenStats
 	auth         *AuthStore
 	routes       *ClientRouteStore
+	authFailures *AuthFailureLimiter
 	httpClient   *http.Client
 }
 
@@ -147,20 +148,21 @@ func newBridge(cfg Config) (*Bridge, error) {
 
 	globalClientTokens = cfg.ClientTokens
 	return &Bridge{
-		cfg:        cfg,
-		openaiURL:  ou,
-		anthroURL:  au,
-		ollamaURL:  olu,
-		deviceURL:  du,
-		wifiURL:    wu,
-		state:      &TransportState{activeTransport: "default"},
-		tokens:     &TokenStats{},
-		routes:     newClientRouteStore(),
-		npuSem:     make(chan struct{}, 1),
-		adminSem:   make(chan struct{}, 2),
-		pullSem:    make(chan struct{}, 1),
-		auth:       newAuthStore(cfg.TiinyAPIKey),
-		httpClient: &http.Client{Transport: transport},
+		cfg:          cfg,
+		openaiURL:    ou,
+		anthroURL:    au,
+		ollamaURL:    olu,
+		deviceURL:    du,
+		wifiURL:      wu,
+		state:        &TransportState{activeTransport: "default"},
+		tokens:       &TokenStats{},
+		routes:       newClientRouteStore(),
+		authFailures: NewAuthFailureLimiter(),
+		npuSem:       make(chan struct{}, 1),
+		adminSem:     make(chan struct{}, 2),
+		pullSem:      make(chan struct{}, 1),
+		auth:         newAuthStore(cfg.TiinyAPIKey),
+		httpClient:   &http.Client{Transport: transport},
 	}, nil
 }
 
@@ -514,12 +516,32 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": map[string]any{"message": "admin routes are restricted to LAN/RFC1918/VPN clients", "type": "permission_error", "code": "admin_lan_only"}})
 		return
 	}
+	remoteIP := requestRemoteIP(r.RemoteAddr)
+	exemptAuthThrottle := isLoopbackRemote(r.RemoteAddr)
+	if !exemptAuthThrottle {
+		if delay := b.authFailures.RetryAfter(remoteIP); delay > 0 {
+			writeAuthThrottle(w, delay)
+			return
+		}
+	}
 	if !b.checkBridgeAuth(r) {
+		delay, newlyLocked := time.Duration(0), false
+		if !exemptAuthThrottle {
+			delay, newlyLocked = b.authFailures.Record(remoteIP)
+			if newlyLocked {
+				b.alertAuthLockout(r.Context(), remoteIP)
+			}
+		}
+		if delay > 0 {
+			writeAuthThrottle(w, delay)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write(normalizeErrorBytes(http.StatusUnauthorized, []byte(`{"error":"unauthorized","message":"Invalid or missing bridge token"}`)))
 		return
 	}
+	b.authFailures.Clear(remoteIP)
 
 	if r.Method == http.MethodPost && r.Header.Get("X-Tiiny-Telegram-Chat-ID") != "" &&
 		(r.URL.Path == "/v1/chat/completions" || r.URL.Path == "/v1/responses") {
