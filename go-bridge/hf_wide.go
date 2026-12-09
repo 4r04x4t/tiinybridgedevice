@@ -18,18 +18,18 @@ import (
 )
 
 type hfResolveResult struct {
-	Repo             string            `json:"repo"`
-	Format           string            `json:"format"`
-	Verdict          string            `json:"verdict"`
-	Reason           string            `json:"reason,omitempty"`
-	ToolkitMatch     string            `json:"toolkit_match,omitempty"`
-	BaseModel        string            `json:"base_model,omitempty"`
-	Architectures    []string          `json:"architectures,omitempty"`
-	Gated            bool              `json:"gated,omitempty"`
-	Quants           map[string]int64  `json:"quants,omitempty"`
-	ShardedGroups    map[string]int    `json:"sharded_groups,omitempty"`
-	RecommendedCmd   string            `json:"recommended_cmd,omitempty"`
-	CachedAt         time.Time         `json:"-"`
+	Repo           string           `json:"repo"`
+	Format         string           `json:"format"`
+	Verdict        string           `json:"verdict"`
+	Reason         string           `json:"reason,omitempty"`
+	ToolkitMatch   string           `json:"toolkit_match,omitempty"`
+	BaseModel      string           `json:"base_model,omitempty"`
+	Architectures  []string         `json:"architectures,omitempty"`
+	Gated          bool             `json:"gated,omitempty"`
+	Quants         map[string]int64 `json:"quants,omitempty"`
+	ShardedGroups  map[string]int   `json:"sharded_groups,omitempty"`
+	RecommendedCmd string           `json:"recommended_cmd,omitempty"`
+	CachedAt       time.Time        `json:"-"`
 }
 
 var (
@@ -40,12 +40,12 @@ var (
 )
 
 var toolkitBaseMap = map[string]string{
-	"qwen/qwen3.6-35b-a3b":             "qwen3.6-35b-a3b",
-	"qwen/qwen3.5-9b":                  "qwen3.5-9b",
-	"qwen/qwen3-4b-instruct-2507":      "qwen3-4b-instruct-2507",
-	"tongyi-mai/z-image-turbo":         "Z-Image-Turbo",
+	"qwen/qwen3.6-35b-a3b":              "qwen3.6-35b-a3b",
+	"qwen/qwen3.5-9b":                   "qwen3.5-9b",
+	"qwen/qwen3-4b-instruct-2507":       "qwen3-4b-instruct-2507",
+	"tongyi-mai/z-image-turbo":          "Z-Image-Turbo",
 	"black-forest-labs/flux.2-klein-4b": "FLUX.2-klein-4B",
-	"baidu/ernie-image-turbo":          "ERNIE-Image-Turbo",
+	"baidu/ernie-image-turbo":           "ERNIE-Image-Turbo",
 }
 
 func (b *Bridge) ollamaMaxModelBytes() int64 {
@@ -78,7 +78,9 @@ func (b *Bridge) resolveHFRepo(ctx context.Context, repo, hfToken string) (hfRes
 	if hfToken != "" {
 		req.Header.Set("Authorization", "Bearer "+hfToken)
 	}
-	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	hfHost := req.URL.Hostname()
+	allowPrivate := !strings.EqualFold(hfHost, "huggingface.co")
+	resp, err := newPinnedHostHTTPClient(15*time.Second, hfHost, allowPrivate).Do(req)
 	if err != nil {
 		return hfResolveResult{}, http.StatusBadGateway, err
 	}
@@ -246,12 +248,12 @@ func validatePublicFetchURL(rawURL string, allowPrivate bool) (*url.URL, error) 
 	if allowPrivate {
 		return u, nil
 	}
-	host := u.Hostname()
-	if strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".local") {
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if host == "localhost" || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".localhost") {
 		return nil, fmt.Errorf("private/local URLs are blocked by SSRF policy")
 	}
 	if ip := net.ParseIP(host); ip != nil {
-		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+		if isPrivateOrLocalIP(ip) {
 			return nil, fmt.Errorf("private IP URLs are blocked by SSRF policy")
 		}
 	}
@@ -320,7 +322,7 @@ func (b *Bridge) handleRouterHFOllamaPullURL(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	headReq, _ := http.NewRequestWithContext(r.Context(), http.MethodHead, u.String(), nil)
-	if headResp, hErr := (&http.Client{Timeout: 10 * time.Second}).Do(headReq); hErr == nil {
+	if headResp, hErr := newSafePublicHTTPClient(10*time.Second, b.cfg.AllowPrivateURLs).Do(headReq); hErr == nil {
 		_ = headResp.Body.Close()
 		if headResp.ContentLength > b.ollamaMaxModelBytes() {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": fmt.Sprintf("GGUF size (%d GB) exceeds %d GB host RAM limit", headResp.ContentLength/(1024*1024*1024), b.ollamaMaxModelBytes()/(1024*1024*1024)), "type": "invalid_request_error", "code": "model_too_large"}})
@@ -408,9 +410,8 @@ func (b *Bridge) handleRouterModelsLibrary(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"count":              len(items),
-		"max_ollama_ram_gb":  b.ollamaMaxModelBytes() / (1024 * 1024 * 1024),
-		"models":             items,
+		"count":             len(items),
+		"max_ollama_ram_gb": b.ollamaMaxModelBytes() / (1024 * 1024 * 1024),
+		"models":            items,
 	})
 }
-

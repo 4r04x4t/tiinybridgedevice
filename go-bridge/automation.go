@@ -163,7 +163,7 @@ func (b *Bridge) fireWebhookEvent(event string, payload map[string]any) {
 				return
 			}
 			req.Header.Set("Content-Type", "application/json")
-			resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+			resp, err := newSafePublicHTTPClient(5*time.Second, b.cfg.AllowPrivateURLs).Do(req)
 			if err == nil {
 				_ = resp.Body.Close()
 			}
@@ -268,4 +268,3 @@ func (b *Bridge) handleBatchAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, cp)
 }
-

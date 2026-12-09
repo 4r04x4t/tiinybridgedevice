@@ -1,0 +1,105 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+)
+
+type safeIPLookup func(context.Context, string) ([]net.IPAddr, error)
+type safeDialContext func(context.Context, string, string) (net.Conn, error)
+
+func newSafePublicHTTPClient(timeout time.Duration, allowPrivate bool) *http.Client {
+	dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
+	return newSafePublicHTTPClientWithDial(timeout, allowPrivate, net.DefaultResolver.LookupIPAddr, dialer.DialContext)
+}
+
+func newSafePublicHTTPClientWithDial(timeout time.Duration, allowPrivate bool, lookup safeIPLookup, dial safeDialContext) *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	transport.DialContext = safeDialContextFunc(allowPrivate, lookup, dial)
+	return &http.Client{
+		Transport: transport,
+		Timeout:   timeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("too many redirects")
+			}
+			_, err := validatePublicFetchURL(req.URL.String(), allowPrivate)
+			return err
+		},
+	}
+}
+
+func newFixedHostHTTPClient(timeout time.Duration, allowedHost string) *http.Client {
+	return newPinnedHostHTTPClient(timeout, allowedHost, false)
+}
+
+func newPinnedHostHTTPClient(timeout time.Duration, allowedHost string, allowPrivate bool) *http.Client {
+	client := newSafePublicHTTPClient(timeout, allowPrivate)
+	checkRedirect := client.CheckRedirect
+	allowedHost = strings.ToLower(strings.TrimSpace(allowedHost))
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := checkRedirect(req, via); err != nil {
+			return err
+		}
+		if !strings.EqualFold(req.URL.Hostname(), allowedHost) {
+			return fmt.Errorf("redirect outside %s is blocked", allowedHost)
+		}
+		return nil
+	}
+	return client
+}
+
+func safeDialContextFunc(allowPrivate bool, lookup safeIPLookup, dial safeDialContext) func(context.Context, string, string) (net.Conn, error) {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(address)
+		if err != nil {
+			return nil, err
+		}
+		addresses, err := lookupHostAddresses(ctx, host, lookup)
+		if err != nil {
+			return nil, err
+		}
+		for _, address := range addresses {
+			if !allowPrivate && isPrivateOrLocalIP(address.IP) {
+				return nil, fmt.Errorf("private/local target %s is blocked by SSRF policy", address.IP)
+			}
+		}
+		var lastErr error
+		for _, address := range addresses {
+			connection, dialErr := dial(ctx, network, net.JoinHostPort(address.IP.String(), port))
+			if dialErr == nil {
+				return connection, nil
+			}
+			lastErr = dialErr
+		}
+		if lastErr == nil {
+			lastErr = fmt.Errorf("no addresses for %s", host)
+		}
+		return nil, lastErr
+	}
+}
+
+func lookupHostAddresses(ctx context.Context, host string, lookup safeIPLookup) ([]net.IPAddr, error) {
+	if ip := net.ParseIP(host); ip != nil {
+		return []net.IPAddr{{IP: ip}}, nil
+	}
+	addresses, err := lookup(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	return addresses, nil
+}
+
+func isPrivateOrLocalIP(ip net.IP) bool {
+	return ip.IsLoopback() ||
+		ip.IsPrivate() ||
+		ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() ||
+		ip.IsMulticast() ||
+		ip.IsUnspecified()
+}

@@ -22,7 +22,7 @@ var (
 )
 
 func webSearchDDG(ctx context.Context, query string) (string, error) {
-	c := &http.Client{Timeout: 12 * time.Second}
+	c := newFixedHostHTTPClient(12*time.Second, "html.duckduckgo.com")
 	form := url.Values{}
 	form.Set("q", query)
 
@@ -63,7 +63,7 @@ func webFetchURL(ctx context.Context, rawURL string) (string, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 		return "", fmt.Errorf("érvénytelen URL: %s", rawURL)
 	}
-	c := &http.Client{Timeout: 12 * time.Second}
+	c := newSafePublicHTTPClient(12*time.Second, false)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return "", err

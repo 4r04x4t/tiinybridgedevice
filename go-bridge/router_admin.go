@@ -941,7 +941,7 @@ func (b *Bridge) handleRouterHFSearch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"message": err.Error(), "type": "server_error", "code": "hf_request_error"}})
 		return
 	}
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := newFixedHostHTTPClient(15*time.Second, "huggingface.co")
 	resp, err := client.Do(req)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"message": err.Error(), "type": "server_error", "code": "hf_unreachable"}})
@@ -996,7 +996,7 @@ func (b *Bridge) handleRouterHFFiles(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"message": err.Error(), "type": "server_error", "code": "hf_request_error"}})
 		return
 	}
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := newFixedHostHTTPClient(15*time.Second, "huggingface.co")
 	resp, err := client.Do(req)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"message": err.Error(), "type": "server_error", "code": "hf_unreachable"}})
