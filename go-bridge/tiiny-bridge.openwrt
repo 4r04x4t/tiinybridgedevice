@@ -75,7 +75,7 @@ start_service() {
     [ -n "$DYNDNS_DOMAIN" ] && procd_append_param env "DYNDNS_DOMAIN=$DYNDNS_DOMAIN"
     [ -n "$DYNDNS_TOKEN" ] && procd_append_param env "DYNDNS_TOKEN=$DYNDNS_TOKEN"
     procd_append_param env "GOMEMLIMIT=14MiB" "GOGC=50"
-    procd_set_param respawn 3600 5 5
+    procd_set_param respawn 3600 5 0
     procd_set_param stdout 1
     procd_set_param stderr 1
     procd_close_instance
