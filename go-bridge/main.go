@@ -760,7 +760,7 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b.proxyDeviceDiscovery(w, r, start)
 	case strings.HasPrefix(r.URL.Path, "/anthropic/"):
 		trimmed := strings.TrimPrefix(r.URL.Path, "/anthropic")
-		b.proxyWithHost(w, r, b.anthroURL, b.anthroURL.Host, trimmed, start)
+		b.handleAnthropicRoute(w, r, trimmed, start)
 	case strings.HasPrefix(r.URL.Path, "/ollama/"):
 		trimmed := strings.TrimPrefix(r.URL.Path, "/ollama")
 		b.proxyWithHost(w, r, b.ollamaURL, b.ollamaURL.Host, trimmed, start)

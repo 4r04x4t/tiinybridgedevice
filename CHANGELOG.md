@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Added a full Anthropic Messages adapter ([anthropic_adapter.go](go-bridge/anthropic_adapter.go)) for `/anthropic/v1/messages`, `anthropic.*` `/v1/messages`, `/anthropic/v1/messages/count_tokens`, and `/anthropic/v1/models`, translating to `resolveInferenceTarget` (both NPU and `hf.co/` Ollama models) with unbuffered SSE, `tool_use`/`tool_result`, context-window guard, and Anthropic error normalization (`T-AG-1`).
 - Added 7 token-saving local MCP tools (`local_summarize_file`, `local_summarize_dir`, `local_grep_explain`, `local_log_digest`, `local_extract`, `local_draft`, `local_llm`) in [mcp_local_tools.go](go-bridge/mcp_local_tools.go) and [mcp.go](go-bridge/mcp.go) with read-only project-root allowlisting, secret-file exclusion, `estimated_cloud_tokens_saved` tracking in [tokens.go](go-bridge/tokens.go), [CLAUDE.md](CLAUDE.md) delegation guidance, and [.claude/agents/local-reader.md](.claude/agents/local-reader.md) (`T-AG-4`).
 
 ### Security

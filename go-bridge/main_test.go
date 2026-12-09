@@ -1979,3 +1979,98 @@ func TestMCPLocalTokenSavingTools(t *testing.T) {
 		}
 	}
 }
+
+func TestAnthropicMessagesAdapter(t *testing.T) {
+	var seenPaths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenPaths = append(seenPaths, r.URL.Path)
+		switch r.URL.Path {
+		case "/api/v1/models", "/api/v1/models/running", "/v1/models":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":[{"id":"local-coder","status":"running"}]}`))
+		case "/v1/chat/completions":
+			raw, _ := io.ReadAll(r.Body)
+			if strings.Contains(string(raw), `"stream":true`) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"Hi \"}}]}\n\n"))
+				_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"p\\\":\\\"a\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"))
+				_, _ = w.Write([]byte("data: [DONE]\n\n"))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"chat_1","choices":[{"finish_reason":"stop","message":{"content":"Done"}}],"usage":{"prompt_tokens":10,"completion_tokens":2}}`))
+		case "/ollama/v1/chat/completions":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"ol_1","choices":[{"finish_reason":"stop","message":{"content":"Ollama OK"}}],"usage":{"prompt_tokens":5,"completion_tokens":2}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	b, err := newBridge(Config{
+		DeviceIP:        srv.URL[7:],
+		OpenAIUpstream:  srv.URL + "/v1",
+		AnthropicUp:     srv.URL,
+		OllamaUp:        srv.URL,
+		OllamaPort:      strings.Split(srv.URL, ":")[2],
+		DefaultModel:    "local-coder",
+		MaxContextChars: 4000,
+		Timeout:         2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	// Non-streaming NPU
+	r1 := httptest.NewRecorder()
+	b.ServeHTTP(r1, httptest.NewRequest(http.MethodPost, "/anthropic/v1/messages", strings.NewReader(`{"model":"local-coder","system":[{"type":"text","text":"sys"}],"messages":[{"role":"user","content":"hello"}],"max_tokens":64}`)))
+	if r1.Code != http.StatusOK || !strings.Contains(r1.Body.String(), `"Done"`) {
+		t.Fatalf("non-stream failed: %d %s", r1.Code, r1.Body.String())
+	}
+
+	// Streaming SSE with text + tool_use
+	r2 := httptest.NewRecorder()
+	b.ServeHTTP(r2, httptest.NewRequest(http.MethodPost, "/anthropic/v1/messages", strings.NewReader(`{"model":"local-coder","stream":true,"tools":[{"name":"read","input_schema":{"type":"object"}}],"messages":[{"role":"user","content":"go"}]}`)))
+	sse := r2.Body.String()
+	for _, ev := range []string{"event: message_start", "event: ping", "text_delta", "input_json_delta", "event: message_delta", "event: message_stop"} {
+		if !strings.Contains(sse, ev) {
+			t.Fatalf("missing SSE event %q in:\n%s", ev, sse)
+		}
+	}
+
+	// hf.co/ Ollama model via Anthropic endpoint
+	r3 := httptest.NewRecorder()
+	b.ServeHTTP(r3, httptest.NewRequest(http.MethodPost, "/anthropic/v1/messages", strings.NewReader(`{"model":"hf.co/org/repo:Q4_K_M","messages":[{"role":"user","content":"hi"}]}`)))
+	if r3.Code != http.StatusOK || !strings.Contains(r3.Body.String(), "Ollama OK") {
+		t.Fatalf("ollama anthropic route failed: %d %s", r3.Code, r3.Body.String())
+	}
+
+	// count_tokens & models & HEAD /api/hello
+	rc := httptest.NewRecorder()
+	b.ServeHTTP(rc, httptest.NewRequest(http.MethodPost, "/anthropic/v1/messages/count_tokens", strings.NewReader(`{"messages":[{"role":"user","content":"hello world"}]}`)))
+	if rc.Code != http.StatusOK || !strings.Contains(rc.Body.String(), "input_tokens") {
+		t.Fatalf("count_tokens failed: %d %s", rc.Code, rc.Body.String())
+	}
+	modelsCacheMu.Lock()
+	modelsCacheUntil = time.Time{}
+	modelsCacheMu.Unlock()
+	rm := httptest.NewRecorder()
+	b.ServeHTTP(rm, httptest.NewRequest(http.MethodGet, "/anthropic/v1/models", nil))
+	if rm.Code != http.StatusOK || !strings.Contains(rm.Body.String(), "local-coder") {
+		t.Fatalf("models failed: %d %s", rm.Code, rm.Body.String())
+	}
+	rh := httptest.NewRecorder()
+	b.ServeHTTP(rh, httptest.NewRequest(http.MethodHead, "/anthropic/api/hello", nil))
+	if rh.Code != http.StatusOK {
+		t.Fatalf("HEAD /api/hello failed: %d", rh.Code)
+	}
+
+	// Context guard error
+	bigPrompt := strings.Repeat("x", 5000)
+	rg := httptest.NewRecorder()
+	b.ServeHTTP(rg, httptest.NewRequest(http.MethodPost, "/anthropic/v1/messages", strings.NewReader(`{"model":"local-coder","messages":[{"role":"user","content":"`+bigPrompt+`"}]}`)))
+	if rg.Code != http.StatusBadRequest || !strings.Contains(rg.Body.String(), "/compact") {
+		t.Fatalf("expected context guard 400 with /compact hint, got %d %s", rg.Code, rg.Body.String())
+	}
+}
