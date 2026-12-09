@@ -298,7 +298,7 @@ func TestClientHeaderIgnoredForNonAdmin(t *testing.T) {
 	if got := cloudHits.Load(); got != 0 {
 		t.Fatalf("non-admin cloud hits = %d", got)
 	}
-	if got := rec.Header().Get("X-Tiiny-Served-By"); got != "big-model" {
+	if got := rec.Header().Get("X-Tiiny-Served-By"); got != "local:big-model" {
 		t.Fatalf("non-admin served-by = %q", got)
 	}
 }
@@ -362,7 +362,7 @@ func TestLocalServedByAndSmartModelResolution(t *testing.T) {
 	if rec.Code != http.StatusOK || receivedModel != "Qwen/local" {
 		t.Fatalf("local response = %d model=%q", rec.Code, receivedModel)
 	}
-	if got := rec.Header().Get("X-Tiiny-Served-By"); got != "Qwen/local" {
+	if got := rec.Header().Get("X-Tiiny-Served-By"); got != "local:Qwen/local" {
 		t.Fatalf("served-by = %q", got)
 	}
 }

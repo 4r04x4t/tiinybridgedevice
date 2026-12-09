@@ -1983,25 +1983,25 @@ func TestQ1SmartRoutingAndHeader(t *testing.T) {
 	// Short simple prompt -> routes to fast-helper
 	r1 := httptest.NewRecorder()
 	b.ServeHTTP(r1, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"tiiny-auto","messages":[{"role":"user","content":"hi"}]}`)))
-	if r1.Code != http.StatusOK || r1.Header().Get("X-Tiiny-Served-By") != "fast-helper" {
+	if r1.Code != http.StatusOK || r1.Header().Get("X-Tiiny-Served-By") != "local:fast-helper" {
 		t.Fatalf("expected fast-helper for short prompt, got code=%d header=%q", r1.Code, r1.Header().Get("X-Tiiny-Served-By"))
 	}
 
 	// Request with tools -> routes to big-model
 	r2 := httptest.NewRecorder()
 	b.ServeHTTP(r2, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"tiiny-auto","tools":[{"type":"function","function":{"name":"f"}}],"messages":[{"role":"user","content":"hi"}]}`)))
-	if r2.Code != http.StatusOK || r2.Header().Get("X-Tiiny-Served-By") != "big-model" {
+	if r2.Code != http.StatusOK || r2.Header().Get("X-Tiiny-Served-By") != "local:big-model" {
 		t.Fatalf("expected big-model for tools prompt, got code=%d header=%q", r2.Code, r2.Header().Get("X-Tiiny-Served-By"))
 	}
 	vision := httptest.NewRecorder()
 	b.ServeHTTP(vision, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"tiiny-auto","messages":[{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,AA=="}]}]}`)))
-	if vision.Code != http.StatusOK || vision.Header().Get("X-Tiiny-Served-By") != "vision-model" {
+	if vision.Code != http.StatusOK || vision.Header().Get("X-Tiiny-Served-By") != "local:vision-model" {
 		t.Fatalf("expected vision-model for image prompt, got code=%d header=%q", vision.Code, vision.Header().Get("X-Tiiny-Served-By"))
 	}
 	b.cfg.VisionModel = ""
 	visionFallback := httptest.NewRecorder()
 	b.ServeHTTP(visionFallback, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"tiiny-auto","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,AA=="}}]}]}`)))
-	if visionFallback.Code != http.StatusOK || visionFallback.Header().Get("X-Tiiny-Served-By") != "big-model" {
+	if visionFallback.Code != http.StatusOK || visionFallback.Header().Get("X-Tiiny-Served-By") != "local:big-model" {
 		t.Fatalf("expected default model for vision fallback, got code=%d header=%q", visionFallback.Code, visionFallback.Header().Get("X-Tiiny-Served-By"))
 	}
 	if len(gotModels) != 4 || gotModels[0] != "fast-helper" || gotModels[1] != "big-model" || gotModels[2] != "vision-model" || gotModels[3] != "big-model" {

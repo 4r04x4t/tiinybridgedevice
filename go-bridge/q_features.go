@@ -82,7 +82,7 @@ func (b *Bridge) resolveSmartModel(w http.ResponseWriter, r *http.Request, reqMa
 		}
 	}
 	if chosen != "" && w != nil {
-		w.Header().Set("X-Tiiny-Served-By", chosen)
+		w.Header().Set("X-Tiiny-Served-By", "local:"+chosen)
 	}
 	return chosen
 }
