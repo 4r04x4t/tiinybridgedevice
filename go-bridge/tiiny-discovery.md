@@ -228,3 +228,30 @@ Live testing installed the required `Qwen/Qwen3.5-9B` base and imported `huihui-
 6. Add TTS parameter compatibility for Base TTS models, especially omitting unsupported `voice`.
 7. Improve video job normalization and expose polling through the WebUI.
 8. Continue the endpoint inventory for `/manage/vault/kb/*`, keeping large Vault uploads streaming.
+
+## How to Download & Run Non-Store HuggingFace Models (Verified Results)
+
+There are two distinct paths for downloading models from HuggingFace without using the Tiiny Store:
+
+1. **Native NPU Importer (`POST /router/hf/import` / `/api/v1/models/import`):**
+   - Runs on the `48 GB` NPU (`LQ50-48GB`) and supports quantized/MoE models up to `120B` parameters, **but** Tiiny's backend strictly whitelists repos whose `base_model` matches one of the 6 published NPU toolkits (`Qwen3.6-35B-A3B`, `Qwen3.5-9B`, `Qwen3-4B-Instruct-2507`, `Z-Image-Turbo`, `FLUX.2-klein-4B`, `ERNIE-Image-Turbo`).
+   - Non-matching repos return `HTTP 400 MODEL_NOT_SUPPORTED` (`HF_BASE_MODEL_UNSUPPORTED`).
+
+2. **OpenWebUI / Ollama GGUF Fallback (`POST /router/hf/ollama/pull` + `/router/hf/ollama/chat`):**
+   - Downloads and runs **any single-file GGUF** from HuggingFace (`{"model": "hf.co/<owner>/<repo>[:quant]", "stream": true}`), regardless of architecture or `base_model`.
+   - **Important limits:**
+     - **Single-file GGUF only:** Sharded GGUF repos (e.g. `michaelwaves/amoral-gpt-oss-120b-Q4_K_M-gguf`) are rejected by the Ollama registry (`400: This repository only contains sharded GGUF files`).
+     - **32.1 GiB Host System RAM limit:** Ollama runs in host system RAM (`32.1 GiB` available), not the `48 GB` NPU memory. Models **<= ~30 GB** load and run reliably; models **> 32.1 GiB** fail to load (`HTTP 500`).
+     - **Tagging:** When pulling without a `:quant` tag, Ollama registers the model with `:latest` (e.g. `hf.co/owner/repo:latest`).
+
+### Live Multi-Model GGUF Test Matrix (`2026-12-08` / `2026-12-09`)
+
+| Model (`hf.co/...`) | Size | Pull | Chat / Inference | Notes |
+|---|---|---|---|---|
+| `bartowski/Llama-3.2-1B-Instruct-GGUF:Q4_K_M` | 0.75 GB | PASS (`200`) | **PASS** (`200`, `3.2s`) | Replied `"OK"` |
+| `Qwen/Qwen3-30B-A3B-GGUF:Q4_K_M` | 17.28 GB | PASS (`200`) | **PASS** (`200`) | Replied `"OK"` |
+| `pranil00/ONIX-deepseek-coder-33b-instruct-GGUF:latest` | 18.57 GB | PASS (`200`) | **PASS** (`200`, `125.0s`) | Replied `"OK"` |
+| `michaelwaves/amoral-gpt-oss-120b-Q4_K_M-gguf` | ~65 GB | FAIL (`400`) | — | Sharded GGUF rejected |
+| `Unrestricted/GPTOSS-120B-Uncensored-HauhauCS-Aggressive:latest` | 60.88 GB | PASS (`200`) | FAIL (`500`) | Exceeds `32.1 GiB` RAM / unable to load |
+| `v3gax/Qwen3-Coder-Next-Uncensored-CYBER-Q6-GGUF:latest` | 61.12 GB | PASS (`200`) | FAIL (`500`) | Requires `63.0 GiB` > `32.1 GiB` RAM |
+| `staccs/DeepSeek-V4.1-Flash-1017-abliterated-pqhaz-lecore-vq11cal-GGUF:latest` | 96.32 GB | PASS (`200`) | FAIL (`500`) | Exceeds `32.1 GiB` RAM / unable to load |
