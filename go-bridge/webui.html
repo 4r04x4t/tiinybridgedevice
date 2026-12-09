@@ -1624,10 +1624,13 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         const bStop = document.createElement('button'); bStop.className = 'sec'; bStop.style.cssText = 'margin:0;padding:3px 8px;font-size:11px'; bStop.textContent = 'Stop';
         bStop.onclick = () => { document.getElementById('webappName').value = k; controlWebApp('stop'); };
         btns.append(bStart, bStop);
-        if (st?.port) {
-          const openA = document.createElement('a'); openA.href = `/webapp/${st.port}/`; openA.target = '_blank';
+        if (st?.port && String(st.port) !== '9891' && !k.includes('openwebui')) {
+          const openA = document.createElement('a'); openA.href = `/webapp/${st.port}/`; openA.target = '_blank'; openA.rel = 'noopener noreferrer';
           openA.style.cssText = 'color:var(--accent);font-size:11px;font-weight:700;text-decoration:none'; openA.textContent = 'Open :' + st.port;
           btns.appendChild(openA);
+        } else if (st?.port) {
+          const priv = document.createElement('span'); priv.className = 'badge'; priv.textContent = 'Private :' + st.port;
+          btns.appendChild(priv);
         }
         row.appendChild(btns); box.appendChild(row);
       });

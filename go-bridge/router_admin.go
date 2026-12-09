@@ -683,6 +683,17 @@ func (b *Bridge) handleWebAppPortProxy(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(`{"error":"invalid_port","message":"Use /webapp/<port>/..."}`)))
 		return
 	}
+	if port == 9891 || fmt.Sprintf("%d", port) == b.ollamaPort() {
+		recordAudit(r, "openwebui_proxy_block", "denied", r.URL.Path)
+		writeJSON(w, http.StatusForbidden, map[string]any{
+			"error": map[string]any{
+				"message": "OpenWebUI (:9891) is a private backend of the bridge",
+				"type":    "permission_error",
+				"code":    "openwebui_private",
+			},
+		})
+		return
+	}
 	active := b.activeDeviceURL()
 	if active == nil {
 		w.Header().Set("Content-Type", "application/json")

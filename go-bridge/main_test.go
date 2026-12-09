@@ -1528,3 +1528,68 @@ func TestSecurityAuditPresetAndKaliProfile(t *testing.T) {
 		t.Fatalf("security_audit preset failed: code=%d body=%s", tgRec.Code, tgRec.Body.String())
 	}
 }
+
+func TestOpenWebUIPrivateAndCredRotation(t *testing.T) {
+	rotated := false
+	lockdown := false
+	owuiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/auths/signin":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"token":"rot-tok"}`))
+		case "/api/v1/auths/update/password":
+			rotated = true
+			w.WriteHeader(http.StatusOK)
+		case "/api/v1/auths/admin/config":
+			lockdown = true
+			w.WriteHeader(http.StatusOK)
+		case "/ollama/api/tags":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"models":[]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer owuiSrv.Close()
+	u, _ := url.Parse(owuiSrv.URL)
+
+	b, err := newBridge(Config{
+		DeviceIP:                   u.Hostname(),
+		OllamaPort:                 u.Port(),
+		BridgeToken:                "admin-tok",
+		ClientTokens:               "codex=client-tok",
+		OpenWebUIBootstrapEmail:    "boot@example.invalid",
+		OpenWebUIBootstrapPassword: "boot-pass-only-test",
+		OpenAIUpstream:             "http://127.0.0.1:1/v1",
+		AnthropicUp:                "http://127.0.0.1:1",
+		OllamaUp:                   "http://127.0.0.1:1",
+		Timeout:                    2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+	defer os.Remove(openWebUICredFilePath())
+
+	for _, tok := range []string{"", "client-tok", "admin-tok"} {
+		req := httptest.NewRequest(http.MethodGet, "/webapp/9891/", nil)
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		rec := httptest.NewRecorder()
+		b.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden && rec.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 403/401 on /webapp/9891/, got %d", rec.Code)
+		}
+		if tok == "admin-tok" && (rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "openwebui_private")) {
+			t.Fatalf("expected 403 openwebui_private for admin, got %d %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	reqM := httptest.NewRequest(http.MethodGet, "/router/hf/ollama/models", nil)
+	reqM.Header.Set("Authorization", "Bearer admin-tok")
+	recM := httptest.NewRecorder()
+	b.ServeHTTP(recM, reqM)
+	if recM.Code != http.StatusOK || !rotated || !lockdown {
+		t.Fatalf("expected bootstrap rotation & lockdown: code=%d rotated=%v lockdown=%v", recM.Code, rotated, lockdown)
+	}
+}

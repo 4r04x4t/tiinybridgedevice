@@ -66,5 +66,5 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | O1-O5 | Self-healing & panic recovery | `EXTENSION-PROPOSAL-VISION.md#Part O` | todo | — | — | — | `goSafe`, remove client-cred login, 401 refresh, circuit breaker |
 | P-DEV | `verify.sh`, CI, agent pointers | `EXTENSION-PROPOSAL-VISION.md#P-DEV` | todo | — | — | — | `scripts/verify.sh`, `.github/workflows/ci.yml`, `CLAUDE.md`/`GEMINI.md` |
 | Q1-Q8 | Smart routing, JSON repair, FIM | `EXTENSION-PROPOSAL-VISION.md#Part Q` | todo | — | — | Live `json_schema` | `tiiny-auto`, `json_schema` repair, `/v1/fim/completions` |
-| R1-R5 (Part R) | OpenWebUI bridge-only private | `EXTENSION-PROPOSAL-VISION.md#Part R` | todo | — | — | Live `:9891` 403 check | Block `/webapp/9891/*`, bridge-owned cred rotation |
+| R1-R5 (Part R) | OpenWebUI bridge-only private | `EXTENSION-PROPOSAL-VISION.md#Part R` | done | `pending` | `TestOpenWebUIPrivateAndCredRotation` | Live `:9891` 403 check | `:9891` blocked (`403 openwebui_private`), bootstrap rotation + `ENABLE_SIGNUP=false` |
 | R-RES (R1-R4) | Deep research engine | `EXTENSION-PROPOSAL.md#R1` | todo | — | — | Live `/router/research` | `go-bridge/research.go` + WebUI/CLI/Telegram |

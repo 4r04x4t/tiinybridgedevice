@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
@@ -43,11 +46,97 @@ type ollamaChatRequest struct {
 	Stream   *bool            `json:"stream"`
 }
 
+func openWebUICredFilePath() string {
+	const dir = "/etc/tiiny-bridge/state"
+	if err := os.MkdirAll(dir, 0700); err == nil {
+		return dir + "/openwebui.cred"
+	}
+	return "/tmp/tiiny-bridge-openwebui.cred"
+}
+
+func (b *Bridge) loadOpenWebUICreds() (string, string) {
+	if strings.TrimSpace(b.cfg.OpenWebUIEmail) != "" && b.cfg.OpenWebUIPassword != "" {
+		return strings.TrimSpace(b.cfg.OpenWebUIEmail), b.cfg.OpenWebUIPassword
+	}
+	if raw, err := os.ReadFile(openWebUICredFilePath()); err == nil {
+		var saved struct {
+			Email    string `json:"email"`
+			Password string `json:"password"`
+		}
+		if json.Unmarshal(raw, &saved) == nil && saved.Email != "" && saved.Password != "" {
+			return saved.Email, saved.Password
+		}
+	}
+	return "", ""
+}
+
+func (b *Bridge) rotateOpenWebUIBootstrap(ctx context.Context, base *url.URL) (string, string, error) {
+	bEmail := strings.TrimSpace(b.cfg.OpenWebUIBootstrapEmail)
+	bPass := b.cfg.OpenWebUIBootstrapPassword
+	if bEmail == "" || bPass == "" {
+		return "", "", &upstreamStatusError{status: http.StatusServiceUnavailable, message: "OpenWebUI credentials not configured (set OPENWEBUI_BOOTSTRAP_EMAIL/PASSWORD or OPENWEBUI_EMAIL/PASSWORD in secrets.env)"}
+	}
+	body, _ := json.Marshal(map[string]string{"email": bEmail, "password": bPass})
+	status, raw, err := b.callDevice(ctx, base, http.MethodPost, "/api/v1/auths/signin", base.Host, body)
+	if err != nil || status >= 400 {
+		return "", "", &upstreamStatusError{status: http.StatusBadGateway, message: "OpenWebUI bootstrap sign-in failed"}
+	}
+	var res struct {
+		Token string `json:"token"`
+	}
+	if json.Unmarshal(raw, &res) != nil || res.Token == "" {
+		return "", "", &upstreamStatusError{status: http.StatusBadGateway, message: "OpenWebUI bootstrap did not return token"}
+	}
+	rnd := make([]byte, 24)
+	_, _ = rand.Read(rnd)
+	newPass := hex.EncodeToString(rnd)
+
+	updBody, _ := json.Marshal(map[string]string{"password": bPass, "new_password": newPass})
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, joinUpstreamURL(base, "/api/v1/auths/update/password", ""), strings.NewReader(string(updBody)))
+	req.Host = base.Host
+	req.Header.Set("Authorization", "Bearer "+res.Token)
+	req.Header.Set("Content-Type", "application/json")
+	if uResp, uErr := b.httpClient.Do(req); uErr == nil {
+		_ = uResp.Body.Close()
+		if uResp.StatusCode < 400 {
+			credBytes, _ := json.Marshal(map[string]string{"email": bEmail, "password": newPass})
+			_ = os.WriteFile(openWebUICredFilePath(), credBytes, 0600)
+			recordAudit(nil, "openwebui_cred_rotate", "ok", "")
+			return bEmail, newPass, nil
+		}
+	}
+	return bEmail, bPass, nil
+}
+
+func (b *Bridge) enforceOpenWebUILockdown(ctx context.Context, base *url.URL, tok string) {
+	cfgBody, _ := json.Marshal(map[string]any{"ENABLE_SIGNUP": false, "DEFAULT_USER_ROLE": "pending"})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, joinUpstreamURL(base, "/api/v1/auths/admin/config", ""), strings.NewReader(string(cfgBody)))
+	if err != nil {
+		return
+	}
+	req.Host = base.Host
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Content-Type", "application/json")
+	if resp, err := b.httpClient.Do(req); err == nil {
+		_ = resp.Body.Close()
+	}
+}
+
 func (b *Bridge) openWebUIToken(ctx context.Context, base *url.URL) (string, error) {
-	email := strings.TrimSpace(b.cfg.OpenWebUIEmail)
-	password := b.cfg.OpenWebUIPassword
+	b.owuiMu.Lock()
+	cachedTok := b.owuiSessionToken
+	b.owuiMu.Unlock()
+	if cachedTok != "" {
+		return cachedTok, nil
+	}
+
+	email, password := b.loadOpenWebUICreds()
 	if email == "" || password == "" {
-		return "", &upstreamStatusError{status: http.StatusServiceUnavailable, message: "OpenWebUI credentials not configured (set OPENWEBUI_EMAIL and OPENWEBUI_PASSWORD in /etc/tiiny-bridge/secrets.env)"}
+		var rErr error
+		email, password, rErr = b.rotateOpenWebUIBootstrap(ctx, base)
+		if rErr != nil {
+			return "", rErr
+		}
 	}
 	body, err := json.Marshal(map[string]string{"email": email, "password": password})
 	if err != nil {
@@ -58,6 +147,9 @@ func (b *Bridge) openWebUIToken(ctx context.Context, base *url.URL) (string, err
 		return "", err
 	}
 	if status >= 400 {
+		b.owuiMu.Lock()
+		b.owuiAuthOK = false
+		b.owuiMu.Unlock()
 		return "", &upstreamStatusError{status: status, message: string(raw)}
 	}
 	var response struct {
@@ -66,6 +158,11 @@ func (b *Bridge) openWebUIToken(ctx context.Context, base *url.URL) (string, err
 	if err := json.Unmarshal(raw, &response); err != nil || response.Token == "" {
 		return "", &upstreamStatusError{status: http.StatusBadGateway, message: "OpenWebUI did not return an access token"}
 	}
+	b.owuiMu.Lock()
+	b.owuiSessionToken = response.Token
+	b.owuiAuthOK = true
+	b.owuiMu.Unlock()
+	b.enforceOpenWebUILockdown(ctx, base, response.Token)
 	return response.Token, nil
 }
 

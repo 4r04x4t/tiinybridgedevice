@@ -39,6 +39,9 @@ elif command -v ss >/dev/null 2>&1; then
     ss -lnptuw 2>/dev/null | grep -E ":11435|:80|:5555|:39217|:39218" || echo "No bridge ports listening yet."
 fi
 
+echo "=== 4. Checking Tiiny isolation (Part R4) ==="
+echo "INFO: Connect Tiiny via USB (/30) or isolated SSID; ensure LAN/WAN cannot reach Tiiny :9891 directly."
+
 if [ "$FAIL" -ne 0 ]; then
     echo "PREFLIGHT FAILED: fix WAN firewall rules before connecting to LAN/WAN!" >&2
     exit 1

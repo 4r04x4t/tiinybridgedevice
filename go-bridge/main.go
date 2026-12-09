@@ -36,8 +36,10 @@ type Config struct {
 	OllamaUp             string
 	OllamaPort           string
 	OllamaMaxModelGB     int
-	OpenWebUIEmail       string
-	OpenWebUIPassword    string
+	OpenWebUIEmail             string
+	OpenWebUIPassword          string
+	OpenWebUIBootstrapEmail    string
+	OpenWebUIBootstrapPassword string
 	AllowPrivateURLs     bool
 	AllowWANAdmin        bool
 	ComputePlan          string
@@ -90,9 +92,11 @@ type Bridge struct {
 	npuSem       chan struct{}
 	adminSem     chan struct{}
 	pullSem      chan struct{}
-	owuiMu       sync.Mutex
-	owuiKnownUp  time.Time
-	owuiStarting chan struct{}
+	owuiMu           sync.Mutex
+	owuiKnownUp      time.Time
+	owuiStarting     chan struct{}
+	owuiSessionToken string
+	owuiAuthOK       bool
 	tokens       *TokenStats
 	auth       *AuthStore
 	httpClient *http.Client
@@ -818,6 +822,7 @@ func (b *Bridge) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 	b.owuiMu.Lock()
 	owuiUp := time.Now().Before(b.owuiKnownUp)
+	owuiAuthOK := b.owuiAuthOK
 	b.owuiMu.Unlock()
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -825,6 +830,7 @@ func (b *Bridge) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"repo_url":           projectRepoURL,
 		"clock_sane":         isClockSane(),
 		"openwebui_up":       owuiUp,
+		"openwebui_auth_ok":  owuiAuthOK,
 		"free_ram_kb":        readFreeRAMKB(),
 		"last_error":         lastErrorLogLine(),
 		"npu_busy":           npuBusy,
@@ -1853,6 +1859,8 @@ func main() {
 	flag.IntVar(&cfg.OllamaMaxModelGB, "ollama-max-model-gb", 30, "Max Ollama GGUF model size in GB before preflight rejects")
 	flag.StringVar(&cfg.OpenWebUIEmail, "openwebui-email", os.Getenv("OPENWEBUI_EMAIL"), "Rotated OpenWebUI account email (store in /etc/tiiny-bridge/secrets.env)")
 	flag.StringVar(&cfg.OpenWebUIPassword, "openwebui-password", os.Getenv("OPENWEBUI_PASSWORD"), "Rotated OpenWebUI account password (store in /etc/tiiny-bridge/secrets.env)")
+	flag.StringVar(&cfg.OpenWebUIBootstrapEmail, "openwebui-bootstrap-email", os.Getenv("OPENWEBUI_BOOTSTRAP_EMAIL"), "One-time OpenWebUI bootstrap email for automatic credential rotation")
+	flag.StringVar(&cfg.OpenWebUIBootstrapPassword, "openwebui-bootstrap-password", os.Getenv("OPENWEBUI_BOOTSTRAP_PASSWORD"), "One-time OpenWebUI bootstrap password for automatic credential rotation")
 	flag.BoolVar(&cfg.AllowPrivateURLs, "allow-private-urls", false, "Allow private/LAN URLs in pull-url (disabled by default for SSRF protection)")
 	flag.StringVar(&cfg.ComputePlan, "compute-plan", os.Getenv("TIINY_COMPUTE_PLAN"), "Dual compute pool config (e.g. npu=Qwen/Qwen3-Coder-Next,cpu=hf.co/bartowski/Llama-3.2-1B-Instruct-GGUF:Q4_K_M)")
 	flag.StringVar(&cfg.TiinyAPIKey, "tiiny-key", os.Getenv("TIINY_API_KEY"), "Tiiny API key (optional fallback/injection)")
