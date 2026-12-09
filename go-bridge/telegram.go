@@ -320,6 +320,7 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 			"Status & Diagnostics: /status /health /selftest /logs /router /npu /sysstatus /sysinfo",
 			"Devices: /devices /use_device <ip>",
 			"Models: /models /running /load <id> /unload <id> /unload_all /interrupt /autostart [id|off]",
+			"Routing: /route [local|cloud|auto] [duration]",
 			"HF-GGUF: /hf_models /hf_pull <hf.co/...> /hf_del <id> /hf_ask <model> <prompt>",
 			"Config: /client_config <codex|claude|opencode> [model]",
 			"AI & Media: /ask <p> /web <q> /img <p> /tts <text> /embed <text> (or send Photo=OCR, Voice=ASR)",
@@ -354,6 +355,9 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 
 	case strings.HasPrefix(text, "/wifi_connect "):
 		b.tgHandleWifiConnect(ctx, tgClient, chatID, msg.MessageID, strings.TrimSpace(strings.TrimPrefix(text, "/wifi_connect ")))
+
+	case text == "/route" || strings.HasPrefix(text, "/route "):
+		b.handleTGRouteCommand(ctx, tgClient, chatID, text)
 
 	case text == "/unload_all" || text == "/tiiny_reboot" || text == "/tiiny_shutdown" || text == "/power off" || text == "/restart" || text == "/router_wifi off":
 		b.tgRequestConfirm(ctx, tgClient, chatID, text)
@@ -528,12 +532,16 @@ func (b *Bridge) tgChat(ctx context.Context, prompt string) string {
 		"messages": []map[string]string{{"role": "user", "content": prompt}},
 		"stream":   false,
 	})
-	code, raw, err := b.tgCallTiiny(ctx, http.MethodPost, "/v1/chat/completions", b.openaiURL.Host, reqBody)
-	if err != nil {
-		return "Tiiny hiba: " + err.Error()
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(reqBody)).WithContext(ctx)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Tiiny-Client", "telegram")
+	if b.cfg.BridgeToken != "" {
+		req.Header.Set("Authorization", "Bearer "+b.cfg.BridgeToken)
 	}
-	if code >= 400 {
-		return fmt.Sprintf("HTTP %d: %s", code, string(raw))
+	rec := httptest.NewRecorder()
+	b.ServeHTTP(rec, req)
+	if rec.Code >= 400 {
+		return fmt.Sprintf("HTTP %d: %s", rec.Code, strings.TrimSpace(rec.Body.String()))
 	}
 	var resp struct {
 		Choices []struct {
@@ -542,7 +550,7 @@ func (b *Bridge) tgChat(ctx context.Context, prompt string) string {
 			} `json:"message"`
 		} `json:"choices"`
 	}
-	if err := json.Unmarshal(raw, &resp); err != nil || len(resp.Choices) == 0 {
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || len(resp.Choices) == 0 {
 		return "Érvénytelen válasz a modelltől."
 	}
 	return resp.Choices[0].Message.Content

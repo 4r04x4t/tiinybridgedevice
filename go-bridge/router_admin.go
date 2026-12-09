@@ -80,6 +80,8 @@ var secretEnvKeys = map[string]bool{
 	"DYNDNS_TOKEN":            true,
 	"OPENWEBUI_EMAIL":         true,
 	"OPENWEBUI_PASSWORD":      true,
+	"CLOUD_OPENAI_API_KEY":    true,
+	"CLOUD_ANTHROPIC_API_KEY": true,
 }
 
 func persistSecretsEnvFile(updates map[string]string) error {

@@ -1,0 +1,206 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func newRouteTestBridge(t *testing.T, cfg Config) *Bridge {
+	t.Helper()
+	if cfg.OpenAIUpstream == "" {
+		cfg.OpenAIUpstream = "http://127.0.0.1:1/v1"
+	}
+	if cfg.AnthropicUp == "" {
+		cfg.AnthropicUp = "http://127.0.0.1:1"
+	}
+	if cfg.OllamaUp == "" {
+		cfg.OllamaUp = "http://127.0.0.1:1"
+	}
+	if cfg.Timeout == 0 {
+		cfg.Timeout = time.Second
+	}
+	bridge, err := newBridge(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bridge
+}
+
+func TestRouteModeValidationAndAdminErrors(t *testing.T) {
+	bridge := newRouteTestBridge(t, Config{BridgeToken: "admin-token"})
+
+	post := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/router/route", strings.NewReader(body))
+		req.RemoteAddr = "192.168.1.10:1234"
+		req.Header.Set("Authorization", "Bearer admin-token")
+		rec := httptest.NewRecorder()
+		bridge.ServeHTTP(rec, req)
+		return rec
+	}
+
+	invalid := post(`{"client":"codex","mode":"remote"}`)
+	if invalid.Code != http.StatusBadRequest || !strings.Contains(invalid.Body.String(), `"error"`) {
+		t.Fatalf("invalid mode = %d %s", invalid.Code, invalid.Body.String())
+	}
+	invalidDuration := post(`{"client":"codex","mode":"local","for":"later"}`)
+	if invalidDuration.Code != http.StatusBadRequest {
+		t.Fatalf("invalid duration = %d %s", invalidDuration.Code, invalidDuration.Body.String())
+	}
+
+	methodReq := httptest.NewRequest(http.MethodPut, "/router/route", nil)
+	methodReq.RemoteAddr = "192.168.1.10:1234"
+	methodReq.Header.Set("Authorization", "Bearer admin-token")
+	methodRec := httptest.NewRecorder()
+	bridge.ServeHTTP(methodRec, methodReq)
+	if methodRec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("method status = %d", methodRec.Code)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(methodRec.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := payload["error"].(map[string]any); !ok {
+		t.Fatalf("405 not OpenAI error shape: %s", methodRec.Body.String())
+	}
+
+	clientReq := httptest.NewRequest(http.MethodGet, "/router/route", nil)
+	clientReq.RemoteAddr = "192.168.1.10:1234"
+	clientReq.Header.Set("Authorization", "Bearer client-token")
+	clientRec := httptest.NewRecorder()
+	bridge.ServeHTTP(clientRec, clientReq)
+	if clientRec.Code != http.StatusUnauthorized {
+		t.Fatalf("admin route accepted non-admin token: %d", clientRec.Code)
+	}
+}
+
+func TestRouteModeCloudStreamsWithoutForwardingClientCredential(t *testing.T) {
+	var receivedAuth, receivedKey string
+	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		receivedAuth = r.Header.Get("Authorization")
+		receivedKey = r.Header.Get("x-api-key")
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"delta\":\"one\"}\n\n"))
+	}))
+	defer cloud.Close()
+
+	bridge := newRouteTestBridge(t, Config{
+		CloudAnthropicUpstream: cloud.URL,
+		CloudAnthropicAPIKey:   "bridge-cloud-key",
+	})
+	if _, err := bridge.routes.Set("claude", routeModeCloud, ""); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/anthropic/v1/messages", strings.NewReader(`{"model":"claude","messages":[],"stream":true}`))
+	req.Header.Set("X-Tiiny-Client", "claude")
+	req.Header.Set("Authorization", "Bearer subscription-oauth")
+	rec := httptest.NewRecorder()
+	bridge.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "delta") {
+		t.Fatalf("cloud stream = %d %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("X-Tiiny-Served-By"); got != "cloud:anthropic" {
+		t.Fatalf("served-by = %q", got)
+	}
+	if receivedAuth != "" || receivedKey != "bridge-cloud-key" {
+		t.Fatalf("cloud credentials leaked/wrong: auth=%q key=%q", receivedAuth, receivedKey)
+	}
+}
+
+func TestRouteModeCloudRecordsNonStreamingUsage(t *testing.T) {
+	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}`))
+	}))
+	defer cloud.Close()
+	bridge := newRouteTestBridge(t, Config{
+		CloudOpenAIUpstream: cloud.URL,
+		CloudOpenAIAPIKey:   "openai-key",
+	})
+	_, _ = bridge.routes.Set("codex", routeModeCloud, "")
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"gpt","stream":false}`))
+	req.Header.Set("X-Tiiny-Client", "codex")
+	rec := httptest.NewRecorder()
+	bridge.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("cloud response = %d %s", rec.Code, rec.Body.String())
+	}
+	stats := bridge.tokens.Snapshot()
+	if stats["total_tokens"] != 5 {
+		t.Fatalf("usage = %#v", stats)
+	}
+}
+
+func TestLocalServedByAndSmartModelResolution(t *testing.T) {
+	var receivedModel string
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Model string `json:"model"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		receivedModel = body.Model
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[]}`))
+	}))
+	defer local.Close()
+	bridge := newRouteTestBridge(t, Config{
+		OpenAIUpstream: local.URL + "/v1",
+		DefaultModel:   "Qwen/local",
+	})
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"tiiny-auto"}`))
+	req.Header.Set("X-Tiiny-Client", "codex")
+	rec := httptest.NewRecorder()
+	bridge.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || receivedModel != "Qwen/local" {
+		t.Fatalf("local response = %d model=%q", rec.Code, receivedModel)
+	}
+	if got := rec.Header().Get("X-Tiiny-Served-By"); got != "local:Qwen/local" {
+		t.Fatalf("served-by = %q", got)
+	}
+}
+
+func TestLongestModelAliasPrefixWins(t *testing.T) {
+	payload := map[string]any{"model": "org/special/model"}
+	changed := rewriteModelInMap(payload, "org/*=generic,org/special/*=specific,*=fallback", "")
+	if !changed || payload["model"] != "specific" {
+		t.Fatalf("alias result = changed=%v model=%v", changed, payload["model"])
+	}
+}
+
+func TestMCPRouteSetRejectsInvalidInput(t *testing.T) {
+	bridge := newRouteTestBridge(t, Config{})
+	result := bridge.executeMCPTool(context.Background(), "route_set", map[string]any{
+		"client": "codex",
+		"mode":   "cloudish",
+		"for":    "1h",
+	})
+	if result["isError"] != true {
+		t.Fatalf("invalid MCP route was accepted: %s", fmt.Sprint(result))
+	}
+	result = bridge.executeMCPTool(context.Background(), "route_set", map[string]any{
+		"client": "codex",
+		"mode":   "cloud",
+		"for":    "eventually",
+	})
+	if result["isError"] != true {
+		t.Fatalf("invalid MCP duration was accepted: %s", fmt.Sprint(result))
+	}
+}
+
+func TestTelegramRouteRejectsInvalidMode(t *testing.T) {
+	bridge := newRouteTestBridge(t, Config{})
+	bridge.handleTGRouteCommand(context.Background(), bridge.httpClient, 42, "/route sideways")
+	if got := bridge.routes.Get("telegram").Mode; got != routeModeLocal {
+		t.Fatalf("invalid Telegram mode changed route: %s", got)
+	}
+	bridge.handleTGRouteCommand(context.Background(), bridge.httpClient, 42, "/route cloud 15m")
+	if got := bridge.routes.Get("telegram").Mode; got != routeModeLocal {
+		t.Fatalf("cloud route changed before confirmation: %s", got)
+	}
+}

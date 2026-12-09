@@ -202,6 +202,29 @@ func runRemoteCLI(baseURL, token string, args []string) int {
 			c, b, e := do(http.MethodGet, "/router/client-config"+q, nil)
 			return cliResult{c, b, e}, -1
 		}},
+		"route": {usage: "route [client [local|cloud|auto] [duration]]", run: func(do func(string, string, any) (int, []byte, error), r []string) (cliResult, int) {
+			if len(r) == 0 {
+				c, b, e := do(http.MethodGet, "/router/route", nil)
+				return cliResult{c, b, e}, -1
+			}
+			if len(r) == 1 {
+				c, b, e := do(http.MethodGet, "/router/route?client="+url.QueryEscape(r[0]), nil)
+				return cliResult{c, b, e}, -1
+			}
+			if len(r) > 3 {
+				return cliResult{}, 2
+			}
+			mode, err := normalizeRouteMode(r[1])
+			if err != nil {
+				return cliResult{code: http.StatusBadRequest, raw: []byte(err.Error())}, -1
+			}
+			body := map[string]any{"client": r[0], "mode": mode}
+			if len(r) == 3 {
+				body["for"] = r[2]
+			}
+			c, b, e := do(http.MethodPost, "/router/route", body)
+			return cliResult{c, b, e}, -1
+		}},
 		"power": {run: func(do func(string, string, any) (int, []byte, error), r []string) (cliResult, int) {
 			if len(r) == 0 {
 				c, b, e := do(http.MethodGet, "/api/v1/sys/ac_power/", nil)
@@ -263,6 +286,7 @@ Commands:
   hf-models | hf-pull <hf.co/owner/repo> | hf-del <id> | hf-upload <file.gguf> <name>
   ask <model> <prompt...> | modeltest <suite> <m1,m2>
   client-config <codex|claude|opencode|mcp> [model]
+  route [client [local|cloud|auto] [duration]]
   power [on|off] | apps | webapp-start <name> | webapp-stop <name>`)
 }
 
@@ -353,4 +377,3 @@ func runCLIUploadGGUF(baseURL, token, filePath, modelName string) int {
 	}
 	return 0
 }
-

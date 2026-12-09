@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -24,69 +25,73 @@ import (
 )
 
 type Config struct {
-	ListenAddr           string
-	LocalDomain          string
-	OfflineMode          bool
-	LanPassthrough       bool
-	TailscaleOnly        bool
-	DeviceIP             string
-	WifiIP               string
-	OpenAIUpstream       string
-	AnthropicUp          string
-	OllamaUp             string
-	OllamaPort           string
-	OllamaMaxModelGB     int
-	OpenWebUIEmail       string
-	OpenWebUIPassword    string
-	AllowPrivateURLs     bool
-	AllowWANAdmin        bool
-	ComputePlan          string
-	TiinyAPIKey          string
-	TiinyPassword        string
-	BridgeToken          string
-	ClientTokens         string
-	ResponsesMode        string
-	PinnedModel          string
-	PinInterval          time.Duration
-	PinForceReload       bool
-	WebTools             bool
-	MaxOutputTokens      int
-	MaxContextChars      int
-	ModelMap             string
-	DefaultModel         string
-	HelperModel          string
-	Timeout              time.Duration
-	TLSCert              string
-	TLSKey               string
-	TLSAuto              bool
-	DynDNSProvider       string
-	DynDNSDomain         string
-	DynDNSToken          string
-	DynDNSInterval       time.Duration
-	IdleUnloadMinutes    int
-	TGToken              string
-	TGAllowedUsers       string
-	TGModel              string
-	TGMode               string
-	TGWebhookSecret      string
-	TiinyOSCompat        bool
-	TiinyOSUDPAddr       string
-	TiinyOSDiscoveryAddr string
-	TiinyOSHTTPAddr      string
-	TiinyOSUpgradeAddr   string
-	MCPStdio             bool
-	MCPURL               string
-	Debug                bool
+	ListenAddr             string
+	LocalDomain            string
+	OfflineMode            bool
+	LanPassthrough         bool
+	TailscaleOnly          bool
+	DeviceIP               string
+	WifiIP                 string
+	OpenAIUpstream         string
+	AnthropicUp            string
+	OllamaUp               string
+	CloudOpenAIUpstream    string
+	CloudAnthropicUpstream string
+	CloudOpenAIAPIKey      string
+	CloudAnthropicAPIKey   string
+	OllamaPort             string
+	OllamaMaxModelGB       int
+	OpenWebUIEmail         string
+	OpenWebUIPassword      string
+	AllowPrivateURLs       bool
+	AllowWANAdmin          bool
+	ComputePlan            string
+	TiinyAPIKey            string
+	TiinyPassword          string
+	BridgeToken            string
+	ClientTokens           string
+	ResponsesMode          string
+	PinnedModel            string
+	PinInterval            time.Duration
+	PinForceReload         bool
+	WebTools               bool
+	MaxOutputTokens        int
+	MaxContextChars        int
+	ModelMap               string
+	DefaultModel           string
+	HelperModel            string
+	Timeout                time.Duration
+	TLSCert                string
+	TLSKey                 string
+	TLSAuto                bool
+	DynDNSProvider         string
+	DynDNSDomain           string
+	DynDNSToken            string
+	DynDNSInterval         time.Duration
+	IdleUnloadMinutes      int
+	TGToken                string
+	TGAllowedUsers         string
+	TGModel                string
+	TGMode                 string
+	TGWebhookSecret        string
+	TiinyOSCompat          bool
+	TiinyOSUDPAddr         string
+	TiinyOSDiscoveryAddr   string
+	TiinyOSHTTPAddr        string
+	TiinyOSUpgradeAddr     string
+	MCPStdio               bool
+	MCPURL                 string
+	Debug                  bool
 }
 
 type Bridge struct {
-	cfg        Config
-	openaiURL  *url.URL
-	anthroURL  *url.URL
-	ollamaURL  *url.URL
-	deviceURL  *url.URL
-	wifiURL    *url.URL
-	state      *TransportState
+	cfg          Config
+	openaiURL    *url.URL
+	anthroURL    *url.URL
+	ollamaURL    *url.URL
+	deviceURL    *url.URL
+	wifiURL      *url.URL
+	state        *TransportState
 	npuSem       chan struct{}
 	adminSem     chan struct{}
 	pullSem      chan struct{}
@@ -94,8 +99,9 @@ type Bridge struct {
 	owuiKnownUp  time.Time
 	owuiStarting chan struct{}
 	tokens       *TokenStats
-	auth       *AuthStore
-	httpClient *http.Client
+	auth         *AuthStore
+	routes       *ClientRouteStore
+	httpClient   *http.Client
 }
 
 func newBridge(cfg Config) (*Bridge, error) {
@@ -148,6 +154,7 @@ func newBridge(cfg Config) (*Bridge, error) {
 		wifiURL:    wu,
 		state:      &TransportState{activeTransport: "default"},
 		tokens:     &TokenStats{},
+		routes:     newClientRouteStore(),
 		npuSem:     make(chan struct{}, 1),
 		adminSem:   make(chan struct{}, 2),
 		pullSem:    make(chan struct{}, 1),
@@ -610,6 +617,9 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/router/client-config":
 		b.handleRouterClientConfig(w, r)
 		return
+	case "/router/route":
+		b.handleRouterRoute(w, r)
+		return
 	case "/router/time":
 		b.handleRouterTime(w, r)
 		return
@@ -685,6 +695,9 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(r.URL.Path, "/webapp/") {
 		b.handleWebAppPortProxy(w, r)
+		return
+	}
+	if b.applyLocalRouteAndCloudPassthrough(w, r, start) {
 		return
 	}
 
@@ -972,6 +985,13 @@ func isGuardrailPath(path string) bool {
 
 func (b *Bridge) prepareInferenceMap(r *http.Request, reqMap map[string]any) bool {
 	changed := false
+	if requested, _ := reqMap["model"].(string); requested != "" {
+		resolved := b.resolveSmartModel(requested)
+		if resolved != requested {
+			reqMap["model"] = resolved
+			changed = true
+		}
+	}
 	if b.cfg.HelperModel != "" {
 		curM, _ := reqMap["model"].(string)
 		if strings.EqualFold(r.Header.Get("X-Tiiny-Helper"), "true") || strings.EqualFold(curM, "helper") || strings.EqualFold(curM, "fast") {
@@ -1061,7 +1081,11 @@ func (b *Bridge) ollamaPort() string {
 
 func (b *Bridge) resolveInferenceTarget(model, reqPath string) (targetURL, hostHeader, authKind string) {
 	trimmed := strings.TrimSpace(model)
-	for _, route := range inferencePrefixRoutes {
+	routes := append([]inferencePrefixRoute(nil), inferencePrefixRoutes...)
+	sort.SliceStable(routes, func(i, j int) bool {
+		return len(routes[i].prefix) > len(routes[j].prefix)
+	})
+	for _, route := range routes {
 		if strings.HasPrefix(trimmed, route.prefix) && (strings.Contains(reqPath, "chat/completions") || strings.Contains(reqPath, "/responses")) {
 			if base := b.activeDeviceURL(); base != nil {
 				hostPort := net.JoinHostPort(base.Hostname(), b.ollamaPort())
@@ -1160,6 +1184,7 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 	}
 	var rawReq []byte
 	authKind := "tiiny"
+	localModel := ""
 	if r.Body != nil && !isLargeUpload {
 		var err error
 		rawReq, err = io.ReadAll(r.Body)
@@ -1178,6 +1203,7 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 					}
 				}
 				if m, _ := reqMap["model"].(string); m != "" {
+					localModel = m
 					if tURL, tHost, ak := b.resolveInferenceTarget(m, r.URL.Path); tURL != "" {
 						targetURL = tURL
 						hostHeader = tHost
@@ -1186,6 +1212,9 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 				}
 			}
 		}
+	}
+	if localModel != "" {
+		w.Header().Set("X-Tiiny-Served-By", "local:"+localModel)
 	}
 
 	maxAttempts := 3
@@ -1365,6 +1394,10 @@ func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, 
 
 	chatReq := responsesToChatRequest(reqMap)
 	b.prepareInferenceMap(r, chatReq)
+	localModel, _ := chatReq["model"].(string)
+	if localModel != "" {
+		w.Header().Set("X-Tiiny-Served-By", "local:"+localModel)
+	}
 	targetURL, hostHeader := b.effectiveTarget(b.openaiURL, "/v1/chat/completions", "")
 	authKind := "tiiny"
 	if m, _ := chatReq["model"].(string); m != "" {
@@ -1849,6 +1882,10 @@ func main() {
 	flag.StringVar(&cfg.OpenAIUpstream, "openai-upstream", envOr("TIINY_OPENAI_UPSTREAM", "http://openai.api.tiiny/v1"), "Tiiny OpenAI upstream URL")
 	flag.StringVar(&cfg.AnthropicUp, "anthropic-upstream", envOr("TIINY_ANTHROPIC_UPSTREAM", "http://anthropic.api.tiiny"), "Tiiny Anthropic upstream URL")
 	flag.StringVar(&cfg.OllamaUp, "ollama-upstream", envOr("TIINY_OLLAMA_UPSTREAM", "http://ollama.api.tiiny"), "Tiiny Ollama upstream URL")
+	flag.StringVar(&cfg.CloudOpenAIUpstream, "cloud-openai-upstream", envOr("TIINY_CLOUD_OPENAI_UPSTREAM", "https://api.openai.com"), "Cloud OpenAI-compatible API base URL")
+	flag.StringVar(&cfg.CloudAnthropicUpstream, "cloud-anthropic-upstream", envOr("TIINY_CLOUD_ANTHROPIC_UPSTREAM", "https://api.anthropic.com"), "Cloud Anthropic API base URL")
+	flag.StringVar(&cfg.CloudOpenAIAPIKey, "cloud-openai-api-key", os.Getenv("CLOUD_OPENAI_API_KEY"), "Cloud OpenAI API key from bridge secrets")
+	flag.StringVar(&cfg.CloudAnthropicAPIKey, "cloud-anthropic-api-key", os.Getenv("CLOUD_ANTHROPIC_API_KEY"), "Cloud Anthropic API key from bridge secrets")
 	flag.StringVar(&cfg.OllamaPort, "ollama-port", envOr("TIINY_OLLAMA_PORT", "9891"), "OpenWebUI Ollama port on Tiiny device")
 	flag.IntVar(&cfg.OllamaMaxModelGB, "ollama-max-model-gb", 30, "Max Ollama GGUF model size in GB before preflight rejects")
 	flag.StringVar(&cfg.OpenWebUIEmail, "openwebui-email", os.Getenv("OPENWEBUI_EMAIL"), "Rotated OpenWebUI account email (store in /etc/tiiny-bridge/secrets.env)")

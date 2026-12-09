@@ -4,6 +4,8 @@ Lightweight, zero-dependency **Go** local adapter & router gateway for **Tiiny A
 
 Unifies OpenAI (`/v1/models`, `/v1/chat/completions`, `/v1/responses` adapter), Anthropic (`/anthropic/*`), Ollama (`/ollama/*`), and Tiiny device control-plane (`/api/v1/*`, `/manage/auth/*`, `/manage/wifi/*`, `/manage/vault/*`, `/manage/connector/*`) on a single port, designed for **stripped-down OpenWrt routers** (no DHCP, USB + Wi-Fi failover) with optional **WireGuard split-tunnel**, **built-in Telegram Bot**, **Model Pinning Watchdog**, and **router-side Web Tools** (`--web-tools`).
 
+Per-client `local`, `cloud`, and `auto` modes are controlled through `POST /router/route`, `tiiny-bridge --cli route`, MCP `route_set`, or Telegram `/route`. Cloud API keys come only from bridge secrets; client-supplied OAuth credentials are never forwarded.
+
 **Repository:** [github.com/4r04x4t/tiinybridgedevice](https://github.com/4r04x4t/tiinybridgedevice)
 
 > ❤️ **Support the project:** tiiny-bridge is free to use. If it helps you, a donation keeps the work going. See [Support the project](#support-the-project).

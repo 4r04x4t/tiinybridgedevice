@@ -182,6 +182,20 @@ func (b *Bridge) handleTGCallbackQuery(ctx context.Context, tgClient *http.Clien
 }
 
 func (b *Bridge) tgExecuteConfirmed(ctx context.Context, tgClient *http.Client, chatID int64, cmd string) {
+	if strings.HasPrefix(cmd, "/route cloud") {
+		fields := strings.Fields(cmd)
+		duration := ""
+		if len(fields) == 3 {
+			duration = fields[2]
+		}
+		route, err := b.routes.Set("telegram", routeModeCloud, duration)
+		if err != nil {
+			b.tgSendMessage(ctx, tgClient, chatID, err.Error())
+			return
+		}
+		b.tgSendMessage(ctx, tgClient, chatID, "Route set to "+route.Mode)
+		return
+	}
 	switch cmd {
 	case "/unload_all":
 		base := b.activeDeviceURL()
@@ -237,6 +251,7 @@ func (b *Bridge) tgChatWithMemory(ctx context.Context, chatID int64, prompt stri
 	})
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(reqBody)).WithContext(ctx)
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Tiiny-Client", "telegram")
 	if b.cfg.BridgeToken != "" {
 		req.Header.Set("Authorization", "Bearer "+b.cfg.BridgeToken)
 	}
@@ -352,6 +367,41 @@ func (b *Bridge) handleTGExtendedCommand(ctx context.Context, tgClient *http.Cli
 	return "", false
 }
 
+func (b *Bridge) handleTGRouteCommand(ctx context.Context, tgClient *http.Client, chatID int64, text string) {
+	fields := strings.Fields(text)
+	if len(fields) == 1 {
+		route := b.routes.Get("telegram")
+		b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("Route: %s", route.Mode))
+		return
+	}
+	if len(fields) > 3 {
+		b.tgSendMessage(ctx, tgClient, chatID, "Usage: /route <local|cloud|auto> [duration]")
+		return
+	}
+	mode, err := normalizeRouteMode(fields[1])
+	duration := ""
+	if len(fields) == 3 {
+		duration = fields[2]
+	}
+	if err == nil {
+		_, err = parseRouteExpiry(duration)
+	}
+	if err != nil {
+		b.tgSendMessage(ctx, tgClient, chatID, err.Error())
+		return
+	}
+	if mode == routeModeCloud {
+		b.tgRequestConfirm(ctx, tgClient, chatID, strings.Join(fields, " "))
+		return
+	}
+	route, err := b.routes.Set("telegram", mode, duration)
+	if err != nil {
+		b.tgSendMessage(ctx, tgClient, chatID, err.Error())
+		return
+	}
+	b.tgSendMessage(ctx, tgClient, chatID, "Route set to "+route.Mode)
+}
+
 func (b *Bridge) handleRouterTelegramCommand(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
@@ -405,4 +455,3 @@ func (b *Bridge) tgHandleWifiConnect(ctx context.Context, tgClient *http.Client,
 	res := b.tgTiinyPost(ctx, "/api/v1/sys/wifi/wifi_connect", "wifi.api.tiiny", map[string]string{"wifi_name": ssid, "password": parts[1]})
 	b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("Wi-Fi connect requested for SSID %q (password message deleted): %s", ssid, res))
 }
-

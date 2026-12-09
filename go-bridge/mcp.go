@@ -32,6 +32,19 @@ type mcpResponse struct {
 func mcpToolList() []map[string]any {
 	return []map[string]any{
 		{
+			"name":        "route_set",
+			"description": "Set the local, cloud, or auto inference route for one named client.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"client": map[string]any{"type": "string"},
+					"mode":   map[string]any{"type": "string", "enum": []string{"local", "cloud", "auto"}},
+					"for":    map[string]any{"type": "string", "description": "Optional Go duration such as 15m or 2h"},
+				},
+				"required": []string{"client", "mode"},
+			},
+		},
+		{
 			"name":        "tiiny_health",
 			"description": "Check Tiiny bridge health, active USB/Wi-Fi transport, Tailscale IP, and Model Watchdog status.",
 			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
@@ -194,6 +207,24 @@ func (b *Bridge) dispatchMCP(ctx context.Context, req mcpRequest) *mcpResponse {
 
 func (b *Bridge) executeMCPTool(ctx context.Context, name string, args map[string]any) map[string]any {
 	switch name {
+	case "route_set":
+		client, _ := args["client"].(string)
+		mode, _ := args["mode"].(string)
+		duration := ""
+		if value, ok := args["for"]; ok {
+			parsed, valid := value.(string)
+			if !valid {
+				return mcpTextResult("Invalid route duration: expected string", true)
+			}
+			duration = parsed
+		}
+		route, err := b.routes.Set(client, mode, duration)
+		if err != nil {
+			return mcpTextResult(err.Error(), true)
+		}
+		out, _ := json.Marshal(route)
+		return mcpTextResult(string(out), false)
+
 	case "tiiny_health":
 		b.refreshTransport(ctx)
 		b.state.mu.RLock()
@@ -305,8 +336,8 @@ func (b *Bridge) executeMCPTool(ctx context.Context, name string, args map[strin
 				return mcpTextResult(fmt.Sprintf("HTTP %d err=%v: %s", code, err, string(raw)), true)
 			}
 			return mcpTextResult(string(raw), false)
-			default:
-			return mcpTextResult("Unknown webapp action: "+act, true)
+		default:
+			return mcpTextResult("Unknown action: "+act, true)
 		}
 
 	case "tiiny_generate_image":

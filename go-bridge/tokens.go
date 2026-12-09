@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"sort"
 	"strings"
 	"sync"
 )
@@ -232,7 +233,12 @@ func rewriteModelInMap(reqMap map[string]any, modelMap, defaultModel string) boo
 	if modelMap == "" {
 		return false
 	}
+	type modelAlias struct {
+		source string
+		target string
+	}
 	wildcard := ""
+	var prefixes []modelAlias
 	for _, pair := range strings.Split(modelMap, ",") {
 		kv := strings.SplitN(strings.TrimSpace(pair), "=", 2)
 		if len(kv) != 2 {
@@ -243,6 +249,20 @@ func rewriteModelInMap(reqMap map[string]any, modelMap, defaultModel string) boo
 			wildcard = v
 		} else if k == cur && v != "" {
 			reqMap["model"] = v
+			return true
+		} else if strings.HasSuffix(k, "*") && v != "" {
+			prefix := strings.TrimSpace(strings.TrimSuffix(k, "*"))
+			if prefix != "" {
+				prefixes = append(prefixes, modelAlias{source: prefix, target: v})
+			}
+		}
+	}
+	sort.SliceStable(prefixes, func(i, j int) bool {
+		return len(prefixes[i].source) > len(prefixes[j].source)
+	})
+	for _, alias := range prefixes {
+		if strings.HasPrefix(cur, alias.source) {
+			reqMap["model"] = alias.target
 			return true
 		}
 	}
