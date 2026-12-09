@@ -1138,9 +1138,11 @@ func TestHFRoutingAuthAndGuardrails(t *testing.T) {
 	u, _ := url.Parse(owuiSrv.URL)
 
 	b, err := newBridge(Config{
-		DeviceIP:        u.Hostname(),
-		OllamaPort:      u.Port(),
-		OpenAIUpstream:  "http://127.0.0.1:1/v1",
+		DeviceIP:          u.Hostname(),
+		OllamaPort:        u.Port(),
+		OpenWebUIEmail:    "owui-test@example.invalid",
+		OpenWebUIPassword: "rotated-test-pass",
+		OpenAIUpstream:    "http://127.0.0.1:1/v1",
 		AnthropicUp:     "http://127.0.0.1:1",
 		OllamaUp:        "http://127.0.0.1:1",
 		TiinyAPIKey:     "tiiny-npu-key",

@@ -60,7 +60,7 @@ func TestRouterHFOllamaFallback(t *testing.T) {
 		case r.URL.Path == "/api/v1/auths/signin":
 			var credentials map[string]string
 			_ = json.NewDecoder(r.Body).Decode(&credentials)
-			if credentials["email"] != openWebUIEmail || credentials["password"] != openWebUIPassword {
+			if credentials["email"] != "owui-test@example.invalid" || credentials["password"] != "rotated-test-pass" {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
@@ -91,7 +91,7 @@ func TestRouterHFOllamaFallback(t *testing.T) {
 	}))
 	defer device.Close()
 
-	bridge, err := newBridge(Config{DeviceIP: strings.TrimPrefix(device.URL, "http://"), OpenAIUpstream: "http://openai.api.tiiny/v1", AnthropicUp: "http://anthropic.api.tiiny", OllamaUp: "http://ollama.api.tiiny"})
+	bridge, err := newBridge(Config{DeviceIP: strings.TrimPrefix(device.URL, "http://"), OpenWebUIEmail: "owui-test@example.invalid", OpenWebUIPassword: "rotated-test-pass", OpenAIUpstream: "http://openai.api.tiiny/v1", AnthropicUp: "http://anthropic.api.tiiny", OllamaUp: "http://ollama.api.tiiny"})
 	if err != nil {
 		t.Fatalf("newBridge failed: %v", err)
 	}

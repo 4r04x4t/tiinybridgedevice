@@ -36,6 +36,8 @@ type Config struct {
 	OllamaUp             string
 	OllamaPort           string
 	OllamaMaxModelGB     int
+	OpenWebUIEmail       string
+	OpenWebUIPassword    string
 	AllowPrivateURLs     bool
 	AllowWANAdmin        bool
 	ComputePlan          string
@@ -1846,6 +1848,8 @@ func main() {
 	flag.StringVar(&cfg.OllamaUp, "ollama-upstream", envOr("TIINY_OLLAMA_UPSTREAM", "http://ollama.api.tiiny"), "Tiiny Ollama upstream URL")
 	flag.StringVar(&cfg.OllamaPort, "ollama-port", envOr("TIINY_OLLAMA_PORT", "9891"), "OpenWebUI Ollama port on Tiiny device")
 	flag.IntVar(&cfg.OllamaMaxModelGB, "ollama-max-model-gb", 30, "Max Ollama GGUF model size in GB before preflight rejects")
+	flag.StringVar(&cfg.OpenWebUIEmail, "openwebui-email", os.Getenv("OPENWEBUI_EMAIL"), "Rotated OpenWebUI account email (store in /etc/tiiny-bridge/secrets.env)")
+	flag.StringVar(&cfg.OpenWebUIPassword, "openwebui-password", os.Getenv("OPENWEBUI_PASSWORD"), "Rotated OpenWebUI account password (store in /etc/tiiny-bridge/secrets.env)")
 	flag.BoolVar(&cfg.AllowPrivateURLs, "allow-private-urls", false, "Allow private/LAN URLs in pull-url (disabled by default for SSRF protection)")
 	flag.StringVar(&cfg.ComputePlan, "compute-plan", os.Getenv("TIINY_COMPUTE_PLAN"), "Dual compute pool config (e.g. npu=Qwen/Qwen3-Coder-Next,cpu=hf.co/bartowski/Llama-3.2-1B-Instruct-GGUF:Q4_K_M)")
 	flag.StringVar(&cfg.TiinyAPIKey, "tiiny-key", os.Getenv("TIINY_API_KEY"), "Tiiny API key (optional fallback/injection)")

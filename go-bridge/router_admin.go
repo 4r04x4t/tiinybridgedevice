@@ -78,6 +78,8 @@ var secretEnvKeys = map[string]bool{
 	"TELEGRAM_BOT_TOKEN":      true,
 	"TELEGRAM_WEBHOOK_SECRET": true,
 	"DYNDNS_TOKEN":            true,
+	"OPENWEBUI_EMAIL":         true,
+	"OPENWEBUI_PASSWORD":      true,
 }
 
 func persistSecretsEnvFile(updates map[string]string) error {

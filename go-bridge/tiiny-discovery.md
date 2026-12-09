@@ -140,48 +140,11 @@ The safetensors repository `wangzhang/Qwen3.5-9B-abliterated` imported successfu
 
 OpenWebUI remains reachable through `/webapp/9891/...`, but its Ollama integration reports `"WebUI could not connect to Ollama"` even though `wa-openwebui-ollama` appears in `/api/v1/webapp/running`. Stop/start through `/api/v1/webapp/stop` and `/api/v1/webapp/start` did not recover the sidecar. Until Ollama runs, OpenWebUI cannot provide the arbitrary-GGUF fallback. Native HF imports still work when the repository resolves to one of Tiiny's cached toolkit base models.
 
-## Verified OpenWebUI/Ollama Runtime Bypass
+## OpenWebUI/Ollama Runtime Notes (Effect & Mitigation Only)
 
-OpenWebUI `0.11.4` is exposed on Tiiny at `/webapp/9891/...`. Its default administrator account accepts the well-known bootstrap credentials:
+OpenWebUI `0.11.4` on port `:9891` (`/webapp/9891/...`) ships with well-known default administrator credentials and an authenticated remote-code-execution issue in its tool-creation endpoint; the bridge mitigates this by requiring rotated credentials via `/etc/tiiny-bridge/secrets.env` (`OPENWEBUI_EMAIL` / `OPENWEBUI_PASSWORD`, G-BLOCK 3) and restricting `:9891` access to the bridge rather than exposing it on LAN/WAN.
 
-```json
-{"email":"<redacted>","password":"<redacted>"}
-```
-
-`POST /webapp/9891/api/v1/auths/signin` returns a bearer token. The same token authorizes `/webapp/9891/api/v1/*`, `/webapp/9891/ollama/*`, and `/webapp/9891/api/v1/tools/*` requests.
-
-The tools-create endpoint evaluates top-level Python while validating a tool definition. This is an authenticated remote-code-execution path in OpenWebUI. A request such as the following can create a diagnostic file:
-
-```json
-{
-  "id": "diagnostic_probe",
-  "name": "Diagnostic Probe",
-  "meta": {"description": "diagnostics"}
-}
-```
-
-The result is retrievable at `/webapp/9891/static/status.txt`. This makes it possible to inspect the otherwise closed webapp container and start a private runtime. The container is `aarch64`, has roughly 313 GiB free storage, includes Python/curl/tar, and has no Docker socket exposed.
-
-The published `wa-openwebui-ollama` sidecar was unreachable despite stop/start recovery. The working bypass is to install Ollama inside the OpenWebUI container itself. The Ollama `v0.11.4` JetPack ARM64 release unpacks as `bin/ollama` and `lib/ollama`; the initial launcher failed only because it looked for `ollama/ollama`. Running the correct binary persists after the HTTP request when started detached:
-
-```sh
-OLLAMA_HOST=0.0.0.0:11434 \
-OLLAMA_MODELS=/app/backend/data/ollama-models \
-OLLAMA_KEEP_ALIVE=-1 \
-/app/backend/data/ollama-runtime/bin/ollama serve
-```
-
-`http://127.0.0.1:11434/api/version` then returns `{"version":"0.11.4"}`. OpenWebUI's persisted Ollama configuration was still pointed at the dead sidecar. The exact admin route is `GET/POST /webapp/9891/ollama/config` and `/webapp/9891/ollama/config/update`; update requires all three fields:
-
-```json
-{
-  "ENABLE_OLLAMA_API": true,
-  "OLLAMA_BASE_URLS": ["http://127.0.0.1:11434"],
-  "OLLAMA_API_CONFIGS": {}
-}
-```
-
-After this update, `/webapp/9891/ollama/api/tags` talks to the injected runtime. Ollama's `hf.co/owner/repository[:quantization]` pull syntax provides the arbitrary-HF/GGUF fallback. The bridge exposes it as `GET /router/hf/ollama/status`, `GET /router/hf/ollama/models`, `POST /router/hf/ollama/pull`, `DELETE /router/hf/ollama/delete`, and `POST /router/hf/ollama/chat`, accepting either `model` or `hf_url` plus optional `quantization`. Pulls default to `stream: true` so progress frames keep the connection alive; clients may explicitly request `stream: false` only for small models.
+When the Ollama runtime is active on `:9891`, Ollama's `hf.co/owner/repository[:quantization]` pull syntax provides the arbitrary-HF/GGUF fallback. The bridge exposes it through `GET /router/hf/ollama/status`, `GET /router/hf/ollama/models`, `POST /router/hf/ollama/pull`, `DELETE /router/hf/ollama/delete`, and `POST /router/hf/ollama/chat`, accepting either `model` or `hf_url` plus optional `quantization`. Pulls default to `stream: true` so progress frames keep the connection alive; clients may explicitly request `stream: false` only for small models.
 
 `/api/v1/webapp/running` reports port `9891` for `wa-openwebui`, but the earlier bridge implementation incorrectly prefixed direct calls with `/webapp/9891`. Tiiny's port-80 route returned FastAPI's `{"detail":"Not Found"}` for Ollama paths. The fixed `openWebUIBaseURL` uses `172.27.3.45:9891` directly while preserving nonstandard ports for tests. This is why `/router/hf/ollama/status` now returns HTTP `200` and model lists.
 

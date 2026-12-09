@@ -5,23 +5,25 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
-const (
-	openWebUIPort     = "9891"
-	openWebUIEmail    = ""
-	openWebUIPassword = ""
-)
+const openWebUIPort = "9891"
 
 func openWebUIBaseURL(device *url.URL) *url.URL {
+	return (&Bridge{}).openWebUIBase(device)
+}
+
+func (b *Bridge) openWebUIBase(device *url.URL) *url.URL {
 	if device.Port() != "" && device.Port() != "80" {
 		return device
 	}
 	base := *device
-	base.Host = device.Hostname() + ":" + openWebUIPort
+	base.Host = net.JoinHostPort(device.Hostname(), b.ollamaPort())
 	base.Path = ""
 	return &base
 }
@@ -42,7 +44,12 @@ type ollamaChatRequest struct {
 }
 
 func (b *Bridge) openWebUIToken(ctx context.Context, base *url.URL) (string, error) {
-	body, err := json.Marshal(map[string]string{"email": openWebUIEmail, "password": openWebUIPassword})
+	email := strings.TrimSpace(b.cfg.OpenWebUIEmail)
+	password := b.cfg.OpenWebUIPassword
+	if email == "" || password == "" {
+		return "", &upstreamStatusError{status: http.StatusServiceUnavailable, message: "OpenWebUI credentials not configured (set OPENWEBUI_EMAIL and OPENWEBUI_PASSWORD in /etc/tiiny-bridge/secrets.env)"}
+	}
+	body, err := json.Marshal(map[string]string{"email": email, "password": password})
 	if err != nil {
 		return "", err
 	}
@@ -74,7 +81,7 @@ func (b *Bridge) openWebUIRequest(r *http.Request, method, path string, body io.
 	if base == nil {
 		return nil, &upstreamStatusError{status: http.StatusServiceUnavailable, message: "Control plane requires --device-ip or --wifi-ip"}
 	}
-	base = openWebUIBaseURL(base)
+	base = b.openWebUIBase(base)
 	token, err := b.openWebUIToken(r.Context(), base)
 	if err != nil {
 		return nil, err
@@ -181,6 +188,86 @@ func decodeOllamaModelRequest(w http.ResponseWriter, r *http.Request) (ollamaMod
 	return payload, true
 }
 
+func (b *Bridge) probeOpenWebUI(ctx context.Context, owuiBase *url.URL) bool {
+	pCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(pCtx, http.MethodGet, joinUpstreamURL(owuiBase, "/ollama/api/tags", ""), nil)
+	if err != nil {
+		return false
+	}
+	req.Host = owuiBase.Host
+	resp, err := b.httpClient.Do(req)
+	if err != nil {
+		return false
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode < 500
+}
+
+func (b *Bridge) ensureOpenWebUIRunning(ctx context.Context) error {
+	base := b.activeDeviceURL()
+	if base == nil || strings.HasPrefix(base.Host, "127.0.0.1:") {
+		return nil
+	}
+	b.owuiMu.Lock()
+	if time.Now().Before(b.owuiKnownUp) {
+		b.owuiMu.Unlock()
+		return nil
+	}
+	if ch := b.owuiStarting; ch != nil {
+		b.owuiMu.Unlock()
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		b.owuiMu.Lock()
+		up := time.Now().Before(b.owuiKnownUp)
+		b.owuiMu.Unlock()
+		if up {
+			return nil
+		}
+		return &upstreamStatusError{status: http.StatusServiceUnavailable, message: "OpenWebUI is starting; retry shortly"}
+	}
+	ch := make(chan struct{})
+	b.owuiStarting = ch
+	b.owuiMu.Unlock()
+
+	defer func() {
+		b.owuiMu.Lock()
+		b.owuiStarting = nil
+		close(ch)
+		b.owuiMu.Unlock()
+	}()
+
+	owuiBase := b.openWebUIBase(base)
+	if b.probeOpenWebUI(ctx, owuiBase) {
+		b.owuiMu.Lock()
+		b.owuiKnownUp = time.Now().Add(30 * time.Second)
+		b.owuiMu.Unlock()
+		return nil
+	}
+
+	status, _, err := b.callDevice(ctx, base, http.MethodPost, "/api/v1/webapp/start", base.Host, []byte(`{"app_container_name":"wa-openwebui"}`))
+	if err != nil || status >= 400 {
+		return &upstreamStatusError{status: http.StatusServiceUnavailable, message: "OpenWebUI failed to start"}
+	}
+	for _, wait := range []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second, 2 * time.Second, 2 * time.Second} {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+		if b.probeOpenWebUI(ctx, owuiBase) {
+			b.owuiMu.Lock()
+			b.owuiKnownUp = time.Now().Add(30 * time.Second)
+			b.owuiMu.Unlock()
+			return nil
+		}
+	}
+	return &upstreamStatusError{status: http.StatusServiceUnavailable, message: "OpenWebUI is starting; retry shortly"}
+}
+
 func (b *Bridge) handleRouterHFOllamaStatus(w http.ResponseWriter, r *http.Request) {
 	b.handleOllamaAPIError(w, r, http.MethodGet, "/ollama/api/tags", nil)
 }
@@ -192,6 +279,28 @@ func (b *Bridge) handleRouterHFOllamaModels(w http.ResponseWriter, r *http.Reque
 func (b *Bridge) handleRouterHFOllamaPull(w http.ResponseWriter, r *http.Request) {
 	payload, ok := decodeOllamaModelRequest(w, r)
 	if !ok {
+		return
+	}
+	if strings.HasPrefix(payload.Model, "hf.co/") {
+		if res, _, err := b.resolveHFRepo(r.Context(), payload.Model, ""); err == nil {
+			if res.Verdict == "needs_merge" {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{
+					"message": res.Reason + " — run: " + res.RecommendedCmd,
+					"type":    "invalid_request_error", "code": "sharded_gguf_unsupported",
+				}})
+				return
+			}
+			if res.Verdict == "unsupported" && strings.Contains(res.Reason, "exceed") {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{
+					"message": res.Reason,
+					"type":    "invalid_request_error", "code": "model_too_large",
+				}})
+				return
+			}
+		}
+	}
+	if err := b.ensureOpenWebUIRunning(r.Context()); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": map[string]any{"message": err.Error(), "type": "server_error", "code": "openwebui_starting"}})
 		return
 	}
 	if payload.Stream == nil {
@@ -235,6 +344,10 @@ func (b *Bridge) handleRouterHFOllamaChat(w http.ResponseWriter, r *http.Request
 		return
 	}
 	payload.Model = model
+	if err := b.ensureOpenWebUIRunning(r.Context()); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": map[string]any{"message": err.Error(), "type": "server_error", "code": "openwebui_starting"}})
+		return
+	}
 	chatBody := map[string]any{"model": payload.Model, "messages": payload.Messages, "stream": payload.Stream}
 	body, _ := json.Marshal(chatBody)
 	b.handleOllamaAPIError(w, r, http.MethodPost, "/ollama/api/chat", strings.NewReader(string(body)))
