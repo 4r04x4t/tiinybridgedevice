@@ -60,6 +60,7 @@ type Config struct {
 	ModelMap               string
 	DefaultModel           string
 	HelperModel            string
+	FallbackChain          string
 	Timeout                time.Duration
 	TLSCert                string
 	TLSKey                 string
@@ -1185,6 +1186,8 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 	var rawReq []byte
 	authKind := "tiiny"
 	localModel := ""
+	baseTargetURL, baseHostHeader := targetURL, hostHeader
+	var inferenceReq map[string]any
 	if r.Body != nil && !isLargeUpload {
 		var err error
 		rawReq, err = io.ReadAll(r.Body)
@@ -1197,6 +1200,7 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 		if r.Method == http.MethodPost && isInferencePath(r.URL.Path) {
 			var reqMap map[string]any
 			if json.Unmarshal(rawReq, &reqMap) == nil {
+				inferenceReq = reqMap
 				if b.prepareInferenceMap(r, reqMap) {
 					if updated, mErr := json.Marshal(reqMap); mErr == nil {
 						rawReq = updated
@@ -1279,6 +1283,33 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 		break
 	}
 	defer resp.Body.Close()
+
+	if inferenceReq != nil {
+		fallback, readErr := isFallbackResponse(resp)
+		nextModel, hasNext := nextFallbackModel(b.cfg.FallbackChain, localModel)
+		if readErr == nil && fallback && hasNext {
+			_ = resp.Body.Close()
+			inferenceReq["model"] = nextModel
+			rawReq, _ = json.Marshal(inferenceReq)
+			b.ensureModelRunning(r.Context(), nextModel)
+			targetURL, hostHeader, authKind = baseTargetURL, baseHostHeader, "tiiny"
+			if routedURL, routedHost, routedAuth := b.resolveInferenceTarget(nextModel, r.URL.Path); routedURL != "" {
+				targetURL, hostHeader, authKind = routedURL, routedHost, routedAuth
+			}
+			fallbackReq, requestErr := b.newFallbackRequest(r, targetURL, hostHeader, authKind, rawReq)
+			if requestErr == nil {
+				resp, requestErr = b.httpClient.Do(fallbackReq)
+			}
+			if requestErr != nil {
+				logDisconnect(r, start, "fallback_upstream_do", requestErr)
+				writeOpenAIError(w, http.StatusBadGateway, "server_error", "fallback_upstream_error", requestErr.Error())
+				return
+			}
+			localModel = nextModel
+			w.Header().Set("X-Tiiny-Served-By", "local:"+localModel)
+			defer resp.Body.Close()
+		}
+	}
 
 	if resp.StatusCode >= 400 {
 		rawErr, _ := io.ReadAll(resp.Body)
@@ -1906,6 +1937,7 @@ func main() {
 	flag.StringVar(&cfg.ModelMap, "model-map", os.Getenv("TIINY_MODEL_MAP"), "Comma-separated model rewrites (e.g. deepseek-chat=Qwen/Qwen3-Coder-Next,*=Qwen/Qwen3-Coder-Next)")
 	flag.StringVar(&cfg.DefaultModel, "default-model", os.Getenv("TIINY_DEFAULT_MODEL"), "Fallback model ID when request model is empty")
 	flag.StringVar(&cfg.HelperModel, "helper-model", os.Getenv("TIINY_HELPER_MODEL"), "Optional fast helper model ID when X-Tiiny-Helper: true or model=helper/fast")
+	flag.StringVar(&cfg.FallbackChain, "fallback-chain", os.Getenv("TIINY_FALLBACK_CHAIN"), "Optional fallback model chain, e.g. model-a>model-b")
 	flag.IntVar(&timeoutSec, "timeout", 240, "Upstream response header timeout in seconds")
 	flag.StringVar(&cfg.TLSCert, "tls-cert", os.Getenv("BRIDGE_TLS_CERT"), "Optional TLS cert file")
 	flag.StringVar(&cfg.TLSKey, "tls-key", os.Getenv("BRIDGE_TLS_KEY"), "Optional TLS key file")

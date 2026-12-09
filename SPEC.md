@@ -168,6 +168,7 @@ Ideas distilled from community Tiiny tools (`0xStian/tiiny-control-panel`, `thez
 10. **Tiiny OS `0.1.39` OpenAPI Integrations** — `/api/v1/sys/ac_power/`, `/api/v1/sys/status`, `/api/v1/sys/storage/agent`, `/api/v1/webapp/`, `/api/v1/chat/history/` across WebUI, Telegram (`/power`, `/sysstatus`), and MCP (`tiiny_sys_status`, `tiiny_webapp_control`, `tiiny_generate_image`, `tiiny_tts`).
 11. **Multipart ASR Auto-Load & `/v1/responses` Parity** — 4 KB `io.MultiReader` peek (`peekMultipartModel`) for `/v1/audio/*`, plus `prepareInferenceMap`, `acquireInferenceSlot`, and `529` retry in `handleResponsesViaChat`.
 12. **Scoped Client Tokens, Stream Usage, Persistent TLS & Streaming WebTools** — `--client-tokens`, SSE/NDJSON `RecordStreamLineUsage`, Anthropic/Ollama guardrails, `/etc/tiiny-bridge/` TLS persistence, `helper_model` UI/settings, TTS `Base` voice handling, and SSE `--web-tools`.
+13. **Fallback Model Chain (`--fallback-chain` / `TIINY_FALLBACK_CHAIN`)** — retries once on the next configured model after exhausted `529`, unload, or OOM responses and reports the selected model in `X-Tiiny-Served-By`.
 
 ### Future Lightweight Enhancements (Planned Roadmap)
 - **WireGuard Client QR Code in WebUI:** zero-dependency client-side SVG/canvas QR rendering alongside the `.conf` download/copy controls.
