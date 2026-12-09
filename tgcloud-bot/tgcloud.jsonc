@@ -1,5 +1,9 @@
 {
   // Telegram Serverless (tgcloud) project config
-  "name": "tiiny-bridge-serverless"
+  "name": "tiiny-bridge-serverless",
+  "static": {
+    "source": "dist",
+    "spa": true
+  }
 }
 

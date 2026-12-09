@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <title>Tiiny Bridge Mini App</title>
+  <style>
+    :root { --bg:#050509; --card:#111118; --border:#292936; --text:#f5f5f7; --muted:#aaaab5; --blue:#89cff0; --pink:#f8c8dc; --ok:#86efac; --warn:#fcd34d; --err:#fca5a5; }
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100dvh; background:var(--bg); color:var(--text); font:15px/1.45 system-ui,-apple-system,sans-serif; padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+    header { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:16px; border-bottom:1px solid var(--border); }
+    h1 { margin:0; font-size:18px; background:linear-gradient(135deg,var(--blue),var(--pink)); background-clip:text; color:transparent; }
+    button, textarea, input { font:inherit; }
+    button { min-height:42px; border:1px solid var(--border); border-radius:10px; padding:8px 12px; background:var(--card); color:var(--text); cursor:pointer; }
+    button.primary { border:0; background:linear-gradient(135deg,var(--blue),var(--pink)); color:#08080b; font-weight:700; }
+    :focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+    nav { display:flex; overflow-x:auto; gap:8px; padding:10px 16px; border-bottom:1px solid var(--border); scrollbar-width:none; }
+    nav button { flex:0 0 auto; min-height:38px; }
+    nav button[aria-selected="true"] { border-color:var(--blue); background:#17202b; }
+    main { padding:16px; }
+    [role="tabpanel"][hidden] { display:none; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:10px; }
+    .card, .message, .approval { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:12px; }
+    .label { color:var(--muted); font-size:12px; }
+    .value { margin-top:4px; font-size:17px; font-weight:700; overflow-wrap:anywhere; }
+    .status { min-height:22px; margin:8px 0; color:var(--muted); font-size:13px; }
+    form { display:grid; gap:8px; }
+    textarea, input { width:100%; border:1px solid var(--border); border-radius:10px; background:var(--card); color:var(--text); padding:10px; }
+    textarea { min-height:90px; resize:vertical; }
+    .log { display:grid; gap:8px; max-height:55dvh; overflow:auto; padding:2px; }
+    .message.user { border-color:#2f5366; margin-left:18px; }
+    .message.assistant { border-color:#543f4c; margin-right:18px; }
+    .table-wrap { overflow:auto; border:1px solid var(--border); border-radius:10px; }
+    table { width:100%; min-width:520px; border-collapse:collapse; font-size:13px; }
+    caption { padding:10px; text-align:left; font-weight:700; }
+    th, td { padding:10px; text-align:left; border-bottom:1px solid var(--border); }
+    tr:last-child td { border-bottom:0; }
+    .actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
+    .approval code { display:block; white-space:pre-wrap; overflow-wrap:anywhere; margin:8px 0; color:var(--pink); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Tiiny Bridge</h1>
+    <button type="button" id="refresh" class="primary">Refresh</button>
+  </header>
+  <nav focusgroup="tablist" aria-label="Mini App sections">
+    <button type="button" id="tab-dashboard" role="tab" aria-controls="dashboard" aria-selected="true">Dashboard</button>
+    <button type="button" id="tab-chat" role="tab" aria-controls="chat" aria-selected="false">Chat</button>
+    <button type="button" id="tab-models" role="tab" aria-controls="models" aria-selected="false">Models</button>
+    <button type="button" id="tab-approvals" role="tab" aria-controls="approvals" aria-selected="false">Approvals</button>
+  </nav>
+  <main>
+    <section id="dashboard" role="tabpanel" aria-labelledby="tab-dashboard">
+      <div id="dashboardCards" class="grid"></div>
+      <p id="status" class="status" role="status" aria-live="polite">Loading status...</p>
+    </section>
+    <section id="chat" role="tabpanel" aria-labelledby="tab-chat" hidden>
+      <div id="chatLog" class="log" role="log" aria-live="polite" aria-label="Chat messages"></div>
+      <form id="chatForm">
+        <label for="chatPrompt" class="label">Message Tiiny</label>
+        <textarea id="chatPrompt" required placeholder="Ask a question"></textarea>
+        <button type="submit" class="primary">Send</button>
+      </form>
+    </section>
+    <section id="models" role="tabpanel" aria-labelledby="tab-models" hidden>
+      <div class="table-wrap" tabindex="0" role="region" aria-labelledby="modelsCaption">
+        <table>
+          <caption id="modelsCaption">Installed models</caption>
+          <thead><tr><th scope="col">Model</th><th scope="col">Owner</th><th scope="col">Action</th></tr></thead>
+          <tbody id="modelRows"></tbody>
+        </table>
+      </div>
+      <p id="modelStatus" class="status" role="status"></p>
+    </section>
+    <section id="approvals" role="tabpanel" aria-labelledby="tab-approvals" hidden>
+      <div id="approvalList" class="grid"></div>
+      <p id="approvalStatus" class="status" role="status"></p>
+    </section>
+  </main>
+  <script>
+    const app = window.Telegram?.WebApp;
+    app?.ready();
+    app?.expand();
+    const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+    const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
+
+    async function endpoint(name, params = {}) {
+      if (!app?.Serverless?.call) {
+        throw new Error('Telegram Mini App Serverless is unavailable in this preview.');
+      }
+      return await app.Serverless.call(name, params);
+    }
+
+    function selectTab(index, moveFocus = true) {
+      tabs.forEach((tab, current) => {
+        const selected = current === index;
+        tab.setAttribute('aria-selected', String(selected));
+        if (selected && moveFocus) tab.focus();
+        panels[current].hidden = !selected;
+      });
+      const target = tabs[index].id.replace('tab-', '');
+      if (target === 'dashboard') loadDashboard();
+      if (target === 'models') loadModels();
+      if (target === 'approvals') loadApprovals();
+    }
+
+    tabs.forEach((tab, index) => {
+      tab.addEventListener('click', () => selectTab(index));
+      tab.addEventListener('keydown', event => {
+        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+        event.preventDefault();
+        let next = index;
+        if (event.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length;
+        if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
+        if (event.key === 'Home') next = 0;
+        if (event.key === 'End') next = tabs.length - 1;
+        selectTab(next);
+      });
+    });
+
+    function text(value, fallback = 'unknown') {
+      if (value === null || value === undefined || value === '') return fallback;
+      return String(value);
+    }
+
+    function addDashboardCard(label, value) {
+      const card = document.createElement('div');
+      card.className = 'card';
+      const heading = document.createElement('div');
+      heading.className = 'label';
+      heading.textContent = label;
+      const output = document.createElement('div');
+      output.className = 'value';
+      output.textContent = value;
+      card.append(heading, output);
+      document.getElementById('dashboardCards').appendChild(card);
+    }
+
+    async function loadDashboard() {
+      const status = document.getElementById('status');
+      try {
+        const data = await endpoint('status');
+        document.getElementById('dashboardCards').replaceChildren();
+        addDashboardCard('Status', data.status || 'ok');
+        addDashboardCard('Transport', data.active_transport);
+        addDashboardCard('NPU', data.npu_busy ? 'Busy' : 'Ready');
+        addDashboardCard('OpenWebUI', data.openwebui_up ? 'Up' : 'Unavailable');
+        addDashboardCard('Telegram', data.telegram_mode || 'Off');
+        addDashboardCard('Last error', data.last_error || 'None');
+        status.textContent = 'Status updated.';
+      } catch (error) {
+        status.textContent = error.message;
+      }
+    }
+
+    function addMessage(role, content) {
+      const item = document.createElement('div');
+      item.className = `message ${role}`;
+      item.textContent = content;
+      const log = document.getElementById('chatLog');
+      log.appendChild(item);
+      log.scrollTop = log.scrollHeight;
+      return item;
+    }
+
+    async function sendChat(event) {
+      event.preventDefault();
+      const input = document.getElementById('chatPrompt');
+      const prompt = input.value.trim();
+      if (!prompt) return;
+      addMessage('user', prompt);
+      input.value = '';
+      const pending = addMessage('assistant', 'Thinking...');
+      try {
+        const result = await endpoint('ask', { prompt });
+        pending.textContent = text(result.reply, '(empty response)');
+      } catch (error) {
+        pending.textContent = `Error: ${error.message}`;
+      }
+    }
+
+    document.getElementById('chatForm').addEventListener('submit', sendChat);
+    document.getElementById('chatPrompt').addEventListener('keydown', event => {
+      if (event.isComposing || event.key !== 'Enter' || !(event.ctrlKey || event.metaKey)) return;
+      event.preventDefault();
+      document.getElementById('chatForm').requestSubmit();
+    });
+
+    async function loadModels() {
+      const rows = document.getElementById('modelRows');
+      const status = document.getElementById('modelStatus');
+      rows.replaceChildren();
+      try {
+        const data = await endpoint('models');
+        for (const model of (data.data || [])) {
+          const row = document.createElement('tr');
+          addCell(row, model.id);
+          addCell(row, model.owned_by);
+          const actions = document.createElement('td');
+          const load = document.createElement('button');
+          load.type = 'button';
+          load.textContent = 'Load';
+          load.addEventListener('click', () => runModelCommand(`/load ${model.id}`));
+          actions.appendChild(load);
+          const unload = document.createElement('button');
+          unload.type = 'button';
+          unload.textContent = 'Unload';
+          unload.addEventListener('click', () => runModelCommand(`/unload ${model.id}`));
+          actions.appendChild(unload);
+          row.appendChild(actions);
+          rows.appendChild(row);
+        }
+        status.textContent = `${rows.children.length} models`;
+      } catch (error) {
+        status.textContent = error.message;
+      }
+    }
+
+    function addCell(row, value) {
+      const cell = document.createElement('td');
+      cell.textContent = text(value);
+      row.appendChild(cell);
+    }
+
+    async function runModelCommand(command) {
+      const status = document.getElementById('modelStatus');
+      try {
+        const result = await endpoint('command', { command });
+        status.textContent = result.reply || 'Command accepted.';
+      } catch (error) {
+        status.textContent = error.message;
+      }
+    }
+
+    async function loadApprovals() {
+      const list = document.getElementById('approvalList');
+      const status = document.getElementById('approvalStatus');
+      list.replaceChildren();
+      try {
+        const data = await endpoint('approvals');
+        for (const approval of (data.approvals || [])) {
+          const card = document.createElement('article');
+          card.className = 'approval';
+          const command = document.createElement('code');
+          command.textContent = approval.command;
+          const expiry = document.createElement('div');
+          expiry.className = 'label';
+          expiry.textContent = `Expires ${approval.expires_at}`;
+          const actions = document.createElement('div');
+          actions.className = 'actions';
+          for (const action of ['approve', 'reject']) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = action;
+            button.addEventListener('click', async () => {
+              await endpoint('approvals', { id: approval.id, action });
+              await loadApprovals();
+            });
+            actions.appendChild(button);
+          }
+          card.append(command, expiry, actions);
+          list.appendChild(card);
+        }
+        status.textContent = list.children.length ? `${list.children.length} pending` : 'No pending approvals.';
+      } catch (error) {
+        status.textContent = error.message;
+      }
+    }
+
+    document.getElementById('refresh').addEventListener('click', () => {
+      const selected = tabs.findIndex(tab => tab.getAttribute('aria-selected') === 'true');
+      selectTab(selected, false);
+    });
+    loadDashboard();
+  </script>
+</body>
+</html>

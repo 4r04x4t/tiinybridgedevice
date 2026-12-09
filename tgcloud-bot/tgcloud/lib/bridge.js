@@ -1,6 +1,7 @@
 import { db, fetch, kv } from 'sdk';
 import { eq } from 'sdk/db';
 import { allowedUsers } from '../schema.js';
+import { isUserAllowed } from './utils.js';
 
 export const DEFAULT_MODEL = '';
 
@@ -8,18 +9,14 @@ export const DEFAULT_MODEL = '';
 export const ALLOWED_USER_IDS = [];
 
 export async function isUserWhitelisted(userId) {
-  if (!userId || typeof userId !== 'number') {
-    return false;
-  }
-  if (ALLOWED_USER_IDS.includes(userId)) {
-    return true;
-  }
+  if (!Number.isInteger(userId)) return false;
+  if (ALLOWED_USER_IDS.includes(userId)) return true;
   const rows = await db
     .select()
     .from(allowedUsers)
     .where(eq(allowedUsers.userId, userId))
     .all();
-  return rows.length > 0;
+  return isUserAllowed(userId, ALLOWED_USER_IDS, rows);
 }
 
 export async function callBridge(path, method = 'GET', body = null, extraHeaders = {}) {
@@ -40,20 +37,6 @@ export async function callBridge(path, method = 'GET', body = null, extraHeaders
     init.body = JSON.stringify(body);
   }
 
-  export async function isDuplicateUpdate(updateID) {
-    if (!updateID) {
-      return false;
-    }
-    const key = `upd:${updateID}`;
-    try {
-      return (await kv.add(key, 1, { ttl: 86400 })) === false;
-    } catch (error) {
-      if (await kv.get(key)) {
-        return true;
-      }
-      throw error;
-    }
-  }
   const res = await fetch(`${String(url).replace(/\/+$/, '')}${path}`, init);
   const text = await res.text();
   if (!res.ok) {
@@ -63,6 +46,21 @@ export async function callBridge(path, method = 'GET', body = null, extraHeaders
     return JSON.parse(text);
   } catch {
     return text;
+  }
+}
+
+export async function isDuplicateUpdate(updateID) {
+  if (!updateID) {
+    return false;
+  }
+  const key = `upd:${updateID}`;
+  try {
+    return (await kv.add(key, 1, { ttl: 86400 })) === false;
+  } catch (error) {
+    if (await kv.get(key)) {
+      return true;
+    }
+    throw error;
   }
 }
 

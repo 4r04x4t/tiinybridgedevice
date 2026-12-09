@@ -1,0 +1,8 @@
+{
+  "name": "tiiny-bridge-tgcloud",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tgcloud/tests/*.test.mjs"
+  }
+}

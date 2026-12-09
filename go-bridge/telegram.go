@@ -281,6 +281,9 @@ func splitTelegramChunks(text string, maxUnits int) []string {
 }
 
 func (b *Bridge) tgSendMessage(ctx context.Context, client *http.Client, chatID int64, text string) {
+	if b.cfg.TGToken == "" || client == nil {
+		return
+	}
 	for _, chunk := range splitTelegramChunks(text, 4000) {
 		payload, _ := json.Marshal(map[string]any{
 			"chat_id": chatID,

@@ -178,6 +178,7 @@ Ideas distilled from community Tiiny tools (`0xStian/tiiny-control-panel`, `thez
 20. **Telegram Live Status (`L-TG-2`)** — one pinned, change-aware status message per allowed admin chat with model/transport/queue/usage/error fields and inline action buttons.
 21. **Telegram Forward-to-Process (`L-TG-5`)** — bounded forwarded text/media extraction with summarize, translate, task extraction, explain, Vault upload, and reply-draft actions.
 22. **Serverless Telegram Reliability (`SV3`)** — Telegram update dedupe, durable pending requests, bounded task retries, offline/final-failure notices, and detached bridge-to-Telegram delivery.
+23. **Telegram Mini App (`SV5` / `S5`)** — no-build Dashboard/Chat/Models/Approvals UI, verified serverless endpoints, and pure JavaScript tests for whitelist, UTF-16-safe splitting, and command parsing.
 
 ### Future Lightweight Enhancements (Planned Roadmap)
 - **WireGuard Client QR Code in WebUI:** zero-dependency client-side SVG/canvas QR rendering alongside the `.conf` download/copy controls.

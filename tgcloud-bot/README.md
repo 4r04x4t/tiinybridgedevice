@@ -19,3 +19,5 @@ This folder implements an optional **Telegram Serverless (`tgcloud`)** frontend 
 
 Long inference requests are deduplicated by Telegram update ID and queued through the `bridge_reply` task. The task retries after 30 seconds, 2 minutes, 10 minutes, and 1 hour, keeps only pending/failed request state in SQLite, and uses the bridge's asynchronous `X-Tiiny-Telegram-Chat-ID` delivery so the serverless handler returns immediately.
 
+The no-build Mini App is in `dist/index.html`. It uses Telegram-verified endpoint calls for Dashboard, Chat, Models, and pending approvals; no bridge token is embedded in static files. Run `node --test tgcloud/tests/*.test.mjs` before `npx tgcloud push`.
+

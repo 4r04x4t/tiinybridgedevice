@@ -579,6 +579,10 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b.handleBatchAPI(w, r)
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/router/telegram/approvals") {
+		b.handleRouterTelegramApprovals(w, r)
+		return
+	}
 	if b.handleMockInference(w, r) {
 		return
 	}

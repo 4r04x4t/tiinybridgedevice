@@ -1,13 +1,13 @@
 import { api } from 'sdk';
 import { callBridge, isDuplicateUpdate, isUserWhitelisted, setupBridge } from '../lib/bridge.js';
 import { enqueueInference } from '../lib/queue.js';
+import { splitMessage } from '../lib/utils.js';
 
 async function sendReply(chatId, text) {
-  const limit = 4000;
-  for (let i = 0; i < text.length || i === 0; i += limit) {
+  for (const chunk of splitMessage(text)) {
     await api.sendMessage({
       chat_id: chatId,
-      text: text.slice(i, i + limit) || '(empty)',
+      text: chunk,
     });
   }
 }
