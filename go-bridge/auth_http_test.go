@@ -111,6 +111,47 @@ func TestAuthLockoutAlertUsesAllowedChats(t *testing.T) {
 	}
 }
 
+func TestTwoBridgesKeepSeparateClientTokens(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":2,"completion_tokens":1}}`))
+	}))
+	defer upstream.Close()
+	first := newRouteTestBridge(t, Config{
+		ClientTokens:   "alpha=token-a",
+		OpenAIUpstream: upstream.URL + "/v1",
+	})
+	second := newRouteTestBridge(t, Config{
+		ClientTokens:   "beta=token-b",
+		OpenAIUpstream: upstream.URL + "/v1",
+	})
+
+	request := func(bridge *Bridge, token string, wantStatus int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
+			strings.NewReader(`{"model":"local","messages":[]}`))
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		bridge.ServeHTTP(rec, req)
+		if rec.Code != wantStatus {
+			t.Fatalf("token %q status = %d, want %d: %s", token, rec.Code, wantStatus, rec.Body.String())
+		}
+	}
+	request(first, "token-a", http.StatusOK)
+	request(first, "token-b", http.StatusUnauthorized)
+	request(second, "token-b", http.StatusOK)
+	request(second, "token-a", http.StatusUnauthorized)
+
+	firstClients, _ := first.tokens.SnapshotWithClients()["clients"].(map[string]ClientUsage)
+	secondClients, _ := second.tokens.SnapshotWithClients()["clients"].(map[string]ClientUsage)
+	if _, ok := firstClients["alpha"]; !ok {
+		t.Fatalf("first bridge clients = %#v", firstClients)
+	}
+	if _, ok := secondClients["beta"]; !ok {
+		t.Fatalf("second bridge clients = %#v", secondClients)
+	}
+}
+
 func assertOpenAIErrorShape(t *testing.T, rec *httptest.ResponseRecorder) {
 	t.Helper()
 	var payload struct {

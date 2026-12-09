@@ -675,7 +675,6 @@ func (b *Bridge) handleRouterSettings(w http.ResponseWriter, r *http.Request) {
 	b.cfg.HelperModel = strings.TrimSpace(req.HelperModel)
 	if strings.TrimSpace(req.ClientTokens) != "" {
 		b.cfg.ClientTokens = strings.TrimSpace(req.ClientTokens)
-		globalClientTokens = b.cfg.ClientTokens
 	}
 	if req.ResponsesMode == "translate" || req.ResponsesMode == "passthrough" {
 		b.cfg.ResponsesMode = req.ResponsesMode

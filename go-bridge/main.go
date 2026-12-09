@@ -162,7 +162,6 @@ func newBridge(cfg Config) (*Bridge, error) {
 		ResponseHeaderTimeout: cfg.Timeout, // No total Client.Timeout so SSE streams are never killed mid-flight
 	}
 
-	globalClientTokens = cfg.ClientTokens
 	routes := newClientRouteStore()
 	routePath := cfg.routeStatePath
 	if routePath == "" {
@@ -249,11 +248,7 @@ func (b *Bridge) releaseAdminSlot() {
 }
 
 func detectClientName(r *http.Request) string {
-	if c := strings.TrimSpace(r.Header.Get("X-Tiiny-Client")); c != "" {
-		return strings.ToLower(c)
-	}
-
-	if name, ok := bClientTokenFromReq(r); ok {
+	if name, _ := r.Context().Value(requestClientNameKey{}).(string); name != "" {
 		return name
 	}
 	ua := strings.ToLower(r.Header.Get("User-Agent"))
@@ -295,10 +290,18 @@ func (b *Bridge) isAdminRequest(r *http.Request) bool {
 		subtle.ConstantTimeCompare([]byte(tok), []byte(b.cfg.BridgeToken)) == 1
 }
 
-var globalClientTokens string
+type requestClientNameKey struct{}
 
-func bClientTokenFromReq(r *http.Request) (string, bool) {
-	return matchClientTokenInList(globalClientTokens, extractClientBearerOrKey(r))
+func rememberRequestClientName(r *http.Request, name string) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" {
+		return
+	}
+	*r = *r.WithContext(context.WithValue(r.Context(), requestClientNameKey{}, name))
+}
+
+func (b *Bridge) bClientTokenFromReq(r *http.Request) (string, bool) {
+	return matchClientTokenInList(b.cfg.ClientTokens, extractClientBearerOrKey(r))
 }
 
 func extractClientBearerOrKey(r *http.Request) string {
@@ -444,15 +447,22 @@ func (b *Bridge) checkBridgeAuth(r *http.Request) bool {
 		return false
 	}
 	if b.isAdminRequest(r) {
+		if client := strings.TrimSpace(r.Header.Get("X-Tiiny-Client")); client != "" {
+			rememberRequestClientName(r, client)
+		}
 		return true
 	}
 	if isAdminRoute(r.URL.Path) && b.cfg.BridgeToken != "" {
 		return false
 	}
-	if _, ok := matchClientTokenInList(b.cfg.ClientTokens, tok); ok {
+	if name, ok := matchClientTokenInList(b.cfg.ClientTokens, tok); ok {
+		rememberRequestClientName(r, name)
 		return true
 	}
-	_, ok := matchEphemeralToken(tok)
+	entry, ok := matchEphemeralToken(tok)
+	if ok {
+		rememberRequestClientName(r, entry.Name)
+	}
 	return ok
 }
 
@@ -1051,7 +1061,7 @@ func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, 
 	chatReq := responsesToChatRequest(reqMap)
 	b.prepareInferenceMapWithWriter(w, r, chatReq)
 	localModel, _ := chatReq["model"].(string)
-	_, scopedClient := bClientTokenFromReq(r)
+	_, scopedClient := b.bClientTokenFromReq(r)
 	explicitClientRoute := (b.isAdminRequest(r) && strings.TrimSpace(r.Header.Get("X-Tiiny-Client")) != "") || scopedClient
 	if localModel != "" && (w.Header().Get("X-Tiiny-Served-By") == "" || explicitClientRoute) {
 		w.Header().Set("X-Tiiny-Served-By", "local:"+localModel)

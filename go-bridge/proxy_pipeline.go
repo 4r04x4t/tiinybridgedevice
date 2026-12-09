@@ -145,7 +145,7 @@ func (b *Bridge) setProxyPipelineHeader(
 	if pipeline.isLargeUpload {
 		pipeline.maxAttempts = 1
 	}
-	_, scopedClient := bClientTokenFromReq(r)
+	_, scopedClient := b.bClientTokenFromReq(r)
 	explicitRoute := (b.isAdminRequest(r) &&
 		strings.TrimSpace(r.Header.Get("X-Tiiny-Client")) != "") || scopedClient
 	if pipeline.localModel != "" &&
