@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Added multi-agent patterns (`U5`) in [agent_patterns.go](go-bridge/agent_patterns.go) via `POST /router/agents/pattern`: `planner_worker_reviewer` (with optional off-by-default hybrid planner) and `debate_verify` with `extra_tokens` cost reporting.
 - Added agent external tools (`U6`) in [agent_tools.go](go-bridge/agent_tools.go) and [agent_runtime.go](go-bridge/agent_runtime.go): per-agent SSRF-safe allowlisted `http_request` tool, external MCP server registry, and opt-in allowlisted PC runner (`executePCRunnerCommand`).
 - Shipped 9 editable built-in agent definitions (`research`, `ops`, `briefing`, `model-scout`, `inbox`, `code-review`, `security-triage`, `telegram-assistant`, `web`) in [agent_builtin.go](go-bridge/agent_builtin.go) (`U7`).
 - Added agent triggers (`U3`) in [agent_triggers.go](go-bridge/agent_triggers.go): webhook `POST /router/agents/<name>/run`, `emitBridgeEvent` (`event:*`), and `runScheduledAgentTick` (`schedule:hourly` / `schedule:daily:HH:MM`).

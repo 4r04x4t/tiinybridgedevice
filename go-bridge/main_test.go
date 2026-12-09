@@ -2605,3 +2605,33 @@ func TestAgentExternalToolsAndRunner(t *testing.T) {
 		t.Fatalf("expected PC runner allowlisted command to succeed, got out=%q err=%v", out, err)
 	}
 }
+
+func TestMultiAgentPatterns(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"1. step one\n2. step two"}}],"usage":{"total_tokens":8}}`))
+	}))
+	defer srv.Close()
+
+	b, err := newBridge(Config{
+		DeviceIP:       srv.URL[7:],
+		OpenAIUpstream: srv.URL + "/v1",
+		DefaultModel:   "local-coder",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	r1 := httptest.NewRecorder()
+	b.ServeHTTP(r1, httptest.NewRequest(http.MethodPost, "/router/agents/pattern", strings.NewReader(`{"pattern":"planner_worker_reviewer","task":"audit"}`)))
+	if r1.Code != http.StatusOK || !strings.Contains(r1.Body.String(), "planner_worker_reviewer") {
+		t.Fatalf("planner_worker_reviewer failed: %d %s", r1.Code, r1.Body.String())
+	}
+
+	r2 := httptest.NewRecorder()
+	b.ServeHTTP(r2, httptest.NewRequest(http.MethodPost, "/router/agents/pattern", strings.NewReader(`{"pattern":"debate_verify","task":"compare"}`)))
+	if r2.Code != http.StatusOK || !strings.Contains(r2.Body.String(), "extra_tokens") {
+		t.Fatalf("debate_verify failed: %d %s", r2.Code, r2.Body.String())
+	}
+}

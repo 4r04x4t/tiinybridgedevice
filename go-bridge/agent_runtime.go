@@ -168,6 +168,10 @@ func (b *Bridge) handleRouterAgents(w http.ResponseWriter, r *http.Request) {
 		b.handleRouterAgentJobs(w, r, rest)
 		return
 	}
+	if rest == "pattern" {
+		b.handleRouterAgentPattern(w, r)
+		return
+	}
 	if strings.HasPrefix(rest, "runs") {
 		b.handleRouterAgentRuns(w, r, rest)
 		return
