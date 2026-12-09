@@ -60,8 +60,11 @@ claude --settings ~/.claude/tiiny.json
 | **Continue** | `continue` | `chat`/`edit`/`apply` + `tabAutocompleteModel` (FIM) |
 | **Zed** | `zed` | `language_models.openai` and `ollama` entries |
 | **VS Code Copilot (BYOK)** | `copilot` | Ollama endpoint (`<bridge>/ollama`) |
-| **Goose** | `goose` | `goose-profiles.yaml` (`openai_host`) |
-| **Gemini CLI / Cursor** | `gemini-cli` / `cursor` | MCP delegation (`--mcp-stdio`) |
+| **Goose** | `goose` | `goose-profiles.yaml` plus `GOOSE_PROVIDER` / `GOOSE_MODEL` equivalents |
+| **Gemini CLI** | `gemini-cli` | MCP delegation (`--mcp-stdio`); no unsupported model-endpoint proxy |
+| **Cursor** | `cursor` | OpenAI base URL override plus optional MCP delegation |
+
+**Verification notes (`*verify*`):** `TestAgentClientConfigProfiles` smoke-checks every generated profile and required endpoint/model fields. Live CLI/tool verification remains owner work; Gemini CLI uses the supported MCP path, while Cursor includes both the OpenAI-compatible and MCP forms.
 
 ---
 

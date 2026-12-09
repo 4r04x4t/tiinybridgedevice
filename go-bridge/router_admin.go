@@ -1456,11 +1456,27 @@ model: %s
 		cfgText = string(bObj) + "\n"
 	case "goose":
 		filename = "goose-profiles.yaml"
-		cfgText = fmt.Sprintf("default:\n  provider: openai\n  processor: %s\n  openai_host: %s\n  openai_api_key: ${TIINY_BRIDGE_TOKEN}\n", model, baseOrigin+"/v1")
-	case "gemini-cli", "cursor":
+		cfgText = fmt.Sprintf("# Equivalent environment: GOOSE_PROVIDER=openai GOOSE_MODEL=%s\ndefault:\n  provider: openai\n  processor: %s\n  openai_host: %s\n  openai_api_key: ${TIINY_BRIDGE_TOKEN}\n", model, model, baseOrigin+"/v1")
+	case "gemini-cli":
 		filename = client + "-mcp.json"
 		bObj, _ := json.MarshalIndent(map[string]any{
 			"_note": "Use MCP delegation (T-AG-4) with tiiny-bridge --mcp-stdio",
+			"mcpServers": map[string]any{
+				"tiiny-bridge": map[string]any{
+					"command": "tiiny-bridge",
+					"args":    []string{"--mcp-stdio", "--mcp-url", baseOrigin + "/mcp"},
+				},
+			},
+		}, "", "  ")
+		cfgText = string(bObj) + "\n"
+	case "cursor":
+		filename = "cursor-mcp-and-openai.json"
+		bObj, _ := json.MarshalIndent(map[string]any{
+			"openai": map[string]any{
+				"apiBase": baseOrigin + "/v1",
+				"model":   model,
+				"apiKey":  "${TIINY_BRIDGE_TOKEN}",
+			},
 			"mcpServers": map[string]any{
 				"tiiny-bridge": map[string]any{
 					"command": "tiiny-bridge",

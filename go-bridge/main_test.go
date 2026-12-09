@@ -2198,6 +2198,7 @@ func TestAgentClientConfigProfiles(t *testing.T) {
 		{"opencode", "@ai-sdk/openai-compatible"},
 		{"aider", "weak-model"},
 		{"cline", "openAiBaseUrl"},
+		{"roo", "openAiBaseUrl"},
 		{"continue", "tabAutocompleteModel"},
 		{"zed", "language_models"},
 		{"copilot", "ollamaEndpoint"},
@@ -2210,6 +2211,16 @@ func TestAgentClientConfigProfiles(t *testing.T) {
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), tc.want) {
 			t.Fatalf("client %s failed: code=%d want=%q body=%s", tc.client, rec.Code, tc.want, rec.Body.String())
 		}
+	}
+	goose := httptest.NewRecorder()
+	b.ServeHTTP(goose, httptest.NewRequest(http.MethodGet, "/router/client-config?client=goose&model=local-coder", nil))
+	if !strings.Contains(goose.Body.String(), "GOOSE_PROVIDER=openai") || !strings.Contains(goose.Body.String(), "GOOSE_MODEL=local-coder") {
+		t.Fatalf("goose environment profile missing: %s", goose.Body.String())
+	}
+	cursor := httptest.NewRecorder()
+	b.ServeHTTP(cursor, httptest.NewRequest(http.MethodGet, "/router/client-config?client=cursor&model=local-coder", nil))
+	if !strings.Contains(cursor.Body.String(), "apiBase") || !strings.Contains(cursor.Body.String(), "/v1") || !strings.Contains(cursor.Body.String(), "--mcp-stdio") {
+		t.Fatalf("cursor dual profile missing: %s", cursor.Body.String())
 	}
 }
 
