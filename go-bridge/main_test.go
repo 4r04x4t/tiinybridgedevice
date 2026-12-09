@@ -1435,3 +1435,25 @@ func TestPreLANBlockers(t *testing.T) {
 		t.Fatalf("expected 401 for client token on admin route, got %d", cliAdminRec.Code)
 	}
 }
+
+func TestExampleConfigsContainNoLiveSecrets(t *testing.T) {
+	paths := []string{
+		"../codex-config.example.toml",
+		"../go-bridge/tiiny-bridge.openwrt",
+		"../go-bridge/tiiny-bridge.service",
+		"../go-bridge/tiiny-discovery.md",
+	}
+	forbidden := []string{"admin@localhost", "diagnostic_probe", "BEGIN RSA PRIVATE KEY", "BEGIN OPENSSH PRIVATE KEY", "ghp_", "xoxb-"}
+	for _, p := range paths {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		text := string(raw)
+		for _, bad := range forbidden {
+			if strings.Contains(text, bad) {
+				t.Fatalf("%s contains forbidden secret/exploit marker %q", p, bad)
+			}
+		}
+	}
+}
