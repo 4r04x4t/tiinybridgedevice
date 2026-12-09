@@ -739,7 +739,7 @@ func (b *Bridge) handleRouterSelfTest(w http.ResponseWriter, r *http.Request) {
 	checks = append(checks, checkItem{Name: "wireguard_cli", OK: hasWG == nil, Detail: map[bool]string{true: "installed", false: "not installed"}[hasWG == nil]})
 	checks = append(checks, checkItem{Name: "router_memory", OK: true, Detail: runCmdTrimmed("free", "-m")})
 
-	writeJSON(w, http.StatusOK, map[string]any{"checks": checks})
+	writeJSON(w, http.StatusOK, map[string]any{"checks": checks, "components": b.componentHealthSnapshot()})
 }
 
 func (b *Bridge) handleRouterFactoryReset(w http.ResponseWriter, r *http.Request) {

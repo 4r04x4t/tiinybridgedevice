@@ -108,6 +108,7 @@ type Bridge struct {
 	httpClient      *http.Client
 	authRefreshMu   sync.Mutex
 	lastAuthRefresh time.Time
+	healthRegistry  *HealthRegistry
 }
 
 func newBridge(cfg Config) (*Bridge, error) {
@@ -151,7 +152,7 @@ func newBridge(cfg Config) (*Bridge, error) {
 	}
 
 	globalClientTokens = cfg.ClientTokens
-	return &Bridge{
+	bridge := &Bridge{
 		cfg:          cfg,
 		openaiURL:    ou,
 		anthroURL:    au,
@@ -167,7 +168,9 @@ func newBridge(cfg Config) (*Bridge, error) {
 		pullSem:      make(chan struct{}, 1),
 		auth:         newAuthStore(cfg.TiinyAPIKey),
 		httpClient:   &http.Client{Transport: transport},
-	}, nil
+	}
+	bridge.healthRegistry = newHealthRegistry(bridge)
+	return bridge, nil
 }
 
 func randID(prefix string) string {
@@ -913,6 +916,7 @@ func (b *Bridge) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"openai_upstream":    b.cfg.OpenAIUpstream,
 		"responses_mode":     b.cfg.ResponsesMode,
 		"watchdog":           wd,
+		"components":         b.componentHealthSnapshot(),
 	})
 }
 
@@ -2208,6 +2212,9 @@ func main() {
 	}, GoSafeOptions{Restart: true})
 	b.goSafe("monitor-loop", func() {
 		b.startMonitorLoop(botCtx)
+	}, GoSafeOptions{Restart: true})
+	b.goSafe("component-health-loop", func() {
+		b.healthRegistry.start(botCtx)
 	}, GoSafeOptions{Restart: true})
 	if cfg.DynDNSProvider != "" && !cfg.OfflineMode {
 		b.goSafe("dyndns-loop", func() {

@@ -183,6 +183,7 @@ Ideas distilled from community Tiiny tools (`0xStian/tiiny-control-panel`, `thez
 25. **Serverless Data Model (`SV6`)** — roles/quotas, chat settings, 100-entry per-chat history pruning, usage and alert state, plus history/settings Mini App endpoints.
 26. **Background Supervision (`O1`)** — one `goSafe` helper for every production goroutine, panic recovery counters, bounded stack logs, restart backoff for long loops, short-job failure callbacks, and normalized HTTP panic responses.
 27. **Tiiny Credential Refresh (`O2` auth slice)** — one upstream `401` retry using only the configured Tiiny password, with a 30-second refresh cooldown and no client-secret forwarding to device login.
+28. **Component Health Registry (`O2`)** — scheduled probes and three-per-hour repair budgets for device, auth, model, OpenWebUI, clock, DynDNS, memory, tmpfs, and Telegram, exposed through health and self-test responses with audit/incident alerts.
 
 ### Future Lightweight Enhancements (Planned Roadmap)
 - **WireGuard Client QR Code in WebUI:** zero-dependency client-side SVG/canvas QR rendering alongside the `.conf` download/copy controls.
