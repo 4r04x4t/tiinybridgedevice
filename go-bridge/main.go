@@ -1792,9 +1792,9 @@ func main() {
 	flag.StringVar(&cfg.TGWebhookSecret, "tg-webhook-secret", os.Getenv("TELEGRAM_WEBHOOK_SECRET"), "Secret token for X-Telegram-Bot-Api-Secret-Token verification in webhook mode")
 	flag.BoolVar(&cfg.TiinyOSCompat, "tiinyos-compat", os.Getenv("TIINYOS_COMPAT") == "true", "Enable TiinyOS desktop / tiinyos-linux discovery & vhost/WebSocket relay (UDP 39217 + TCP 39218/80/5555)")
 	flag.StringVar(&cfg.TiinyOSUDPAddr, "tiinyos-udp-addr", envOr("TIINYOS_UDP_ADDR", "0.0.0.0:39217"), "UDP listen address for TiinyOS discovery relay")
-	flag.StringVar(&cfg.TiinyOSDiscoveryAddr, "tiinyos-discovery-addr", envOr("TIINYOS_DISCOVERY_ADDR", "0.0.0.0:39218"), "TCP listen address for TiinyOS /device.json discovery relay")
-	flag.StringVar(&cfg.TiinyOSHTTPAddr, "tiinyos-http-addr", envOr("TIINYOS_HTTP_ADDR", "0.0.0.0:80"), "TCP listen address for TiinyOS virtual-host & WebSocket relay")
-	flag.StringVar(&cfg.TiinyOSUpgradeAddr, "tiinyos-upgrade-addr", envOr("TIINYOS_UPGRADE_ADDR", "0.0.0.0:5555"), "TCP listen address for TiinyOS firmware upgrade relay")
+	flag.StringVar(&cfg.TiinyOSDiscoveryAddr, "tiinyos-discovery-addr", envOr("TIINYOS_DISCOVERY_ADDR", "127.0.0.1:39218"), "TCP listen address for TiinyOS /device.json discovery relay")
+	flag.StringVar(&cfg.TiinyOSHTTPAddr, "tiinyos-http-addr", envOr("TIINYOS_HTTP_ADDR", "127.0.0.1:80"), "TCP listen address for TiinyOS virtual-host & WebSocket relay")
+	flag.StringVar(&cfg.TiinyOSUpgradeAddr, "tiinyos-upgrade-addr", envOr("TIINYOS_UPGRADE_ADDR", "127.0.0.1:5555"), "TCP listen address for TiinyOS firmware upgrade relay")
 	flag.BoolVar(&cfg.MCPStdio, "mcp-stdio", false, "Run as an MCP (Model Context Protocol) JSON-RPC 2.0 stdio server")
 	flag.StringVar(&cfg.MCPURL, "mcp-url", os.Getenv("TIINY_MCP_URL"), "Optional remote bridge URL when using --mcp-stdio (e.g. http://192.168.1.250:11435)")
 	cliMode := false
