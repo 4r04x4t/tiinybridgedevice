@@ -2189,3 +2189,28 @@ func TestAPIKeySeparationAndEphemeralToken(t *testing.T) {
 		t.Fatalf("expected cloud=true client token to allow cloud")
 	}
 }
+
+func TestTokenSavingsAndCodingAgentSuite(t *testing.T) {
+	b, err := newBridge(Config{DefaultModel: "local-coder", Timeout: time.Second})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+	b.tokens.RecordUsageFromBytes([]byte(`{"usage":{"prompt_tokens":400,"completion_tokens":100,"total_tokens":500}}`))
+	b.tokens.RecordSavedTokens(1500)
+	b.tokens.RecordCloudUsage(100, 50)
+
+	rec := httptest.NewRecorder()
+	b.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stats", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/stats failed: %d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{"local_tokens", "cloud_tokens", "estimated_cloud_cost_saved_usd", "savings_digest"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %q in /stats: %s", want, body)
+		}
+	}
+	if _, ok := builtinTestSuites["coding-agent"]; !ok {
+		t.Fatalf("expected coding-agent suite in builtinTestSuites")
+	}
+}

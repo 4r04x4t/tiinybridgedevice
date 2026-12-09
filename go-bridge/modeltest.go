@@ -62,6 +62,10 @@ var builtinTestSuites = map[string][]ModelTestPrompt{
 	"coding": {
 		{Name: "go_reverse", Prompt: "Write a short Go function to reverse a slice.", Expect: `func`},
 	},
+	"coding-agent": {
+		{Name: "tool_call_json", Prompt: "Respond with a JSON object calling tool read_file with path \"main.go\".", Expect: `read_file`},
+		{Name: "multi_file_plan", Prompt: "List a 2-step edit plan for files a.go and b.go.", Expect: `(?i)(a\.go|b\.go|step)`},
+	},
 	"reasoning": {
 		{Name: "widgets", Prompt: "If 3 machines take 3 minutes to make 3 widgets, how many minutes do 100 machines take to make 100 widgets? Reply with the number.", Expect: `\b3\b`},
 	},
@@ -154,7 +158,7 @@ func (b *Bridge) startModelTestRun(w http.ResponseWriter, r *http.Request) {
 		}
 		p, ok := builtinTestSuites[suite]
 		if !ok {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unknown suite (use smoke|multilingual|coding|reasoning)"})
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unknown suite (use smoke|multilingual|coding|coding-agent|reasoning)"})
 			return
 		}
 		prompts = p

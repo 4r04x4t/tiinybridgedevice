@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -22,7 +25,38 @@ type TokenStats struct {
 	TotalTokens      int64 `json:"total_tokens"`
 	TrimmedRequests           int64 `json:"trimmed_requests"`
 	EstimatedCloudTokensSaved int64 `json:"estimated_cloud_tokens_saved"`
+	CloudPromptTokens         int64 `json:"cloud_prompt_tokens"`
+	CloudCompletionTokens     int64 `json:"cloud_completion_tokens"`
+	CloudTotalTokens          int64 `json:"cloud_total_tokens"`
 	clients                   map[string]*ClientUsage
+}
+
+func (s *TokenStats) RecordCloudUsage(inTok, outTok int64) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.CloudPromptTokens += inTok
+	s.CloudCompletionTokens += outTok
+	s.CloudTotalTokens += inTok + outTok
+	s.mu.Unlock()
+}
+
+func cloudPricePerMillionUSD() float64 {
+	if raw := strings.TrimSpace(os.Getenv("TIINY_CLOUD_PRICE_PER_M")); raw != "" {
+		if v, err := strconv.ParseFloat(raw, 64); err == nil && v >= 0 {
+			return v
+		}
+	}
+	return 15.0
+}
+
+func (s *TokenStats) FormatSavingsDigest() string {
+	s.mu.Lock()
+	local := s.TotalTokens + s.EstimatedCloudTokensSaved
+	s.mu.Unlock()
+	avoided := float64(local) / 1_000_000.0 * cloudPricePerMillionUSD()
+	return fmt.Sprintf("Local models answered %d tokens (est. $%.2f cloud cost avoided)", local, avoided)
 }
 
 func (s *TokenStats) RecordSavedTokens(n int) {
@@ -50,13 +84,19 @@ func (s *TokenStats) Snapshot() map[string]int64 {
 func (s *TokenStats) SnapshotWithClients() map[string]any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	localTokens := s.TotalTokens + s.EstimatedCloudTokensSaved
+	avoidedUSD := float64(localTokens) / 1_000_000.0 * cloudPricePerMillionUSD()
 	out := map[string]any{
-		"requests_total":    s.RequestsTotal,
-		"prompt_tokens":     s.PromptTokens,
-		"completion_tokens": s.CompletionTokens,
-		"total_tokens":      s.TotalTokens,
-		"trimmed_requests":             s.TrimmedRequests,
-		"estimated_cloud_tokens_saved": s.EstimatedCloudTokensSaved,
+		"requests_total":                 s.RequestsTotal,
+		"prompt_tokens":                  s.PromptTokens,
+		"completion_tokens":              s.CompletionTokens,
+		"total_tokens":                   s.TotalTokens,
+		"local_tokens":                   localTokens,
+		"cloud_tokens":                   s.CloudTotalTokens,
+		"trimmed_requests":               s.TrimmedRequests,
+		"estimated_cloud_tokens_saved":   s.EstimatedCloudTokensSaved,
+		"estimated_cloud_cost_saved_usd": avoidedUSD,
+		"savings_digest":                 fmt.Sprintf("Local models answered %d tokens (est. $%.2f cloud cost avoided)", localTokens, avoidedUSD),
 	}
 	if len(s.clients) > 0 {
 		clientsCopy := make(map[string]ClientUsage, len(s.clients))
