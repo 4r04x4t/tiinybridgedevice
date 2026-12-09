@@ -174,6 +174,7 @@ Ideas distilled from community Tiiny tools (`0xStian/tiiny-control-panel`, `thez
 16. **Structured Output (`Q4` / `X-JSON`)** — JSON Schema prompting, Ollama grammar forwarding, recursive validation, one repair retry, and normalized failure for invalid model output.
 17. **Model-Test Comparison Reporting (`M4`)** — sortable best-value leaderboards, JSON/Markdown/CSV export, saved-suite reruns, and regression comparisons with new-failure detection.
 18. **Deterministic Mock Runtime (`X-MOCK`)** — opt-in `tiiny-mock` OpenAI/Anthropic/Ollama responses for offline CI and app tests, including streams, tools, and JSON-schema requests.
+19. **Read-Only Kiosk Mode (`X-KIOSK`)** — `BRIDGE_KIOSK_TOKEN` / `--kiosk-token` grants only explicit GET/HEAD status routes; `?kiosk=1` hides mutating WebUI controls and auto-refreshes telemetry.
 
 ### Future Lightweight Enhancements (Planned Roadmap)
 - **WireGuard Client QR Code in WebUI:** zero-dependency client-side SVG/canvas QR rendering alongside the `.conf` download/copy controls.

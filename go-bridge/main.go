@@ -50,6 +50,7 @@ type Config struct {
 	TiinyPassword          string
 	BridgeToken            string
 	ClientTokens           string
+	KioskToken             string
 	ResponsesMode          string
 	PinnedModel            string
 	PinInterval            time.Duration
@@ -388,7 +389,10 @@ func normalizeModelsBytes(raw []byte) ([]byte, error) {
 }
 
 func (b *Bridge) checkBridgeAuth(r *http.Request) bool {
-	if b.cfg.BridgeToken == "" && b.cfg.ClientTokens == "" {
+	if b.isKioskCredential(r) {
+		return b.kioskRequestAllowed(r)
+	}
+	if b.cfg.BridgeToken == "" && b.cfg.ClientTokens == "" && b.cfg.KioskToken == "" {
 		return true
 	}
 	tok := extractClientBearerOrKey(r)
@@ -515,6 +519,11 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !b.cfg.AllowWANAdmin && isAdminRoute(r.URL.Path) && !isLANOrLoopback(r.RemoteAddr) {
 		recordAudit(r, "admin_wan_block", "denied", r.RemoteAddr)
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": map[string]any{"message": "admin routes are restricted to LAN/RFC1918/VPN clients", "type": "permission_error", "code": "admin_lan_only"}})
+		return
+	}
+	if b.isKioskCredential(r) && !b.kioskRequestAllowed(r) {
+		recordAudit(r, "kiosk_write_block", "denied", r.URL.Path)
+		writeKioskForbidden(w)
 		return
 	}
 	remoteIP := requestRemoteIP(r.RemoteAddr)
@@ -2004,6 +2013,7 @@ func main() {
 	flag.StringVar(&cfg.TiinyPassword, "tiiny-password", os.Getenv("TIINY_PASSWORD"), "Optional Tiiny device password for automatic login/token fetch at startup")
 	flag.StringVar(&cfg.BridgeToken, "bridge-token", os.Getenv("BRIDGE_AUTH_TOKEN"), "Optional bearer token required from remote clients")
 	flag.StringVar(&cfg.ClientTokens, "client-tokens", os.Getenv("BRIDGE_CLIENT_TOKENS"), "Optional scoped client tokens (e.g. codex=tok1,claude=tok2)")
+	flag.StringVar(&cfg.KioskToken, "kiosk-token", os.Getenv("BRIDGE_KIOSK_TOKEN"), "Optional read-only WebUI token for kiosk displays")
 	flag.StringVar(&cfg.ResponsesMode, "responses-mode", envOr("TIINY_RESPONSES_MODE", "translate"), "translate | passthrough")
 	flag.StringVar(&cfg.PinnedModel, "pinned-model", os.Getenv("TIINY_PINNED_MODEL"), "Model ID to keep pinned/running on Tiiny")
 	flag.IntVar(&pinIntervalSec, "pin-interval", 20, "Model watchdog check interval in seconds")

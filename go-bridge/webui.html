@@ -4,7 +4,10 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Tiiny Bridge — Control & Firmware Console</title>
-  <script>document.documentElement.dataset.theme = localStorage.getItem('tiiny-theme') || 'classic';</script>
+  <script>
+    document.documentElement.dataset.theme = localStorage.getItem('tiiny-theme') || 'classic';
+    document.documentElement.dataset.kiosk = new URLSearchParams(location.search).get('kiosk') === '1' ? 'true' : 'false';
+  </script>
   <style>
     :root { color-scheme:dark; --bg:#0f172a; --card:#1e293b; --muted:#94a3b8; --text:#f1f5f9; --accent:#38bdf8; --accent-gradient:#38bdf8; --on-accent:#082f49; --ok:#22c55e; --warn:#f59e0b; --err:#ef4444; --border:#334155; }
     [data-theme="pastel-night"] { --bg:#000000; --card:#0d0d10; --border:#24242b; --text:#f5f5f7; --muted:#a1a1aa; --baby-blue:#89cff0; --pastel-pink:#f8c8dc; --accent:#b9c8ee; --accent-gradient:linear-gradient(135deg, var(--baby-blue), var(--pastel-pink)); --on-accent:#0a0a0c; --ok:#86efac; --warn:#fcd34d; --err:#fca5a5; }
@@ -39,6 +42,7 @@
     th button { margin:0; padding:0; border:0; background:none; color:inherit; cursor:pointer; font:inherit; font-weight:700; }
     tr:last-child td { border-bottom:0; }
     td.best { color:var(--ok); font-weight:700; }
+    [data-kiosk="true"] button:not(.tab):not(.mt-sort), [data-kiosk="true"] input, [data-kiosk="true"] select, [data-kiosk="true"] textarea, [data-kiosk="true"] dialog, [data-kiosk="true"] a.sec { display:none !important; }
     .badge { display:inline-block; padding:2px 8px; border-radius:99px; font-size:11px; font-weight:600; background:#334155; }
     .badge.ok { background:#14532d; color:#86efac; }
     .badge.err { background:#7f1d1d; color:#fecaca; }
@@ -49,6 +53,7 @@
 <body>
   <header>
     <h1>Tiiny Bridge Console</h1>
+    <span id="kioskBadge" class="badge ok" role="status" hidden>Read-only kiosk</span>
     <div class="row">
       <select id="themeSel" aria-label="Color theme" style="width:auto" onchange="setTheme(this.value)">
         <option value="classic">Classic</option>
@@ -680,6 +685,8 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       localStorage.setItem('tiiny-theme', t);
     }
     const tokenEl = document.getElementById('bridgeToken');
+    const kioskMode = document.documentElement.dataset.kiosk === 'true';
+    if (kioskMode) document.getElementById('kioskBadge').hidden = false;
     tokenEl.value = localStorage.getItem('tiiny_bridge_token') || '';
     function saveToken() { localStorage.setItem('tiiny_bridge_token', tokenEl.value.trim()); refreshAll(); }
     function hdrs(extra = {}) {
@@ -774,7 +781,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       return `<div><div style="display:flex;justify-content:space-between"><span>${label}</span><span>${sub || p.toFixed(1) + '%'}</span></div><div style="height:8px;background:#0f172a;border-radius:99px;overflow:hidden;border:1px solid var(--border);margin-top:3px"><div style="height:100%;width:${p}%;background:${col}"></div></div></div>`;
     }
     async function refreshAll() {
-      api('/router/time', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({unix: Math.floor(Date.now()/1000)}) }).catch(() => {});
+      if (!kioskMode) api('/router/time', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({unix: Math.floor(Date.now()/1000)}) }).catch(() => {});
       const h = await api('/health');
     const st = await api('/stats');
     const d = await api('/device.json');
@@ -1952,6 +1959,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     renderFeatures();
     refreshAll();
     loadHFOllamaModels();
+    if (kioskMode) window.setInterval(refreshAll, 30000);
   </script>
 </body>
 </html>
