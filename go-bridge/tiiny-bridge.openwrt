@@ -8,7 +8,7 @@ USE_PROCD=1
 
 PROG=/usr/bin/tiiny-bridge
 [ -x /tmp/tiiny-bridge ] && PROG=/tmp/tiiny-bridge
-LISTEN_ADDR="0.0.0.0:11435"      # For WireGuard-only, e.g. "10.66.66.1:11435"
+LISTEN_ADDR="127.0.0.1:11435"    # Default loopback-only; set BRIDGE_AUTH_TOKEN before binding 0.0.0.0 or LAN IP
 BRIDGE_LOCAL_DOMAIN="tiiny-bridge.local" # Advertised local mDNS/LAN domain in /health
 BRIDGE_OFFLINE="false"           # Set "true" for Direct PC-to-Router offline Ethernet mode
 BRIDGE_LAN_PASSTHROUGH="false"   # Set "true" for transparent L7 passthrough (no JSON rewriting)
@@ -37,6 +37,16 @@ DYNDNS_DOMAIN=""                 # Optional: e.g. mybridge.duckdns.org or mybrid
 DYNDNS_TOKEN=""                  # Optional: DuckDNS or dynv6 update token
 
 start_service() {
+    case "$LISTEN_ADDR" in
+        127.0.0.1:*|localhost:*|"[::1]:"*) ;;
+        *)
+            if [ -z "$BRIDGE_AUTH_TOKEN" ] && [ "${TIINY_INSECURE_NO_AUTH:-false}" != "true" ]; then
+                logger -t tiiny-bridge -p user.err "REFUSING TO START OPEN: LISTEN_ADDR=$LISTEN_ADDR is non-loopback with empty BRIDGE_AUTH_TOKEN"
+                echo "ERROR: Set BRIDGE_AUTH_TOKEN before binding LISTEN_ADDR=$LISTEN_ADDR (or use 127.0.0.1:11435)." >&2
+                return 1
+            fi
+            ;;
+    esac
     procd_open_instance
     procd_set_param command "$PROG" \
         --listen "$LISTEN_ADDR" \
