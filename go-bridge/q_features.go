@@ -52,7 +52,10 @@ func (b *Bridge) resolveSmartModel(w http.ResponseWriter, reqMap map[string]any)
 	chosen := ""
 	switch {
 	case hasVision:
-		chosen = b.cfg.DefaultModel
+		chosen = b.cfg.VisionModel
+		if chosen == "" {
+			chosen = b.cfg.DefaultModel
+		}
 	case !hasTools && !hasRespFmt && totalChars > 0 && totalChars < 400:
 		if b.cfg.HelperModel != "" {
 			chosen = b.cfg.HelperModel

@@ -1855,7 +1855,7 @@ func TestQ1SmartRoutingAndHeader(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/models/running":
-			_, _ = w.Write([]byte(`{"running":["big-model","fast-helper"]}`))
+			_, _ = w.Write([]byte(`{"running":["big-model","fast-helper","vision-model"]}`))
 		case "/v1/chat/completions":
 			var m map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&m)
@@ -1877,6 +1877,7 @@ func TestQ1SmartRoutingAndHeader(t *testing.T) {
 		OllamaUp:       srv.URL,
 		DefaultModel:   "big-model",
 		HelperModel:    "fast-helper",
+		VisionModel:    "vision-model",
 		Timeout:        2 * time.Second,
 	})
 	if err != nil {
@@ -1896,7 +1897,18 @@ func TestQ1SmartRoutingAndHeader(t *testing.T) {
 	if r2.Code != http.StatusOK || r2.Header().Get("X-Tiiny-Served-By") != "big-model" {
 		t.Fatalf("expected big-model for tools prompt, got code=%d header=%q", r2.Code, r2.Header().Get("X-Tiiny-Served-By"))
 	}
-	if len(gotModels) != 2 || gotModels[0] != "fast-helper" || gotModels[1] != "big-model" {
+	vision := httptest.NewRecorder()
+	b.ServeHTTP(vision, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"tiiny-auto","messages":[{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,AA=="}]}]}`)))
+	if vision.Code != http.StatusOK || vision.Header().Get("X-Tiiny-Served-By") != "vision-model" {
+		t.Fatalf("expected vision-model for image prompt, got code=%d header=%q", vision.Code, vision.Header().Get("X-Tiiny-Served-By"))
+	}
+	b.cfg.VisionModel = ""
+	visionFallback := httptest.NewRecorder()
+	b.ServeHTTP(visionFallback, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"tiiny-auto","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,AA=="}}]}]}`)))
+	if visionFallback.Code != http.StatusOK || visionFallback.Header().Get("X-Tiiny-Served-By") != "big-model" {
+		t.Fatalf("expected default model for vision fallback, got code=%d header=%q", visionFallback.Code, visionFallback.Header().Get("X-Tiiny-Served-By"))
+	}
+	if len(gotModels) != 4 || gotModels[0] != "fast-helper" || gotModels[1] != "big-model" || gotModels[2] != "vision-model" || gotModels[3] != "big-model" {
 		t.Fatalf("unexpected routed models: %#v", gotModels)
 	}
 }

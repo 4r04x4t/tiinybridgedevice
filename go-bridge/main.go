@@ -64,6 +64,7 @@ type Config struct {
 	ModelMap                   string
 	DefaultModel               string
 	HelperModel                string
+	VisionModel                string
 	FallbackChain              string
 	MockModel                  bool
 	Timeout                    time.Duration
@@ -964,6 +965,7 @@ func (b *Bridge) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"max_output_tokens":  b.cfg.MaxOutputTokens,
 		"max_context_chars":  b.cfg.MaxContextChars,
 		"default_model":      b.cfg.DefaultModel,
+		"vision_model":       b.cfg.VisionModel,
 		"model_map":          b.cfg.ModelMap,
 		"pin_force_reload":   b.cfg.PinForceReload,
 		"telegram_enabled":   b.cfg.TGToken != "",
@@ -2224,6 +2226,7 @@ func main() {
 	flag.StringVar(&cfg.ModelMap, "model-map", os.Getenv("TIINY_MODEL_MAP"), "Comma-separated model rewrites (e.g. deepseek-chat=Qwen/Qwen3-Coder-Next,*=Qwen/Qwen3-Coder-Next)")
 	flag.StringVar(&cfg.DefaultModel, "default-model", os.Getenv("TIINY_DEFAULT_MODEL"), "Fallback model ID when request model is empty")
 	flag.StringVar(&cfg.HelperModel, "helper-model", os.Getenv("TIINY_HELPER_MODEL"), "Optional fast helper model ID when X-Tiiny-Helper: true or model=helper/fast")
+	flag.StringVar(&cfg.VisionModel, "vision-model", os.Getenv("TIINY_VISION_MODEL"), "Optional model ID for tiiny-auto vision/image requests (falls back to --default-model)")
 	flag.StringVar(&cfg.FallbackChain, "fallback-chain", os.Getenv("TIINY_FALLBACK_CHAIN"), "Optional fallback model chain, e.g. model-a>model-b")
 	flag.BoolVar(&cfg.MockModel, "mock-model", os.Getenv("TIINY_MOCK_MODEL") == "true", "Enable deterministic tiiny-mock inference for offline CI and app tests")
 	flag.IntVar(&timeoutSec, "timeout", 240, "Upstream response header timeout in seconds")
