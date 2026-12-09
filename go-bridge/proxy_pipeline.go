@@ -1,0 +1,562 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+type proxyPipeline struct {
+	targetURL        string
+	hostHeader       string
+	baseTargetURL    string
+	baseHostHeader   string
+	authKind         string
+	localModel       string
+	rawRequest       []byte
+	inferenceRequest map[string]any
+	isModels         bool
+	isLargeUpload    bool
+	maxAttempts      int
+	authRefreshed    bool
+	degradedFallback bool
+	response         *http.Response
+}
+
+func proxyLargeUploadPath(path string) bool {
+	return strings.HasPrefix(path, "/v1/files") ||
+		strings.HasPrefix(path, "/v1/audio/transcriptions") ||
+		strings.HasPrefix(path, "/v1/audio/translations") ||
+		strings.HasPrefix(path, "/manage/vault/")
+}
+
+func (b *Bridge) proxyWebSocketUpgrade(w http.ResponseWriter, r *http.Request, targetURL, hostHeader string) bool {
+	if !isWebSocketUpgrade(r) {
+		return false
+	}
+	upstream, err := url.Parse(targetURL)
+	if err != nil {
+		return false
+	}
+	b.proxyTransparent(w, r, upstream.Host, hostHeader)
+	return true
+}
+
+func (b *Bridge) acquireProxyInferenceSlot(w http.ResponseWriter, r *http.Request, start time.Time) (func(), bool) {
+	if r.Method != http.MethodPost || !isInferencePath(r.URL.Path) {
+		return func() {}, true
+	}
+	release, ok := b.acquireInferenceSlot(r.Context())
+	if ok {
+		b.ensureAuthFromRequest(r.Context(), r)
+		return release, true
+	}
+	logDisconnect(r, start, "npu_queue", r.Context().Err())
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = w.Write(normalizeErrorBytes(http.StatusServiceUnavailable,
+		[]byte(`{"error":"request_cancelled","message":"Request cancelled while waiting in NPU queue"}`)))
+	return nil, false
+}
+
+func newProxyPipeline(r *http.Request, targetURL, hostHeader string, isModels bool) *proxyPipeline {
+	return &proxyPipeline{
+		targetURL:      targetURL,
+		hostHeader:     hostHeader,
+		baseTargetURL:  targetURL,
+		baseHostHeader: hostHeader,
+		authKind:       "tiiny",
+		isModels:       isModels,
+		isLargeUpload:  proxyLargeUploadPath(r.URL.Path),
+		maxAttempts:    3,
+	}
+}
+
+func (b *Bridge) prepareProxyPipeline(w http.ResponseWriter, r *http.Request, pipeline *proxyPipeline) bool {
+	if r.Body != nil && pipeline.isLargeUpload && r.Method == http.MethodPost &&
+		strings.Contains(r.URL.Path, "audio/") {
+		if model := peekMultipartModel(r); model != "" {
+			b.ensureModelRunning(r.Context(), model)
+		}
+	}
+	if r.Body == nil || pipeline.isLargeUpload {
+		return b.setProxyPipelineHeader(w, r, pipeline)
+	}
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeProxyNormalizedError(w, http.StatusBadRequest, err.Error())
+		return false
+	}
+	pipeline.rawRequest = raw
+	if r.Method != http.MethodPost || !isInferencePath(r.URL.Path) {
+		return b.setProxyPipelineHeader(w, r, pipeline)
+	}
+	var request map[string]any
+	if json.Unmarshal(raw, &request) != nil {
+		return b.setProxyPipelineHeader(w, r, pipeline)
+	}
+	pipeline.inferenceRequest = request
+	if model, _ := request["model"].(string); model != "" {
+		if agent, isAgent := parseTiinyAgentModel(model); isAgent {
+			b.handleTiinyAgentChat(w, r, raw, agent)
+			return false
+		}
+	}
+	b.applyProxyInferenceTransforms(w, r, pipeline)
+	return b.setProxyPipelineHeader(w, r, pipeline)
+}
+
+func (b *Bridge) applyProxyInferenceTransforms(
+	w http.ResponseWriter,
+	r *http.Request,
+	pipeline *proxyPipeline,
+) {
+	request := pipeline.inferenceRequest
+	if b.prepareInferenceMapWithWriter(w, r, request) {
+		pipeline.rawRequest, _ = json.Marshal(request)
+	}
+	if prepareToolCallingProtocol(request) {
+		pipeline.rawRequest, _ = json.Marshal(request)
+	}
+	if prepareStructuredOutput(request, r.URL.Path) {
+		pipeline.rawRequest, _ = json.Marshal(request)
+	}
+	if model, _ := request["model"].(string); model != "" {
+		pipeline.localModel = model
+		if target, host, auth := b.resolveInferenceTarget(model, r.URL.Path); target != "" {
+			pipeline.targetURL, pipeline.hostHeader, pipeline.authKind = target, host, auth
+		}
+	}
+}
+
+func (b *Bridge) setProxyPipelineHeader(
+	w http.ResponseWriter,
+	r *http.Request,
+	pipeline *proxyPipeline,
+) bool {
+	if pipeline.isLargeUpload {
+		pipeline.maxAttempts = 1
+	}
+	_, scopedClient := bClientTokenFromReq(r)
+	explicitRoute := (b.isAdminRequest(r) &&
+		strings.TrimSpace(r.Header.Get("X-Tiiny-Client")) != "") || scopedClient
+	if pipeline.localModel != "" &&
+		(w.Header().Get("X-Tiiny-Served-By") == "" || explicitRoute) {
+		w.Header().Set("X-Tiiny-Served-By", "local:"+pipeline.localModel)
+	}
+	return true
+}
+
+func (b *Bridge) runProxyAttempts(
+	w http.ResponseWriter,
+	r *http.Request,
+	pipeline *proxyPipeline,
+	start time.Time,
+) bool {
+	for attempt := 1; attempt <= pipeline.maxAttempts; attempt++ {
+		if !b.ensureProxyCircuit(w, r, pipeline) {
+			return false
+		}
+		request, err := b.newProxyPipelineRequest(r, pipeline)
+		if err != nil {
+			writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
+			return false
+		}
+		pipeline.response, err = b.httpClient.Do(request)
+		if err != nil {
+			b.circuits.Record(pipeline.targetURL, false)
+			logDisconnect(r, start, "upstream_do", err)
+			writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
+			return false
+		}
+		b.circuits.Record(pipeline.targetURL, circuitResponseHealthy(pipeline.response.StatusCode))
+		retry, stop := b.refreshProxyAuthentication(r, w, pipeline)
+		if stop {
+			return false
+		}
+		if retry {
+			attempt--
+			continue
+		}
+		if pipeline.response.StatusCode == 529 && attempt < pipeline.maxAttempts {
+			wait := parseRetryAfter(pipeline.response.Header.Get("Retry-After"))
+			_ = pipeline.response.Body.Close()
+			if b.cfg.Debug {
+				log.Printf("%s %s -> 529 (model loading), retrying in %s (attempt %d/%d)",
+					r.Method, r.URL.Path, wait, attempt, pipeline.maxAttempts)
+			}
+			if !waitForProxyRetry(r, wait) {
+				return false
+			}
+			continue
+		}
+		return true
+	}
+	return pipeline.response != nil
+}
+
+func (b *Bridge) ensureProxyCircuit(w http.ResponseWriter, r *http.Request, pipeline *proxyPipeline) bool {
+	allowed, circuitName := b.circuits.Allow(pipeline.targetURL)
+	if !allowed && !pipeline.degradedFallback && pipeline.inferenceRequest != nil {
+		pipeline.targetURL, pipeline.hostHeader, pipeline.authKind, pipeline.localModel,
+			pipeline.rawRequest, pipeline.degradedFallback = b.switchToDegradedModel(
+			r.Context(), r, pipeline.inferenceRequest, pipeline.baseTargetURL, pipeline.baseHostHeader)
+		if pipeline.degradedFallback {
+			w.Header().Set("X-Tiiny-Served-By", "local:"+pipeline.localModel)
+			w.Header().Set("X-Tiiny-Degraded", "true")
+			allowed, circuitName = b.circuits.Allow(pipeline.targetURL)
+		}
+	}
+	if allowed {
+		return true
+	}
+	writeOpenAIError(w, http.StatusServiceUnavailable, "server_error", "circuit_open",
+		"upstream circuit is open: "+circuitName)
+	return false
+}
+
+func (b *Bridge) newProxyPipelineRequest(r *http.Request, pipeline *proxyPipeline) (*http.Request, error) {
+	var body io.Reader
+	if pipeline.isLargeUpload {
+		body = r.Body
+	} else if pipeline.rawRequest != nil {
+		body = bytes.NewReader(pipeline.rawRequest)
+	}
+	request, err := http.NewRequestWithContext(r.Context(), r.Method, pipeline.targetURL, body)
+	if err != nil {
+		return nil, err
+	}
+	request.Host = pipeline.hostHeader
+	if pipeline.isLargeUpload && r.ContentLength > 0 {
+		request.ContentLength = r.ContentLength
+	}
+	applyProxyRequestHeaders(request, r)
+	b.applyTargetAuth(request, r, pipeline.authKind)
+	return request, nil
+}
+
+func applyProxyRequestHeaders(target, source *http.Request) {
+	for _, name := range []string{"Content-Type", "Accept", "X-Tiiny-Model-Instance", "X-EGRESS"} {
+		if value := source.Header.Get(name); value != "" {
+			target.Header.Set(name, value)
+		}
+	}
+}
+
+func (b *Bridge) refreshProxyAuthentication(
+	r *http.Request,
+	w http.ResponseWriter,
+	pipeline *proxyPipeline,
+) (bool, bool) {
+	if pipeline.response.StatusCode != http.StatusUnauthorized ||
+		pipeline.authKind != "tiiny" || pipeline.authRefreshed {
+		return false, false
+	}
+	stale := b.auth.Get()
+	refreshed, err := b.refreshTiinyAuth(r.Context(), stale)
+	if err != nil {
+		_ = pipeline.response.Body.Close()
+		writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
+		return false, true
+	}
+	if !refreshed {
+		return false, false
+	}
+	_ = pipeline.response.Body.Close()
+	pipeline.authRefreshed = true
+	return true, false
+}
+
+func waitForProxyRetry(r *http.Request, wait time.Duration) bool {
+	select {
+	case <-r.Context().Done():
+		return false
+	case <-time.After(wait):
+		return true
+	}
+}
+
+func (b *Bridge) applyProxyModelFallback(
+	w http.ResponseWriter,
+	r *http.Request,
+	pipeline *proxyPipeline,
+	start time.Time,
+) bool {
+	if pipeline.inferenceRequest == nil || pipeline.degradedFallback {
+		return true
+	}
+	fallback, readErr := isFallbackResponse(pipeline.response)
+	nextModel, hasNext := nextFallbackModel(b.cfg.FallbackChain, pipeline.localModel)
+	if readErr != nil || !fallback || !hasNext {
+		return true
+	}
+	_ = pipeline.response.Body.Close()
+	pipeline.inferenceRequest["model"] = nextModel
+	pipeline.rawRequest, _ = json.Marshal(pipeline.inferenceRequest)
+	b.ensureModelRunning(r.Context(), nextModel)
+	pipeline.targetURL = pipeline.baseTargetURL
+	pipeline.hostHeader = pipeline.baseHostHeader
+	pipeline.authKind = "tiiny"
+	if target, host, auth := b.resolveInferenceTarget(nextModel, r.URL.Path); target != "" {
+		pipeline.targetURL, pipeline.hostHeader, pipeline.authKind = target, host, auth
+	}
+	request, err := b.newProxyAttemptRequest(r, pipeline.targetURL, pipeline.hostHeader,
+		pipeline.authKind, pipeline.rawRequest)
+	if err == nil {
+		pipeline.response, err = b.httpClient.Do(request)
+	}
+	if err != nil {
+		logDisconnect(r, start, "fallback_upstream_do", err)
+		writeOpenAIError(w, http.StatusBadGateway, "server_error", "fallback_upstream_error", err.Error())
+		return false
+	}
+	pipeline.localModel = nextModel
+	w.Header().Set("X-Tiiny-Served-By", "local:"+nextModel)
+	return true
+}
+
+func (b *Bridge) writeProxyPipelineResponse(
+	w http.ResponseWriter,
+	r *http.Request,
+	pipeline *proxyPipeline,
+	start time.Time,
+) {
+	response := pipeline.response
+	if b.writeProxyErrorResponse(w, r, response, start) {
+		return
+	}
+	contentType := response.Header.Get("Content-Type")
+	if isStreamingContentType(contentType) {
+		b.writeProxyStreamResponse(w, r, response, contentType, start)
+		return
+	}
+	raw, contentType, ok := b.readAndRepairProxyResponse(w, r, pipeline, contentType, start)
+	if !ok {
+		return
+	}
+	if pipeline.isModels {
+		if normalized, err := normalizeModelsBytes(raw); err == nil {
+			raw, contentType = normalized, "application/json"
+		}
+	} else if strings.Contains(contentType, "application/json") {
+		b.recordProxyJSONResponse(r, raw)
+	}
+	writeProxyFinalResponse(w, r, pipeline.response, pipeline.hostHeader, raw, contentType, start, b.cfg.Debug)
+}
+
+func (b *Bridge) writeProxyErrorResponse(
+	w http.ResponseWriter,
+	r *http.Request,
+	response *http.Response,
+	start time.Time,
+) bool {
+	if response.StatusCode < http.StatusBadRequest {
+		return false
+	}
+	raw, _ := io.ReadAll(response.Body)
+	if b.cfg.Debug {
+		log.Printf("%s %s -> %d (%s)", r.Method, r.URL.Path, response.StatusCode,
+			time.Since(start).Round(time.Millisecond))
+	}
+	if retryAfter := response.Header.Get("Retry-After"); retryAfter != "" {
+		w.Header().Set("Retry-After", retryAfter)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, _ = w.Write(normalizeErrorBytes(response.StatusCode, raw))
+	return true
+}
+
+func (b *Bridge) writeProxyStreamResponse(
+	w http.ResponseWriter,
+	r *http.Request,
+	response *http.Response,
+	contentType string,
+	start time.Time,
+) {
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(response.StatusCode)
+	flusher, _ := w.(http.Flusher)
+	reader := bufio.NewReader(response.Body)
+	clientName := detectClientName(r)
+	for {
+		line, err := reader.ReadBytes('\n')
+		if len(line) > 0 {
+			b.tokens.RecordStreamLineUsage(clientName, line)
+			_, _ = w.Write(line)
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+		if err != nil {
+			if err != io.EOF {
+				logDisconnect(r, start, "sse_stream", err)
+			}
+			break
+		}
+	}
+	if b.cfg.Debug {
+		log.Printf("%s %s SSE -> %d (%s)", r.Method, r.URL.Path, response.StatusCode,
+			time.Since(start).Round(time.Millisecond))
+	}
+}
+
+func (b *Bridge) readAndRepairProxyResponse(
+	w http.ResponseWriter,
+	r *http.Request,
+	pipeline *proxyPipeline,
+	contentType string,
+	start time.Time,
+) ([]byte, string, bool) {
+	raw, err := io.ReadAll(pipeline.response.Body)
+	if err != nil {
+		logDisconnect(r, start, "upstream_read", err)
+		writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
+		return nil, contentType, false
+	}
+	if !b.repairProxyToolResponse(w, r, pipeline, &raw, &contentType) {
+		return nil, contentType, false
+	}
+	if normalized, changed := normalizeToolResponse(raw); changed {
+		raw, contentType = normalized, "application/json"
+	}
+	if !b.repairProxyStructuredResponse(w, r, pipeline, &raw, &contentType) {
+		return nil, contentType, false
+	}
+	return raw, contentType, true
+}
+
+func (b *Bridge) repairProxyToolResponse(
+	w http.ResponseWriter,
+	r *http.Request,
+	pipeline *proxyPipeline,
+	raw *[]byte,
+	contentType *string,
+) bool {
+	if !hasToolRequest(pipeline.inferenceRequest) || !toolResponseNeedsRepair(*raw) {
+		return true
+	}
+	repair, err := b.retryToolCall(r, pipeline.inferenceRequest, pipeline.targetURL,
+		pipeline.hostHeader, pipeline.authKind)
+	if err != nil {
+		writeOpenAIError(w, http.StatusBadGateway, "server_error", "tool_repair_error", err.Error())
+		return false
+	}
+	updated, err := io.ReadAll(repair.Body)
+	_ = repair.Body.Close()
+	if err != nil {
+		writeOpenAIError(w, http.StatusBadGateway, "server_error", "tool_repair_read_error", err.Error())
+		return false
+	}
+	pipeline.response = repair
+	*raw = updated
+	*contentType = repair.Header.Get("Content-Type")
+	return true
+}
+
+func (b *Bridge) repairProxyStructuredResponse(
+	w http.ResponseWriter,
+	r *http.Request,
+	pipeline *proxyPipeline,
+	raw *[]byte,
+	contentType *string,
+) bool {
+	schema, structured := structuredResponseSchema(pipeline.inferenceRequest)
+	if !structured || pipeline.response.StatusCode >= http.StatusBadRequest {
+		return true
+	}
+	validationErr := validateStructuredResponse(*raw, schema)
+	if validationErr == nil {
+		return true
+	}
+	repair, err := b.retryStructuredResponse(r, pipeline.inferenceRequest, validationErr,
+		pipeline.targetURL, pipeline.hostHeader, pipeline.authKind)
+	if err != nil {
+		writeOpenAIError(w, http.StatusBadGateway, "server_error", "structured_output_retry_error", err.Error())
+		return false
+	}
+	updated, err := io.ReadAll(repair.Body)
+	_ = repair.Body.Close()
+	if err != nil {
+		writeOpenAIError(w, http.StatusBadGateway, "server_error", "structured_output_retry_read_error", err.Error())
+		return false
+	}
+	pipeline.response = repair
+	*raw = updated
+	*contentType = repair.Header.Get("Content-Type")
+	if repair.StatusCode >= http.StatusBadRequest {
+		return true
+	}
+	validationErr = validateStructuredResponse(*raw, schema)
+	if validationErr != nil {
+		writeOpenAIError(w, http.StatusUnprocessableEntity, "invalid_request_error",
+			"structured_output_invalid", validationErr.Error())
+		return false
+	}
+	return true
+}
+
+func (b *Bridge) recordProxyJSONResponse(r *http.Request, raw []byte) {
+	b.tokens.RecordClientUsageFromBytes(detectClientName(r), raw)
+	if strings.HasPrefix(r.URL.Path, "/manage/auth/") {
+		if token := extractTokenFromJSON(raw); token != "" {
+			b.auth.Set(token)
+		}
+	}
+}
+
+func writeProxyFinalResponse(
+	w http.ResponseWriter,
+	r *http.Request,
+	response *http.Response,
+	hostHeader string,
+	raw []byte,
+	contentType string,
+	start time.Time,
+	debug bool,
+) {
+	if contentType != "" {
+		w.Header().Set("Content-Type", contentType)
+	}
+	w.WriteHeader(response.StatusCode)
+	_, _ = w.Write(raw)
+	logProxyFinalResponse(r, response, hostHeader, raw, start, debug)
+}
+
+func writeProxyNormalizedError(w http.ResponseWriter, status int, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(normalizeErrorBytes(status, []byte(message)))
+}
+
+func logProxyFinalResponse(
+	r *http.Request,
+	response *http.Response,
+	hostHeader string,
+	raw []byte,
+	start time.Time,
+	debug bool,
+) {
+	if !debug && response.StatusCode < http.StatusBadRequest {
+		return
+	}
+	elapsed := time.Since(start).Round(time.Millisecond)
+	if response.StatusCode < http.StatusBadRequest {
+		log.Printf("[%s] %s %s -> %d (%s)", detectClientName(r), r.Method, r.URL.Path,
+			response.StatusCode, elapsed)
+		return
+	}
+	preview := strings.TrimSpace(string(raw))
+	if len(preview) > 180 {
+		preview = preview[:180] + "..."
+	}
+	log.Printf("[%s] %s %s (host=%s) -> %d (%s): %s", detectClientName(r),
+		r.Method, r.URL.Path, hostHeader, response.StatusCode, elapsed, preview)
+}
