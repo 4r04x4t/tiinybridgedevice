@@ -70,16 +70,66 @@ func sanitizeShellValue(s string) string {
 	}, strings.TrimSpace(s))
 }
 
+var secretEnvKeys = map[string]bool{
+	"TIINY_API_KEY":           true,
+	"TIINY_PASSWORD":          true,
+	"BRIDGE_AUTH_TOKEN":       true,
+	"BRIDGE_CLIENT_TOKENS":    true,
+	"TELEGRAM_BOT_TOKEN":      true,
+	"TELEGRAM_WEBHOOK_SECRET": true,
+	"DYNDNS_TOKEN":            true,
+}
+
+func persistSecretsEnvFile(updates map[string]string) error {
+	const secretsPath = "/etc/tiiny-bridge/secrets.env"
+	if err := os.MkdirAll("/etc/tiiny-bridge", 0700); err != nil {
+		return err
+	}
+	existing := map[string]string{}
+	if raw, err := os.ReadFile(secretsPath); err == nil {
+		for _, ln := range strings.Split(string(raw), "\n") {
+			if kv := strings.SplitN(strings.TrimSpace(ln), "=", 2); len(kv) == 2 && kv[0] != "" {
+				existing[kv[0]] = kv[1]
+			}
+		}
+	}
+	for k, v := range updates {
+		existing[k] = fmt.Sprintf(`"%s"`, sanitizeShellValue(v))
+	}
+	var lines []string
+	for k, v := range existing {
+		lines = append(lines, k+"="+v)
+	}
+	return os.WriteFile(secretsPath, []byte(strings.Join(lines, "\n")+"\n"), 0600)
+}
+
 func persistInitEnvVars(updates map[string]string) (bool, error) {
+	secretUpdates := map[string]string{}
+	initUpdates := map[string]string{}
+	for k, v := range updates {
+		if secretEnvKeys[k] {
+			secretUpdates[k] = v
+		} else {
+			initUpdates[k] = v
+		}
+	}
+	if len(secretUpdates) > 0 {
+		if err := persistSecretsEnvFile(secretUpdates); err != nil {
+			return false, err
+		}
+		if len(initUpdates) == 0 {
+			return true, nil
+		}
+	}
 	const initPath = "/etc/init.d/tiiny-bridge"
 	raw, err := os.ReadFile(initPath)
 	if err != nil {
-		return false, err
+		return len(secretUpdates) > 0, err
 	}
 	lines := strings.Split(string(raw), "\n")
 	applied := 0
 	for i, line := range lines {
-		for k, v := range updates {
+		for k, v := range initUpdates {
 			if strings.HasPrefix(line, k+"=") {
 				lines[i] = fmt.Sprintf(`%s="%s"`, k, sanitizeShellValue(v))
 				applied++
@@ -87,7 +137,7 @@ func persistInitEnvVars(updates map[string]string) (bool, error) {
 			}
 		}
 	}
-	if applied == 0 {
+	if applied == 0 && len(secretUpdates) == 0 {
 		return false, fmt.Errorf("no matching keys found in %s", initPath)
 	}
 	return true, os.WriteFile(initPath, []byte(strings.Join(lines, "\n")), 0755)
@@ -493,7 +543,12 @@ func (b *Bridge) handleRouterVPN(w http.ResponseWriter, r *http.Request) {
 		}
 		conf := fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = %s\n\n[Peer]\nPublicKey = %s\nEndpoint = %s:%s\nAllowedIPs = %s\nPersistentKeepalive = 25\n",
 			privLine, allowedIP, routerPub, ep, wgPort, allowedCSV)
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "client_pubkey": clientPub, "allowed_ip": allowedIP, "client_conf": conf})
+		qrSVG := encodeQRSvg(conf)
+		respData := map[string]any{"ok": true, "client_pubkey": clientPub, "allowed_ip": allowedIP, "client_conf": conf, "qr_svg": qrSVG}
+		if qrSVG == "" {
+			respData["qr_error"] = "config too long for QR — download .conf"
+		}
+		writeJSON(w, http.StatusOK, respData)
 
 	default:
 		w.WriteHeader(http.StatusBadRequest)
@@ -1119,16 +1174,23 @@ func (b *Bridge) handleRouterClientConfig(w http.ResponseWriter, r *http.Request
 	prof.ReasoningEffort = pickStr(opts.ReasoningEffort, "reasoning_effort", prof.ReasoningEffort)
 	prof.ReasoningSummary = pickStr(opts.ReasoningSummary, "reasoning_summary", prof.ReasoningSummary)
 
+	defaultProvID := "tiiny"
+	defaultProvName := "Tiiny NPU (" + model + ")"
+	if strings.HasPrefix(model, "hf.co/") {
+		defaultProvName = "Tiiny HF-GGUF (" + strings.TrimPrefix(model, "hf.co/") + ")"
+	}
+	defaultWireAPI := "responses"
+	openAIPath := "/v1"
 	approvalPolicy := pickStr(opts.ApprovalPolicy, "approval_policy", "")
 	sandboxMode := pickStr(opts.SandboxMode, "sandbox_mode", "")
-	providerID := pickStr(opts.ProviderID, "provider_id", "tiiny")
-	providerName := pickStr(opts.ProviderName, "provider_name", "Tiiny Local Bridge")
+	providerID := pickStr(opts.ProviderID, "provider_id", defaultProvID)
+	providerName := pickStr(opts.ProviderName, "provider_name", defaultProvName)
 	defaultEnvKey := ""
 	if b.cfg.BridgeToken != "" || b.cfg.ClientTokens != "" {
 		defaultEnvKey = "TIINY_API_KEY"
 	}
 	envKey := pickStr(opts.EnvKey, "env_key", defaultEnvKey)
-	wireAPI := pickStr(opts.WireAPI, "wire_api", "responses")
+	wireAPI := pickStr(opts.WireAPI, "wire_api", defaultWireAPI)
 	trustedProjects := pickStr(opts.TrustedProjects, "trusted_projects", "")
 	includeMCP := true
 	if opts.IncludeMCP != nil {
@@ -1187,7 +1249,7 @@ func (b *Bridge) handleRouterClientConfig(w http.ResponseWriter, r *http.Request
 			fmt.Fprintf(&sb, "sandbox_mode = %q\n", sandboxMode)
 		}
 		fmt.Fprintf(&sb, "\n[model_providers.%s]\n", providerID)
-		fmt.Fprintf(&sb, "base_url = %q\n", baseOrigin+"/v1")
+		fmt.Fprintf(&sb, "base_url = %q\n", baseOrigin+openAIPath)
 		if envKey != "" {
 			fmt.Fprintf(&sb, "env_key = %q\n", envKey)
 		}
@@ -1224,7 +1286,7 @@ func (b *Bridge) handleRouterClientConfig(w http.ResponseWriter, r *http.Request
 				providerID: map[string]any{
 					"npm":     "@ai-sdk/openai-compatible",
 					"name":    providerName,
-					"options": map[string]any{"baseURL": baseOrigin + "/v1", "apiKey": apiKeyVal},
+					"options": map[string]any{"baseURL": baseOrigin + openAIPath, "apiKey": apiKeyVal},
 					"models": map[string]any{
 						model: map[string]any{
 							"name":  model,
@@ -1244,8 +1306,41 @@ func (b *Bridge) handleRouterClientConfig(w http.ResponseWriter, r *http.Request
 			},
 		}, "", "  ")
 		cfgText = string(bObj) + "\n"
+	case "tiiny-desktop":
+		filename = "tiiny-desktop-remote.sh"
+		remoteHost := strings.Split(host, ":")[0]
+		cfgText = fmt.Sprintf(`#!/usr/bin/env bash
+set -euo pipefail
+# Run on your remote PC (over WireGuard / Tailscale) so the official Tiiny Desktop app
+# discovers and connects to your remote Tiiny through %s.
+BIN="$(command -v tiiny-bridge || true)"
+if [ -z "$BIN" ]; then
+  echo "tiiny-bridge not found in PATH for $(uname -s)/$(uname -m)" >&2
+  exit 1
+fi
+# Grant low-port bind capability once instead of running as root:
+#   sudo setcap cap_net_bind_service=+ep "$BIN"
+exec "$BIN" --tiinyos-compat --device-ip %s --listen 127.0.0.1:11435 \
+  --tiinyos-http-addr 127.0.0.1:80 --tiinyos-upgrade-addr 127.0.0.1:5555 --tiinyos-discovery-addr 127.0.0.1:39218
+`, baseOrigin, remoteHost)
+	case "home-assistant":
+		filename = "home-assistant-openai.yaml"
+		cfgText = fmt.Sprintf(`# Home Assistant Extended OpenAI Conversation / Ollama config
+base_url: %s/v1
+api_key: tiiny
+model: %s
+`, baseOrigin, model)
+	case "obsidian", "continue", "zed", "aider":
+		filename = client + "-tiiny.json"
+		bObj, _ := json.MarshalIndent(map[string]any{
+			"provider": "openai",
+			"apiBase":  baseOrigin + "/v1",
+			"model":    model,
+			"apiKey":   "tiiny",
+		}, "", "  ")
+		cfgText = string(bObj) + "\n"
 	default:
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unsupported client (use codex|claude|opencode|mcp)"})
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unsupported client (use codex|claude|opencode|mcp|tiiny-desktop|home-assistant|obsidian|continue|zed|aider)"})
 		return
 	}
 

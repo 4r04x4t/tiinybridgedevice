@@ -22,20 +22,14 @@ TIINY_DEFAULT_MODEL=""           # Fallback model ID when client leaves model em
 TIINY_WEB_TOOLS="true"           # Enable built-in web_search/web_fetch tools
 TIINY_MAX_OUTPUT_TOKENS="4096"   # Optional output token cap (0 = unlimited)
 TIINY_MAX_CONTEXT_CHARS="48000"  # Optional context char budget before trimming (0 = disabled)
-TIINY_API_KEY=""                 # Optional: Tiiny API key
-TIINY_PASSWORD=""                # Optional: Tiiny device password for auto-login at startup
-BRIDGE_AUTH_TOKEN=""             # Optional: separate token for LAN/remote clients
-TELEGRAM_BOT_TOKEN=""            # Optional: Telegram bot token (@BotFather)
-TELEGRAM_ALLOWED_USERS=""        # Comma-separated numeric Telegram user IDs (@userinfobot)
-TELEGRAM_MODEL=""                # Optional: default model for Telegram chat
-TELEGRAM_MODE="polling"          # polling | webhook
-TELEGRAM_WEBHOOK_SECRET=""       # Secret token for X-Telegram-Bot-Api-Secret-Token in webhook mode
-BRIDGE_TLS_AUTO="false"          # "true" = serve HTTPS with auto-generated ECDSA P-256 cert
-DYNDNS_PROVIDER=""               # Optional: duckdns | dynv6
-DYNDNS_DOMAIN=""                 # Optional: e.g. mybridge.duckdns.org or mybridge.dynv6.net
-DYNDNS_TOKEN=""                  # Optional: DuckDNS or dynv6 update token
+# Secrets are stored in /etc/tiiny-bridge/secrets.env (chmod 0600, root-owned) instead of this init script.
+SECRETS_FILE="/etc/tiiny-bridge/secrets.env"
 
 start_service() {
+    if [ -f "$SECRETS_FILE" ]; then
+        chmod 600 "$SECRETS_FILE" 2>/dev/null || true
+        . "$SECRETS_FILE"
+    fi
     case "$LISTEN_ADDR" in
         127.0.0.1:*|localhost:*|"[::1]:"*) ;;
         *)
