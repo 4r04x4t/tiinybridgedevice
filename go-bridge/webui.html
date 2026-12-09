@@ -46,7 +46,21 @@
     [data-kiosk="true"] button:not(.tab):not(.mt-sort), [data-kiosk="true"] input, [data-kiosk="true"] select, [data-kiosk="true"] textarea, [data-kiosk="true"] dialog, [data-kiosk="true"] a.sec { display:none !important; }
     .badge { display:inline-block; padding:2px 8px; border-radius:99px; font-size:11px; font-weight:600; background:#334155; }
     .badge.ok { background:#14532d; color:#86efac; }
+    .badge.warn { background:#78350f; color:#fde68a; }
     .badge.err { background:#7f1d1d; color:#fecaca; }
+    .route-list { display:grid; gap:8px; }
+    .route-row { display:grid; grid-template-columns:minmax(110px,1fr) auto minmax(130px,180px); gap:10px; align-items:center; padding:9px 0; border-top:1px solid var(--border); }
+    .route-row:first-child { border-top:0; }
+    .route-client { font-size:13px; font-weight:700; overflow-wrap:anywhere; }
+    .route-expiry { color:var(--muted); font-size:11px; margin-top:2px; }
+    .route-toolbar { display:inline-flex; border:1px solid var(--border); border-radius:8px; overflow:hidden; background:var(--bg); }
+    .route-toolbar button.route-mode { min-width:56px; min-height:28px; margin:0; padding:5px 8px; border-radius:0; background:var(--card); color:var(--text); border:0; border-right:1px solid var(--border); }
+    .route-toolbar button.route-mode:last-child { border-right:0; }
+    .route-toolbar button.route-mode[aria-pressed="true"] { background:var(--accent-gradient); color:var(--on-accent); box-shadow:inset 0 0 0 2px var(--accent); }
+    .route-duration { width:100%; margin:0; }
+    .route-status { min-height:20px; margin-top:8px; font-size:12px; color:var(--muted); }
+    .route-status.err { color:var(--err); }
+    @media (max-width:560px) { .route-row { grid-template-columns:1fr; } .route-duration { max-width:220px; } }
     dialog { background:var(--card); color:var(--text); border:1px solid var(--err); border-radius:10px; max-width:440px; padding:18px; }
     dialog::backdrop { background:rgba(0,0,0,.7); }
   </style>
@@ -94,6 +108,13 @@
       <div class="card">
         <h2>Token Usage (/stats)</h2>
         <pre id="statsOut">Loading...</pre>
+      </div>
+      <div class="card" id="routePanel">
+        <h2>Routing (Local / Cloud / Auto)</h2>
+        <p style="font-size:12px;color:var(--muted);margin:0 0 8px">Cloud mode uses the bridge-managed paid API key. The optional duration expires the route back to local.</p>
+        <button type="button" class="sec" onclick="loadRoutes()">Refresh Routes</button>
+        <div id="routeList" class="route-list" aria-label="Client route modes"></div>
+        <p id="routeStatus" class="route-status" role="status" aria-live="polite">Loading route modes...</p>
       </div>
       <div class="card">
         <h2>Tiiny Device (/device.json)</h2>
@@ -678,6 +699,15 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     </div>
   </dialog>
 
+  <dialog id="routeCloudDlg" aria-labelledby="routeCloudTitle" aria-describedby="routeCloudMsg">
+    <h3 id="routeCloudTitle" style="margin-top:0;color:var(--warn)">Use the paid cloud API?</h3>
+    <p id="routeCloudMsg" style="font-size:13px"></p>
+    <form method="dialog" class="row" style="justify-content:flex-end">
+      <button type="submit" class="sec" value="cancel" autofocus>Keep current route</button>
+      <button type="submit" class="warn" value="confirm">Switch to cloud</button>
+    </form>
+  </dialog>
+
   <dialog id="supportDlg" style="max-width:560px">
     <h3 style="margin-top:0">Support tiiny-bridge</h3>
     <p style="font-size:13px;color:var(--muted)">tiiny-bridge is developed in free time. Double-check the address after pasting, and send only the asset of that network.</p>
@@ -828,6 +858,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     }
     async function refreshAll() {
       if (!kioskMode) api('/router/time', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({unix: Math.floor(Date.now()/1000)}) }).catch(() => {});
+      loadRoutes();
       const h = await api('/health');
     const st = await api('/stats');
     const d = await api('/device.json');
@@ -878,6 +909,140 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
           `Guardrails      : max_output_tokens=${h.data.max_output_tokens ?? 0}, max_context_chars=${h.data.max_context_chars ?? 0}, offline=${!!h.data.offline_mode}, lan_passthrough=${!!h.data.lan_passthrough}`);
       }
     }
+    function setRouteStatus(message, isError) {
+      const status = document.getElementById('routeStatus');
+      status.classList.toggle('err', !!isError);
+      status.innerHTML = esc(message);
+    }
+    function routeErrorMessage(data) {
+      const error = data && data.error ? data.error : {};
+      if (error.code === 'cloud_api_key_missing') return 'Cloud routing is unavailable because the bridge cloud API key is not configured.';
+      if (error.code === 'cloud_budget_exceeded' || error.code === 'cloud_budget_exhausted') return 'The daily cloud token budget is used up. Switch this client to local or try again after reset.';
+      return error.message ? String(error.message) : humanText(data);
+    }
+    function createRouteRow(route) {
+      const row = document.createElement('div');
+      row.className = 'route-row';
+      row.dataset.client = String(route.client || '');
+      row.dataset.currentMode = String(route.mode || 'local');
+
+      const identity = document.createElement('div');
+      const client = document.createElement('div');
+      client.className = 'route-client';
+      client.innerHTML = esc(route.client || 'unknown');
+      const badge = document.createElement('span');
+      const mode = String(route.mode || 'local');
+      badge.className = 'badge ' + (mode === 'cloud' ? 'warn' : (mode === 'local' ? 'ok' : ''));
+      badge.innerHTML = esc(mode);
+      const expiry = document.createElement('div');
+      expiry.className = 'route-expiry';
+      const expiryText = route.expires_at ? 'Expires ' + new Date(route.expires_at).toLocaleString() : 'No expiry';
+      expiry.innerHTML = esc(expiryText);
+      identity.append(client, badge, expiry);
+
+      const toolbar = document.createElement('div');
+      toolbar.className = 'route-toolbar';
+      toolbar.setAttribute('role', 'toolbar');
+      toolbar.setAttribute('focusgroup', 'toolbar wrap');
+      toolbar.setAttribute('aria-label', 'Route mode for ' + String(route.client || 'client'));
+      ['local', 'cloud', 'auto'].forEach(value => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'route-mode';
+        button.dataset.routeMode = value;
+        button.textContent = value;
+        button.setAttribute('aria-label', 'Set ' + String(route.client || 'client') + ' to ' + value);
+        button.setAttribute('aria-pressed', value === mode ? 'true' : 'false');
+        button.tabIndex = value === mode ? 0 : -1;
+        toolbar.appendChild(button);
+      });
+
+      const duration = document.createElement('input');
+      duration.type = 'text';
+      duration.className = 'route-duration';
+      duration.placeholder = '2h (optional)';
+      duration.setAttribute('aria-label', 'Duration for ' + String(route.client || 'client'));
+      row.append(identity, toolbar, duration);
+      return row;
+    }
+    async function loadRoutes() {
+      const result = await api('/router/route');
+      const list = document.getElementById('routeList');
+      if (!result.ok) {
+        setRouteStatus(routeErrorMessage(result.data), true);
+        return;
+      }
+      const routes = Array.isArray(result.data?.routes) ? result.data.routes : [];
+      list.replaceChildren();
+      if (!routes.length) {
+        const empty = document.createElement('p');
+        empty.style.cssText = 'margin:6px 0;color:var(--muted);font-size:12px';
+        empty.textContent = 'No explicit client routes yet. Clients default to local.';
+        list.appendChild(empty);
+      }
+      routes.forEach(route => list.appendChild(createRouteRow(route)));
+      setRouteStatus('Routes loaded.', false);
+    }
+    let pendingCloudRoute = null;
+    async function applyClientRoute(client, mode, duration) {
+      const payload = { client, mode };
+      if (String(duration || '').trim()) payload.for = String(duration).trim();
+      const result = await api('/router/route', {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(payload)
+      });
+      if (!result.ok) {
+        setRouteStatus(routeErrorMessage(result.data), true);
+        return;
+      }
+      setRouteStatus(client + ' now uses ' + mode + '.', false);
+      loadRoutes();
+    }
+    function requestClientRoute(button) {
+      const row = button.closest('.route-row');
+      const mode = button.dataset.routeMode;
+      const client = row.dataset.client;
+      const duration = row.querySelector('.route-duration')?.value || '';
+      if (mode === 'cloud' && row.dataset.currentMode !== 'cloud') {
+        pendingCloudRoute = {client, duration};
+        document.getElementById('routeCloudMsg').innerHTML =
+          esc('Switch "' + client + '" to cloud? Inference for this client will use the paid cloud API key and may incur cost.');
+        const dialog = document.getElementById('routeCloudDlg');
+        if (typeof dialog.showModal === 'function') dialog.showModal();
+        else dialog.setAttribute('open', '');
+        return;
+      }
+      applyClientRoute(client, mode, duration);
+    }
+    document.getElementById('routeList').addEventListener('click', event => {
+      const button = event.target.closest('[data-route-mode]');
+      if (button) requestClientRoute(button);
+    });
+    document.getElementById('routeList').addEventListener('keydown', event => {
+      if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
+      const toolbar = event.target.closest('.route-toolbar');
+      if (!toolbar) return;
+      const buttons = [...toolbar.querySelectorAll('.route-mode')];
+      const index = buttons.indexOf(event.target);
+      if (index < 0) return;
+      event.preventDefault();
+      let next = index;
+      if (event.key === 'ArrowRight') next = (index + 1) % buttons.length;
+      if (event.key === 'ArrowLeft') next = (index - 1 + buttons.length) % buttons.length;
+      if (event.key === 'Home') next = 0;
+      if (event.key === 'End') next = buttons.length - 1;
+      buttons.forEach((button, i) => { button.tabIndex = i === next ? 0 : -1; });
+      buttons[next].focus();
+    });
+    const routeCloudDialog = document.getElementById('routeCloudDlg');
+    routeCloudDialog.addEventListener('close', () => {
+      const pending = pendingCloudRoute;
+      const confirmed = routeCloudDialog.returnValue === 'confirm';
+      pendingCloudRoute = null;
+      routeCloudDialog.returnValue = '';
+      if (pending && confirmed) applyClientRoute(pending.client, 'cloud', pending.duration);
+    });
     async function generateClientConfig(resetAuto) {
       const client = document.getElementById('cfgClient')?.value || 'codex';
       const model = document.getElementById('cfgModel')?.value || '';
@@ -1934,6 +2099,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         ['GET', '/manage/p8800/', 'Agent Store p8800 pass-through (p8800.api.tiiny)']
       ]},
       { cat:'Routing, MCP, Telegram & Telemetry', items:[
+        ['INFO', 'WebUI Routing', 'Keyboard-reachable local | cloud | auto controls, optional expiry, inline status, and paid-cloud confirmation'],
         ['GET', '/router/route', 'List per-client local, cloud and auto route modes'],
         ['POST', '/router/route', 'Set a client route mode and optional expiry', '{"client":"codex","mode":"local","for":"15m"}'],
         ['GET', '/router/route/aliases', 'List deterministic per-client model aliases'],

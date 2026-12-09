@@ -34,7 +34,7 @@ Per-client `local`, `cloud`, and `auto` modes are controlled through `POST /rout
 | Surface | Included behavior |
 |---|---|
 | Protocols | OpenAI, Responses translation, Anthropic, Ollama, uploads, ASR, TTS, image generation, embeddings, and reranking |
-| Routing | Per-client `local`, `cloud`, and `auto` modes, aliases, TTL expiry, `cloud=true` scopes, budgets, fallback models, and `X-Tiiny-Served-By` |
+| Routing | Per-client `local`, `cloud`, and `auto` modes, WebUI segmented controls, aliases, TTL expiry, `cloud=true` scopes, budgets, fallback models, and `X-Tiiny-Served-By` |
 | Agents & tools | MCP read-only and admin-gated side-effect tools, local PC tools, built-in agents, A2A tasks, and router-side web tools |
 | Router control | USB/Wi-Fi failover, watchdogs, circuit breakers, health probes, Wi-Fi, VPN, DynDNS, TLS, firmware restore, and private OpenWebUI administration |
 | Integrations | Remote CLI, scoped client tokens, TiinyOS relay, Telegram polling/webhook, detached replies, and serverless Mini App support |

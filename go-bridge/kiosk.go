@@ -16,6 +16,7 @@ var kioskReadOnlyPaths = []string{
 	"/router/devices",
 	"/router/telegram",
 	"/router/settings",
+	"/router/route",
 	"/router/logs",
 	"/router/logs/report",
 	"/router/models/library",

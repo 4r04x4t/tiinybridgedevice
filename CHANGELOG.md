@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Added a WebUI routing panel with read-only kiosk view, keyboard-reachable route controls, and confirmation before cloud use.
 - Cloud usage is exposed in `/stats`, with 80% and 100% daily budget alerts.
 - Route modes and aliases survive a restart.
 - Added a reproducible router resource budget in [BUDGET.md](docs/tasks/BUDGET.md), expanded focused Go coverage above 65%, and centralized all flags/environment variables in [CONFIGURATION.md](docs/CONFIGURATION.md).
