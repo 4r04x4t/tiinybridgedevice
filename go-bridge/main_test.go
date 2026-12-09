@@ -561,6 +561,7 @@ func TestMCPCallTools(t *testing.T) {
 		OpenAIUpstream: mockUpstream.URL + "/v1",
 		AnthropicUp:    mockUpstream.URL,
 		OllamaUp:       mockUpstream.URL,
+		BridgeToken:    "mcp-admin-token",
 		Timeout:        2 * time.Second,
 	})
 	if err != nil {
@@ -569,6 +570,7 @@ func TestMCPCallTools(t *testing.T) {
 
 	callBody := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"tiiny_chat","arguments":{"prompt":"hi"}}}`
 	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(callBody))
+	req.Header.Set("Authorization", "Bearer mcp-admin-token")
 	rec := httptest.NewRecorder()
 	b.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"mcp ok"`) {
@@ -576,6 +578,7 @@ func TestMCPCallTools(t *testing.T) {
 	}
 
 	statsReq := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"tiiny_stats"}}`))
+	statsReq.Header.Set("Authorization", "Bearer mcp-admin-token")
 	statsRec := httptest.NewRecorder()
 	b.ServeHTTP(statsRec, statsReq)
 	if statsRec.Code != http.StatusOK || !strings.Contains(statsRec.Body.String(), `\"total_tokens\": 5`) {
@@ -1144,11 +1147,11 @@ func TestHFRoutingAuthAndGuardrails(t *testing.T) {
 		OpenWebUIEmail:    "owui-test@example.invalid",
 		OpenWebUIPassword: "rotated-test-pass",
 		OpenAIUpstream:    "http://127.0.0.1:1/v1",
-		AnthropicUp:     "http://127.0.0.1:1",
-		OllamaUp:        "http://127.0.0.1:1",
-		TiinyAPIKey:     "tiiny-npu-key",
-		MaxOutputTokens: 256,
-		Timeout:         2 * time.Second,
+		AnthropicUp:       "http://127.0.0.1:1",
+		OllamaUp:          "http://127.0.0.1:1",
+		TiinyAPIKey:       "tiiny-npu-key",
+		MaxOutputTokens:   256,
+		Timeout:           2 * time.Second,
 	})
 	if err != nil {
 		t.Fatalf("newBridge failed: %v", err)

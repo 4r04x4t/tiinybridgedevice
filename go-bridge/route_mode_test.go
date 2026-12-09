@@ -193,6 +193,51 @@ func TestMCPRouteSetRejectsInvalidInput(t *testing.T) {
 	}
 }
 
+func TestMCPClientTokenCannotSetRoute(t *testing.T) {
+	bridge := newRouteTestBridge(t, Config{
+		BridgeToken:  "admin-token",
+		ClientTokens: "codex=client-token",
+	})
+	call := func(token string) mcpResponse {
+		request := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{
+			"jsonrpc":"2.0","id":7,"method":"tools/call",
+			"params":{"name":"route_set","arguments":{"client":"codex","mode":"cloud","for":"5m"}}
+		}`))
+		request.Header.Set("Authorization", "Bearer "+token)
+		request.Header.Set("Content-Type", "application/json")
+		recorder := httptest.NewRecorder()
+		bridge.ServeHTTP(recorder, request)
+		var response mcpResponse
+		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+			t.Fatalf("decode MCP response: %v: %s", err, recorder.Body.String())
+		}
+		return response
+	}
+
+	denied := call("client-token")
+	result, ok := denied.Result.(map[string]any)
+	if !ok || result["isError"] != true {
+		t.Fatalf("client token route result = %#v", denied.Result)
+	}
+	content, _ := result["content"].([]any)
+	text, _ := content[0].(map[string]any)["text"].(string)
+	if !strings.Contains(text, "permission_error") {
+		t.Fatalf("permission error missing: %q", text)
+	}
+	if route := bridge.routes.Get("codex"); route.Mode != routeModeLocal {
+		t.Fatalf("denied route changed to %s", route.Mode)
+	}
+
+	allowed := call("admin-token")
+	adminResult, ok := allowed.Result.(map[string]any)
+	if !ok || adminResult["isError"] == true {
+		t.Fatalf("admin token route result = %#v", allowed.Result)
+	}
+	if route := bridge.routes.Get("codex"); route.Mode != routeModeCloud {
+		t.Fatalf("admin route mode = %s", route.Mode)
+	}
+}
+
 func TestTelegramRouteRejectsInvalidMode(t *testing.T) {
 	bridge := newRouteTestBridge(t, Config{})
 	bridge.handleTGRouteCommand(context.Background(), bridge.httpClient, 42, "/route sideways")

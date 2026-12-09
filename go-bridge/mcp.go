@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -189,7 +190,48 @@ func mcpToolList() []map[string]any {
 			},
 		},
 	}
-	return append(tools, mcpLocalTokenToolDefs()...)
+	tools = append(tools, mcpLocalTokenToolDefs()...)
+	for _, tool := range tools {
+		name, _ := tool["name"].(string)
+		tool["annotations"] = map[string]any{
+			"readOnlyHint":    !mcpToolSideEffect(name, nil),
+			"destructiveHint": name == "route_set" || name == "tiiny_model_control" || name == "tiiny_webapp_control",
+		}
+	}
+	return tools
+}
+
+var staticMCPSideEffectTools = map[string]bool{
+	"route_set":            true,
+	"tiiny_model_control":  true,
+	"tiiny_chat":           true,
+	"tiiny_generate_image": true,
+	"tiiny_tts":            true,
+	"tiiny_model_test":     true,
+	"agent_run":            true,
+}
+
+func mcpToolSideEffect(name string, args map[string]any) bool {
+	if staticMCPSideEffectTools[name] {
+		return true
+	}
+	if name != "tiiny_webapp_control" {
+		return false
+	}
+	action, _ := args["action"].(string)
+	return action != "list" && action != "running"
+}
+
+func (b *Bridge) mcpAdminAuthorized(r *http.Request) bool {
+	if b.cfg.BridgeToken == "" {
+		return false
+	}
+	token := extractClientBearerOrKey(r)
+	return token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(b.cfg.BridgeToken)) == 1
+}
+
+func mcpPermissionDenied(name string) map[string]any {
+	return mcpTextResult("permission_error: admin bridge token is required for side-effecting MCP tool "+name, true)
 }
 
 func mcpTextResult(text string, isErr bool) map[string]any {
@@ -553,6 +595,18 @@ func (b *Bridge) handleMCPHTTP(w http.ResponseWriter, r *http.Request) {
 			Error:   map[string]any{"code": -32700, "message": "Parse error: " + err.Error()},
 		})
 		return
+	}
+	if req.Method == "tools/call" && !b.mcpAdminAuthorized(r) {
+		name, _ := req.Params["name"].(string)
+		args, _ := req.Params["arguments"].(map[string]any)
+		if mcpToolSideEffect(name, args) {
+			writeJSON(w, http.StatusOK, mcpResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Result:  mcpPermissionDenied(name),
+			})
+			return
+		}
 	}
 	resp := b.dispatchMCP(r.Context(), req)
 	if resp == nil {
