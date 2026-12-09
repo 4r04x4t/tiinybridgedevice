@@ -11,18 +11,74 @@ import (
 
 // --- Q1: Smart routing (tiiny-auto) ---
 
-func (b *Bridge) resolveSmartModel(reqMap map[string]any) string {
+func (b *Bridge) resolveSmartModel(w http.ResponseWriter, reqMap map[string]any) string {
 	m, _ := reqMap["model"].(string)
 	if !strings.EqualFold(strings.TrimSpace(m), "tiiny-auto") {
+		if m != "" && w != nil {
+			w.Header().Set("X-Tiiny-Served-By", m)
+		}
 		return m
 	}
-	if b.cfg.DefaultModel != "" {
-		return b.cfg.DefaultModel
+
+	hasTools := false
+	if tools, ok := reqMap["tools"].([]any); ok && len(tools) > 0 {
+		hasTools = true
 	}
-	if b.cfg.HelperModel != "" {
-		return b.cfg.HelperModel
+	_, hasRespFmt := reqMap["response_format"]
+
+	hasVision := false
+	totalChars := 0
+	if msgs, ok := reqMap["messages"].([]any); ok {
+		for _, item := range msgs {
+			mm, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			switch c := mm["content"].(type) {
+			case string:
+				totalChars += len(c)
+			case []any:
+				for _, part := range c {
+					if pm, ok := part.(map[string]any); ok {
+						if t, _ := pm["type"].(string); t == "image_url" || t == "input_image" {
+							hasVision = true
+						}
+						if txt, _ := pm["text"].(string); txt != "" {
+							totalChars += len(txt)
+						}
+					}
+				}
+			}
+		}
 	}
-	return m
+
+	chosen := ""
+	switch {
+	case hasVision:
+		chosen = b.cfg.DefaultModel
+	case !hasTools && !hasRespFmt && totalChars > 0 && totalChars < 400:
+		if b.cfg.HelperModel != "" {
+			chosen = b.cfg.HelperModel
+		} else {
+			for _, part := range strings.Split(b.cfg.ComputePlan, ",") {
+				kv := strings.SplitN(strings.TrimSpace(part), "=", 2)
+				if len(kv) == 2 && strings.EqualFold(strings.TrimSpace(kv[0]), "cpu") && strings.TrimSpace(kv[1]) != "" {
+					chosen = strings.TrimSpace(kv[1])
+					break
+				}
+			}
+		}
+	}
+	if chosen == "" {
+		chosen = b.cfg.DefaultModel
+	}
+	if chosen == "" {
+		chosen = b.cfg.HelperModel
+	}
+	if chosen != "" && w != nil {
+		w.Header().Set("X-Tiiny-Served-By", chosen)
+	}
+	return chosen
 }
 
 // --- X-FIM: Fill-In-the-Middle completions (/v1/fim/completions) ---

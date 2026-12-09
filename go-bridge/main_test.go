@@ -1845,3 +1845,54 @@ func TestResearchFIMAndPWA(t *testing.T) {
 		t.Fatalf("research start failed: %d %s", resRec.Code, resRec.Body.String())
 	}
 }
+
+func TestQ1SmartRoutingAndHeader(t *testing.T) {
+	var gotModels []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/models/running":
+			_, _ = w.Write([]byte(`{"running":["big-model","fast-helper"]}`))
+		case "/v1/chat/completions":
+			var m map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&m)
+			if mod, _ := m["model"].(string); mod != "" {
+				gotModels = append(gotModels, mod)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"c1","choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	b, err := newBridge(Config{
+		DeviceIP:       srv.URL[7:],
+		OpenAIUpstream: srv.URL + "/v1",
+		AnthropicUp:    srv.URL,
+		OllamaUp:       srv.URL,
+		DefaultModel:   "big-model",
+		HelperModel:    "fast-helper",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	// Short simple prompt -> routes to fast-helper
+	r1 := httptest.NewRecorder()
+	b.ServeHTTP(r1, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"tiiny-auto","messages":[{"role":"user","content":"hi"}]}`)))
+	if r1.Code != http.StatusOK || r1.Header().Get("X-Tiiny-Served-By") != "fast-helper" {
+		t.Fatalf("expected fast-helper for short prompt, got code=%d header=%q", r1.Code, r1.Header().Get("X-Tiiny-Served-By"))
+	}
+
+	// Request with tools -> routes to big-model
+	r2 := httptest.NewRecorder()
+	b.ServeHTTP(r2, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"tiiny-auto","tools":[{"type":"function","function":{"name":"f"}}],"messages":[{"role":"user","content":"hi"}]}`)))
+	if r2.Code != http.StatusOK || r2.Header().Get("X-Tiiny-Served-By") != "big-model" {
+		t.Fatalf("expected big-model for tools prompt, got code=%d header=%q", r2.Code, r2.Header().Get("X-Tiiny-Served-By"))
+	}
+	if len(gotModels) != 2 || gotModels[0] != "fast-helper" || gotModels[1] != "big-model" {
+		t.Fatalf("unexpected routed models: %#v", gotModels)
+	}
+}

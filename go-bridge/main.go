@@ -1002,6 +1002,10 @@ func isGuardrailPath(path string) bool {
 }
 
 func (b *Bridge) prepareInferenceMap(r *http.Request, reqMap map[string]any) bool {
+	return b.prepareInferenceMapWithWriter(nil, r, reqMap)
+}
+
+func (b *Bridge) prepareInferenceMapWithWriter(w http.ResponseWriter, r *http.Request, reqMap map[string]any) bool {
 	changed := false
 	if b.cfg.HelperModel != "" {
 		curM, _ := reqMap["model"].(string)
@@ -1022,7 +1026,7 @@ func (b *Bridge) prepareInferenceMap(r *http.Request, reqMap map[string]any) boo
 	if b.applyComputePlan(r, reqMap) {
 		changed = true
 	}
-	if sm := b.resolveSmartModel(reqMap); sm != "" && sm != reqMap["model"] {
+	if sm := b.resolveSmartModel(w, reqMap); sm != "" && sm != reqMap["model"] {
 		reqMap["model"] = sm
 		changed = true
 	}
@@ -1207,7 +1211,7 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 		if r.Method == http.MethodPost && isInferencePath(r.URL.Path) {
 			var reqMap map[string]any
 			if json.Unmarshal(rawReq, &reqMap) == nil {
-				if b.prepareInferenceMap(r, reqMap) {
+				if b.prepareInferenceMapWithWriter(w, r, reqMap) {
 					if updated, mErr := json.Marshal(reqMap); mErr == nil {
 						rawReq = updated
 					}
