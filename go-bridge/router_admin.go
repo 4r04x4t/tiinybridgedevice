@@ -1269,23 +1269,30 @@ func (b *Bridge) handleRouterClientConfig(w http.ResponseWriter, r *http.Request
 	switch client {
 	case "codex":
 		filename = "config.toml"
+		mode := strings.ToLower(strings.TrimSpace(q.Get("mode")))
+		fastModel := b.cfg.HelperModel
+		if fastModel == "" {
+			fastModel = model
+		}
 		var sb strings.Builder
-		fmt.Fprintf(&sb, "model = %q\n", model)
-		fmt.Fprintf(&sb, "model_provider = %q\n", providerID)
-		fmt.Fprintf(&sb, "model_context_window = %d\n", prof.ContextWindow)
-		fmt.Fprintf(&sb, "model_auto_compact_token_limit = %d\n", prof.AutoCompactLimit)
-		fmt.Fprintf(&sb, "tool_output_token_limit = %d\n", prof.ToolOutputLimit)
-		if prof.ReasoningEffort != "" {
-			fmt.Fprintf(&sb, "model_reasoning_effort = %q\n", prof.ReasoningEffort)
-		}
-		if prof.ReasoningSummary != "" {
-			fmt.Fprintf(&sb, "model_reasoning_summary = %q\n", prof.ReasoningSummary)
-		}
-		if approvalPolicy != "" {
-			fmt.Fprintf(&sb, "approval_policy = %q\n", approvalPolicy)
-		}
-		if sandboxMode != "" {
-			fmt.Fprintf(&sb, "sandbox_mode = %q\n", sandboxMode)
+		if mode != "profile" {
+			fmt.Fprintf(&sb, "model = %q\n", model)
+			fmt.Fprintf(&sb, "model_provider = %q\n", providerID)
+			fmt.Fprintf(&sb, "model_context_window = %d\n", prof.ContextWindow)
+			fmt.Fprintf(&sb, "model_auto_compact_token_limit = %d\n", prof.AutoCompactLimit)
+			fmt.Fprintf(&sb, "tool_output_token_limit = %d\n", prof.ToolOutputLimit)
+			if prof.ReasoningEffort != "" {
+				fmt.Fprintf(&sb, "model_reasoning_effort = %q\n", prof.ReasoningEffort)
+			}
+			if prof.ReasoningSummary != "" {
+				fmt.Fprintf(&sb, "model_reasoning_summary = %q\n", prof.ReasoningSummary)
+			}
+			if approvalPolicy != "" {
+				fmt.Fprintf(&sb, "approval_policy = %q\n", approvalPolicy)
+			}
+			if sandboxMode != "" {
+				fmt.Fprintf(&sb, "sandbox_mode = %q\n", sandboxMode)
+			}
 		}
 		fmt.Fprintf(&sb, "\n[model_providers.%s]\n", providerID)
 		fmt.Fprintf(&sb, "base_url = %q\n", baseOrigin+openAIPath)
@@ -1294,17 +1301,20 @@ func (b *Bridge) handleRouterClientConfig(w http.ResponseWriter, r *http.Request
 		}
 		fmt.Fprintf(&sb, "name = %q\n", providerName)
 		fmt.Fprintf(&sb, "wire_api = %q\n", wireAPI)
-		for _, proj := range strings.Split(trustedProjects, ",") {
-			p := strings.TrimSpace(proj)
-			if p != "" {
-				fmt.Fprintf(&sb, "\n[projects.%q]\ntrust_level = \"trusted\"\n", p)
+		if mode != "profile" {
+			for _, proj := range strings.Split(trustedProjects, ",") {
+				p := strings.TrimSpace(proj)
+				if p != "" {
+					fmt.Fprintf(&sb, "\n[projects.%q]\ntrust_level = \"trusted\"\n", p)
+				}
 			}
+			fmt.Fprintf(&sb, "\n[sandbox_workspace_write]\nnetwork_access = %v\n", netAccess)
 		}
-		fmt.Fprintf(&sb, "\n[sandbox_workspace_write]\nnetwork_access = %v\n", netAccess)
 		if includeMCP {
 			fmt.Fprintf(&sb, "\n[mcp_servers.tiiny-bridge]\nurl = %q\n", baseOrigin+"/mcp")
 		}
-		fmt.Fprintf(&sb, "\n# Temporary local profile (codex --profile tiiny):\n[profiles.tiiny]\nmodel = %q\nmodel_provider = %q\n", model, providerID)
+		fmt.Fprintf(&sb, "\n# Temporary local profiles (codex --profile tiiny / codex --profile tiiny-fast):\n# Optional shell aliases: alias codex-local='codex --profile tiiny'  alias codex-cloud='codex'\n[profiles.tiiny]\nmodel = %q\nmodel_provider = %q\n\n[profiles.tiiny-fast]\nmodel = %q\nmodel_provider = %q\n",
+			model, providerID, fastModel, providerID)
 		cfgText = sb.String()
 	case "claude":
 		filename = "tiiny.json"

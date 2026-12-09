@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -262,6 +263,32 @@ func runRemoteCLI(baseURL, token string, args []string) int {
 			})
 			return cliResult{c, b, e}, -1
 		}},
+		"codex-setup": {usage: "codex-setup [--mode profile|default] [--config ~/.codex/config.toml]", run: func(do func(string, string, any) (int, []byte, error), r []string) (cliResult, int) {
+			mode := "profile"
+			cfgPath := ""
+			for i := 0; i < len(r); i++ {
+				if r[i] == "--mode" && i+1 < len(r) {
+					mode = r[i+1]
+					i++
+				} else if r[i] == "--config" && i+1 < len(r) {
+					cfgPath = r[i+1]
+					i++
+				}
+			}
+			c, b, e := do(http.MethodGet, "/router/client-config?client=codex&format=raw&mode="+url.QueryEscape(mode), nil)
+			if e != nil || c >= 400 {
+				return cliResult{c, b, e}, -1
+			}
+			if cfgPath == "" {
+				if home, err := os.UserHomeDir(); err == nil {
+					cfgPath = filepath.Join(home, ".codex", "config.toml")
+				}
+			}
+			if err := mergeCodexConfigFile(cfgPath, string(b)); err != nil {
+				return cliResult{500, nil, err}, 1
+			}
+			return cliResult{200, []byte(fmt.Sprintf("Merged Codex %s config into %s (backup: %s.bak)\n", mode, cfgPath, cfgPath)), nil}, 0
+		}},
 	}
 
 	spec, ok := table[cmd]
@@ -286,6 +313,22 @@ func runRemoteCLI(baseURL, token string, args []string) int {
 		return 1
 	}
 	return 0
+}
+
+func mergeCodexConfigFile(path, snippet string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	existing, err := os.ReadFile(path)
+	if err == nil {
+		_ = os.WriteFile(path+".bak", existing, 0600)
+		if strings.Contains(string(existing), "[profiles.tiiny]") {
+			return nil
+		}
+		merged := strings.TrimRight(string(existing), "\n") + "\n\n" + snippet
+		return os.WriteFile(path, []byte(merged), 0600)
+	}
+	return os.WriteFile(path, []byte(snippet), 0600)
 }
 
 func printCLIHelp() {

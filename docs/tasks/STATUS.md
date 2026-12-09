@@ -264,7 +264,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | Q6 | Streaming usage & latency stats | `EXTENSION-PROPOSAL-VISION.md#Q6` | done | `1077ba9` | `TestAnthropicMessagesAdapter` | — | `tokens.go` |
 | Q7 | FIM completions `/v1/fim/completions` | `EXTENSION-PROPOSAL-VISION.md#Q7` | done | `f788498` | `TestResearchFIMAndPWA` | Live FIM | Same as `X-FIM` |
 | Q8 | Prompt caching / prefix hints | `EXTENSION-PROPOSAL-VISION.md#Q8` | done | `1077ba9` | `TestAnthropicMessagesAdapter` | — | Safely accepts `cache_control` |
-| SW-2 | Codex CLI profiles & setup | `EXTENSION-PROPOSAL-VISION.md#SW-2` | todo | — | — | Live `codex --profile tiiny` | `mode=profile|default`, `[profiles.tiiny-fast]`, `cli codex-setup` |
+| SW-2 | Codex CLI profiles & setup | `EXTENSION-PROPOSAL-VISION.md#SW-2` | done | `SW-2` | `TestCodexSwitchProfilesAndSetup` | Live `codex --profile tiiny` | `mode=profile|default`, `[profiles.tiiny-fast]`, `cli codex-setup` |
 | SW-1 | Bridge-side `route_mode` per client | `EXTENSION-PROPOSAL-VISION.md#SW-1` | todo | — | — | Live `/router/route` + `--for` | `local|cloud|auto`, auto-revert, API-key-only cloud, `X-Tiiny-Served-By` |
 | SW-4 | One switch command (`cli use`) | `EXTENSION-PROPOSAL-VISION.md#SW-4` | todo | — | — | Live `cli use local --for 2h` | `tiiny-bridge cli use local|cloud|auto` |
 | SW-3 | Other tools switch profiles | `EXTENSION-PROPOSAL-VISION.md#SW-3` | todo | — | — | Live tool profiles | OpenCode, Aider, Cline, Continue, Zed, Goose, Gemini, Cursor, Copilot |

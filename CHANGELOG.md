@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Added `mode=profile|default` and `[profiles.tiiny-fast]` to `/router/client-config?client=codex` ([router_admin.go](go-bridge/router_admin.go)) and `tiiny-bridge cli codex-setup` with `.bak` backup in [cli.go](go-bridge/cli.go) (`SW-2`).
 - Enforced agent runtime safety rules (`U10`) in [agent_runtime.go](go-bridge/agent_runtime.go): default-deny tool allowlists, `egress=local` web/HTTP blocking, `maxAgentDepth` recursion guard, and tool-argument secret redaction (`TestAgentSafetyRules`).
 - Added agent interoperability (`U9`) in [agent_interop.go](go-bridge/agent_interop.go), [mcp.go](go-bridge/mcp.go), and [main.go](go-bridge/main.go): A2A `/.well-known/agent.json` & `/a2a/tasks`, MCP `resources/list` & `prompts/list` for agents, and `/router/agents/tiiny-native` inventory.
 - Added multi-agent patterns (`U5`) in [agent_patterns.go](go-bridge/agent_patterns.go) via `POST /router/agents/pattern`: `planner_worker_reviewer` (with optional off-by-default hybrid planner) and `debate_verify` with `extra_tokens` cost reporting.

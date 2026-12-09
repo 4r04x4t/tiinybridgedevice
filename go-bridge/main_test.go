@@ -2557,6 +2557,7 @@ func TestAgentTriggers(t *testing.T) {
 	if len(sJobs) < 1 {
 		t.Fatalf("expected at least 1 scheduled job at :00, got %d", len(sJobs))
 	}
+	time.Sleep(100 * time.Millisecond)
 }
 
 func TestBuiltinAgents(t *testing.T) {
@@ -2719,5 +2720,45 @@ func TestAgentSafetyRules(t *testing.T) {
 	// 4. Secret redaction in args
 	if got := redactToolArgs(`{"token":"secret-123"}`); got != "[REDACTED]" {
 		t.Fatalf("expected [REDACTED], got %q", got)
+	}
+}
+
+func TestCodexSwitchProfilesAndSetup(t *testing.T) {
+	b, err := newBridge(Config{DefaultModel: "Qwen/Qwen3-Coder-Next", HelperModel: "fast-helper", Timeout: time.Second})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	rProf := httptest.NewRecorder()
+	b.ServeHTTP(rProf, httptest.NewRequest(http.MethodGet, "/router/client-config?client=codex&mode=profile&format=raw", nil))
+	if rProf.Code != http.StatusOK {
+		t.Fatalf("codex profile failed: %d", rProf.Code)
+	}
+	out := rProf.Body.String()
+	if strings.HasPrefix(out, "model = ") {
+		t.Fatalf("mode=profile must not overwrite top-level default model: %s", out)
+	}
+	for _, want := range []string{"[profiles.tiiny]", "[profiles.tiiny-fast]", "fast-helper", "codex-local"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in codex profile: %s", want, out)
+		}
+	}
+
+	// Test mergeCodexConfigFile creates backup and preserves existing default
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(cfgPath, []byte("model = \"gpt-5.2-codex\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := mergeCodexConfigFile(cfgPath, out); err != nil {
+		t.Fatalf("mergeCodexConfigFile failed: %v", err)
+	}
+	bak, err := os.ReadFile(cfgPath + ".bak")
+	if err != nil || !strings.Contains(string(bak), "gpt-5.2-codex") {
+		t.Fatalf("expected backup file with original config, got err=%v", err)
+	}
+	merged, _ := os.ReadFile(cfgPath)
+	if !strings.Contains(string(merged), "gpt-5.2-codex") || !strings.Contains(string(merged), "[profiles.tiiny]") {
+		t.Fatalf("merged config missing original or profile: %s", string(merged))
 	}
 }
