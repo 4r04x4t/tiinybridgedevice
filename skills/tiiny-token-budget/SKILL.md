@@ -43,3 +43,8 @@ What they do (`go-bridge/tokens.go`):
 ### 4. Web Tools Budget (`--web-tools`)
 - `web_fetch` in `go-bridge/webtools.go` automatically strips `<script>/<style>/HTML` and caps extracted text at `6000` chars.
 - `web_search` returns at most `6` DuckDuckGo Lite results (title + URL only).
+
+### 5. `tiiny-token-saving` (Offloading Coding Agents to Local Models)
+- Prefer MCP `local_*` tools (`local_summarize_file`, `local_summarize_dir`, `local_grep_explain`, `local_log_digest`, `local_extract`, `local_draft`, `local_llm`) over pasting large files/logs into a cloud context.
+- Track `local_tokens`, `cloud_tokens`, and `estimated_cloud_cost_saved_usd` via `GET /stats` (`TIINY_CLOUD_PRICE_PER_M` configurable).
+- Run `coding-agent` in `/router/modeltest` before relying on a local model for tool-heavy agentic loops.
