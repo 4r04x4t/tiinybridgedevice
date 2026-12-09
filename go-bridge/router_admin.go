@@ -1304,6 +1304,7 @@ func (b *Bridge) handleRouterClientConfig(w http.ResponseWriter, r *http.Request
 		if includeMCP {
 			fmt.Fprintf(&sb, "\n[mcp_servers.tiiny-bridge]\nurl = %q\n", baseOrigin+"/mcp")
 		}
+		fmt.Fprintf(&sb, "\n# Temporary local profile (codex --profile tiiny):\n[profiles.tiiny]\nmodel = %q\nmodel_provider = %q\n", model, providerID)
 		cfgText = sb.String()
 	case "claude":
 		filename = "tiiny.json"
@@ -1390,7 +1391,71 @@ base_url: %s/v1
 api_key: tiiny
 model: %s
 `, baseOrigin, model)
-	case "obsidian", "continue", "zed", "aider", "kali", "blackarch":
+	case "aider":
+		filename = ".aider.conf.yml"
+		weak := b.cfg.HelperModel
+		if weak == "" {
+			weak = model
+		}
+		cfgText = fmt.Sprintf("# Aider config (use --weak-model for local commits/summaries)\nopenai-api-base: %s/v1\nopenai-api-key: ${TIINY_BRIDGE_TOKEN}\nmodel: openai/%s\nweak-model: openai/%s\n", baseOrigin, model, weak)
+	case "cline", "roo":
+		filename = client + "-tiiny.json"
+		bObj, _ := json.MarshalIndent(map[string]any{
+			"apiProvider":       "openai",
+			"openAiBaseUrl":     baseOrigin + "/v1",
+			"openAiModelId":     model,
+			"openAiApiKey":      "${TIINY_BRIDGE_TOKEN}",
+			"planActSeparate":   true,
+			"recommended_split": "Plan on cloud, Act on local Tiiny",
+		}, "", "  ")
+		cfgText = string(bObj) + "\n"
+	case "continue":
+		filename = "continue-tiiny.json"
+		fim := b.cfg.HelperModel
+		if fim == "" {
+			fim = model
+		}
+		bObj, _ := json.MarshalIndent(map[string]any{
+			"models": []map[string]any{
+				{"title": "Tiiny Local Chat", "provider": "openai", "apiBase": baseOrigin + "/v1", "model": model, "apiKey": "${TIINY_BRIDGE_TOKEN}", "roles": []string{"chat", "edit", "apply"}},
+			},
+			"tabAutocompleteModel": map[string]any{
+				"title": "Tiiny Local FIM", "provider": "openai", "apiBase": baseOrigin + "/v1", "model": fim, "apiKey": "${TIINY_BRIDGE_TOKEN}",
+			},
+		}, "", "  ")
+		cfgText = string(bObj) + "\n"
+	case "zed":
+		filename = "zed-settings.json"
+		bObj, _ := json.MarshalIndent(map[string]any{
+			"language_models": map[string]any{
+				"openai": map[string]any{"api_url": baseOrigin + "/v1", "available_models": []map[string]any{{"name": model, "max_tokens": prof.ContextWindow}}},
+				"ollama": map[string]any{"api_url": baseOrigin + "/ollama"},
+			},
+		}, "", "  ")
+		cfgText = string(bObj) + "\n"
+	case "copilot":
+		filename = "vscode-copilot-byok.json"
+		bObj, _ := json.MarshalIndent(map[string]any{
+			"github.copilot.chat.byok.ollamaEndpoint": baseOrigin + "/ollama",
+			"model": model,
+		}, "", "  ")
+		cfgText = string(bObj) + "\n"
+	case "goose":
+		filename = "goose-profiles.yaml"
+		cfgText = fmt.Sprintf("default:\n  provider: openai\n  processor: %s\n  openai_host: %s\n  openai_api_key: ${TIINY_BRIDGE_TOKEN}\n", model, baseOrigin+"/v1")
+	case "gemini-cli", "cursor":
+		filename = client + "-mcp.json"
+		bObj, _ := json.MarshalIndent(map[string]any{
+			"_note": "Use MCP delegation (T-AG-4) with tiiny-bridge --mcp-stdio",
+			"mcpServers": map[string]any{
+				"tiiny-bridge": map[string]any{
+					"command": "tiiny-bridge",
+					"args":    []string{"--mcp-stdio", "--mcp-url", baseOrigin + "/mcp"},
+				},
+			},
+		}, "", "  ")
+		cfgText = string(bObj) + "\n"
+	case "obsidian", "kali", "blackarch":
 		filename = client + "-tiiny.json"
 		bObj, _ := json.MarshalIndent(map[string]any{
 			"provider": "openai",
@@ -1400,7 +1465,7 @@ model: %s
 		}, "", "  ")
 		cfgText = string(bObj) + "\n"
 	default:
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unsupported client (use codex|claude|opencode|mcp|tiiny-desktop|home-assistant|obsidian|continue|zed|aider|kali|blackarch)"})
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unsupported client (use codex|claude|opencode|aider|cline|roo|continue|zed|copilot|goose|gemini-cli|cursor|mcp|tiiny-desktop|home-assistant|obsidian|kali|blackarch)"})
 		return
 	}
 

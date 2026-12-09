@@ -2099,3 +2099,31 @@ func TestClaudeModeAClientConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentClientConfigProfiles(t *testing.T) {
+	b, err := newBridge(Config{DefaultModel: "local-coder", HelperModel: "fast-helper", Timeout: time.Second})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+	for _, tc := range []struct {
+		client string
+		want   string
+	}{
+		{"codex", "[profiles.tiiny]"},
+		{"opencode", "@ai-sdk/openai-compatible"},
+		{"aider", "weak-model"},
+		{"cline", "openAiBaseUrl"},
+		{"continue", "tabAutocompleteModel"},
+		{"zed", "language_models"},
+		{"copilot", "ollamaEndpoint"},
+		{"goose", "openai_host"},
+		{"gemini-cli", "--mcp-stdio"},
+		{"cursor", "--mcp-stdio"},
+	} {
+		rec := httptest.NewRecorder()
+		b.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/router/client-config?client="+tc.client+"&model=local-coder", nil))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), tc.want) {
+			t.Fatalf("client %s failed: code=%d want=%q body=%s", tc.client, rec.Code, tc.want, rec.Body.String())
+		}
+	}
+}
