@@ -2074,3 +2074,28 @@ func TestAnthropicMessagesAdapter(t *testing.T) {
 		t.Fatalf("expected context guard 400 with /compact hint, got %d %s", rg.Code, rg.Body.String())
 	}
 }
+
+func TestClaudeModeAClientConfig(t *testing.T) {
+	b, err := newBridge(Config{DefaultModel: "local-coder", HelperModel: "fast-haiku", Timeout: time.Second})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	b.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/router/client-config?client=claude&model=local-coder", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"tiiny.json",
+		"ANTHROPIC_BASE_URL",
+		"ANTHROPIC_AUTH_TOKEN",
+		"ANTHROPIC_DEFAULT_OPUS_MODEL",
+		"CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS",
+		"Unsupported by Anthropic",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %q in claude client-config: %s", want, body)
+		}
+	}
+}

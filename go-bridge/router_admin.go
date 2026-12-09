@@ -1306,13 +1306,34 @@ func (b *Bridge) handleRouterClientConfig(w http.ResponseWriter, r *http.Request
 		}
 		cfgText = sb.String()
 	case "claude":
-		filename = "claude-tiiny.sh"
-		keyRef := "tiiny"
+		filename = "tiiny.json"
+		keyRef := "${TIINY_BRIDGE_TOKEN}"
 		if envKey != "" {
-			keyRef = fmt.Sprintf("${%s:-tiiny}", envKey)
+			keyRef = fmt.Sprintf("${%s}", envKey)
 		}
-		cfgText = fmt.Sprintf("export ANTHROPIC_BASE_URL=%q\nexport ANTHROPIC_API_KEY=%q\nexport ANTHROPIC_MODEL=%q\nexport CLAUDE_CODE_MAX_OUTPUT_TOKENS=%d\n",
-			baseOrigin+"/anthropic", keyRef, model, prof.MaxOutputTokens)
+		haikuModel := b.cfg.HelperModel
+		if haikuModel == "" {
+			haikuModel = model
+		}
+		settingsObj := map[string]any{
+			"_comment": "Unsupported by Anthropic: Mode A fully-local Claude Code profile. Launch with: claude --settings ~/.claude/tiiny.json",
+			"env": map[string]any{
+				"ANTHROPIC_BASE_URL":                     baseOrigin + "/anthropic",
+				"ANTHROPIC_AUTH_TOKEN":                   keyRef,
+				"ANTHROPIC_MODEL":                        model,
+				"ANTHROPIC_DEFAULT_OPUS_MODEL":           model,
+				"ANTHROPIC_DEFAULT_SONNET_MODEL":         model,
+				"ANTHROPIC_DEFAULT_HAIKU_MODEL":          haikuModel,
+				"CLAUDE_CODE_MAX_OUTPUT_TOKENS":          fmt.Sprintf("%d", prof.MaxOutputTokens),
+				"CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1",
+				"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+				"DISABLE_PROMPT_CACHING":                 "1",
+				"CLAUDE_CODE_DISABLE_THINKING":           "1",
+				"CLAUDE_CODE_ATTRIBUTION_HEADER":         "0",
+			},
+		}
+		bObj, _ := json.MarshalIndent(settingsObj, "", "  ")
+		cfgText = string(bObj) + "\n"
 	case "opencode":
 		filename = "opencode.json"
 		apiKeyVal := "tiiny"
