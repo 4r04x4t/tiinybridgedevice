@@ -176,6 +176,7 @@ Ideas distilled from community Tiiny tools (`0xStian/tiiny-control-panel`, `thez
 18. **Deterministic Mock Runtime (`X-MOCK`)** — opt-in `tiiny-mock` OpenAI/Anthropic/Ollama responses for offline CI and app tests, including streams, tools, and JSON-schema requests.
 19. **Read-Only Kiosk Mode (`X-KIOSK`)** — `BRIDGE_KIOSK_TOKEN` / `--kiosk-token` grants only explicit GET/HEAD status routes; `?kiosk=1` hides mutating WebUI controls and auto-refreshes telemetry.
 20. **Telegram Live Status (`L-TG-2`)** — one pinned, change-aware status message per allowed admin chat with model/transport/queue/usage/error fields and inline action buttons.
+21. **Telegram Forward-to-Process (`L-TG-5`)** — bounded forwarded text/media extraction with summarize, translate, task extraction, explain, Vault upload, and reply-draft actions.
 
 ### Future Lightweight Enhancements (Planned Roadmap)
 - **WireGuard Client QR Code in WebUI:** zero-dependency client-side SVG/canvas QR rendering alongside the `.conf` download/copy controls.

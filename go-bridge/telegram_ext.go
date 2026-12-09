@@ -144,6 +144,10 @@ func (b *Bridge) handleTGCallbackQuery(ctx context.Context, tgClient *http.Clien
 	chatID := cq.Message.Chat.ID
 	data := strings.TrimSpace(cq.Data)
 	b.tgAnswerCallbackQuery(ctx, tgClient, cq.ID, "OK")
+	if strings.HasPrefix(data, "proc:") {
+		b.handleTGForwardCallback(ctx, tgClient, chatID, data)
+		return
+	}
 
 	switch {
 	case data == "menu:status":
