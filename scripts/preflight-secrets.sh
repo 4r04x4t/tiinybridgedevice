@@ -1,5 +1,7 @@
 #!/bin/sh
 # POSIX shell secret & exploit-content scanner (K2, zero Python).
+# Note: Operational Ollama startup/config commands in tiiny-discovery.md are intentionally allowed
+# because they are required for arbitrary HuggingFace GGUF model downloads (no creds/RCE payload).
 # Usage:
 #   sh scripts/preflight-secrets.sh           # scans staged diff (for pre-commit hook)
 #   sh scripts/preflight-secrets.sh --tree    # scans tracked working tree files
