@@ -1228,6 +1228,9 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 						rawReq = updated
 					}
 				}
+				if prepareToolCallingProtocol(reqMap) {
+					rawReq, _ = json.Marshal(reqMap)
+				}
 				if m, _ := reqMap["model"].(string); m != "" {
 					localModel = m
 					if tURL, tHost, ak := b.resolveInferenceTarget(m, r.URL.Path); tURL != "" {
@@ -1318,7 +1321,7 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 			if routedURL, routedHost, routedAuth := b.resolveInferenceTarget(nextModel, r.URL.Path); routedURL != "" {
 				targetURL, hostHeader, authKind = routedURL, routedHost, routedAuth
 			}
-			fallbackReq, requestErr := b.newFallbackRequest(r, targetURL, hostHeader, authKind, rawReq)
+			fallbackReq, requestErr := b.newProxyAttemptRequest(r, targetURL, hostHeader, authKind, rawReq)
 			if requestErr == nil {
 				resp, requestErr = b.httpClient.Do(fallbackReq)
 			}
@@ -1384,6 +1387,26 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 		w.WriteHeader(http.StatusBadGateway)
 		_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
 		return
+	}
+
+	if hasToolRequest(inferenceReq) && toolResponseNeedsRepair(rawResp) {
+		repairResp, repairErr := b.retryToolCall(r, inferenceReq, targetURL, hostHeader, authKind)
+		if repairErr != nil {
+			writeOpenAIError(w, http.StatusBadGateway, "server_error", "tool_repair_error", repairErr.Error())
+			return
+		}
+		defer repairResp.Body.Close()
+		rawResp, err = io.ReadAll(repairResp.Body)
+		resp = repairResp
+		ctype = resp.Header.Get("Content-Type")
+		if err != nil {
+			writeOpenAIError(w, http.StatusBadGateway, "server_error", "tool_repair_read_error", err.Error())
+			return
+		}
+	}
+	if normalized, changed := normalizeToolResponse(rawResp); changed {
+		rawResp = normalized
+		ctype = "application/json"
 	}
 
 	if isModels {

@@ -170,6 +170,7 @@ Ideas distilled from community Tiiny tools (`0xStian/tiiny-control-panel`, `thez
 12. **Scoped Client Tokens, Stream Usage, Persistent TLS & Streaming WebTools** — `--client-tokens`, SSE/NDJSON `RecordStreamLineUsage`, Anthropic/Ollama guardrails, `/etc/tiiny-bridge/` TLS persistence, `helper_model` UI/settings, TTS `Base` voice handling, and SSE `--web-tools`.
 13. **Fallback Model Chain (`--fallback-chain` / `TIINY_FALLBACK_CHAIN`)** — retries once on the next configured model after exhausted `529`, unload, or OOM responses and reports the selected model in `X-Tiiny-Served-By`.
 14. **Brute-Force Protection (`N4`)** — bounded per-IP auth-failure tracking with a five-minute window, exponential backoff, 15-minute lockout, loopback exemption, and Telegram lockout notification.
+15. **Weak-Model Tool Calling (`Q3`)** — bounded strict-JSON tool emulation, Anthropic/OpenAI normalization, and one malformed-tool-JSON repair retry.
 
 ### Future Lightweight Enhancements (Planned Roadmap)
 - **WireGuard Client QR Code in WebUI:** zero-dependency client-side SVG/canvas QR rendering alongside the `.conf` download/copy controls.

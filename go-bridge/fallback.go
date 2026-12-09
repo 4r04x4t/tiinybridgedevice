@@ -52,7 +52,7 @@ func isFallbackResponse(resp *http.Response) (bool, error) {
 	return false, nil
 }
 
-func (b *Bridge) newFallbackRequest(src *http.Request, targetURL, hostHeader, authKind string, body []byte) (*http.Request, error) {
+func (b *Bridge) newProxyAttemptRequest(src *http.Request, targetURL, hostHeader, authKind string, body []byte) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(src.Context(), src.Method, targetURL, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
