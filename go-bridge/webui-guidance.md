@@ -18,4 +18,5 @@ Baseline audit of [`webui.html`](webui.html) against `modern-web-guidance@1.0.4`
 | `forms` | Proper `<label for>`, validation after interaction, `autocomplete` attributes | **Violated** in older sections (unlinked `<label>` tags) | **W6** |
 | `performance` | Avoid layout thrashing, sequential or prioritized fetches on 400 MHz router | **OK** (`refreshAll()` already sequential; further deferral via tabs) | **W1**, **W5** |
 | `dark-mode` / `design-token-reactivity` / `css` | Theme switcher via `[data-theme]` CSS custom properties, `color-scheme: dark`, pre-paint `localStorage` restore, `:focus-visible`, `prefers-reduced-motion` | **Applied in Part I** (`Classic` + `Pastel Night` `#000000` bg / `#f5f5f7` text >19:1, `#0a0a0c` on `#89cff0` >11:1 & `#f8c8dc` >12:1) | **Part I** |
+| `responsive-table` / `sortable-table` | Semantic table captions and headers, keyboard-scrollable overflow region, sortable header buttons, and `aria-sort` state | **Applied for M4** (Model Lab leaderboard renders DOM text nodes, keeps one active `aria-sort`, and scrolls within a labelled region) | **M4** |
 

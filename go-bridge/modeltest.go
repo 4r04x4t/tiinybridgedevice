@@ -41,14 +41,16 @@ type ModelTestRun struct {
 	FinishedAt string            `json:"finished_at,omitempty"`
 	Current    string            `json:"current,omitempty"`
 	Results    []ModelTestResult `json:"results"`
+	prompts    []ModelTestPrompt
+	timeout    time.Duration
 	cancel     context.CancelFunc
 	subs       map[chan string]struct{}
 }
 
 var (
-	modelTestMu   sync.Mutex
-	modelTestRuns = map[string]*ModelTestRun{}
-	modelTestOrder []string
+	modelTestMu     sync.Mutex
+	modelTestRuns   = map[string]*ModelTestRun{}
+	modelTestOrder  []string
 	modelTestActive bool
 )
 
@@ -94,6 +96,7 @@ func (b *Bridge) handleRouterModelTest(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(path, "/")
 	runID := parts[0]
 	isEvents := len(parts) == 2 && parts[1] == "events"
+	isRerun := len(parts) == 2 && parts[1] == "rerun"
 
 	modelTestMu.Lock()
 	run, ok := modelTestRuns[runID]
@@ -107,11 +110,28 @@ func (b *Bridge) handleRouterModelTest(w http.ResponseWriter, r *http.Request) {
 		b.streamModelTestEvents(w, r, run)
 		return
 	}
+	if isRerun {
+		b.rerunModelTestRun(w, r, run)
+		return
+	}
 	switch r.Method {
 	case http.MethodGet:
-		if r.URL.Query().Get("format") == "markdown" {
+		switch r.URL.Query().Get("format") {
+		case "markdown":
 			w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 			_, _ = w.Write([]byte(formatModelTestMarkdown(run)))
+			return
+		case "csv":
+			w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+			snapshot := snapshotModelTestRun(run)
+			_ = writeModelTestCSV(w, buildModelLeaderboard(&snapshot, r.URL.Query().Get("sort")))
+			return
+		case "leaderboard":
+			snapshot := snapshotModelTestRun(run)
+			writeJSON(w, http.StatusOK, map[string]any{"leaderboard": buildModelLeaderboard(&snapshot, r.URL.Query().Get("sort"))})
+			return
+		case "regression":
+			b.writeModelTestRegression(w, r, run)
 			return
 		}
 		modelTestMu.Lock()
@@ -163,20 +183,30 @@ func (b *Bridge) startModelTestRun(w http.ResponseWriter, r *http.Request) {
 		req.TimeoutPerSec = 45
 	}
 
-	modelTestMu.Lock()
-	if modelTestActive {
-		modelTestMu.Unlock()
-		writeJSON(w, http.StatusConflict, map[string]any{"error": "another modeltest run is already active"})
+	run, err := b.beginModelTestRun(req.Models, suite, prompts, time.Duration(req.TimeoutPerSec)*time.Second)
+	if err != nil {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error()})
 		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"run_id": run.ID, "status": "running"})
+}
+
+func (b *Bridge) beginModelTestRun(models []string, suite string, prompts []ModelTestPrompt, timeout time.Duration) (*ModelTestRun, error) {
+	modelTestMu.Lock()
+	defer modelTestMu.Unlock()
+	if modelTestActive {
+		return nil, fmt.Errorf("another modeltest run is already active")
 	}
 	modelTestActive = true
 	runCtx, cancel := context.WithCancel(context.Background())
 	run := &ModelTestRun{
 		ID:        randID("mtest"),
 		Suite:     suite,
-		Models:    req.Models,
+		Models:    append([]string(nil), models...),
 		Status:    "running",
 		StartedAt: time.Now().UTC().Format(time.RFC3339),
+		prompts:   append([]ModelTestPrompt(nil), prompts...),
+		timeout:   timeout,
 		subs:      map[chan string]struct{}{},
 		cancel:    cancel,
 	}
@@ -187,10 +217,8 @@ func (b *Bridge) startModelTestRun(w http.ResponseWriter, r *http.Request) {
 	}
 	modelTestRuns[run.ID] = run
 	modelTestOrder = append(modelTestOrder, run.ID)
-	modelTestMu.Unlock()
-
-	go b.executeModelTestRun(runCtx, run, prompts, time.Duration(req.TimeoutPerSec)*time.Second)
-	writeJSON(w, http.StatusAccepted, map[string]any{"run_id": run.ID, "status": "running"})
+	go b.executeModelTestRun(runCtx, run, prompts, timeout)
+	return run, nil
 }
 
 func (b *Bridge) publishModelTestEvent(run *ModelTestRun, ev string) {
@@ -341,19 +369,19 @@ func (b *Bridge) streamModelTestEvents(w http.ResponseWriter, r *http.Request, r
 }
 
 func formatModelTestMarkdown(run *ModelTestRun) string {
+	snapshot := snapshotModelTestRun(run)
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("# ModelTest %s (suite: %s, status: %s)\n\n", run.ID, run.Suite, run.Status))
+	sb.WriteString(formatModelLeaderboardMarkdown(&snapshot))
+	fmt.Fprintf(&sb, "Suite: `%s` · Status: `%s`\n\n", snapshot.Suite, snapshot.Status)
+	sb.WriteString("\n## Prompt details\n\n")
 	sb.WriteString("| Model | Prompt | Status | Latency (ms) | tok/s | Passed |\n")
 	sb.WriteString("|---|---|---:|---:|---:|:---:|\n")
-	modelTestMu.Lock()
-	for _, r := range run.Results {
+	for _, r := range snapshot.Results {
 		pass := "❌"
 		if r.Passed {
 			pass = "✅"
 		}
 		sb.WriteString(fmt.Sprintf("| %s | %s | %d | %d | %.1f | %s |\n", r.Model, r.PromptName, r.Status, r.LatencyMS, r.TokensPerSec, pass))
 	}
-	modelTestMu.Unlock()
 	return sb.String()
 }
-

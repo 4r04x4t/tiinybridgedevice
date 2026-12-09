@@ -31,6 +31,14 @@
     @media (prefers-reduced-motion:reduce) { * { transition:none !important; animation:none !important; } }
     .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
     pre { background:#0b1220; border:1px solid var(--border); border-radius:6px; padding:10px; overflow:auto; max-height:280px; font-size:12px; white-space:pre-wrap; word-break:break-word; }
+    .table-wrapper { overflow:auto; max-width:100%; margin:10px 0; border:1px solid var(--border); border-radius:6px; }
+    table { width:100%; min-width:680px; border-collapse:collapse; font-size:12px; }
+    caption { padding:9px 10px; text-align:left; font-weight:600; }
+    th, td { padding:8px 10px; border-bottom:1px solid var(--border); text-align:left; }
+    th { background:var(--bg); white-space:nowrap; }
+    th button { margin:0; padding:0; border:0; background:none; color:inherit; cursor:pointer; font:inherit; font-weight:700; }
+    tr:last-child td { border-bottom:0; }
+    td.best { color:var(--ok); font-weight:700; }
     .badge { display:inline-block; padding:2px 8px; border-radius:99px; font-size:11px; font-weight:600; background:#334155; }
     .badge.ok { background:#14532d; color:#86efac; }
     .badge.err { background:#7f1d1d; color:#fecaca; }
@@ -262,7 +270,29 @@
           <input id="mtModels" placeholder="Comma-separated models (e.g. Qwen/Qwen3-Coder-Next, hf.co/...)" style="flex:2;min-width:240px" />
           <button type="button" onclick="startModelTest()">Run Suite</button>
           <button type="button" class="sec" onclick="refreshModelTest()">Refresh</button>
-          <button type="button" class="sec" onclick="exportModelTestMd()">Export Markdown</button>
+          <button type="button" class="sec" id="mtExportMd">Export Markdown</button>
+          <button type="button" class="sec" id="mtExportCsv">Export CSV</button>
+          <button type="button" class="sec" id="mtExportJson">Export JSON</button>
+          <button type="button" class="sec" id="mtRerun">Rerun</button>
+        </div>
+        <div class="row" style="margin-top:6px">
+          <input id="mtBaseline" placeholder="Baseline run ID for regression" style="max-width:260px" />
+          <button type="button" class="sec" id="mtCompare">Compare</button>
+          <span id="mtStatus" role="status" aria-live="polite" style="font-size:12px;color:var(--muted)"></span>
+        </div>
+        <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="mtLeaderboardCaption">
+          <table id="mtLeaderboard">
+            <caption id="mtLeaderboardCaption">Model benchmark leaderboard</caption>
+            <thead><tr>
+              <th scope="col" data-key="model"><button type="button" class="mt-sort">Model</button></th>
+              <th scope="col"><span>Prompts</span></th>
+              <th scope="col" data-key="pass" aria-sort="descending"><button type="button" class="mt-sort">Pass rate</button></th>
+              <th scope="col" data-key="latency"><button type="button" class="mt-sort">Avg latency</button></th>
+              <th scope="col" data-key="speed"><button type="button" class="mt-sort">Avg tok/s</button></th>
+              <th scope="col"><span>Errors</span></th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
         </div>
         <pre id="mtOut">Select a suite and enter model IDs to benchmark sequentially.</pre>
       </div>
@@ -877,7 +907,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       if (prev && items.some(m => m.id === prev)) sel.value = prev;
       else if (prefer && items.some(m => m.id === prefer)) sel.value = prefer;
     }
-    function populateModelDropdowns(items) {
+    async function populateModelDropdowns(items) {
       if (!Array.isArray(items) || !items.length) return;
       const ocrItems = items.filter(m => /ocr|image-text/i.test((m.type || '') + (m.capabilities || []).join(',')));
       const imgItems = items.filter(m => /text-to-image/i.test(m.type || ''));
@@ -907,7 +937,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     async function loadModels() {
       const [all, run, auto] = await Promise.all([api('/api/v1/models'), api('/api/v1/models/running'), api('/router/autostart')]);
       const items = all.data?.data || [];
-      populateModelDropdowns(items);
+      await populateModelDropdowns(items);
       renderDownloadedModels(all.data);
       setPre('runningOut', run.data);
       setPre('autostartOut', auto.data);
@@ -1458,24 +1488,104 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       }
     })();
     let lastModelTestID = '';
+    let modelTestBaselineID = '';
+    let modelTestSort = 'pass';
     async function startModelTest() {
       const suite = document.getElementById('mtSuite').value;
       const models = (document.getElementById('mtModels').value || '').split(',').map(s => s.trim()).filter(Boolean);
       if (!models.length) { setPre('mtOut', 'Enter at least one model ID.'); return; }
       const res = await api('/router/modeltest', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ suite, models }) });
-      if (res.data?.run_id) lastModelTestID = res.data.run_id;
+      if (res.data?.run_id) {
+        modelTestBaselineID = lastModelTestID;
+        lastModelTestID = res.data.run_id;
+        document.getElementById('mtBaseline').value = modelTestBaselineID;
+      }
       setPre('mtOut', res.data);
     }
     async function refreshModelTest() {
-      const path = lastModelTestID ? `/router/modeltest/${lastModelTestID}` : '/router/modeltest';
-      const res = await api(path);
+      if (!lastModelTestID) {
+        const res = await api('/router/modeltest');
+        setPre('mtOut', res.data);
+        return;
+      }
+      const res = await api(`/router/modeltest/${lastModelTestID}?format=leaderboard&sort=${encodeURIComponent(modelTestSort)}`);
       setPre('mtOut', res.data);
+      renderModelTestLeaderboard(res.data?.leaderboard || []);
     }
-    async function exportModelTestMd() {
+    function renderModelTestLeaderboard(rows) {
+      const body = document.querySelector('#mtLeaderboard tbody');
+      body.replaceChildren();
+      for (const row of rows) {
+        const tr = document.createElement('tr');
+        addModelTestCell(tr, row.model);
+        addModelTestCell(tr, Number(row.prompts).toString());
+        addModelTestCell(tr, `${row.passed}/${row.prompts} (${(row.pass_rate * 100).toFixed(1)}%)`, row.best_pass_rate);
+        addModelTestCell(tr, Number(row.average_latency_ms).toFixed(1) + ' ms', row.best_latency);
+        addModelTestCell(tr, Number(row.average_tokens_per_sec).toFixed(2), row.best_tokens_per_sec);
+        addModelTestCell(tr, Number(row.errors).toString());
+        body.appendChild(tr);
+      }
+      document.getElementById('mtStatus').textContent = rows.length ? `${rows.length} models` : 'No completed results yet.';
+    }
+    function addModelTestCell(tr, text, best = false) {
+      const td = document.createElement('td');
+      td.textContent = text;
+      if (best) td.classList.add('best');
+      tr.appendChild(td);
+    }
+    async function exportModelTest(format) {
       if (!lastModelTestID) { setPre('mtOut', 'Run a modeltest first.'); return; }
-      const res = await api(`/router/modeltest/${lastModelTestID}?format=markdown`);
+      const suffix = format === 'json' ? '' : `?format=${encodeURIComponent(format)}`;
+      const res = await fetch(`/router/modeltest/${lastModelTestID}${suffix}`, { headers:hdrs() });
+      const text = await res.text();
+      if (!res.ok) { setPre('mtOut', `Export failed: ${text}`); return; }
+      const extension = format === 'markdown' ? 'md' : format;
+      const url = URL.createObjectURL(new Blob([text], { type:res.headers.get('Content-Type') || 'text/plain' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `modeltest-${lastModelTestID}.${extension}`;
+      link.click();
+      URL.revokeObjectURL(url);
+      document.getElementById('mtStatus').textContent = `Exported ${format}.`;
+    }
+    async function rerunModelTest() {
+      if (!lastModelTestID) return;
+      const previous = lastModelTestID;
+      const res = await api(`/router/modeltest/${previous}/rerun`, { method:'POST' });
+      if (res.data?.run_id) {
+        modelTestBaselineID = previous;
+        lastModelTestID = res.data.run_id;
+        document.getElementById('mtBaseline').value = previous;
+      }
       setPre('mtOut', res.data);
     }
+    async function compareModelTest() {
+      const baseline = document.getElementById('mtBaseline').value.trim() || modelTestBaselineID;
+      if (!lastModelTestID || !baseline) {
+        document.getElementById('mtStatus').textContent = 'Run a second test or enter a baseline run ID.';
+        return;
+      }
+      const res = await api(`/router/modeltest/${lastModelTestID}?format=regression&baseline=${encodeURIComponent(baseline)}`);
+      setPre('mtOut', res.data);
+    }
+    function sortModelTest(key, button) {
+      modelTestSort = key;
+      document.querySelectorAll('#mtLeaderboard th').forEach(th => th.removeAttribute('aria-sort'));
+      const th = button.closest('th');
+      th.setAttribute('aria-sort', key === 'latency' || key === 'model' ? 'ascending' : 'descending');
+      refreshModelTest();
+    }
+    function initModelTestControls() {
+      document.querySelectorAll('.mt-sort').forEach(button => {
+        button.addEventListener('click', () => sortModelTest(button.closest('th').dataset.key, button));
+      });
+      document.getElementById('mtExportMd').addEventListener('click', () => exportModelTest('markdown'));
+      document.getElementById('mtExportCsv').addEventListener('click', () => exportModelTest('csv'));
+      document.getElementById('mtExportJson').addEventListener('click', () => exportModelTest('json'));
+      document.getElementById('mtRerun').addEventListener('click', rerunModelTest);
+      document.getElementById('mtCompare').addEventListener('click', compareModelTest);
+    }
+    initModelTestControls();
     function copyPre(id) {
       const el = document.getElementById(id);
       if (el && navigator.clipboard) navigator.clipboard.writeText(el.textContent || '');

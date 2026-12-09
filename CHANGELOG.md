@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed the legacy Python 3 prototype `bridge.py`. The project no longer uses Python anywhere (AGENTS.md invariant 11); the Go bridge is the only implementation.
 
 ### Added
+- Added model-test comparison reporting (`M4`): sortable best-column leaderboards, JSON/Markdown/CSV export, saved-run reruns, regression deltas/new failures, and an accessible responsive Model Lab table.
 - Added `response_format: json_schema` support (`Q4` / `X-JSON`) across local model responses: schema-guided prompting, Ollama grammar injection, recursive validation, one repair retry, and normalized `422` errors for still-invalid output.
 - Added weak-model tool calling support (`Q3`): requests receive a bounded text-JSON fallback protocol, Anthropic `tool_use` and text tool replies normalize to OpenAI `tool_calls`, and malformed tool JSON gets one repair retry before any response is returned.
 - Added the table-driven `--fallback-chain` / `TIINY_FALLBACK_CHAIN` routing chain (`P8`). Exhausted `529` retries, unloading responses, and OOM errors retry once on the next model before any response bytes are sent, with `X-Tiiny-Served-By` updated to the actual model.
