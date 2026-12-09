@@ -2542,13 +2542,31 @@ func TestAgentTriggers(t *testing.T) {
 
 	// 2. Event trigger
 	jobs := b.emitBridgeEvent("device_down", "usb0 timeout")
-	if len(jobs) != 1 || jobs[0].Agent != "ops-watcher" {
-		t.Fatalf("expected 1 event-triggered job, got %#v", jobs)
+	foundWatcher := false
+	for _, jb := range jobs {
+		if jb.Agent == "ops-watcher" {
+			foundWatcher = true
+		}
+	}
+	if !foundWatcher {
+		t.Fatalf("expected ops-watcher in event-triggered jobs, got %#v", jobs)
 	}
 
 	// 3. Schedule tick at :00
 	sJobs := b.runScheduledAgentTick(time.Date(2026, 12, 9, 8, 0, 0, 0, time.UTC))
-	if len(sJobs) != 1 {
-		t.Fatalf("expected 1 scheduled job at :00, got %d", len(sJobs))
+	if len(sJobs) < 1 {
+		t.Fatalf("expected at least 1 scheduled job at :00, got %d", len(sJobs))
+	}
+}
+
+func TestBuiltinAgents(t *testing.T) {
+	b, err := newBridge(Config{DefaultModel: "local-coder", Timeout: time.Second})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+	for _, name := range []string{"research", "ops", "briefing", "model-scout", "inbox", "code-review", "security-triage", "telegram-assistant", "web"} {
+		if _, ok := b.agents.Get(name); !ok {
+			t.Fatalf("missing built-in agent %q", name)
+		}
 	}
 }
