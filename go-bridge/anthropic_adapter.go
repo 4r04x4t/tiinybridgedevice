@@ -274,6 +274,20 @@ func (b *Bridge) handleAnthropicMessages(w http.ResponseWriter, r *http.Request,
 		b.handleAnthropicCloudPassthrough(w, r, body, model)
 		return
 	}
+	if agentName, isAgent := parseTiinyAgentModel(model); isAgent {
+		task := extractLastUserMessage(reqMap)
+		trace, _ := b.runAgentLoop(r.Context(), agentName, task, "", w.Header().Get("X-Tiiny-Request-Id"), nil)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"id":          trace.ID,
+			"type":        "message",
+			"role":        "assistant",
+			"model":       "tiiny-agent:" + agentName,
+			"content":     []map[string]any{{"type": "text", "text": trace.Result}},
+			"stop_reason": "end_turn",
+			"usage":       map[string]any{"input_tokens": 1, "output_tokens": trace.TotalTokens},
+		})
+		return
+	}
 	if model == "" {
 		model = b.tgPickModel(r.Context())
 	}

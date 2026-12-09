@@ -100,6 +100,7 @@ type Bridge struct {
 	owuiAuthOK       bool
 	tokens       *TokenStats
 	auth       *AuthStore
+	agents     *AgentStore
 	httpClient *http.Client
 }
 
@@ -157,6 +158,7 @@ func newBridge(cfg Config) (*Bridge, error) {
 		adminSem:   make(chan struct{}, 2),
 		pullSem:    make(chan struct{}, 1),
 		auth:       newAuthStore(cfg.TiinyAPIKey),
+		agents:     newAgentStore(),
 		httpClient: &http.Client{Transport: transport},
 	}, nil
 }
@@ -1217,6 +1219,12 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 		if r.Method == http.MethodPost && isInferencePath(r.URL.Path) {
 			var reqMap map[string]any
 			if json.Unmarshal(rawReq, &reqMap) == nil {
+				if m, _ := reqMap["model"].(string); m != "" {
+					if agentName, isAgent := parseTiinyAgentModel(m); isAgent {
+						b.handleTiinyAgentChat(w, r, rawReq, agentName)
+						return
+					}
+				}
 				if b.prepareInferenceMapWithWriter(w, r, reqMap) {
 					if updated, mErr := json.Marshal(reqMap); mErr == nil {
 						rawReq = updated

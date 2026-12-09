@@ -252,6 +252,16 @@ func runRemoteCLI(baseURL, token string, args []string) int {
 			c, b, e := do(http.MethodPost, "/router/tokens/ephemeral?format=raw", map[string]any{"name": name, "ttl": ttl, "cloud": cloud, "format": "raw"})
 			return cliResult{c, b, e}, -1
 		}},
+		"agent": {usage: "agent <name> <task...>", run: func(do func(string, string, any) (int, []byte, error), r []string) (cliResult, int) {
+			if len(r) < 2 {
+				return cliResult{}, 2
+			}
+			c, b, e := do(http.MethodPost, "/v1/chat/completions", map[string]any{
+				"model":    "tiiny-agent:" + r[0],
+				"messages": []map[string]string{{"role": "user", "content": strings.Join(r[1:], " ")}},
+			})
+			return cliResult{c, b, e}, -1
+		}},
 	}
 
 	spec, ok := table[cmd]

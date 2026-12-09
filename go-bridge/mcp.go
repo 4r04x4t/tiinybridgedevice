@@ -134,7 +134,7 @@ func mcpToolList() []map[string]any {
 		},
 		{
 			"name":        "tiiny_model_test",
-			"description": "Run sequential model benchmark suite (smoke|multilingual|coding|reasoning) across one or more models.",
+			"description": "Run sequential model benchmark suite (smoke|multilingual|coding|coding-agent|reasoning) across one or more models.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -142,6 +142,19 @@ func mcpToolList() []map[string]any {
 					"models": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 				},
 				"required": []string{"models"},
+			},
+		},
+		{
+			"name":        "agent_run",
+			"description": "Run a named bridge agent (default: web) with a task and return the trace result.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"agent": map[string]any{"type": "string"},
+					"task":  map[string]any{"type": "string"},
+					"model": map[string]any{"type": "string"},
+				},
+				"required": []string{"task"},
 			},
 		},
 	}
@@ -307,7 +320,20 @@ func (b *Bridge) executeMCPTool(ctx context.Context, name string, args map[strin
 				return mcpTextResult(fmt.Sprintf("HTTP %d err=%v: %s", code, err, string(raw)), true)
 			}
 			return mcpTextResult(string(raw), false)
-			default:
+			case "agent_run":
+		agentName, _ := args["agent"].(string)
+		if strings.TrimSpace(agentName) == "" {
+			agentName = "web"
+		}
+		task, _ := args["task"].(string)
+		if strings.TrimSpace(task) == "" {
+			return mcpTextResult("Missing required argument: task", true)
+		}
+		model, _ := args["model"].(string)
+		trace, _ := b.runAgentLoop(ctx, agentName, task, model, "", nil)
+		out, _ := json.MarshalIndent(trace, "", "  ")
+		return mcpTextResult(string(out), trace.Status == "failed")
+	default:
 			return mcpTextResult("Unknown webapp action: "+act, true)
 		}
 
@@ -385,6 +411,19 @@ func (b *Bridge) executeMCPTool(ctx context.Context, name string, args map[strin
 		b.ServeHTTP(rec, req)
 		return mcpTextResult(rec.Body.String(), rec.Code >= 400)
 
+	case "agent_run":
+		agentName, _ := args["agent"].(string)
+		if strings.TrimSpace(agentName) == "" {
+			agentName = "web"
+		}
+		task, _ := args["task"].(string)
+		if strings.TrimSpace(task) == "" {
+			return mcpTextResult("Missing required argument: task", true)
+		}
+		model, _ := args["model"].(string)
+		trace, _ := b.runAgentLoop(ctx, agentName, task, model, "", nil)
+		out, _ := json.MarshalIndent(trace, "", "  ")
+		return mcpTextResult(string(out), trace.Status == "failed")
 	default:
 		if isLocalTokenTool(name) {
 			return executeLocalMCPTool(ctx, resolveProjectRoot(), name, args, b.runBridgeChatForLocalMCP, b.tokens)

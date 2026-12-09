@@ -298,6 +298,14 @@ func (b *Bridge) handleTGExtendedCommand(ctx context.Context, tgClient *http.Cli
 		st.Model = m
 		tgConvMu.Unlock()
 		return "Chat model set to: " + m, true
+	case strings.HasPrefix(text, "/agent "):
+		rest := strings.TrimSpace(strings.TrimPrefix(text, "/agent "))
+		parts := strings.SplitN(rest, " ", 2)
+		if len(parts) < 2 || strings.TrimSpace(parts[1]) == "" {
+			return "Usage: /agent <name> <task>", true
+		}
+		trace, _ := b.runAgentLoop(ctx, parts[0], parts[1], "", "", nil)
+		return fmt.Sprintf("[agent:%s | %s | %d tok]\n%s", trace.Agent, trace.Status, trace.TotalTokens, trace.Result), true
 	case text == "/regenerate":
 		st := getOrCreateTGChatState(chatID)
 		tgConvMu.Lock()

@@ -175,120 +175,14 @@ func (b *Bridge) handleChatWithWebTools(w http.ResponseWriter, r *http.Request, 
 
 	// Only inject bridge web tools when client didn't pass its own tools
 	_, hasTools := reqMap["tools"]
-	clientStream, _ := reqMap["stream"].(bool)
 	if hasTools {
 		r.Body = io.NopCloser(bytes.NewReader(rawReq))
 		b.proxyOpenAI(w, r, start)
 		return
 	}
-	if clientStream {
-		// Probe tool calls non-streaming first; if tool calls execute, final answer streams or emits SSE.
-		reqMap["stream"] = false
-	}
-
-	if b.cfg.MaxOutputTokens > 0 || b.cfg.MaxContextChars > 0 {
-		if applyTokenGuardrails(reqMap, b.cfg.MaxOutputTokens, b.cfg.MaxContextChars) {
-			b.tokens.RecordTrim()
-		}
-	}
-	reqMap["tools"] = bridgeWebToolDefinitions()
-	targetURL, hostHeader := b.effectiveTarget(b.openaiURL, "/v1/chat/completions", "")
-
-	for round := 0; round < 4; round++ {
-		payload, _ := json.Marshal(reqMap)
-		upReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(payload))
-		if err != nil {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusBadGateway)
-			_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
-			return
-		}
-		upReq.Host = hostHeader
-		upReq.Header.Set("Content-Type", "application/json")
-		b.applyUpstreamAuth(upReq, r)
-
-		resp, err := b.httpClient.Do(upReq)
-		if err != nil {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusBadGateway)
-			_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
-			return
-		}
-		rawResp, err := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-		if err != nil {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusBadGateway)
-			_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
-			return
-		}
-		if resp.StatusCode >= 400 {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(resp.StatusCode)
-			_, _ = w.Write(normalizeErrorBytes(resp.StatusCode, rawResp))
-			return
-		}
-
-		var respMap map[string]any
-		if err := json.Unmarshal(rawResp, &respMap); err != nil {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(rawResp)
-			return
-		}
-
-		choices, _ := respMap["choices"].([]any)
-		if len(choices) == 0 {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(rawResp)
-			return
-		}
-		c0, _ := choices[0].(map[string]any)
-		msg, _ := c0["message"].(map[string]any)
-		toolCalls, _ := msg["tool_calls"].([]any)
-		if len(toolCalls) == 0 {
-			b.tokens.RecordClientUsageFromBytes(detectClientName(r), rawResp)
-			if clientStream {
-				writeChatResponseAsSSE(w, rawResp)
-				return
-			}
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(rawResp)
-			return
-		}
-
-		// Append assistant message and execute bridge web tools
-		msgs, _ := reqMap["messages"].([]any)
-		msgs = append(msgs, msg)
-		for _, tc := range toolCalls {
-			tcm, ok := tc.(map[string]any)
-			if !ok {
-				continue
-			}
-			fn, _ := tcm["function"].(map[string]any)
-			name, _ := fn["name"].(string)
-			args, _ := fn["arguments"].(string)
-			callID, _ := tcm["id"].(string)
-			result := executeBridgeWebTool(r.Context(), name, args)
-			msgs = append(msgs, map[string]any{
-				"role":         "tool",
-				"tool_call_id": callID,
-				"content":      result,
-			})
-		}
-		reqMap["messages"] = msgs
-	}
-
-	writeJSON(w, http.StatusBadGateway, map[string]any{
-		"error": map[string]any{
-			"message": "Exceeded max web-tool rounds",
-			"type":    "server_error",
-			"code":    "max_tool_rounds",
-		},
-	})
+	b.handleTiinyAgentChat(w, r, rawReq, "web")
 }
+
 
 func writeChatResponseAsSSE(w http.ResponseWriter, rawResp []byte) {
 	var parsed map[string]any
