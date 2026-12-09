@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
@@ -248,7 +249,7 @@ func matchClientTokenInList(spec, tok string) (string, bool) {
 			continue
 		}
 		name, secret := strings.TrimSpace(kv[0]), strings.TrimSpace(kv[1])
-		if name != "" && secret != "" && tok == secret {
+		if name != "" && secret != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(secret)) == 1 {
 			return strings.ToLower(name), true
 		}
 	}
@@ -381,7 +382,7 @@ func (b *Bridge) checkBridgeAuth(r *http.Request) bool {
 	if tok == "" {
 		return false
 	}
-	if b.cfg.BridgeToken != "" && tok == b.cfg.BridgeToken {
+	if b.cfg.BridgeToken != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(b.cfg.BridgeToken)) == 1 {
 		return true
 	}
 	if isAdminRoute(r.URL.Path) && b.cfg.BridgeToken != "" {
@@ -490,6 +491,14 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	isLargeUpload := strings.HasPrefix(r.URL.Path, "/v1/files") ||
+		strings.HasPrefix(r.URL.Path, "/v1/audio/") ||
+		strings.HasPrefix(r.URL.Path, "/manage/vault/") ||
+		strings.HasPrefix(r.URL.Path, "/router/upload-") ||
+		strings.HasPrefix(r.URL.Path, "/router/hf/ollama/upload")
+	if r.Body != nil && !isLargeUpload {
+		r.Body = http.MaxBytesReader(w, r.Body, 4*1024*1024)
+	}
 	if !b.cfg.AllowWANAdmin && isAdminRoute(r.URL.Path) && !isLANOrLoopback(r.RemoteAddr) {
 		recordAudit(r, "admin_wan_block", "denied", r.RemoteAddr)
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": map[string]any{"message": "admin routes are restricted to LAN/RFC1918/VPN clients", "type": "permission_error", "code": "admin_lan_only"}})
@@ -1886,6 +1895,8 @@ func main() {
 		Addr:              cfg.ListenAddr,
 		Handler:           b,
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    64 << 10,
 	}
 
 	go func() {
