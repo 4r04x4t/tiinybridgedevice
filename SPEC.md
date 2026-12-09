@@ -9,6 +9,9 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
 - Exposes secure remote access via **WireGuard split-tunnel**, **Tailscale** (no port-forwarding required), and a built-in **Telegram Bot**,
 - Runs a **Model Pinning Watchdog** to keep a chosen model loaded on Tiiny with automatic forced recovery (`unload_all` → `start`),
 - Enforces **token usage tracking and context/output guardrails** (`--max-output-tokens`, `--max-context-chars`, `/stats`).
+- Provides per-client `local`, `cloud`, and `auto` routing with scopes, quotas, daily cloud budgets, aliases, and deterministic expiry.
+
+Canonical flag and environment-variable names are maintained in one table: [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
 ---
 
@@ -48,6 +51,7 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
 | `/device.json` | `<active-ip>:39218` | Device discovery metadata |
 | `/health` | local + probe | Active transport (`usb`/`wifi`), Tailscale IP, and Watchdog status |
 | `/stats` | local | Cumulative token usage (`prompt_tokens`, `completion_tokens`, `total_tokens`) and request counts |
+| `/router/route` & `/router/route/aliases` | local admin | Per-client route modes, TTLs, and longest-prefix aliases |
 
 ---
 
@@ -65,6 +69,7 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
 - **Output Cap (`--max-output-tokens`)**: caps `max_tokens` / `max_output_tokens` on incoming requests when unset or above the configured limit.
 - **Context Trim (`--max-context-chars`)**: when enabled (`> 0`), preserves system/developer instructions and trims oldest conversation turns to stay within the character budget and prevent Tiiny over-context `HTTP 500` errors.
 - **Zero-Buffer Streaming Uploads**: `/v1/files` and `/manage/vault/*` stream request bodies directly to Tiiny without buffering in router RAM.
+- **Resource Budget**: [docs/tasks/BUDGET.md](docs/tasks/BUDGET.md) records stripped MIPS size, fake-stream RSS, goroutine recovery, and state bounds; uploads and SSE remain streaming with bounded per-line parsing.
 
 ---
 
@@ -103,7 +108,7 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
 ## 7. Remote Access, Security & Web Tools
 1. **LAN / WireGuard / Tailscale (`--bridge-token` + optional TLS)**:
    - `--bridge-token` (`BRIDGE_AUTH_TOKEN`) authenticates remote clients independently of `TIINY_API_KEY`.
-   - **WireGuard split-tunnel** (`10.66.66.0/24`) or **Tailscale** (`--tailscale-only` auto-binding to `tailscale0` + `--advertise-routes` for the USB subnet).
+   - **WireGuard split-tunnel** (`10.66.66.0/24`) or **Tailscale** (`--tailscale-only` auto-binding to `tailscale0`; advertise the USB subnet with the external `tailscale up --advertise-routes` CLI option).
    - Supports `codex` CLI, DeepSeek/OpenAI/Anthropic/Ollama harnesses, **MCP** (`POST /mcp` and `--mcp-stdio` for Antigravity, Cursor, Claude Desktop), and native **TiinyOS Desktop / `tiinyos-linux`** (`--tiinyos-compat` relaying `UDP 39217`, `TCP 39218 /device.json`, `TCP 80` 18 virtual hosts + WebSockets, and `TCP 5555` box OS upgrades) as well as community clients (`tiiny-remote`, `tiiny-control-panel`).
 2. **Built-in Telegram Bot (`--tg-token`, `--tg-allowed-users`)**:
    - Outbound HTTPS long polling (works behind double NAT / CGNAT with zero open ports).
@@ -135,6 +140,7 @@ The primary deployment target is a **stripped-down OpenWrt router** that:
 - [tgcloud-bot/](tgcloud-bot/README.md) — Telegram Serverless (`tgcloud`) bot and Mini App endpoints
 - [go-bridge/webtools.go](go-bridge/webtools.go) — Router-side `web_search` and `web_fetch`
 - [go-bridge/tokens.go](go-bridge/tokens.go) — Token usage tracking and context/output guardrails
+- [docs/tasks/BUDGET.md](docs/tasks/BUDGET.md) — Reproducible MIPS, RSS, stream, goroutine, and bounded-state measurements
 - [go-bridge/tiiny-bridge.service](go-bridge/tiiny-bridge.service) — `systemd` unit for Linux hosts
 - [go-bridge/tiiny-bridge.openwrt](go-bridge/tiiny-bridge.openwrt) — OpenWrt `procd` init script
 - [go-bridge/wireguard-setup.md](go-bridge/wireguard-setup.md) — OpenWrt WireGuard split-tunnel guide
@@ -195,6 +201,8 @@ Ideas distilled from community Tiiny tools (`0xStian/tiiny-control-panel`, `thez
 37. **One-command Route Switching (`SW-4`)** — `cli use` changes multiple named tool clients, accepts TTLs, prints exact previous/current values, and emits undo commands.
 38. **Tiiny Local Hook (`V-LM-1`)** — Claude hook interception, bounded local agent sessions, default-deny read-only PC tools, `.tiiny` artifacts, expiry, and block/cloud failure policy.
 39. **Full Local Claude Launcher (`V-LM-3`)** — `claude-tiiny` launches Claude against the bridge Anthropic adapter, strips cloud/OAuth environment values, and documents the unsupported gateway.
+40. **Deterministic Router Budget** — bounded SSE line parsing, token/route/audit stores, and a fake-only five-stream RSS/goroutine regression test documented in [docs/tasks/BUDGET.md](docs/tasks/BUDGET.md).
+41. **Security/Clean-Code Verification Gate** — focused auth, MCP, SSRF, rotation, lockout, route, upload, resource, and refactor regressions keep Go coverage at or above 65% through `scripts/verify.sh`.
 
 ### Future Lightweight Enhancements (Planned Roadmap)
 - **WireGuard Client QR Code in WebUI:** zero-dependency client-side SVG/canvas QR rendering alongside the `.conf` download/copy controls.

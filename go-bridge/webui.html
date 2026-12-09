@@ -1904,7 +1904,9 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         ['POST', '/v1/images/generations', 'OpenAI Image Generation (Z-Image-Turbo / Qwen-Image)'],
         ['POST', '/v1/audio/transcriptions', 'OpenAI Speech-to-Text / ASR (Whisper / Qwen3-ASR, streamed)'],
         ['POST', '/v1/audio/speech', 'OpenAI Text-to-Speech / TTS (Qwen3-TTS / VoxCPM2)'],
-        ['POST', '/v1/embeddings', 'OpenAI embeddings pass-through']
+        ['POST', '/v1/embeddings', 'OpenAI embeddings pass-through'],
+        ['POST', '/v1/rerank', 'Rerank document candidates with the local model', '{"model":"","query":"","documents":[]}'],
+        ['POST', '/v1/fim/completions', 'Fill-in-the-middle code completion', '{"model":"","prompt":"","suffix":""}']
       ]},
       { cat:'Anthropic & Ollama APIs', items:[
         ['POST', '/anthropic/v1/messages', 'Anthropic Messages adapter + optional API-key hybrid (unsupported by Anthropic)', '{"model":"","max_tokens":128,"messages":[{"role":"user","content":"Hi"}]}'],
@@ -1931,10 +1933,16 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         ['GET', '/manage/agents/', 'Agent Store pass-through (agents.api.tiiny)'],
         ['GET', '/manage/p8800/', 'Agent Store p8800 pass-through (p8800.api.tiiny)']
       ]},
-      { cat:'MCP, Telegram & Telemetry', items:[
+      { cat:'Routing, MCP, Telegram & Telemetry', items:[
+        ['GET', '/router/route', 'List per-client local, cloud and auto route modes'],
+        ['POST', '/router/route', 'Set a client route mode and optional expiry', '{"client":"codex","mode":"local","for":"15m"}'],
+        ['GET', '/router/route/aliases', 'List deterministic per-client model aliases'],
+        ['POST', '/router/tokens/ephemeral', 'Issue a bounded short-lived client token', '{"name":"web-client","ttl":"1h","cloud":false}'],
         ['POST', '/mcp', 'MCP JSON-RPC 2.0 server (tools/list, tools/call)', '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'],
+        ['GET', '/router/agents', 'List bridge agent definitions and runtime state'],
         ['GET', '/health', 'Bridge transport, USB/Wi-Fi, token & watchdog status'],
         ['GET', '/stats', 'Token counters & guardrail snapshot'],
+        ['GET', '/metrics', 'Prometheus bridge, token, route and component metrics'],
         ['POST', '/telegram/webhook', 'Telegram bot webhook (+ X-Tiiny-Telegram-Chat-ID async)'],
         ['INFO', 'Telegram Commands', '/help, /status, /models, /usage, /load, /unload, /interrupt, /web, /ask'],
         ['INFO', 'CLI / Guardrails', '--web-tools (DDG search+fetch), --max-output-tokens, --max-context-chars, --model-map, --default-model, --tailscale-only, --tiinyos-compat']
@@ -1960,24 +1968,35 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     function renderFeatures() {
       const root = document.getElementById('featureCatalog');
       root.replaceChildren();
-      FEATURES.forEach(group => {
-        const box = document.createElement('div');
+      root.setAttribute('aria-label', 'Available bridge features and endpoints');
+      FEATURES.forEach((group, index) => {
+        const box = document.createElement('section');
+        const headingId = 'feature-heading-' + index;
+        box.setAttribute('aria-labelledby', headingId);
         box.style.cssText = 'border:1px solid var(--border);border-radius:8px;padding:10px;background:#0f172a';
-        const h = document.createElement('div');
-        h.style.cssText = 'font-weight:700;font-size:13px;color:var(--accent);margin-bottom:6px';
+        const h = document.createElement('h3');
+        h.id = headingId;
+        h.style.cssText = 'margin:0 0 6px;font-weight:700;font-size:13px;color:var(--accent)';
         h.textContent = group.cat;
         box.appendChild(h);
         group.items.forEach(([m, p, desc, body]) => {
           const row = document.createElement('div');
           row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0;border-top:1px solid #1e293b;font-size:12px';
           const info = document.createElement('div');
-          info.innerHTML = `<code>${m} ${p}</code><div style="color:var(--muted);font-size:11px">${desc}</div>`;
+          const endpoint = document.createElement('code');
+          endpoint.textContent = m + ' ' + p;
+          const description = document.createElement('div');
+          description.style.cssText = 'color:var(--muted);font-size:11px';
+          description.textContent = desc;
+          info.append(endpoint, description);
           row.appendChild(info);
           if (m !== 'INFO') {
             const b = document.createElement('button');
+            b.type = 'button';
             b.className = 'sec';
             b.style.cssText = 'margin:0;padding:4px 8px;font-size:11px;white-space:nowrap';
             b.textContent = m === 'GET' ? 'Run' : 'Load';
+            b.setAttribute('aria-label', (m === 'GET' ? 'Run ' : 'Load ') + m + ' ' + p);
             b.onclick = () => {
               document.getElementById('testMethod').value = m;
               document.getElementById('testPath').value = p;

@@ -1,0 +1,85 @@
+# Configuration reference
+
+`tiiny-bridge` accepts configuration by command-line flag or the matching environment variable. A flag value wins over the environment value. Secrets should remain in the bridge `secrets.env` file or the process environment, never in repository files.
+
+| Flag | Environment | Default | Purpose |
+|---|---|---:|---|
+| `--listen` | `BRIDGE_LISTEN` | `127.0.0.1:11435` | HTTP listen address. |
+| `--local-domain` | `BRIDGE_LOCAL_DOMAIN` | `tiiny-bridge.local` | Local domain reported by the bridge. |
+| `--offline` | `BRIDGE_OFFLINE` | `false` | Disable outbound Telegram polling and web tools. |
+| `--lan-passthrough` | `BRIDGE_LAN_PASSTHROUGH` | `false` | Enable transparent L7 passthrough. |
+| `--tailscale-only` | `BRIDGE_TAILSCALE_ONLY` | `false` | Bind the listening port to the `tailscale0` IPv4 address. |
+| `--device-ip` | `TIINY_DEVICE_IP` | unset | Primary Tiiny USB/network address. |
+| `--wifi-ip` | `TIINY_WIFI_IP` | unset | Secondary Tiiny Wi-Fi address. |
+| `--openai-upstream` | `TIINY_OPENAI_UPSTREAM` | `http://openai.api.tiiny/v1` | Local OpenAI-compatible upstream. |
+| `--anthropic-upstream` | `TIINY_ANTHROPIC_UPSTREAM` | `http://anthropic.api.tiiny` | Local Anthropic upstream. |
+| `--ollama-upstream` | `TIINY_OLLAMA_UPSTREAM` | `http://ollama.api.tiiny` | Local Ollama upstream. |
+| `--cloud-openai-upstream` | `TIINY_CLOUD_OPENAI_UPSTREAM` | `https://api.openai.com` | Cloud OpenAI-compatible base URL. |
+| `--cloud-anthropic-upstream` | `TIINY_CLOUD_ANTHROPIC_UPSTREAM` | `https://api.anthropic.com` | Cloud Anthropic base URL. |
+| `--cloud-openai-api-key` | `CLOUD_OPENAI_API_KEY` | unset | OpenAI cloud credential held by the bridge. |
+| `--cloud-anthropic-api-key` | `CLOUD_ANTHROPIC_API_KEY` | unset | Anthropic cloud credential held by the bridge. |
+| `--ollama-port` | `TIINY_OLLAMA_PORT` | `9891` | Private OpenWebUI/Ollama backend port. |
+| `--ollama-max-model-gb` | — | `30` | Maximum GGUF model size accepted by preflight. |
+| `--openwebui-email` | `OPENWEBUI_EMAIL` | unset | Persisted OpenWebUI account email. |
+| `--openwebui-password` | `OPENWEBUI_PASSWORD` | unset | Persisted OpenWebUI account password. |
+| `--openwebui-bootstrap-email` | `OPENWEBUI_BOOTSTRAP_EMAIL` | unset | One-time OpenWebUI bootstrap email. |
+| `--openwebui-bootstrap-password` | `OPENWEBUI_BOOTSTRAP_PASSWORD` | unset | One-time OpenWebUI bootstrap password. |
+| `--allow-private-urls` | — | `false` | Permit private pull URLs; disabled by default for SSRF protection. |
+| `--compute-plan` | `TIINY_COMPUTE_PLAN` | unset | NPU/CPU model placement plan. |
+| `--tiiny-key` | `TIINY_API_KEY` | unset | Optional Tiiny API key. |
+| `--tiiny-password` | `TIINY_PASSWORD` | unset | Tiiny password used for bridge-owned token refresh. |
+| `--bridge-token` | `BRIDGE_AUTH_TOKEN` | unset | Bearer token required from remote bridge clients. |
+| `--client-tokens` | `BRIDGE_CLIENT_TOKENS` | unset | Named client token scopes and quotas. |
+| `--kiosk-token` | `BRIDGE_KIOSK_TOKEN` | unset | Read-only kiosk credential. |
+| `--responses-mode` | `TIINY_RESPONSES_MODE` | `translate` | Responses API mode: `translate` or `passthrough`. |
+| `--pinned-model` | `TIINY_PINNED_MODEL` | unset | Model retained by the watchdog. |
+| `--pin-interval` | — | `20` | Watchdog interval in seconds. |
+| `--pin-force-reload` | `TIINY_PIN_FORCE_RELOAD` | `false` | Force `unload_all` then `start` after a failed pinned start. |
+| `--web-tools` | `TIINY_WEB_TOOLS` | `false` | Inject bridge-owned `web_search` and `web_fetch` tools. |
+| `--max-output-tokens` | — | `0` | Output-token cap; `0` is unlimited. |
+| `--max-context-chars` | — | `0` | Context character budget; `0` disables trimming. |
+| `--model-map` | `TIINY_MODEL_MAP` | unset | Comma-separated model rewrite map. |
+| `--default-model` | `TIINY_DEFAULT_MODEL` | unset | Model used when a request omits one. |
+| `--helper-model` | `TIINY_HELPER_MODEL` | unset | Fast helper model. |
+| `--vision-model` | `TIINY_VISION_MODEL` | unset | Vision model for `tiiny-auto`. |
+| `--fallback-chain` | `TIINY_FALLBACK_CHAIN` | unset | `model-a>model-b` degraded fallback chain. |
+| `--mock-model` | `TIINY_MOCK_MODEL` | `false` | Enable deterministic offline `tiiny-mock` responses. |
+| `--timeout` | — | `240` | Upstream response-header timeout in seconds. |
+| `--tls-cert` | `BRIDGE_TLS_CERT` | unset | TLS certificate path. |
+| `--tls-key` | `BRIDGE_TLS_KEY` | unset | TLS private-key path. |
+| `--tls-auto` | `BRIDGE_TLS_AUTO` | `false` | Generate a self-signed certificate automatically. |
+| `--dyndns-provider` | `DYNDNS_PROVIDER` | unset | `duckdns` or `dynv6`. |
+| `--dyndns-domain` | `DYNDNS_DOMAIN` | unset | DynDNS hostname. |
+| `--dyndns-token` | `DYNDNS_TOKEN` | unset | DynDNS update token. |
+| `--dyndns-interval` | — | `5` | DynDNS update interval in minutes. |
+| `--idle-unload-minutes` | `TIINY_IDLE_UNLOAD_MINUTES` | `15` | Idle model unload interval; `0` disables it. |
+| `--tg-token` | `TELEGRAM_BOT_TOKEN` | unset | Telegram bot token. |
+| `--tg-allowed-users` | `TELEGRAM_ALLOWED_USERS` | unset | Default-deny numeric Telegram user allowlist. |
+| `--tg-model` | `TELEGRAM_MODEL` | unset | Default Telegram model. |
+| `--tg-mode` | `TELEGRAM_MODE` | `polling` | Telegram mode: `polling` or `webhook`. |
+| `--tg-webhook-secret` | `TELEGRAM_WEBHOOK_SECRET` | unset | Telegram webhook verification secret. |
+| `--tiinyos-compat` | `TIINYOS_COMPAT` | `false` | Enable TiinyOS relay listeners. |
+| `--tiinyos-udp-addr` | `TIINYOS_UDP_ADDR` | `0.0.0.0:39217` | TiinyOS discovery UDP address. |
+| `--tiinyos-discovery-addr` | `TIINYOS_DISCOVERY_ADDR` | `127.0.0.1:39218` | TiinyOS `device.json` TCP address. |
+| `--tiinyos-http-addr` | `TIINYOS_HTTP_ADDR` | `127.0.0.1:80` | TiinyOS virtual-host/WebSocket relay address. |
+| `--tiinyos-upgrade-addr` | `TIINYOS_UPGRADE_ADDR` | `127.0.0.1:5555` | TiinyOS firmware relay address. |
+| `--mcp-stdio` | — | `false` | Run the MCP server over stdio. |
+| `--mcp-url` | `TIINY_MCP_URL` | unset | Remote bridge URL used by MCP stdio mode. |
+| `--cli` | — | `false` | Run the remote CLI client. |
+| `--url` | `TIINY_BRIDGE_URL` | `http://127.0.0.1:11435` | Remote CLI bridge URL. |
+| `--token` | `BRIDGE_AUTH_TOKEN` | unset | Remote CLI bearer token. |
+| `--token-file` | — | unset | File containing the remote CLI bearer token. |
+| `--version` | — | `false` | Print version and repository URL. |
+| `--log-level` | `BRIDGE_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. |
+| `--log-lines` | — | `250` | Maximum in-memory log lines. |
+| `--debug` | — | `false` | Enable request/latency debug logs. |
+| — | `ANTHROPIC_UPSTREAM_API_KEY` | unset | Alternative Anthropic cloud key loaded from bridge secrets. |
+| — | `TIINY_ANTHROPIC_CLOUD_URL` | `--cloud-anthropic-upstream` | Legacy Anthropic cloud URL override for the hybrid path. |
+| — | `TIINY_CLOUD_DAILY_TOKEN_BUDGET` | unset | Daily cloud-token ceiling. |
+| — | `TIINY_CLOUD_PRICE_PER_M` | `15` | Estimated USD per million cloud tokens used by savings reporting. |
+| — | `TIINY_LOCAL_MODE` | unset | `1` enables the local PC hook mode. |
+| — | `TIINY_LOCAL_ON_FAIL` | unset | Hook failure policy: `block` or `cloud`. |
+| — | `TIINY_LOCAL_MODEL` | unset | Preferred model for local hook sessions. |
+| — | `TIINY_LOCAL_PRESET` | unset | Preferred preset for local hook sessions. |
+| — | `TIINY_MCP_ROOT` | project root | Read-only MCP local-tool root override. |
+| — | `CLAUDE_BIN` | `claude` | Executable used by `claude-tiiny`. |

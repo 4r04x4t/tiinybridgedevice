@@ -13,6 +13,8 @@ Per-client `local`, `cloud`, and `auto` modes are controlled through `POST /rout
 ## Documentation
 - **[SPEC.md](SPEC.md)** — Full technical specification & architecture
 - **[CHANGELOG.md](CHANGELOG.md)** — Keep a Changelog 1.1.0 history
+- **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)** — Single flag/environment reference
+- **[docs/tasks/BUDGET.md](docs/tasks/BUDGET.md)** — Reproducible MIPS/RSS/stream/goroutine budget
 - **[go-bridge/dumb-ap-router-setup.md](go-bridge/dumb-ap-router-setup.md)** — Secondary no-DHCP OpenWrt router setup
 - **[go-bridge/direct-pc-lan-and-domains.md](go-bridge/direct-pc-lan-and-domains.md)** — Direct PC-to-Router offline LAN & local domain setup
 - **[go-bridge/lan-passthrough.md](go-bridge/lan-passthrough.md)** — L2 switch, L3 USB forwarding & L7 `--lan-passthrough` guide
@@ -26,6 +28,17 @@ Per-client `local`, `cloud`, and `auto` modes are controlled through `POST /rout
 - **[go-bridge/tailscale-setup.md](go-bridge/tailscale-setup.md)** — Optional Tailscale guide (no port-forwarding required)
 - **[tgcloud-bot/README.md](tgcloud-bot/README.md)** — Optional Telegram Serverless (`tgcloud`) bot & Mini App frontend
 - **[skills/](skills/)** — Reusable agent skills (`agile-clean-code`, `tiiny-bridge-ops`, `tiiny-token-budget`, `tiiny-client-setup`)
+
+## Capabilities
+
+| Surface | Included behavior |
+|---|---|
+| Protocols | OpenAI, Responses translation, Anthropic, Ollama, uploads, ASR, TTS, image generation, embeddings, and reranking |
+| Routing | Per-client `local`, `cloud`, and `auto` modes, aliases, TTL expiry, `cloud=true` scopes, budgets, fallback models, and `X-Tiiny-Served-By` |
+| Agents & tools | MCP read-only and admin-gated side-effect tools, local PC tools, built-in agents, A2A tasks, and router-side web tools |
+| Router control | USB/Wi-Fi failover, watchdogs, circuit breakers, health probes, Wi-Fi, VPN, DynDNS, TLS, firmware restore, and private OpenWebUI administration |
+| Integrations | Remote CLI, scoped client tokens, TiinyOS relay, Telegram polling/webhook, detached replies, and serverless Mini App support |
+| Quality | OpenAI error normalization, auth throttling, SSRF defenses, streaming uploads, bounded state, 65%+ Go coverage, and a machine-checkable verify gate |
 
 ## Prebuilt Releases & Quick Build (Go)
 Prebuilt static binaries (`amd64`, `arm64`, `armv7`, `mips`, `mips-upx`, `mipsle`, `mipsle-upx`) are published under **GitHub Releases** (`v0.2.0+`).

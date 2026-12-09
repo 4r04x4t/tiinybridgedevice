@@ -143,7 +143,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | O3 | Upstream circuit breakers | `EXTENSION-PROPOSAL-VISION.md#O3` | done | `51eb689` | `TestCircuitBreakerOpensAndHalfOpensOneProbe`, `TestOpenCircuitUsesFallbackModel` | — | Five failures, 30s half-open, degraded P8 fallback |
 | O4 | Atomic bridge-state persistence | `EXTENSION-PROPOSAL-VISION.md#O4` | done | `1fd82fa`, `970318a` | `TestPrivateStateFilesAreAtomicAndSecretSafe` | — | Atomic private `0600`, no `/tmp` fallback |
 | O5 | Crash forensics log | `EXTENSION-PROPOSAL-VISION.md#O5` | done | `1fd82fa`, `970318a` | `TestPrivateStateFilesAreAtomicAndSecretSafe` | — | Private crash file omits panic values |
-| P-DEV | `verify.sh`, CI, agent pointers | `EXTENSION-PROPOSAL-VISION.md#P-DEV` | done | `b98d448` | `scripts/verify.sh` | — | `verify.sh`, `CLAUDE.md`, `GEMINI.md` |
+| P-DEV | `verify.sh`, CI, quality gate & budget | `EXTENSION-PROPOSAL-VISION.md#P-DEV` | done | `b98d448` | `scripts/verify.sh`, `TestRouterBudgetWithFiveConcurrentStreams`, Go coverage >=65% | Live router RSS | `verify.sh`, no-Python CI/preflight, `docs/tasks/BUDGET.md` |
 | Q1 | Smart routing `tiiny-auto` | `EXTENSION-PROPOSAL-VISION.md#Q1` | done | `b4c8582`, `08683b1` | `TestQ1SmartRoutingAndHeader` | Live `tiiny-auto` | Configurable vision model + tools/length routing |
 | Q4 / X-JSON | `json_schema` validation & repair | `EXTENSION-PROPOSAL-VISION.md#Q4` | done | `1e6a5dd` | `TestStructuredOutputRetriesOnce`, `TestStructuredOutputFailsClosedAfterRepair` | — | Recursive schema validation + one repair retry |
 | X-FIM | `/v1/fim/completions` endpoint | `EXTENSION-PROPOSAL-VISION.md#Q7` | done | `f788498` | `TestResearchFIMAndPWA` | Live FIM | `handleFIMCompletions` |
