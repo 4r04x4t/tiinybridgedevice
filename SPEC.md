@@ -171,6 +171,7 @@ Ideas distilled from community Tiiny tools (`0xStian/tiiny-control-panel`, `thez
 13. **Fallback Model Chain (`--fallback-chain` / `TIINY_FALLBACK_CHAIN`)** — retries once on the next configured model after exhausted `529`, unload, or OOM responses and reports the selected model in `X-Tiiny-Served-By`.
 14. **Brute-Force Protection (`N4`)** — bounded per-IP auth-failure tracking with a five-minute window, exponential backoff, 15-minute lockout, loopback exemption, and Telegram lockout notification.
 15. **Weak-Model Tool Calling (`Q3`)** — bounded strict-JSON tool emulation, Anthropic/OpenAI normalization, and one malformed-tool-JSON repair retry.
+16. **Structured Output (`Q4` / `X-JSON`)** — JSON Schema prompting, Ollama grammar forwarding, recursive validation, one repair retry, and normalized failure for invalid model output.
 
 ### Future Lightweight Enhancements (Planned Roadmap)
 - **WireGuard Client QR Code in WebUI:** zero-dependency client-side SVG/canvas QR rendering alongside the `.conf` download/copy controls.

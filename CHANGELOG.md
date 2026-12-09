@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed the legacy Python 3 prototype `bridge.py`. The project no longer uses Python anywhere (AGENTS.md invariant 11); the Go bridge is the only implementation.
 
 ### Added
+- Added `response_format: json_schema` support (`Q4` / `X-JSON`) across local model responses: schema-guided prompting, Ollama grammar injection, recursive validation, one repair retry, and normalized `422` errors for still-invalid output.
 - Added weak-model tool calling support (`Q3`): requests receive a bounded text-JSON fallback protocol, Anthropic `tool_use` and text tool replies normalize to OpenAI `tool_calls`, and malformed tool JSON gets one repair retry before any response is returned.
 - Added the table-driven `--fallback-chain` / `TIINY_FALLBACK_CHAIN` routing chain (`P8`). Exhausted `529` retries, unloading responses, and OOM errors retry once on the next model before any response bytes are sent, with `X-Tiiny-Served-By` updated to the actual model.
 - Added per-client `local`, `cloud`, and `auto` inference routing (`SW-1`) through the admin-gated `/router/route`, remote CLI `route`, MCP `route_set`, and Telegram `/route` surfaces. Cloud passthrough is streamed with flushes, uses only bridge-secret API keys for OpenAI/Anthropic, reports `X-Tiiny-Served-By` as `local:<model>` or `cloud:<provider>`, resolves `tiiny-auto`, and applies longest-prefix model aliases deterministically.

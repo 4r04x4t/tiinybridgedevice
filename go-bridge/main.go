@@ -1231,6 +1231,9 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 				if prepareToolCallingProtocol(reqMap) {
 					rawReq, _ = json.Marshal(reqMap)
 				}
+				if prepareStructuredOutput(reqMap, r.URL.Path) {
+					rawReq, _ = json.Marshal(reqMap)
+				}
 				if m, _ := reqMap["model"].(string); m != "" {
 					localModel = m
 					if tURL, tHost, ak := b.resolveInferenceTarget(m, r.URL.Path); tURL != "" {
@@ -1407,6 +1410,31 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 	if normalized, changed := normalizeToolResponse(rawResp); changed {
 		rawResp = normalized
 		ctype = "application/json"
+	}
+	if schema, structured := structuredResponseSchema(inferenceReq); structured && resp.StatusCode < http.StatusBadRequest {
+		validationErr := validateStructuredResponse(rawResp, schema)
+		if validationErr != nil {
+			repairResp, repairErr := b.retryStructuredResponse(r, inferenceReq, validationErr, targetURL, hostHeader, authKind)
+			if repairErr != nil {
+				writeOpenAIError(w, http.StatusBadGateway, "server_error", "structured_output_retry_error", repairErr.Error())
+				return
+			}
+			defer repairResp.Body.Close()
+			rawResp, err = io.ReadAll(repairResp.Body)
+			resp = repairResp
+			ctype = resp.Header.Get("Content-Type")
+			if err != nil {
+				writeOpenAIError(w, http.StatusBadGateway, "server_error", "structured_output_retry_read_error", err.Error())
+				return
+			}
+			if resp.StatusCode < http.StatusBadRequest {
+				validationErr = validateStructuredResponse(rawResp, schema)
+				if validationErr != nil {
+					writeOpenAIError(w, http.StatusUnprocessableEntity, "invalid_request_error", "structured_output_invalid", validationErr.Error())
+					return
+				}
+			}
+		}
 	}
 
 	if isModels {
