@@ -4,18 +4,25 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
+const maxClientUsageEntries = 256
+
 type ClientUsage struct {
-	Requests         int64 `json:"requests"`
-	PromptTokens     int64 `json:"prompt_tokens"`
-	CompletionTokens int64 `json:"completion_tokens"`
-	TotalTokens      int64 `json:"total_tokens"`
+	Requests          int64 `json:"requests"`
+	PromptTokens      int64 `json:"prompt_tokens"`
+	CompletionTokens  int64 `json:"completion_tokens"`
+	TotalTokens       int64 `json:"total_tokens"`
+	CloudInputTokens  int64 `json:"cloud_input_tokens"`
+	CloudOutputTokens int64 `json:"cloud_output_tokens"`
+	CloudTotalTokens  int64 `json:"cloud_total_tokens"`
 }
 
 type TokenStats struct {
@@ -30,6 +37,11 @@ type TokenStats struct {
 	CloudCompletionTokens     int64 `json:"cloud_completion_tokens"`
 	CloudTotalTokens          int64 `json:"cloud_total_tokens"`
 	clients                   map[string]*ClientUsage
+	now                       func() time.Time
+	cloudDay                  string
+	cloudAlertDay             string
+	cloudAlert80              bool
+	cloudAlert100             bool
 }
 
 func (s *TokenStats) RecordCloudUsage(inTok, outTok int64) {
@@ -37,9 +49,18 @@ func (s *TokenStats) RecordCloudUsage(inTok, outTok int64) {
 		return
 	}
 	s.mu.Lock()
-	s.CloudPromptTokens += inTok
-	s.CloudCompletionTokens += outTok
-	s.CloudTotalTokens += inTok + outTok
+	s.resetCloudDayLocked(s.clock())
+	s.addCloudUsageLocked("", inTok, outTok)
+	s.mu.Unlock()
+}
+
+func (s *TokenStats) RecordClientCloudUsage(client string, inTok, outTok int64) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.resetCloudDayLocked(s.clock())
+	s.addCloudUsageLocked(client, inTok, outTok)
 	s.mu.Unlock()
 }
 
@@ -72,6 +93,7 @@ func (s *TokenStats) RecordSavedTokens(n int) {
 func (s *TokenStats) Snapshot() map[string]int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.resetCloudDayLocked(s.clock())
 	return map[string]int64{
 		"requests_total":               s.RequestsTotal,
 		"prompt_tokens":                s.PromptTokens,
@@ -85,8 +107,18 @@ func (s *TokenStats) Snapshot() map[string]int64 {
 func (s *TokenStats) SnapshotWithClients() map[string]any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := s.clock()
+	s.resetCloudDayLocked(now)
 	localTokens := s.TotalTokens + s.EstimatedCloudTokensSaved
 	avoidedUSD := float64(localTokens) / 1_000_000.0 * cloudPricePerMillionUSD()
+	budget := cloudDailyTokenBudget()
+	remaining := int64(0)
+	if budget > 0 {
+		remaining = budget - s.CloudTotalTokens
+		if remaining < 0 {
+			remaining = 0
+		}
+	}
 	out := map[string]any{
 		"requests_total":                 s.RequestsTotal,
 		"prompt_tokens":                  s.PromptTokens,
@@ -98,6 +130,13 @@ func (s *TokenStats) SnapshotWithClients() map[string]any {
 		"estimated_cloud_tokens_saved":   s.EstimatedCloudTokensSaved,
 		"estimated_cloud_cost_saved_usd": avoidedUSD,
 		"savings_digest":                 fmt.Sprintf("Local models answered %d tokens (est. $%.2f cloud cost avoided)", localTokens, avoidedUSD),
+		"cloud": map[string]any{
+			"input_tokens":  s.CloudPromptTokens,
+			"output_tokens": s.CloudCompletionTokens,
+			"daily_budget":  budget,
+			"remaining":     remaining,
+			"resets_at":     nextCloudReset(now).Format(time.RFC3339),
+		},
 	}
 	if len(s.clients) > 0 {
 		clientsCopy := make(map[string]ClientUsage, len(s.clients))
@@ -173,18 +212,127 @@ func (s *TokenStats) RecordClientUsageFromBytes(client string, raw []byte) {
 	s.CompletionTokens += comp
 	s.TotalTokens += total
 	if client != "" {
-		if s.clients == nil {
-			s.clients = make(map[string]*ClientUsage)
+		cu, ok := s.clientUsageLocked(client)
+		if ok {
+			cu.Requests++
+			cu.PromptTokens += prompt
+			cu.CompletionTokens += comp
+			cu.TotalTokens += total
 		}
-		cu, exists := s.clients[client]
-		if !exists {
-			cu = &ClientUsage{}
-			s.clients[client] = cu
-		}
-		cu.Requests++
-		cu.PromptTokens += prompt
-		cu.CompletionTokens += comp
-		cu.TotalTokens += total
+	}
+}
+
+func (s *TokenStats) addCloudUsageLocked(client string, input, output int64) {
+	s.CloudPromptTokens += input
+	s.CloudCompletionTokens += output
+	s.CloudTotalTokens += input + output
+	if client == "" {
+		return
+	}
+	usage, ok := s.clientUsageLocked(client)
+	if !ok {
+		return
+	}
+	usage.CloudInputTokens += input
+	usage.CloudOutputTokens += output
+	usage.CloudTotalTokens += input + output
+}
+
+func (s *TokenStats) clientUsageLocked(client string) (*ClientUsage, bool) {
+	if s.clients == nil {
+		s.clients = make(map[string]*ClientUsage)
+	}
+	if usage, ok := s.clients[client]; ok {
+		return usage, true
+	}
+	if len(s.clients) >= maxClientUsageEntries {
+		return nil, false
+	}
+	usage := &ClientUsage{}
+	s.clients[client] = usage
+	return usage, true
+}
+
+func (s *TokenStats) clock() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now().UTC()
+}
+
+func (s *TokenStats) resetCloudDayLocked(now time.Time) {
+	day := now.UTC().Format("2006-01-02")
+	if s.cloudDay == day {
+		return
+	}
+	s.cloudDay = day
+	s.CloudPromptTokens = 0
+	s.CloudCompletionTokens = 0
+	s.CloudTotalTokens = 0
+	for _, usage := range s.clients {
+		usage.CloudInputTokens = 0
+		usage.CloudOutputTokens = 0
+		usage.CloudTotalTokens = 0
+	}
+	s.cloudAlertDay = day
+	s.cloudAlert80 = false
+	s.cloudAlert100 = false
+}
+
+func (s *TokenStats) cloudTotal() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.resetCloudDayLocked(s.clock())
+	return s.CloudTotalTokens
+}
+
+func (s *TokenStats) cloudBudgetThresholds(limit int64) []int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.clock()
+	s.resetCloudDayLocked(now)
+	day := now.UTC().Format("2006-01-02")
+	if s.cloudAlertDay != day {
+		s.cloudAlertDay = day
+		s.cloudAlert80 = false
+		s.cloudAlert100 = false
+	}
+	var thresholds []int
+	if limit > 0 && s.CloudTotalTokens*100 >= limit*80 && !s.cloudAlert80 {
+		s.cloudAlert80 = true
+		thresholds = append(thresholds, 80)
+	}
+	if limit > 0 && s.CloudTotalTokens >= limit && !s.cloudAlert100 {
+		s.cloudAlert100 = true
+		thresholds = append(thresholds, 100)
+	}
+	return thresholds
+}
+
+func cloudDailyTokenBudget() int64 {
+	raw := strings.TrimSpace(os.Getenv("TIINY_CLOUD_DAILY_TOKEN_BUDGET"))
+	limit, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || limit <= 0 {
+		return 0
+	}
+	return limit
+}
+
+func nextCloudReset(now time.Time) time.Time {
+	utc := now.UTC()
+	start := time.Date(utc.Year(), utc.Month(), utc.Day(), 0, 0, 0, 0, time.UTC)
+	return start.Add(24 * time.Hour)
+}
+
+func (b *Bridge) recordCloudUsage(r *http.Request, input, output int64) {
+	b.tokens.RecordClientCloudUsage(b.clientTokenName(r), input, output)
+	limit := cloudDailyTokenBudget()
+	if limit == 0 {
+		return
+	}
+	for _, threshold := range b.tokens.cloudBudgetThresholds(limit) {
+		message := fmt.Sprintf("Daily cloud token budget reached %d%% (%d/%d tokens).", threshold, b.tokens.cloudTotal(), limit)
+		b.sendBridgeAlert(fmt.Sprintf("cloud-budget-%d", threshold), message)
 	}
 }
 

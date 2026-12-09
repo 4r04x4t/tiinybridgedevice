@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Cloud usage is exposed in `/stats`, with 80% and 100% daily budget alerts.
 - Route modes and aliases survive a restart.
 - Added a reproducible router resource budget in [BUDGET.md](docs/tasks/BUDGET.md), expanded focused Go coverage above 65%, and centralized all flags/environment variables in [CONFIGURATION.md](docs/CONFIGURATION.md).
 - Added `mode=profile|default` and `[profiles.tiiny-fast]` to `/router/client-config?client=codex` ([router_admin.go](go-bridge/router_admin.go)) and `tiiny-bridge cli codex-setup` with `.bak` backup in [cli.go](go-bridge/cli.go) (`SW-2`).

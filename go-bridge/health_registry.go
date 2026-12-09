@@ -299,15 +299,5 @@ func (b *Bridge) componentHealthSnapshot() []componentHealth {
 }
 
 func (b *Bridge) alertComponentIncident(name, detail string) {
-	if b.cfg.TGToken == "" {
-		return
-	}
-	allowed := parseAllowedUsers(b.cfg.TGAllowedUsers)
-	b.goSafe("health-alert-"+name, func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		for chatID := range allowed {
-			b.tgSendMessage(ctx, b.httpClient, chatID, fmt.Sprintf("Component degraded: %s (%s)", name, detail))
-		}
-	})
+	b.sendBridgeAlert("health-"+name, fmt.Sprintf("Component degraded: %s (%s)", name, detail))
 }

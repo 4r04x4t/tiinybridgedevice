@@ -178,7 +178,7 @@ func (b *Bridge) writeCloudResponse(w http.ResponseWriter, r *http.Request, resp
 	}
 	if strings.Contains(contentType, "application/json") {
 		if inTok, outTok, ok := parseCloudUsage(raw); ok {
-			b.tokens.RecordCloudUsage(inTok, outTok)
+			b.recordCloudUsage(r, inTok, outTok)
 		}
 		b.tokens.RecordClientUsageFromBytes(detectClientName(r), raw)
 	}
@@ -196,7 +196,7 @@ func (b *Bridge) copyCloudStream(w http.ResponseWriter, r *http.Request, src io.
 	_, err := copyAndFlush(w, io.TeeReader(src, usage))
 	usage.Finish()
 	if usage.found {
-		b.tokens.RecordCloudUsage(usage.inputTokens, usage.outputTokens)
+		b.recordCloudUsage(r, usage.inputTokens, usage.outputTokens)
 	}
 	if err != nil {
 		logDisconnect(r, start, "cloud_stream", err)
@@ -958,18 +958,11 @@ func hasSubscriptionOAuthToken(r *http.Request) bool {
 }
 
 func (b *Bridge) cloudDailyBudgetExceeded() bool {
-	raw := strings.TrimSpace(os.Getenv("TIINY_CLOUD_DAILY_TOKEN_BUDGET"))
-	if raw == "" {
+	limit := cloudDailyTokenBudget()
+	if limit == 0 {
 		return false
 	}
-	limit, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || limit <= 0 {
-		return false
-	}
-	b.tokens.mu.Lock()
-	used := b.tokens.CloudTotalTokens
-	b.tokens.mu.Unlock()
-	return used >= limit
+	return b.tokens.cloudTotal() >= limit
 }
 
 func (b *Bridge) handleAnthropicCloudPassthrough(w http.ResponseWriter, r *http.Request, body []byte, model string) {
@@ -1046,7 +1039,7 @@ func (b *Bridge) handleAnthropicCloudPassthrough(w http.ResponseWriter, r *http.
 		} `json:"usage"`
 	}
 	if json.Unmarshal(rawResp, &usageWrap) == nil && (usageWrap.Usage.InputTokens > 0 || usageWrap.Usage.OutputTokens > 0) {
-		b.tokens.RecordCloudUsage(usageWrap.Usage.InputTokens, usageWrap.Usage.OutputTokens)
+		b.recordCloudUsage(r, usageWrap.Usage.InputTokens, usageWrap.Usage.OutputTokens)
 	}
 	_, _ = w.Write(rawResp)
 }

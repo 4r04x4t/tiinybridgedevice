@@ -310,6 +310,24 @@ func (b *Bridge) tgSendMessage(ctx context.Context, client *http.Client, chatID 
 	}
 }
 
+func (b *Bridge) sendBridgeAlert(name, message string) {
+	if b.bridgeAlertSink != nil {
+		b.bridgeAlertSink(name, message)
+		return
+	}
+	if b.cfg.TGToken == "" {
+		return
+	}
+	allowed := parseAllowedUsers(b.cfg.TGAllowedUsers)
+	b.goSafe("bridge-alert-"+name, func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		for chatID := range allowed {
+			b.tgSendMessage(ctx, b.httpClient, chatID, message)
+		}
+	})
+}
+
 func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg *tgMessage) {
 	chatID := msg.Chat.ID
 	if isForwardedTGMessage(msg) {

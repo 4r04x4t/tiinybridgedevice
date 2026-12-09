@@ -66,6 +66,7 @@ Canonical flag and environment-variable names are maintained in one table: [docs
 
 ## 5. Token Usage & Context Guardrails
 - **Usage Tracking (`/stats` & Telegram `/usage`)**: parses `usage` fields from OpenAI completions and Responses API payloads to track cumulative prompt, completion, and total tokens.
+- **Daily Cloud Usage (`/stats.cloud`)**: reports `input_tokens`, `output_tokens`, `daily_budget`, `remaining`, and the next UTC `resets_at`. Each bounded client entry also includes cloud input, output, and total counters. Crossing 80% and 100% emits one bridge alert per threshold per UTC day.
 - **Output Cap (`--max-output-tokens`)**: caps `max_tokens` / `max_output_tokens` on incoming requests when unset or above the configured limit.
 - **Context Trim (`--max-context-chars`)**: when enabled (`> 0`), preserves system/developer instructions and trims oldest conversation turns to stay within the character budget and prevent Tiiny over-context `HTTP 500` errors.
 - **Zero-Buffer Streaming Uploads**: `/v1/files` and `/manage/vault/*` stream request bodies directly to Tiiny without buffering in router RAM.

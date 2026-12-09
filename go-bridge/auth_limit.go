@@ -153,15 +153,5 @@ func writeAuthThrottle(w http.ResponseWriter, delay time.Duration) {
 }
 
 func (b *Bridge) alertAuthLockout(_ context.Context, remoteIP string) {
-	if b.cfg.TGToken == "" {
-		return
-	}
-	allowed := parseAllowedUsers(b.cfg.TGAllowedUsers)
-	b.goSafe("auth-lockout-alert", func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		for chatID := range allowed {
-			b.tgSendMessage(ctx, b.httpClient, chatID, fmt.Sprintf("Bridge auth lockout: %s", remoteIP))
-		}
-	})
+	b.sendBridgeAlert("auth-lockout", fmt.Sprintf("Bridge auth lockout: %s", remoteIP))
 }

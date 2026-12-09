@@ -58,6 +58,7 @@ sh scripts/verify.sh
 | Log ring buffer | 250 lines / 128 KiB | `TestRingLogBufferTrimsAndNotifies` |
 | Audit records | 100 | `TestLogAndAuditHandlersUseBoundedState` |
 | Route counters | 200 unique route/status keys | `TestLogMetricsAndDisconnectStateRemainBounded` |
+| Per-client usage counters | 256 client entries, including cloud counters | `TestCloudBudgetStatsAndAlerts` |
 | Telegram conversation state | 20 chats | existing Telegram tests |
 | Telegram confirmation, forward, and dashboard stores | 32, 32, and 32 entries | `TestTelegramCallbacksForwardsAndDashboard` |
 | Presets, webhooks, and active batch jobs | 32, 16, and 10 | existing automation tests |

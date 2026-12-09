@@ -120,6 +120,7 @@ type Bridge struct {
 	healthRegistry   *HealthRegistry
 	circuits         *CircuitBreakers
 	localSessions    *LocalSessionStore
+	bridgeAlertSink  func(string, string)
 }
 
 func newBridge(cfg Config) (*Bridge, error) {
