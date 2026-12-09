@@ -130,7 +130,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | J1 | Kali / BlackArch client profiles | `EXTENSION-PROPOSAL-VISION.md#J1` | done | `0e7d88e` | `TestSecurityAuditPresetAndKaliProfile` | — | `kali` / `blackarch` profiles |
 | J2 | `security_audit` defensive preset | `EXTENSION-PROPOSAL-VISION.md#J2` | done | `0e7d88e` | `TestSecurityAuditPresetAndKaliProfile` | — | Defensive tool-output analysis preset |
 | J3 | Defensive-only audit guardrails | `EXTENSION-PROPOSAL-VISION.md#J3` | done | `0e7d88e` | `TestSecurityAuditPresetAndKaliProfile` | — | Refuses offensive exploit generation |
-| J4 | Engagement Vault KB isolation | `EXTENSION-PROPOSAL-VISION.md#J4` | in-progress | — | — | — | Needs per-engagement namespace |
+| J4 | Engagement Vault KB isolation | `EXTENSION-PROPOSAL-VISION.md#J4` | needs-owner | — | — | — | Tiiny Vault upload/query namespace contract is not exposed in this branch; owner must define tenant/collection semantics |
 | L-TG-1 | Telegram 2FA approvals | `EXTENSION-PROPOSAL-VISION.md#L-TG-1` | done | `0e7d88e` | `go test ./...` | Live tap Confirm | Reboot, shutdown, unload_all, power off, wifi off |
 | L-TG-2 | Pinned live status message | `EXTENSION-PROPOSAL-VISION.md#L-TG-2` | done | `cc386aa` | `TestTelegramDashboardIsPinnedAndEditedOnlyOnChange` | Live pinned message | Change-aware pin/edit loop + buttons |
 | WF1 | Fix router Wi-Fi `uci` rollback | `EXTENSION-PROPOSAL-VISION.md#WF1` | done | `0e7d88e` | `go test ./...` | Live `KEEP_WIFI=1` router | `runUCISteps` + `uci revert wireless` |
@@ -193,7 +193,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | S2 | Serverless webhook receiver | `EXTENSION-PROPOSAL.md#S2` | done | `341c2f6` | `node --check` | `npx tgcloud run` | `tgcloud-bot` message handler |
 | S3 | Serverless KV state | `EXTENSION-PROPOSAL.md#S3` | done | `5fa3d8c` | `node --check` | `npx tgcloud run` | `kv_secrets.js` |
 | S4 | Serverless health cron | `EXTENSION-PROPOSAL.md#S4` | done | `5fa3d8c` | `node --check` | `npx tgcloud tasks` | `bridge_health.js` |
-| S5 | Serverless Mini App UI | `EXTENSION-PROPOSAL.md#S5` | in-progress | — | — | `npx tgcloud push` | Same as `SV5` |
+| S5 | Serverless Mini App UI | `EXTENSION-PROPOSAL.md#S5` | done | `db30991` | Playwright Mini App check, `4/4` Node tests | `npx tgcloud push` | Same as `SV5` |
 | H1 | Quickstart & README polish | `EXTENSION-PROPOSAL.md#H1` | done | `0e7d88e` | — | — | `README.md` |
 | H2 | Architecture & endpoint table | `EXTENSION-PROPOSAL.md#H2` | done | `0e7d88e` | — | — | `README.md` & `SPEC.md` |
 | H3 | Function size & clean code audit | `EXTENSION-PROPOSAL.md#H3` | done | `0e7d88e` | `go vet ./...` | — | Modularized files |
