@@ -1090,6 +1090,32 @@ func TestCLIUseSwitchCommand(t *testing.T) {
 	}
 }
 
+func TestClaudeTiinyLauncherUsesBridgeOnly(t *testing.T) {
+	t.Setenv("CLAUDE_BIN", "/bin/true")
+	t.Setenv("ANTHROPIC_API_KEY", "cloud-key-must-not-pass")
+	t.Setenv("CLAUDE_CODE_USE_BEDROCK", "1")
+	command, err := buildClaudeTiinyCommand("http://127.0.0.1:11435", "bridge-token", []string{"--debug"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	environment := strings.Join(command.Env, "\n")
+	if !strings.Contains(environment, "ANTHROPIC_BASE_URL=http://127.0.0.1:11435/anthropic") ||
+		!strings.Contains(environment, "ANTHROPIC_AUTH_TOKEN=bridge-token") {
+		t.Fatalf("launcher environment missing bridge auth: %s", environment)
+	}
+	for _, forbidden := range []string{"cloud-key-must-not-pass", "CLAUDE_CODE_USE_BEDROCK", "ANTHROPIC_API_KEY"} {
+		if strings.Contains(environment, forbidden) {
+			t.Fatalf("launcher leaked %q in environment", forbidden)
+		}
+	}
+	if _, err := buildClaudeTiinyCommand("http://127.0.0.1:11435", "sk-ant-oat-forbidden", nil); err == nil {
+		t.Fatal("launcher accepted subscription OAuth token")
+	}
+	if err := command.Run(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestTelegramUTF8Split(t *testing.T) {
 	cases := []struct {
 		name     string

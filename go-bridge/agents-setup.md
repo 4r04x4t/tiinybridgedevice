@@ -6,6 +6,8 @@ Use your local Tiiny device (NPU models and `hf.co/` Ollama models) to save clou
 > Anthropic states that routing Claude Code to non-Claude models through an `ANTHROPIC_BASE_URL` gateway is **unsupported by Anthropic**. Gateway modes (Modes A, B, and C below) are best-effort compatibility modes. **Mode D (MCP delegation)** is the officially supported path and saves the most tokens on large inputs without changing Claude Code's model endpoint.
 > **Never proxy `claude.ai` subscription OAuth tokens (`sk-ant-oat*`) through the bridge** — the bridge explicitly rejects them (`403`). Hybrid cloud routing (`claude-*`) uses only an Anthropic API key (`ANTHROPIC_UPSTREAM_API_KEY`) stored in `/etc/tiiny-bridge/secrets.env` (`0600`).
 
+For the full local compatibility path, run `scripts/claude-tiiny` or `tiiny-bridge --cli claude-tiiny`. The launcher sets `ANTHROPIC_BASE_URL=<bridge>/anthropic`, sets a bridge token as `ANTHROPIC_AUTH_TOKEN`, removes inherited Anthropic cloud/OAuth/Bedrock/Vertex/Foundry environment variables, and then executes the Claude CLI. This remains **unsupported by Anthropic** and depends on the selected local model's tool-use quality.
+
 ---
 
 ## 1. Claude Code Modes (A–D)

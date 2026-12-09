@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -238,6 +239,24 @@ func runRemoteCLI(baseURL, token string, args []string) int {
 			c, b, e := do(http.MethodPost, "/router/route", body)
 			return cliResult{c, b, e}, -1
 		}},
+		"claude-tiiny": {usage: "claude-tiiny [claude args...]", run: func(do func(string, string, any) (int, []byte, error), r []string) (cliResult, int) {
+			command, err := buildClaudeTiinyCommand(baseURL, token, r)
+			if err != nil {
+				return cliResult{code: 2, raw: []byte(err.Error()), err: err}, -1
+			}
+			command.Stdin = os.Stdin
+			command.Stdout = os.Stdout
+			command.Stderr = os.Stderr
+			err = command.Run()
+			if err == nil {
+				return cliResult{code: 0}, -1
+			}
+			exitCode := 1
+			if exitErr, ok := err.(*exec.ExitError); ok {
+				exitCode = exitErr.ExitCode()
+			}
+			return cliResult{code: exitCode, err: err}, -1
+		}},
 		"use": {usage: "use <local|cloud|auto> --tools <name[,name...]> [--for 2h]", run: func(do func(string, string, any) (int, []byte, error), r []string) (cliResult, int) {
 			mode, clients, duration, err := parseCLIUseArgs(r)
 			if err != nil {
@@ -384,6 +403,7 @@ Commands:
   route [client [local|cloud|auto] [duration]]
   use <local|cloud|auto> --tools <name[,name...]> [--for 2h]
   local on [--for 2h] | local off | local-install | local-status | local-hook
+  claude-tiiny [claude args...]
   power [on|off] | apps | webapp-start <name> | webapp-stop <name>`)
 }
 
@@ -446,6 +466,7 @@ func runCLIUseSwitch(do func(string, string, any) (int, []byte, error), mode str
 		if err != nil || code >= http.StatusBadRequest {
 			return cliResult{code: code, raw: raw, err: err}
 		}
+
 		var previous ClientRoute
 		_ = json.Unmarshal(raw, &previous)
 		payload := map[string]any{"client": client, "mode": mode}
@@ -471,6 +492,38 @@ func runCLIUseSwitch(do func(string, string, any) (int, []byte, error), mode str
 		"note":    "Undo commands restore the previous mode without restoring a previous temporary TTL.",
 	}, "", "  ")
 	return cliResult{code: http.StatusOK, raw: raw}
+}
+
+func buildClaudeTiinyCommand(baseURL, token string, args []string) (*exec.Cmd, error) {
+	if strings.HasPrefix(strings.TrimSpace(token), "sk-ant-oat") {
+		return nil, fmt.Errorf("Claude subscription OAuth tokens are not accepted by claude-tiiny")
+	}
+	binary := strings.TrimSpace(os.Getenv("CLAUDE_BIN"))
+	if binary == "" {
+		binary = "claude"
+	}
+	path, err := exec.LookPath(binary)
+	if err != nil {
+		return nil, fmt.Errorf("Claude CLI not found (%s): %w", binary, err)
+	}
+	command := exec.Command(path, args...)
+	environment := os.Environ()
+	remove := map[string]bool{
+		"ANTHROPIC_BASE_URL": true, "ANTHROPIC_AUTH_TOKEN": true, "ANTHROPIC_API_KEY": true,
+		"CLAUDE_CODE_USE_BEDROCK": true, "CLAUDE_CODE_USE_VERTEX": true, "CLAUDE_CODE_USE_FOUNDRY": true,
+	}
+	filtered := environment[:0]
+	for _, entry := range environment {
+		key := strings.SplitN(entry, "=", 2)[0]
+		if !remove[key] {
+			filtered = append(filtered, entry)
+		}
+	}
+	command.Env = append(filtered,
+		"ANTHROPIC_BASE_URL="+strings.TrimRight(baseURL, "/")+"/anthropic",
+		"ANTHROPIC_AUTH_TOKEN="+token,
+	)
+	return command, nil
 }
 
 func followSSELogs(streamURL, token string) int {
