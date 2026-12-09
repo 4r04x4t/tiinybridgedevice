@@ -19,8 +19,13 @@ const (
 	maxAgentTraces      = 50
 	defaultAgentSteps   = 6
 	maxAgentStepsLimit  = 12
+	maxAgentDepth       = 3
 	defaultAgentTimeout = 120 * time.Second
 )
+
+type agentCtxKey string
+
+const agentDepthKey agentCtxKey = "agent_depth"
 
 type AgentDefinition struct {
 	Name         string   `json:"name"`
@@ -435,6 +440,17 @@ func (b *Bridge) executeAgentTool(ctx context.Context, def AgentDefinition, name
 }
 
 func (b *Bridge) runAgentLoop(ctx context.Context, agentName, task, modelOverride, reqID string, onStep func(AgentStep)) (*AgentRunTrace, error) {
+	depth, _ := ctx.Value(agentDepthKey).(int)
+	if depth >= maxAgentDepth {
+		return &AgentRunTrace{
+			ID:     fmt.Sprintf("run_%d", time.Now().UnixNano()),
+			Agent:  agentName,
+			Task:   task,
+			Status: "failed",
+			Error:  "max agent recursion depth exceeded",
+		}, fmt.Errorf("max agent recursion depth exceeded")
+	}
+	ctx = context.WithValue(ctx, agentDepthKey, depth+1)
 	if b.agents == nil {
 		b.agents = newAgentStore()
 	}

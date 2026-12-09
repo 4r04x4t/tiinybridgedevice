@@ -2686,3 +2686,38 @@ func TestAgentInterop(t *testing.T) {
 		t.Fatalf("tiiny-native failed: %d %s", rn.Code, rn.Body.String())
 	}
 }
+
+func TestAgentSafetyRules(t *testing.T) {
+	b, err := newBridge(Config{DefaultModel: "local-coder", Timeout: time.Second})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	// 1. Default-deny empty tools
+	if b.agentToolAllowed(AgentDefinition{Name: "empty"}, "tiiny_health") {
+		t.Fatalf("expected default-deny for empty tools list")
+	}
+
+	// 2. egress=local blocks web_search, web_fetch, http_request
+	localDef := AgentDefinition{Name: "loc", Egress: "local", Tools: []string{"web_search", "web_fetch", "http_request", "tiiny_health"}}
+	for _, blocked := range []string{"web_search", "web_fetch", "http_request"} {
+		if b.agentToolAllowed(localDef, blocked) {
+			t.Fatalf("expected egress=local to block %s", blocked)
+		}
+	}
+	if !b.agentToolAllowed(localDef, "tiiny_health") {
+		t.Fatalf("expected egress=local to allow tiiny_health")
+	}
+
+	// 3. Recursion depth limit
+	deepCtx := context.WithValue(context.Background(), agentDepthKey, maxAgentDepth)
+	tr, rErr := b.runAgentLoop(deepCtx, "web", "loop", "", "", nil)
+	if rErr == nil || tr.Status != "failed" || !strings.Contains(tr.Error, "recursion depth") {
+		t.Fatalf("expected recursion depth failure, got status=%s err=%v", tr.Status, rErr)
+	}
+
+	// 4. Secret redaction in args
+	if got := redactToolArgs(`{"token":"secret-123"}`); got != "[REDACTED]" {
+		t.Fatalf("expected [REDACTED], got %q", got)
+	}
+}
