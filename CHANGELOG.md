@@ -39,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed the legacy Python 3 prototype `bridge.py`. The project no longer uses Python anywhere (AGENTS.md invariant 11); the Go bridge is the only implementation.
 
 ### Added
+- Added per-upstream circuit breakers (`O3`) with five-failure open thresholds, 30-second half-open probing, fast `503 circuit_open` errors, and degraded P8 fallback headers for OpenAI Responses/chat requests.
 - Added the `O2` component health registry: scheduled probes and bounded repairs for Tiiny link/auth/model, OpenWebUI, clock, DynDNS, memory, tmpfs, and Telegram; `/health` and `/router/selftest` expose state, with audit records and one alert per incident.
 - Added panic supervision (`O1`) for every production background job and long-lived loop, with panic counters, bounded stack logging, 1s-to-5m restart backoff, short-job failure callbacks, and normalized HTTP `500` recovery.
 - Completed the tgcloud data model (`SV6`) with user roles/quotas, per-chat model/preset/language/voice settings, bounded history, usage logs, alert state, and operational history/settings endpoints.

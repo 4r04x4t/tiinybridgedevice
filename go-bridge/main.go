@@ -109,6 +109,7 @@ type Bridge struct {
 	authRefreshMu   sync.Mutex
 	lastAuthRefresh time.Time
 	healthRegistry  *HealthRegistry
+	circuits        *CircuitBreakers
 }
 
 func newBridge(cfg Config) (*Bridge, error) {
@@ -170,6 +171,7 @@ func newBridge(cfg Config) (*Bridge, error) {
 		httpClient:   &http.Client{Transport: transport},
 	}
 	bridge.healthRegistry = newHealthRegistry(bridge)
+	bridge.circuits = NewCircuitBreakers()
 	return bridge, nil
 }
 
@@ -508,6 +510,7 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/stats" {
 		stats := b.tokens.SnapshotWithClients()
 		stats["background_panics"] = supervisorPanicSnapshot()
+		stats["circuits"] = b.circuits.Snapshot()
 		writeJSON(w, http.StatusOK, stats)
 		return
 	}
@@ -1301,7 +1304,22 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 
 	var resp *http.Response
 	authRefreshed := false
+	degradedFallbackUsed := false
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		allowed, circuitName := b.circuits.Allow(targetURL)
+		if !allowed && !degradedFallbackUsed && inferenceReq != nil {
+			targetURL, hostHeader, authKind, localModel, rawReq, degradedFallbackUsed =
+				b.switchToDegradedModel(r.Context(), r, inferenceReq, baseTargetURL, baseHostHeader)
+			if degradedFallbackUsed {
+				w.Header().Set("X-Tiiny-Served-By", "local:"+localModel)
+				w.Header().Set("X-Tiiny-Degraded", "true")
+				allowed, circuitName = b.circuits.Allow(targetURL)
+			}
+		}
+		if !allowed {
+			writeOpenAIError(w, http.StatusServiceUnavailable, "server_error", "circuit_open", "upstream circuit is open: "+circuitName)
+			return
+		}
 		var bodyReader io.Reader
 		if isLargeUpload {
 			bodyReader = r.Body
@@ -1333,12 +1351,14 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 
 		resp, err = b.httpClient.Do(upReq)
 		if err != nil {
+			b.circuits.Record(targetURL, false)
 			logDisconnect(r, start, "upstream_do", err)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
 			return
 		}
+		b.circuits.Record(targetURL, circuitResponseHealthy(resp.StatusCode))
 
 		if resp.StatusCode == http.StatusUnauthorized && authKind == "tiiny" && !authRefreshed {
 			staleToken := b.auth.Get()
@@ -1379,7 +1399,7 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 	if inferenceReq != nil {
 		fallback, readErr := isFallbackResponse(resp)
 		nextModel, hasNext := nextFallbackModel(b.cfg.FallbackChain, localModel)
-		if readErr == nil && fallback && hasNext {
+		if readErr == nil && fallback && hasNext && !degradedFallbackUsed {
 			_ = resp.Body.Close()
 			inferenceReq["model"] = nextModel
 			rawReq, _ = json.Marshal(inferenceReq)
@@ -1567,6 +1587,7 @@ func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, 
 		w.Header().Set("X-Tiiny-Served-By", "local:"+localModel)
 	}
 	targetURL, hostHeader := b.effectiveTarget(b.openaiURL, "/v1/chat/completions", "")
+	baseTargetURL, baseHostHeader := targetURL, hostHeader
 	authKind := "tiiny"
 	if m, _ := chatReq["model"].(string); m != "" {
 		if tURL, tHost, ak := b.resolveInferenceTarget(m, "/v1/responses"); tURL != "" {
@@ -1579,7 +1600,22 @@ func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, 
 
 	var resp *http.Response
 	authRefreshed := false
+	degradedFallbackUsed := false
 	for attempt := 1; attempt <= 3; attempt++ {
+		allowed, circuitName := b.circuits.Allow(targetURL)
+		if !allowed && !degradedFallbackUsed {
+			targetURL, hostHeader, authKind, localModel, chatBytes, degradedFallbackUsed =
+				b.switchToDegradedModel(r.Context(), r, chatReq, baseTargetURL, baseHostHeader)
+			if degradedFallbackUsed {
+				w.Header().Set("X-Tiiny-Served-By", "local:"+localModel)
+				w.Header().Set("X-Tiiny-Degraded", "true")
+				allowed, circuitName = b.circuits.Allow(targetURL)
+			}
+		}
+		if !allowed {
+			writeOpenAIError(w, http.StatusServiceUnavailable, "server_error", "circuit_open", "upstream circuit is open: "+circuitName)
+			return
+		}
 		upReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(chatBytes))
 		if err != nil {
 			w.Header().Set("Content-Type", "application/json")
@@ -1593,12 +1629,14 @@ func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, 
 
 		resp, err = b.httpClient.Do(upReq)
 		if err != nil {
+			b.circuits.Record(targetURL, false)
 			logDisconnect(r, start, "upstream_do", err)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
 			return
 		}
+		b.circuits.Record(targetURL, circuitResponseHealthy(resp.StatusCode))
 		if resp.StatusCode == http.StatusUnauthorized && authKind == "tiiny" && !authRefreshed {
 			staleToken := b.auth.Get()
 			refreshed, refreshErr := b.refreshTiinyAuth(r.Context(), staleToken)
