@@ -1772,6 +1772,29 @@ func (b *Bridge) syncClockFromDevice(ctx context.Context) {
 	}
 }
 
+func (b *Bridge) waitForDeviceBoot(ctx context.Context) {
+	if b.deviceURL == nil && b.wifiURL == nil {
+		return
+	}
+	for _, wait := range []time.Duration{0, 2 * time.Second, 4 * time.Second, 8 * time.Second} {
+		if wait > 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+		}
+		b.refreshTransport(ctx)
+		b.state.mu.RLock()
+		ok := b.state.usbReachable || b.state.wifiReachable
+		b.state.mu.RUnlock()
+		if ok {
+			return
+		}
+		log.Println("[boot] waiting for Tiiny USB/Wi-Fi link...")
+	}
+}
+
 func main() {
 	var cfg Config
 	var timeoutSec int
@@ -1906,17 +1929,20 @@ func main() {
 
 	botCtx, botCancel := context.WithCancel(context.Background())
 	defer botCancel()
-	if !isClockSane() {
-		log.Printf("[clock] WARNING: system clock %s is before 2025; attempting sync from Tiiny", time.Now().UTC().Format(time.RFC3339))
-		b.syncClockFromDevice(botCtx)
-	}
-	if cfg.TiinyPassword != "" && b.auth.Get() == "" {
-		if code, _, lErr := b.loginWithPassword(botCtx, cfg.TiinyPassword); lErr == nil && code < 400 && b.auth.Get() != "" {
-			log.Println("[auth] auto-login succeeded; Tiiny token captured in memory")
-		} else {
-			log.Printf("[auth] auto-login failed (http=%d err=%v)", code, lErr)
+	go func() {
+		b.waitForDeviceBoot(botCtx)
+		if !isClockSane() {
+			log.Printf("[clock] WARNING: system clock %s is before 2025; attempting sync from Tiiny", time.Now().UTC().Format(time.RFC3339))
+			b.syncClockFromDevice(botCtx)
 		}
-	}
+		if cfg.TiinyPassword != "" && b.auth.Get() == "" {
+			if code, _, lErr := b.loginWithPassword(botCtx, cfg.TiinyPassword); lErr == nil && code < 400 && b.auth.Get() != "" {
+				log.Println("[auth] auto-login succeeded; Tiiny token captured in memory")
+			} else {
+				log.Printf("[auth] auto-login failed (http=%d err=%v)", code, lErr)
+			}
+		}
+	}()
 	go b.startMonitorLoop(botCtx)
 	if cfg.DynDNSProvider != "" && !cfg.OfflineMode {
 		go func() {
@@ -1932,7 +1958,17 @@ func main() {
 		}()
 	}
 	if cfg.TGToken != "" && cfg.TGMode != "webhook" && !cfg.OfflineMode {
-		go b.startTelegramBot(botCtx)
+		go func() {
+			for !isClockSane() {
+				select {
+				case <-botCtx.Done():
+					return
+				case <-time.After(10 * time.Second):
+					b.syncClockFromDevice(botCtx)
+				}
+			}
+			b.startTelegramBot(botCtx)
+		}()
 	}
 	var extraSrvs []*http.Server
 	if cfg.TiinyOSCompat {
