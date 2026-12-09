@@ -469,6 +469,7 @@ func joinUpstreamURL(base *url.URL, reqPath string, rawQuery string) string {
 }
 
 func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	defer b.recoverHTTPPanic(w, r)
 	start := time.Now()
 
 	if r.URL.Path == "/" || r.URL.Path == "/ui" {
@@ -500,7 +501,9 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/stats" {
-		writeJSON(w, http.StatusOK, b.tokens.SnapshotWithClients())
+		stats := b.tokens.SnapshotWithClients()
+		stats["background_panics"] = supervisorPanicSnapshot()
+		writeJSON(w, http.StatusOK, stats)
 		return
 	}
 	if r.URL.Path == "/telegram/webhook" && r.Method == http.MethodPost {
@@ -2131,7 +2134,7 @@ func main() {
 
 	botCtx, botCancel := context.WithCancel(context.Background())
 	defer botCancel()
-	go func() {
+	b.goSafe("boot-init", func() {
 		b.waitForDeviceBoot(botCtx)
 		if !isClockSane() {
 			log.Printf("[clock] WARNING: system clock %s is before 2025; attempting sync from Tiiny", time.Now().UTC().Format(time.RFC3339))
@@ -2144,10 +2147,12 @@ func main() {
 				log.Printf("[auth] auto-login failed (http=%d err=%v)", code, lErr)
 			}
 		}
-	}()
-	go b.startMonitorLoop(botCtx)
+	}, GoSafeOptions{Restart: true})
+	b.goSafe("monitor-loop", func() {
+		b.startMonitorLoop(botCtx)
+	}, GoSafeOptions{Restart: true})
 	if cfg.DynDNSProvider != "" && !cfg.OfflineMode {
-		go func() {
+		b.goSafe("dyndns-loop", func() {
 			for !isClockSane() {
 				select {
 				case <-botCtx.Done():
@@ -2157,10 +2162,10 @@ func main() {
 				}
 			}
 			b.startDynDNSLoop(botCtx)
-		}()
+		}, GoSafeOptions{Restart: true})
 	}
 	if cfg.TGToken != "" && cfg.TGMode != "webhook" && !cfg.OfflineMode {
-		go func() {
+		b.goSafe("telegram-poll-loop", func() {
 			for !isClockSane() {
 				select {
 				case <-botCtx.Done():
@@ -2170,10 +2175,12 @@ func main() {
 				}
 			}
 			b.startTelegramBot(botCtx)
-		}()
+		}, GoSafeOptions{Restart: true})
 	}
 	if cfg.TGToken != "" && !cfg.OfflineMode {
-		go b.startTelegramStatusLoop(botCtx)
+		b.goSafe("telegram-status-loop", func() {
+			b.startTelegramStatusLoop(botCtx)
+		}, GoSafeOptions{Restart: true})
 	}
 	var extraSrvs []*http.Server
 	if cfg.TiinyOSCompat {
@@ -2188,7 +2195,7 @@ func main() {
 		MaxHeaderBytes:    64 << 10,
 	}
 
-	go func() {
+	b.goSafe("http-server", func() {
 		log.Printf("tiiny-bridge (Go) listening on %s -> openai=%s responses_mode=%s tiiny_key=%s bridge_auth=%v repo=%s",
 			cfg.ListenAddr, cfg.OpenAIUpstream, cfg.ResponsesMode, maskSecret(cfg.TiinyAPIKey), cfg.BridgeToken != "", projectRepoURL)
 		var serveErr error
@@ -2207,7 +2214,7 @@ func main() {
 		if serveErr != nil && serveErr != http.ErrServerClosed {
 			log.Fatalf("server error: %v", serveErr)
 		}
-	}()
+	})
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)

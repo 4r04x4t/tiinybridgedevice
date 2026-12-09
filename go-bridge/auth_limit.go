@@ -157,11 +157,11 @@ func (b *Bridge) alertAuthLockout(_ context.Context, remoteIP string) {
 		return
 	}
 	allowed := parseAllowedUsers(b.cfg.TGAllowedUsers)
-	go func() {
+	b.goSafe("auth-lockout-alert", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		for chatID := range allowed {
 			b.tgSendMessage(ctx, b.httpClient, chatID, fmt.Sprintf("Bridge auth lockout: %s", remoteIP))
 		}
-	}()
+	})
 }

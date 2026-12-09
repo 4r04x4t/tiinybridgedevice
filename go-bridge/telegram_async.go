@@ -54,7 +54,11 @@ func (b *Bridge) handleAsyncTelegramInference(w http.ResponseWriter, r *http.Req
 	}
 
 	jobID := randID("job")
-	go b.runDetachedTelegramJob(jobID, chatID, reqMap)
+	b.goSafe("telegram-async-"+jobID, func() {
+		b.runDetachedTelegramJob(jobID, chatID, reqMap)
+	}, GoSafeOptions{OnPanic: func(recovered any) {
+		b.tgSendMessage(context.Background(), b.httpClient, chatID, fmt.Sprintf("[%s] Internal error: %v", jobID, recovered))
+	}})
 
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"id":               jobID,

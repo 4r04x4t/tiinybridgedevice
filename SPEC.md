@@ -181,6 +181,7 @@ Ideas distilled from community Tiiny tools (`0xStian/tiiny-control-panel`, `thez
 23. **Telegram Mini App (`SV5` / `S5`)** — no-build Dashboard/Chat/Models/Approvals UI, verified serverless endpoints, and pure JavaScript tests for whitelist, UTF-16-safe splitting, and command parsing.
 24. **Serverless Telegram Interactivity (`SV4`)** — callback forwarding, `kv`-held two-minute dangerous-action approvals, bridge approval resolution, and whitelisted personalized inline queries.
 25. **Serverless Data Model (`SV6`)** — roles/quotas, chat settings, 100-entry per-chat history pruning, usage and alert state, plus history/settings Mini App endpoints.
+26. **Background Supervision (`O1`)** — one `goSafe` helper for every production goroutine, panic recovery counters, bounded stack logs, restart backoff for long loops, short-job failure callbacks, and normalized HTTP panic responses.
 
 ### Future Lightweight Enhancements (Planned Roadmap)
 - **WireGuard Client QR Code in WebUI:** zero-dependency client-side SVG/canvas QR rendering alongside the `.conf` download/copy controls.

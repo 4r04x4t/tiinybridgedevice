@@ -41,6 +41,7 @@ type ModelTestRun struct {
 	FinishedAt string            `json:"finished_at,omitempty"`
 	Current    string            `json:"current,omitempty"`
 	Results    []ModelTestResult `json:"results"`
+	Error      string            `json:"error,omitempty"`
 	prompts    []ModelTestPrompt
 	timeout    time.Duration
 	cancel     context.CancelFunc
@@ -217,7 +218,16 @@ func (b *Bridge) beginModelTestRun(models []string, suite string, prompts []Mode
 	}
 	modelTestRuns[run.ID] = run
 	modelTestOrder = append(modelTestOrder, run.ID)
-	go b.executeModelTestRun(runCtx, run, prompts, timeout)
+	b.goSafe("modeltest-"+run.ID, func() {
+		b.executeModelTestRun(runCtx, run, prompts, timeout)
+	}, GoSafeOptions{OnPanic: func(recovered any) {
+		modelTestMu.Lock()
+		run.Status = "failed"
+		run.Error = fmt.Sprintf("internal error: %v", recovered)
+		modelTestMu.Unlock()
+		event, _ := json.Marshal(map[string]any{"event": "failed", "error": run.Error})
+		b.publishModelTestEvent(run, string(event))
+	}})
 	return run, nil
 }
 

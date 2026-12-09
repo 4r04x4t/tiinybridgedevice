@@ -154,10 +154,10 @@ func (b *Bridge) startTiinyOSUDPRelay(ctx context.Context) {
 		log.Printf("[tiinyos] UDP discovery relay listen failed on %s: %v", b.cfg.TiinyOSUDPAddr, err)
 		return
 	}
-	go func() {
+	b.goSafe("tiinyos-udp-close", func() {
 		<-ctx.Done()
 		_ = pc.Close()
-	}()
+	})
 	log.Printf("[tiinyos] UDP discovery relay listening on %s", b.cfg.TiinyOSUDPAddr)
 
 	buf := make([]byte, 2048)
@@ -179,19 +179,22 @@ func (b *Bridge) startTiinyOSUDPRelay(ctx context.Context) {
 		if udpAddr, ok := clientAddr.(*net.UDPAddr); ok && udpAddr.IP.String() == active.Hostname() {
 			continue
 		}
-		payload := append([]byte(nil), buf[:n]...)
-		targetUDP := net.JoinHostPort(active.Hostname(), "39217")
-		go func(addr net.Addr, reqData []byte, dst string) {
+		addr := clientAddr
+		reqData := append([]byte(nil), buf[:n]...)
+		dst := net.JoinHostPort(active.Hostname(), "39217")
+		b.goSafe("tiinyos-udp-packet", func() {
 			reply, err := relayUDPDiscoveryPacket(dst, reqData, 1500*time.Millisecond)
 			if err == nil && len(reply) > 0 {
 				_, _ = pc.WriteTo(reply, addr)
 			}
-		}(clientAddr, payload, targetUDP)
+		})
 	}
 }
 
 func (b *Bridge) startTiinyOSCompat(ctx context.Context) []*http.Server {
-	go b.startTiinyOSUDPRelay(ctx)
+	b.goSafe("tiinyos-udp-loop", func() {
+		b.startTiinyOSUDPRelay(ctx)
+	}, GoSafeOptions{Restart: true})
 
 	listeners := []struct {
 		name    string
@@ -214,12 +217,13 @@ func (b *Bridge) startTiinyOSCompat(ctx context.Context) []*http.Server {
 			ReadHeaderTimeout: 10 * time.Second,
 		}
 		srvs = append(srvs, s)
-		go func(name, addr string, srv *http.Server) {
+		name, addr, server := l.name, l.addr, s
+		b.goSafe("tiinyos-"+name+"-listener", func() {
 			log.Printf("[tiinyos] %s listener starting on %s", name, addr)
-			if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 				log.Printf("[tiinyos] %s listener failed on %s: %v", name, addr, err)
 			}
-		}(l.name, l.addr, s)
+		}, GoSafeOptions{Restart: true})
 	}
 	return srvs
 }

@@ -119,7 +119,7 @@ func (b *Bridge) handleTGForwardCallback(ctx context.Context, client *http.Clien
 		b.tgSendMessage(ctx, client, chatID, "That forwarded item expired. Forward it again.")
 		return true
 	}
-	go func() {
+	b.goSafe("telegram-forward-"+parts[2], func() {
 		runCtx, cancel := context.WithTimeout(context.Background(), b.cfg.Timeout+30*time.Second)
 		defer cancel()
 		reply, err := b.processTGForwardAction(runCtx, client, item, parts[2])
@@ -128,7 +128,9 @@ func (b *Bridge) handleTGForwardCallback(ctx context.Context, client *http.Clien
 			return
 		}
 		b.tgSendMessage(runCtx, client, chatID, reply)
-	}()
+	}, GoSafeOptions{OnPanic: func(recovered any) {
+		b.tgSendMessage(context.Background(), client, chatID, fmt.Sprintf("Process failed after internal error: %v", recovered))
+	}})
 	return true
 }
 
