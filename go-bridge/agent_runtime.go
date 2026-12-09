@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -94,6 +97,124 @@ func (s *AgentStore) Get(name string) (AgentDefinition, bool) {
 	defer s.mu.RUnlock()
 	d, ok := s.defs[strings.ToLower(strings.TrimSpace(name))]
 	return d, ok
+}
+
+func (s *AgentStore) List() []AgentDefinition {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]AgentDefinition, 0, len(s.defs))
+	for _, d := range s.defs {
+		out = append(out, d)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+func (s *AgentStore) Upsert(d AgentDefinition) AgentDefinition {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := strings.ToLower(strings.TrimSpace(d.Name))
+	d.Name = key
+	if existing, ok := s.defs[key]; ok {
+		d.Version = existing.Version + 1
+	} else if d.Version <= 0 {
+		d.Version = 1
+	}
+	if d.Egress == "" {
+		d.Egress = "local"
+	}
+	s.defs[key] = d
+	s.persistLocked()
+	return d
+}
+
+func (s *AgentStore) Delete(name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := strings.ToLower(strings.TrimSpace(name))
+	if _, ok := s.defs[key]; !ok {
+		return false
+	}
+	delete(s.defs, key)
+	s.persistLocked()
+	return true
+}
+
+func (s *AgentStore) persistLocked() {
+	if _, err := os.Stat(openWebUICredDir); err != nil {
+		return
+	}
+	raw, err := json.MarshalIndent(s.defs, "", "  ")
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(filepath.Join(openWebUICredDir, "agents.json"), raw, 0600)
+}
+
+func (b *Bridge) handleRouterAgents(w http.ResponseWriter, r *http.Request) {
+	if b.agents == nil {
+		b.agents = newAgentStore()
+	}
+	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/router/agents"), "/")
+	if rest == "" {
+		switch r.Method {
+		case http.MethodGet:
+			writeJSON(w, http.StatusOK, map[string]any{"agents": b.agents.List()})
+		case http.MethodPost:
+			var def AgentDefinition
+			if err := json.NewDecoder(io.LimitReader(r.Body, 256*1024)).Decode(&def); err != nil || strings.TrimSpace(def.Name) == "" {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "valid JSON with non-empty name required"})
+				return
+			}
+			saved := b.agents.Upsert(def)
+			writeJSON(w, http.StatusOK, saved)
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+		return
+	}
+	if strings.HasPrefix(rest, "runs") {
+		b.handleRouterAgentRuns(w, r, rest)
+		return
+	}
+	if strings.HasSuffix(rest, "/run") && r.Method == http.MethodPost {
+		name := strings.TrimSuffix(rest, "/run")
+		b.handleRouterAgentTriggerRun(w, r, name)
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		def, ok := b.agents.Get(rest)
+		if !ok {
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": "agent not found"})
+			return
+		}
+		writeJSON(w, http.StatusOK, def)
+	case http.MethodPut:
+		var def AgentDefinition
+		if err := json.NewDecoder(io.LimitReader(r.Body, 256*1024)).Decode(&def); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON"})
+			return
+		}
+		def.Name = rest
+		writeJSON(w, http.StatusOK, b.agents.Upsert(def))
+	case http.MethodDelete:
+		if !b.agents.Delete(rest) {
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": "agent not found"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"deleted": rest})
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+func (b *Bridge) handleRouterAgentRuns(w http.ResponseWriter, r *http.Request, rest string) {
+	writeJSON(w, http.StatusOK, map[string]any{"runs": []any{}})
+}
+
+func (b *Bridge) handleRouterAgentTriggerRun(w http.ResponseWriter, r *http.Request, name string) {
+	writeJSON(w, http.StatusNotImplemented, map[string]any{"error": "triggers pending U3"})
 }
 
 func (s *AgentStore) RecordTrace(tr AgentRunTrace) {

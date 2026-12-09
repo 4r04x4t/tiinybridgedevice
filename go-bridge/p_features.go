@@ -324,6 +324,7 @@ func (b *Bridge) handleRouterConfigExport(w http.ResponseWriter, r *http.Request
 		"idle_unload_minutes": b.cfg.IdleUnloadMinutes,
 		"web_tools":           b.cfg.WebTools,
 		"offline_mode":        b.cfg.OfflineMode,
+		"agents":              b.agents.List(),
 	}
 	if inc {
 		cfg["bridge_token_set"] = b.cfg.BridgeToken != ""
@@ -357,6 +358,18 @@ func (b *Bridge) handleRouterConfigImport(w http.ResponseWriter, r *http.Request
 	}
 	if v, ok := in["pinned_model"].(string); ok && v != "" {
 		b.SetPinnedModel(v)
+	}
+	if rawAgents, ok := in["agents"]; ok && b.agents != nil {
+		if ab, err := json.Marshal(rawAgents); err == nil {
+			var list []AgentDefinition
+			if json.Unmarshal(ab, &list) == nil {
+				for _, d := range list {
+					if d.Name != "" {
+						b.agents.Upsert(d)
+					}
+				}
+			}
+		}
 	}
 	b.saveBridgeState()
 	recordAudit(r, "config_import", "ok", "")

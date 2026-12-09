@@ -62,6 +62,7 @@
     <button class="tab" onclick="showTab('ocr', this)">Multimodal (OCR / Image / Speech)</button>
     <button class="tab" onclick="showTab('network', this)">Wi-Fi & Vault</button>
     <button class="tab" onclick="showTab('telegram', this)">Telegram Bot</button>
+    <button class="tab" onclick="showTab('agents', this)">Agents</button>
     <button class="tab" onclick="showTab('firmware', this)">Router & Firmware Restore</button>
     <button class="tab" onclick="showTab('features', this)">All Features &amp; API</button>
   </nav>
@@ -517,6 +518,20 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       </div>
     </section>
 
+    <section id="agents" class="panel">
+      <div class="card">
+        <h2>Bridge Agents (/router/agents)</h2>
+        <div class="row" style="margin-bottom:8px">
+          <button onclick="loadAgentsTab()">Refresh Agents &amp; Traces</button>
+        </div>
+        <div id="agentsList"></div>
+      </div>
+      <div class="card">
+        <h2>Recent Agent Runs (/router/agents/runs)</h2>
+        <div id="agentRunsList"></div>
+      </div>
+    </section>
+
     <section id="firmware" class="panel">
       <div class="card">
         <h2>Router System Info (/router/info)</h2>
@@ -657,7 +672,37 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const t = tokenEl.value.trim();
       return t ? Object.assign({ 'Authorization': 'Bearer ' + t }, extra) : extra;
     }
+    async function loadAgentsTab() {
+      const aEl = document.getElementById('agentsList');
+      const rEl = document.getElementById('agentRunsList');
+      if (!aEl || !rEl) return;
+      const aRes = await api('/router/agents');
+      const list = (aRes && aRes.agents) || [];
+      aEl.innerHTML = list.map(a => `<div class="row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)"><span><b>${esc(a.name)}</b> (v${esc(String(a.version||1))}, egress: ${esc(a.egress||'local')}) — ${esc(a.description||'')}</span><button class="sec" data-agent-run="${esc(a.name)}">Run</button></div>`).join('') || '<p>No agents.</p>';
+      const rRes = await api('/router/agents/runs');
+      const runs = (rRes && rRes.runs) || [];
+      rEl.innerHTML = runs.map(r => `<div class="row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)"><span><b>${esc(r.agent)}</b> [${esc(r.status)}] ${esc(r.id)} (${esc(String(r.total_tokens||0))} tok)</span><button class="sec" data-run-replay="${esc(r.id)}">Replay</button></div>`).join('') || '<p>No runs yet.</p>';
+    }
+    document.addEventListener('click', async (ev) => {
+      const runBtn = ev.target.closest('[data-agent-run]');
+      if (runBtn) {
+        const name = runBtn.getAttribute('data-agent-run');
+        const task = prompt('Task for agent ' + name + ':');
+        if (task) {
+          await api('/router/agents/' + encodeURIComponent(name) + '/run', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({task})});
+          loadAgentsTab();
+        }
+      }
+      const repBtn = ev.target.closest('[data-run-replay]');
+      if (repBtn) {
+        const id = repBtn.getAttribute('data-run-replay');
+        await api('/router/agents/runs/' + encodeURIComponent(id) + '/replay', {method:'POST', headers:{'Content-Type':'application/json'}, body: '{}'});
+        loadAgentsTab();
+      }
+    });
+
     function showTab(id, btn) {
+      if (id === 'agents') { loadAgentsTab(); }
       document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
       document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
       document.getElementById(id).classList.add('active');

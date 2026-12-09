@@ -2352,3 +2352,38 @@ func TestAgentRuntimeLoop(t *testing.T) {
 		t.Fatalf("expected untrusted_data wrapper, got %s", wrapped)
 	}
 }
+
+func TestAgentDefinitionsCRUD(t *testing.T) {
+	b, err := newBridge(Config{DefaultModel: "local-coder", Timeout: time.Second})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	// Create
+	rCreate := httptest.NewRecorder()
+	b.ServeHTTP(rCreate, httptest.NewRequest(http.MethodPost, "/router/agents", strings.NewReader(`{"name":"reviewer","description":"Reviews diffs","tools":["local_summarize_file"],"max_steps":3,"egress":"local"}`)))
+	if rCreate.Code != http.StatusOK || !strings.Contains(rCreate.Body.String(), `"version":1`) {
+		t.Fatalf("create agent failed: %d %s", rCreate.Code, rCreate.Body.String())
+	}
+
+	// Update -> version 2
+	rUpd := httptest.NewRecorder()
+	b.ServeHTTP(rUpd, httptest.NewRequest(http.MethodPut, "/router/agents/reviewer", strings.NewReader(`{"description":"Updated","tools":["local_summarize_file"]}`)))
+	if rUpd.Code != http.StatusOK || !strings.Contains(rUpd.Body.String(), `"version":2`) {
+		t.Fatalf("update agent failed: %d %s", rUpd.Code, rUpd.Body.String())
+	}
+
+	// Export includes agents
+	rExp := httptest.NewRecorder()
+	b.ServeHTTP(rExp, httptest.NewRequest(http.MethodGet, "/router/config/export", nil))
+	if rExp.Code != http.StatusOK || !strings.Contains(rExp.Body.String(), "reviewer") {
+		t.Fatalf("export missing agent: %d %s", rExp.Code, rExp.Body.String())
+	}
+
+	// Delete
+	rDel := httptest.NewRecorder()
+	b.ServeHTTP(rDel, httptest.NewRequest(http.MethodDelete, "/router/agents/reviewer", nil))
+	if rDel.Code != http.StatusOK {
+		t.Fatalf("delete agent failed: %d", rDel.Code)
+	}
+}

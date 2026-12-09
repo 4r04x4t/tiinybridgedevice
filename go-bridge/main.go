@@ -559,6 +559,10 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b.handleRouterResearch(w, r)
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/router/agents") {
+		b.handleRouterAgents(w, r)
+		return
+	}
 	switch r.URL.Path {
 	case "/router/presets":
 		b.handleRouterPresets(w, r)
