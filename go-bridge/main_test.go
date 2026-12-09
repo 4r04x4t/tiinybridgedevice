@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1325,11 +1326,12 @@ func TestPresetsWebhooksBatchAndTelegramParity(t *testing.T) {
 	defer srv.Close()
 
 	b, err := newBridge(Config{
-		DeviceIP:       strings.TrimPrefix(srv.URL, "http://"),
-		OpenAIUpstream: srv.URL + "/v1",
-		AnthropicUp:    srv.URL,
-		OllamaUp:       srv.URL,
-		Timeout:        2 * time.Second,
+		DeviceIP:         strings.TrimPrefix(srv.URL, "http://"),
+		OpenAIUpstream:   srv.URL + "/v1",
+		AnthropicUp:      srv.URL,
+		OllamaUp:         srv.URL,
+		AllowPrivateURLs: true,
+		Timeout:          2 * time.Second,
 	})
 	if err != nil {
 		t.Fatalf("newBridge failed: %v", err)
@@ -1339,6 +1341,35 @@ func TestPresetsWebhooksBatchAndTelegramParity(t *testing.T) {
 	b.ServeHTTP(pRec, httptest.NewRequest(http.MethodPost, "/router/presets", strings.NewReader(`{"name":"fast","model":"m1","system_prompt":"hi"}`)))
 	if pRec.Code != http.StatusOK {
 		t.Fatalf("preset save failed: %d %s", pRec.Code, pRec.Body.String())
+	}
+
+	webhookReceived := make(chan map[string]any, 1)
+	webhookServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		webhookReceived <- payload
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer webhookServer.Close()
+	webhookBody, _ := json.Marshal(map[string]any{"id": "v2-test", "url": webhookServer.URL, "events": []string{"batch_done"}})
+	wRec := httptest.NewRecorder()
+	b.ServeHTTP(wRec, httptest.NewRequest(http.MethodPost, "/router/webhooks", bytes.NewReader(webhookBody)))
+	if wRec.Code != http.StatusOK {
+		t.Fatalf("webhook save failed: %d %s", wRec.Code, wRec.Body.String())
+	}
+	t.Cleanup(func() {
+		webhooksMu.Lock()
+		delete(webhookStore, "v2-test")
+		webhooksMu.Unlock()
+	})
+	b.fireWebhookEvent("batch_done", map[string]any{"batch_id": "v2"})
+	select {
+	case payload := <-webhookReceived:
+		if payload["event"] != "batch_done" {
+			t.Fatalf("webhook payload = %#v", payload)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("webhook was not delivered")
 	}
 
 	bRec := httptest.NewRecorder()

@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestNormalizeOllamaHFModel(t *testing.T) {
@@ -64,6 +66,7 @@ func TestRouterHFOllamaFallback(t *testing.T) {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
+
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"token":"test-token"}`))
 		case r.URL.Path == "/api/v1/auths/admin/config" && r.Method == http.MethodPost:
@@ -116,5 +119,30 @@ func TestRouterHFOllamaFallback(t *testing.T) {
 	bridge.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/router/hf/ollama/chat", strings.NewReader(`{"model":"https://huggingface.co/owner/repo","quantization":"Q4_K_M","messages":[{"role":"user","content":"hi"}]}`)))
 	if recorder.Code != http.StatusOK || recorder.Body.String() != `{"message":{"content":"ok"}}` {
 		t.Fatalf("chat = %d %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestRouterHFOllamaPullURLMemoryPreflight(t *testing.T) {
+	oversize := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "2147483648")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer oversize.Close()
+	bridge, err := newBridge(Config{
+		OpenAIUpstream:   "http://127.0.0.1:1/v1",
+		AnthropicUp:      "http://127.0.0.1:1",
+		OllamaUp:         "http://127.0.0.1:1",
+		AllowPrivateURLs: true,
+		OllamaMaxModelGB: 1,
+		Timeout:          time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]string{"url": oversize.URL + "/large.gguf", "model": "large"})
+	recorder := httptest.NewRecorder()
+	bridge.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/router/hf/ollama/pull-url", bytes.NewReader(body)))
+	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "model_too_large") {
+		t.Fatalf("oversize preflight = %d %s", recorder.Code, recorder.Body.String())
 	}
 }
