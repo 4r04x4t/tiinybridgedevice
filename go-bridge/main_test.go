@@ -2507,3 +2507,48 @@ func TestAgentDurableJobsAndApprovals(t *testing.T) {
 		t.Fatalf("job_status failed: %#v", res)
 	}
 }
+
+func TestAgentTriggers(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"Triggered OK"}}],"usage":{"total_tokens":4}}`))
+	}))
+	defer srv.Close()
+
+	origDir := agentJobsDir
+	agentJobsDir = t.TempDir()
+	defer func() { agentJobsDir = origDir }()
+
+	b, err := newBridge(Config{
+		DeviceIP:       srv.URL[7:],
+		OpenAIUpstream: srv.URL + "/v1",
+		DefaultModel:   "local-coder",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+	b.agents.Upsert(AgentDefinition{
+		Name:     "ops-watcher",
+		Triggers: []string{"event:device_down", "schedule:hourly"},
+	})
+
+	// 1. Webhook trigger POST /router/agents/<name>/run
+	rHook := httptest.NewRecorder()
+	b.ServeHTTP(rHook, httptest.NewRequest(http.MethodPost, "/router/agents/ops-watcher/run", strings.NewReader(`{"task":"diagnose"}`)))
+	if rHook.Code != http.StatusOK || !strings.Contains(rHook.Body.String(), "Triggered OK") {
+		t.Fatalf("webhook trigger failed: %d %s", rHook.Code, rHook.Body.String())
+	}
+
+	// 2. Event trigger
+	jobs := b.emitBridgeEvent("device_down", "usb0 timeout")
+	if len(jobs) != 1 || jobs[0].Agent != "ops-watcher" {
+		t.Fatalf("expected 1 event-triggered job, got %#v", jobs)
+	}
+
+	// 3. Schedule tick at :00
+	sJobs := b.runScheduledAgentTick(time.Date(2026, 12, 9, 8, 0, 0, 0, time.UTC))
+	if len(sJobs) != 1 {
+		t.Fatalf("expected 1 scheduled job at :00, got %d", len(sJobs))
+	}
+}

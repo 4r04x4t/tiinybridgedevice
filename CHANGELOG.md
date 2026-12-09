@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Added agent triggers (`U3`) in [agent_triggers.go](go-bridge/agent_triggers.go): webhook `POST /router/agents/<name>/run`, `emitBridgeEvent` (`event:*`), and `runScheduledAgentTick` (`schedule:hourly` / `schedule:daily:HH:MM`).
 - Added durable agent jobs (`U4`) in [agent_jobs.go](go-bridge/agent_jobs.go) and [mcp.go](go-bridge/mcp.go): atomic step checkpoints in state dir, `/router/agents/jobs` create/status/approve/deny/cancel/resume endpoints, NPU priority slot integration, and MCP `job_status`/`job_result`.
 - Added agent observability (`U8`) in [agent_runtime.go](go-bridge/agent_runtime.go) and [logbuf.go](go-bridge/logbuf.go): bounded trace ring buffer, redacted tool args, `/router/agents/runs` JSON/Markdown/SSE export, `/router/agents/runs/<id>/replay`, and `tiiny_agent_*` Prometheus metrics.
 - Added `/router/agents` CRUD with versioned JSON agent definitions, config export/import integration, and the WebUI "Agents" tab in [agent_runtime.go](go-bridge/agent_runtime.go), [p_features.go](go-bridge/p_features.go), and [webui.html](go-bridge/webui.html) (`U2`).

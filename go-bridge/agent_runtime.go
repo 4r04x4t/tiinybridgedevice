@@ -302,9 +302,7 @@ func (b *Bridge) handleRouterAgentRuns(w http.ResponseWriter, r *http.Request, r
 	writeJSON(w, http.StatusOK, tr)
 }
 
-func (b *Bridge) handleRouterAgentTriggerRun(w http.ResponseWriter, r *http.Request, name string) {
-	writeJSON(w, http.StatusNotImplemented, map[string]any{"error": "triggers pending U3"})
-}
+func (b *Bridge) handleRouterAgentRunsEndPlaceholder() {}
 
 func (s *AgentStore) RecordTrace(tr AgentRunTrace) {
 	s.mu.Lock()
