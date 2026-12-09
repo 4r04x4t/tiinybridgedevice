@@ -209,8 +209,93 @@ func (b *Bridge) handleRouterAgents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (s *AgentStore) ListTraces() []AgentRunTrace {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]AgentRunTrace, len(s.traces))
+	copy(out, s.traces)
+	return out
+}
+
+func (s *AgentStore) GetTrace(id string) (AgentRunTrace, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, tr := range s.traces {
+		if tr.ID == id {
+			return tr, true
+		}
+	}
+	return AgentRunTrace{}, false
+}
+
+func (s *AgentStore) MetricsSnapshot() (runs, completed, failed, steps int) {
+	if s == nil {
+		return 0, 0, 0, 0
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	runs = len(s.traces)
+	for _, tr := range s.traces {
+		steps += len(tr.Steps)
+		if tr.Status == "completed" {
+			completed++
+		} else if tr.Status == "failed" {
+			failed++
+		}
+	}
+	return runs, completed, failed, steps
+}
+
+func formatAgentTraceMarkdown(tr AgentRunTrace) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "# Agent Run %s\n- **Agent:** %s\n- **Model:** %s\n- **Status:** %s\n- **Tokens:** %d\n- **Duration:** %dms\n\n## Steps\n",
+		tr.ID, tr.Agent, tr.Model, tr.Status, tr.TotalTokens, tr.DurationMS)
+	for _, st := range tr.Steps {
+		fmt.Fprintf(&sb, "- Step %d [%s] tool=%s args=%s\n", st.Step, st.Kind, st.Tool, st.ArgsRedacted)
+	}
+	fmt.Fprintf(&sb, "\n## Result\n%s\n", tr.Result)
+	return sb.String()
+}
+
 func (b *Bridge) handleRouterAgentRuns(w http.ResponseWriter, r *http.Request, rest string) {
-	writeJSON(w, http.StatusOK, map[string]any{"runs": []any{}})
+	sub := strings.Trim(strings.TrimPrefix(rest, "runs"), "/")
+	if sub == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"runs": b.agents.ListTraces()})
+		return
+	}
+	parts := strings.Split(sub, "/")
+	id := parts[0]
+	tr, ok := b.agents.GetTrace(id)
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "run trace not found"})
+		return
+	}
+	if len(parts) == 2 && parts[1] == "replay" && r.Method == http.MethodPost {
+		var body struct {
+			Model string `json:"model"`
+		}
+		_ = json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&body)
+		replayed, _ := b.runAgentLoop(r.Context(), tr.Agent, tr.Task, body.Model, w.Header().Get("X-Tiiny-Request-Id"), nil)
+		writeJSON(w, http.StatusOK, replayed)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "stream" {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		flusher, _ := w.(http.Flusher)
+		for _, st := range tr.Steps {
+			writeSSEEvent(w, flusher, "agent.step", st)
+		}
+		writeSSEEvent(w, flusher, "agent.done", map[string]any{"status": tr.Status, "result": tr.Result})
+		return
+	}
+	if r.URL.Query().Get("format") == "md" {
+		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(formatAgentTraceMarkdown(tr)))
+		return
+	}
+	writeJSON(w, http.StatusOK, tr)
 }
 
 func (b *Bridge) handleRouterAgentTriggerRun(w http.ResponseWriter, r *http.Request, name string) {

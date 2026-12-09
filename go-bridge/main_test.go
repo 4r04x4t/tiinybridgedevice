@@ -2387,3 +2387,50 @@ func TestAgentDefinitionsCRUD(t *testing.T) {
 		t.Fatalf("delete agent failed: %d", rDel.Code)
 	}
 }
+
+func TestAgentTracesAndMetrics(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"Trace OK"}}],"usage":{"total_tokens":7}}`))
+	}))
+	defer srv.Close()
+
+	b, err := newBridge(Config{
+		DeviceIP:       srv.URL[7:],
+		OpenAIUpstream: srv.URL + "/v1",
+		DefaultModel:   "local-coder",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+	tr, _ := b.runAgentLoop(context.Background(), "web", "summarize", "", "req-1", nil)
+
+	// List runs
+	rList := httptest.NewRecorder()
+	b.ServeHTTP(rList, httptest.NewRequest(http.MethodGet, "/router/agents/runs", nil))
+	if rList.Code != http.StatusOK || !strings.Contains(rList.Body.String(), tr.ID) {
+		t.Fatalf("runs list missing %s: %s", tr.ID, rList.Body.String())
+	}
+
+	// Markdown export
+	rMD := httptest.NewRecorder()
+	b.ServeHTTP(rMD, httptest.NewRequest(http.MethodGet, "/router/agents/runs/"+tr.ID+"?format=md", nil))
+	if rMD.Code != http.StatusOK || !strings.Contains(rMD.Body.String(), "# Agent Run") {
+		t.Fatalf("markdown export failed: %d %s", rMD.Code, rMD.Body.String())
+	}
+
+	// Replay with another model
+	rRep := httptest.NewRecorder()
+	b.ServeHTTP(rRep, httptest.NewRequest(http.MethodPost, "/router/agents/runs/"+tr.ID+"/replay", strings.NewReader(`{"model":"alt-model"}`)))
+	if rRep.Code != http.StatusOK || !strings.Contains(rRep.Body.String(), `"model":"alt-model"`) {
+		t.Fatalf("replay failed: %d %s", rRep.Code, rRep.Body.String())
+	}
+
+	// Metrics
+	rMet := httptest.NewRecorder()
+	b.ServeHTTP(rMet, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if !strings.Contains(rMet.Body.String(), "tiiny_agent_runs_total") {
+		t.Fatalf("metrics missing tiiny_agent_runs_total")
+	}
+}
