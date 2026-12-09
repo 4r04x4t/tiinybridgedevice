@@ -1702,6 +1702,17 @@ func TestPanicRecoveryBreakerAndNoClientCredLogin(t *testing.T) {
 	if !cb.Allow() {
 		t.Fatal("breaker should allow half-open probe after cooldown")
 	}
+
+	// Test HTTP panic recovery middleware (O1).
+	panicRec := httptest.NewRecorder()
+	panicReq := httptest.NewRequest(http.MethodGet, "/panic", nil)
+	func() {
+		defer b.recoverMiddleware(panicRec, panicReq)
+		panic("boom")
+	}()
+	if panicRec.Code != http.StatusInternalServerError || !strings.Contains(panicRec.Body.String(), "internal_error") {
+		t.Fatalf("expected 500 internal_error from recoverMiddleware, got %d %s", panicRec.Code, panicRec.Body.String())
+	}
 }
 
 func TestUnifiedModelsQuotaRerankConfigAndHeaders(t *testing.T) {

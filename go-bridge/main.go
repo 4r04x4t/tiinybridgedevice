@@ -2008,7 +2008,7 @@ func main() {
 
 	botCtx, botCancel := context.WithCancel(context.Background())
 	defer botCancel()
-	go func() {
+	b.goSafe("boot_init", func() {
 		b.waitForDeviceBoot(botCtx)
 		if !isClockSane() {
 			log.Printf("[clock] WARNING: system clock %s is before 2025; attempting sync from Tiiny", time.Now().UTC().Format(time.RFC3339))
@@ -2021,7 +2021,7 @@ func main() {
 				log.Printf("[auth] auto-login failed (http=%d err=%v)", code, lErr)
 			}
 		}
-	}()
+	})
 	b.goSafeLoop(botCtx, "monitor", func() { b.startMonitorLoop(botCtx) })
 	if cfg.DynDNSProvider != "" && !cfg.OfflineMode {
 		b.goSafeLoop(botCtx, "dyndns", func() {
@@ -2062,7 +2062,7 @@ func main() {
 		MaxHeaderBytes:    64 << 10,
 	}
 
-	go func() {
+	b.goSafe("http_serve", func() {
 		log.Printf("tiiny-bridge (Go) listening on %s -> openai=%s responses_mode=%s tiiny_key=%s bridge_auth=%v repo=%s",
 			cfg.ListenAddr, cfg.OpenAIUpstream, cfg.ResponsesMode, maskSecret(cfg.TiinyAPIKey), cfg.BridgeToken != "", projectRepoURL)
 		var serveErr error
@@ -2081,7 +2081,7 @@ func main() {
 		if serveErr != nil && serveErr != http.ErrServerClosed {
 			log.Fatalf("server error: %v", serveErr)
 		}
-	}()
+	})
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)

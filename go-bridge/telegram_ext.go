@@ -201,10 +201,10 @@ func (b *Bridge) tgExecuteConfirmed(ctx context.Context, tgClient *http.Client, 
 		b.tgSendMessage(ctx, tgClient, chatID, b.tgLocalJSON(ctx, http.MethodPost, "/router/wifi", map[string]bool{"enabled": false}))
 	case "/restart":
 		b.tgSendMessage(ctx, tgClient, chatID, "Restarting tiiny-bridge...")
-		go func() {
+		b.goSafe("tg_restart", func() {
 			time.Sleep(500 * time.Millisecond)
 			_ = b.tgRestartSelf()
-		}()
+		})
 	}
 }
 

@@ -189,7 +189,9 @@ func (b *Bridge) startModelTestRun(w http.ResponseWriter, r *http.Request) {
 	modelTestOrder = append(modelTestOrder, run.ID)
 	modelTestMu.Unlock()
 
-	go b.executeModelTestRun(runCtx, run, prompts, time.Duration(req.TimeoutPerSec)*time.Second)
+	b.goSafe("modeltest_"+run.ID, func() {
+		b.executeModelTestRun(runCtx, run, prompts, time.Duration(req.TimeoutPerSec)*time.Second)
+	})
 	writeJSON(w, http.StatusAccepted, map[string]any{"run_id": run.ID, "status": "running"})
 }
 

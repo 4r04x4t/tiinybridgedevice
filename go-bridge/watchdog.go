@@ -295,7 +295,7 @@ func (b *Bridge) SetPinnedModel(model string) {
 	}
 	b.state.mu.Unlock()
 	if strings.TrimSpace(model) != "" {
-		go b.checkAndPinModel(context.Background())
+		b.goSafe("watchdog_pin", func() { b.checkAndPinModel(context.Background()) })
 	}
 }
 

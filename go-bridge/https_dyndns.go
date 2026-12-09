@@ -256,10 +256,10 @@ func (b *Bridge) handleRouterDynDNS(w http.ResponseWriter, r *http.Request) {
 		b.updateDynDNSOnce(r.Context())
 	}
 	if persisted && req.Restart {
-		go func() {
+		b.goSafe("dyndns_restart", func() {
 			time.Sleep(500 * time.Millisecond)
 			_ = exec.Command("/etc/init.d/tiiny-bridge", "restart").Run()
-		}()
+		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"persisted":    persisted,

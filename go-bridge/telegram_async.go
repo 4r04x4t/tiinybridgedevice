@@ -54,7 +54,7 @@ func (b *Bridge) handleAsyncTelegramInference(w http.ResponseWriter, r *http.Req
 	}
 
 	jobID := randID("job")
-	go b.runDetachedTelegramJob(jobID, chatID, reqMap)
+	b.goSafe("tg_async_"+jobID, func() { b.runDetachedTelegramJob(jobID, chatID, reqMap) })
 
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"id":               jobID,

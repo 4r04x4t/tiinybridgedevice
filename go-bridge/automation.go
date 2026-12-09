@@ -155,7 +155,8 @@ func (b *Bridge) fireWebhookEvent(event string, payload map[string]any) {
 	}
 	body, _ := json.Marshal(map[string]any{"event": event, "ts": time.Now().UTC().Format(time.RFC3339), "payload": payload})
 	for _, u := range targets {
-		go func(targetURL string) {
+		targetURL := u
+		b.goSafe("webhook", func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
@@ -167,7 +168,7 @@ func (b *Bridge) fireWebhookEvent(event string, payload map[string]any) {
 			if err == nil {
 				_ = resp.Body.Close()
 			}
-		}(u)
+		})
 	}
 }
 
@@ -217,7 +218,7 @@ func (b *Bridge) handleBatchAPI(w http.ResponseWriter, r *http.Request) {
 		batchOrder = append(batchOrder, job.ID)
 		batchMu.Unlock()
 
-		go func() {
+		b.goSafe("batch_"+job.ID, func() {
 			for i, item := range items {
 				reqBody, _ := json.Marshal(item)
 				req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(reqBody))
@@ -241,7 +242,7 @@ func (b *Bridge) handleBatchAPI(w http.ResponseWriter, r *http.Request) {
 			job.FinishedAt = time.Now().UTC().Format(time.RFC3339)
 			batchMu.Unlock()
 			b.fireWebhookEvent("batch.completed", map[string]any{"batch_id": job.ID, "total": job.Total})
-		}()
+		})
 		writeJSON(w, http.StatusAccepted, job)
 		return
 	}

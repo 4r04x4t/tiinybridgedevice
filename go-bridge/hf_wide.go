@@ -325,10 +325,10 @@ func (b *Bridge) streamGGUFToOllama(ctx context.Context, src io.Reader, size int
 
 	h := sha256.New()
 	pr, pw := io.Pipe()
-	go func() {
+	b.goSafe("gguf_pipe_hash", func() {
 		_, cpErr := io.Copy(io.MultiWriter(pw, h), src)
 		_ = pw.CloseWithError(cpErr)
-	}()
+	})
 
 	// Stream upload to a temporary digest-free blob or hash first when size is unknown;
 	// Ollama's /api/blobs/{digest} verifies digest, so for direct streams we compute sha256 if seekable

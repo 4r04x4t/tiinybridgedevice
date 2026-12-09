@@ -305,10 +305,10 @@ func (b *Bridge) handleRouterTelegram(w http.ResponseWriter, r *http.Request) {
 		note = err.Error()
 	}
 	if persisted && req.Restart {
-		go func() {
+		b.goSafe("router_restart", func() {
 			time.Sleep(500 * time.Millisecond)
 			_ = exec.Command("/etc/init.d/tiiny-bridge", "restart").Run()
-		}()
+		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"persisted":    persisted,
@@ -665,10 +665,10 @@ func (b *Bridge) handleRouterSettings(w http.ResponseWriter, r *http.Request) {
 		note = pErr.Error()
 	}
 	if persisted && req.Restart {
-		go func() {
+		b.goSafe("router_restart", func() {
 			time.Sleep(500 * time.Millisecond)
 			_ = exec.Command("/etc/init.d/tiiny-bridge", "restart").Run()
-		}()
+		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"persisted": persisted, "persist_note": note, "restarting": persisted && req.Restart})
 }
@@ -774,10 +774,10 @@ func (b *Bridge) handleRouterFactoryReset(w http.ResponseWriter, r *http.Request
 		"status":  "accepted",
 		"message": "Factory reset initiated (firstboot -y && reboot). Router will reboot shortly.",
 	})
-	go func() {
+	b.goSafe("factory_reset", func() {
 		time.Sleep(500 * time.Millisecond)
 		_ = exec.Command("sh", "-c", "firstboot -y && reboot").Run()
-	}()
+	})
 }
 
 func streamUploadedFile(r *http.Request, destPath string, maxBytes int64) (string, int64, error) {
@@ -840,10 +840,10 @@ func (b *Bridge) handleRouterUploadSysupgrade(w http.ResponseWriter, r *http.Req
 		"bytes":    n,
 		"message":  "Running sysupgrade -n /tmp/sysupgrade.bin. Do not power off the router!",
 	})
-	go func() {
+	b.goSafe("sysupgrade", func() {
 		time.Sleep(500 * time.Millisecond)
 		_ = exec.Command("sysupgrade", "-n", tmpPath).Run()
-	}()
+	})
 }
 
 func (b *Bridge) handleRouterUploadTPLink(w http.ResponseWriter, r *http.Request) {
@@ -905,10 +905,10 @@ func (b *Bridge) handleRouterUploadTPLink(w http.ResponseWriter, r *http.Request
 		"bytes":    finalSize,
 		"message":  "Running mtd -r write firmware. Do not power off the router!",
 	})
-	go func() {
+	b.goSafe("mtd_flash", func() {
 		time.Sleep(500 * time.Millisecond)
 		_ = exec.Command("mtd", "-r", "write", targetPath, "firmware").Run()
-	}()
+	})
 }
 
 func stripBootloaderHeader(srcPath, dstPath string, skipBytes int64) error {

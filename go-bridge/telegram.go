@@ -115,12 +115,13 @@ func (b *Bridge) handleTelegramWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go func(msg *tgMessage) {
+	msg := u.Message
+	b.goSafe("tg_webhook_msg", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), b.cfg.Timeout)
 		defer cancel()
 		tgClient := &http.Client{Timeout: 45 * time.Second}
 		b.handleTGMessage(ctx, tgClient, msg)
-	}(u.Message)
+	})
 
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -174,7 +175,8 @@ func (b *Bridge) startTelegramBot(ctx context.Context) {
 					uid = u.CallbackQuery.From.ID
 				}
 				if allowed[uid] {
-					go b.handleTGCallbackQuery(ctx, tgClient, u.CallbackQuery)
+					cq := u.CallbackQuery
+					b.goSafe("tg_callback", func() { b.handleTGCallbackQuery(ctx, tgClient, cq) })
 				}
 				continue
 			}
@@ -191,7 +193,8 @@ func (b *Bridge) startTelegramBot(ctx context.Context) {
 				}
 				continue
 			}
-			go b.handleTGMessage(ctx, tgClient, u.Message)
+			msg := u.Message
+			b.goSafe("tg_msg", func() { b.handleTGMessage(ctx, tgClient, msg) })
 		}
 	}
 }
@@ -952,10 +955,10 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 	case strings.HasPrefix(text, "/set "):
 		return b.tgApplySetting(text), true
 	case text == "/restart":
-		go func() {
+		b.goSafe("tg_admin_restart", func() {
 			time.Sleep(500 * time.Millisecond)
 			_ = b.tgRestartSelf()
-		}()
+		})
 		return "Restarting tiiny-bridge...", true
 	}
 	return "", false
@@ -1038,7 +1041,7 @@ func (b *Bridge) tgPullHFOllamaAsync(tgClient *http.Client, chatID int64, model 
 		return
 	}
 	b.tgSendMessage(context.Background(), tgClient, chatID, "Started streaming HF pull for "+model+"...")
-	go func() {
+	b.goSafe("tg_hf_pull", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
 		body, _ := json.Marshal(map[string]any{"model": model, "stream": true})
@@ -1049,10 +1052,10 @@ func (b *Bridge) tgPullHFOllamaAsync(tgClient *http.Client, chatID int64, model 
 		}
 		pr, pw := io.Pipe()
 		rw := &tgPipeResponseWriter{header: make(http.Header), pw: pw}
-		go func() {
+		b.goSafe("tg_hf_pull_serve", func() {
 			b.ServeHTTP(rw, req)
 			_ = pw.Close()
-		}()
+		})
 		sc := bufio.NewScanner(pr)
 		sc.Buffer(make([]byte, 1024), 256*1024)
 		lastStatus := ""
@@ -1080,7 +1083,7 @@ func (b *Bridge) tgPullHFOllamaAsync(tgClient *http.Client, chatID int64, model 
 			return
 		}
 		b.tgSendMessage(context.Background(), tgClient, chatID, "HF pull finished for "+model+" (status="+lastStatus+")")
-	}()
+	})
 }
 
 type tgPipeResponseWriter struct {
