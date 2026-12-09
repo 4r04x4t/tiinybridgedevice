@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Added ephemeral short-lived client token issuance (`POST /router/tokens/ephemeral`, `tiiny-bridge cli token --ttl 1h` for `apiKeyHelper`), `cloud=true/false` per-token permission checks (`clientAllowsCloud`), and `secrets.env` upstream key loader in [tokens_ephemeral.go](go-bridge/tokens_ephemeral.go), [main.go](go-bridge/main.go), and [cli.go](go-bridge/cli.go) (`T-AG-6`).
 - Added/updated `/router/client-config` profiles in [router_admin.go](go-bridge/router_admin.go) for `codex` (`[profiles.tiiny]`), `aider`, `cline`/`roo`, `continue`, `zed`, `copilot`, `goose`, `gemini-cli`, and `cursor` using env-var placeholders (`T-AG-5`).
 - Updated `/router/client-config?client=claude` in [router_admin.go](go-bridge/router_admin.go) to emit Mode A `~/.claude/tiiny.json` settings (`ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` env placeholder, model aliases, and kill switches) with an explicit unsupported-by-Anthropic notice (`T-AG-2`).
 - Added a full Anthropic Messages adapter ([anthropic_adapter.go](go-bridge/anthropic_adapter.go)) for `/anthropic/v1/messages`, `anthropic.*` `/v1/messages`, `/anthropic/v1/messages/count_tokens`, and `/anthropic/v1/models`, translating to `resolveInferenceTarget` (both NPU and `hf.co/` Ollama models) with unbuffered SSE, `tool_use`/`tool_result`, context-window guard, and Anthropic error normalization (`T-AG-1`).

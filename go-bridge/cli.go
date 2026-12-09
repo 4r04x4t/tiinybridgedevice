@@ -229,6 +229,29 @@ func runRemoteCLI(baseURL, token string, args []string) int {
 			c, b, e := do(http.MethodPost, "/api/v1/webapp/stop", map[string]string{"app_container_name": r[0]})
 			return cliResult{c, b, e}, -1
 		}},
+		"token": {usage: "token [--ttl 1h] [--name claude-laptop] [--cloud]", run: func(do func(string, string, any) (int, []byte, error), r []string) (cliResult, int) {
+			ttl := "1h"
+			name := "cli-ephemeral"
+			cloud := false
+			for i := 0; i < len(r); i++ {
+				switch r[i] {
+				case "--ttl":
+					if i+1 < len(r) {
+						ttl = r[i+1]
+						i++
+					}
+				case "--name":
+					if i+1 < len(r) {
+						name = r[i+1]
+						i++
+					}
+				case "--cloud":
+					cloud = true
+				}
+			}
+			c, b, e := do(http.MethodPost, "/router/tokens/ephemeral?format=raw", map[string]any{"name": name, "ttl": ttl, "cloud": cloud, "format": "raw"})
+			return cliResult{c, b, e}, -1
+		}},
 	}
 
 	spec, ok := table[cmd]

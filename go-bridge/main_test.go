@@ -2127,3 +2127,65 @@ func TestAgentClientConfigProfiles(t *testing.T) {
 		}
 	}
 }
+
+func TestAPIKeySeparationAndEphemeralToken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"m1","status":"running"}]}`))
+	}))
+	defer srv.Close()
+
+	b, err := newBridge(Config{
+		DeviceIP:       srv.URL[7:],
+		OpenAIUpstream: srv.URL + "/v1",
+		BridgeToken:    "admin-secret",
+		ClientTokens:   "laptop:client-secret:rpm=60,cloud-dev:cloud-secret:cloud=true",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	// Issue ephemeral token as admin
+	reqIssue := httptest.NewRequest(http.MethodPost, "/router/tokens/ephemeral", strings.NewReader(`{"name":"claude-laptop","ttl":"1h","cloud":false}`))
+	reqIssue.Header.Set("Authorization", "Bearer admin-secret")
+	recIssue := httptest.NewRecorder()
+	b.ServeHTTP(recIssue, reqIssue)
+	if recIssue.Code != http.StatusOK {
+		t.Fatalf("issue ephemeral failed: %d %s", recIssue.Code, recIssue.Body.String())
+	}
+	var issued struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(recIssue.Body.Bytes(), &issued)
+	if !strings.HasPrefix(issued.Token, "tiiny_eph_") {
+		t.Fatalf("unexpected ephemeral token: %q", issued.Token)
+	}
+
+	// Ephemeral token works via x-api-key on /v1/models, but NOT on admin /router/tokens/ephemeral
+	reqXKey := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	reqXKey.Header.Set("x-api-key", issued.Token)
+	recXKey := httptest.NewRecorder()
+	b.ServeHTTP(recXKey, reqXKey)
+	if recXKey.Code != http.StatusOK {
+		t.Fatalf("x-api-key auth failed: %d", recXKey.Code)
+	}
+	if b.clientAllowsCloud(reqXKey) {
+		t.Fatalf("expected cloud=false ephemeral token to deny cloud")
+	}
+
+	reqAdmin := httptest.NewRequest(http.MethodPost, "/router/tokens/ephemeral", strings.NewReader(`{}`))
+	reqAdmin.Header.Set("x-api-key", issued.Token)
+	recAdmin := httptest.NewRecorder()
+	b.ServeHTTP(recAdmin, reqAdmin)
+	if recAdmin.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for ephemeral token on admin route, got %d", recAdmin.Code)
+	}
+
+	// Client token with cloud=true allows cloud
+	reqCloud := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	reqCloud.Header.Set("Authorization", "Bearer cloud-secret")
+	if !b.clientAllowsCloud(reqCloud) {
+		t.Fatalf("expected cloud=true client token to allow cloud")
+	}
+}

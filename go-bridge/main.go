@@ -383,7 +383,10 @@ func (b *Bridge) checkBridgeAuth(r *http.Request) bool {
 	if isAdminRoute(r.URL.Path) && b.cfg.BridgeToken != "" {
 		return false
 	}
-	_, ok := matchClientTokenInList(b.cfg.ClientTokens, tok)
+	if _, ok := matchClientTokenInList(b.cfg.ClientTokens, tok); ok {
+		return true
+	}
+	_, ok := matchEphemeralToken(tok)
 	return ok
 }
 
@@ -626,6 +629,9 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/router/client-config":
 		b.handleRouterClientConfig(w, r)
+		return
+	case "/router/tokens/ephemeral":
+		b.handleRouterEphemeralToken(w, r)
 		return
 	case "/router/time":
 		b.handleRouterTime(w, r)
