@@ -455,6 +455,14 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b.handleWebUI(w, r)
 		return
 	}
+	if r.URL.Path == "/manifest.json" {
+		b.handlePWAManifest(w, r)
+		return
+	}
+	if r.URL.Path == "/sw.js" {
+		b.handlePWAServiceWorker(w, r)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/cgi-bin/luci") {
 		http.Redirect(w, r, "/", http.StatusFound)
 		return
@@ -540,6 +548,10 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(r.URL.Path, "/router/modeltest") {
 		b.handleRouterModelTest(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/router/research") {
+		b.handleRouterResearch(w, r)
 		return
 	}
 	switch r.URL.Path {
@@ -915,6 +927,10 @@ func (b *Bridge) proxyOpenAI(w http.ResponseWriter, r *http.Request, start time.
 		b.handleRerank(w, r)
 		return
 	}
+	if r.URL.Path == "/v1/fim/completions" {
+		b.handleFIMCompletions(w, r)
+		return
+	}
 	targetURL, hostHeader := b.effectiveTarget(b.openaiURL, r.URL.Path, r.URL.RawQuery)
 	b.doProxy(w, r, hostHeader, targetURL, r.URL.Path == "/v1/models", start)
 }
@@ -1004,6 +1020,10 @@ func (b *Bridge) prepareInferenceMap(r *http.Request, reqMap map[string]any) boo
 		changed = true
 	}
 	if b.applyComputePlan(r, reqMap) {
+		changed = true
+	}
+	if sm := b.resolveSmartModel(reqMap); sm != "" && sm != reqMap["model"] {
+		reqMap["model"] = sm
 		changed = true
 	}
 	if b.injectVaultRAGIfRequested(r, reqMap) {

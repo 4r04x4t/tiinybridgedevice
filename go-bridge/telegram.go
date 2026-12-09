@@ -137,6 +137,7 @@ func (b *Bridge) startTelegramBot(ctx context.Context) {
 	}
 
 	tgClient := &http.Client{Timeout: 45 * time.Second}
+	b.tgSetMyCommands(ctx, tgClient)
 	var offset int64
 
 	for {

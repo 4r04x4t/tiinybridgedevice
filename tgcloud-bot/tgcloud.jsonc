@@ -1,5 +1,8 @@
 {
   // Telegram Serverless (tgcloud) project config
-  "name": "tiiny-bridge-serverless"
+  "name": "tiiny-bridge-serverless",
+  "schedules": [
+    { "task": "bridge_health", "cron": "* * * * *", "enabled": true }
+  ]
 }
 

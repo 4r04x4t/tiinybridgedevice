@@ -328,6 +328,9 @@ func (b *Bridge) handleTGExtendedCommand(ctx context.Context, tgClient *http.Cli
 	case strings.HasPrefix(text, "/testmodel "):
 		m := strings.TrimSpace(strings.TrimPrefix(text, "/testmodel "))
 		return b.tgLocalJSON(ctx, http.MethodPost, "/router/modeltest", map[string]any{"suite": "smoke", "models": []string{m}}), true
+	case strings.HasPrefix(text, "/research "):
+		q := strings.TrimSpace(strings.TrimPrefix(text, "/research "))
+		return b.tgLocalJSON(ctx, http.MethodPost, "/router/research", map[string]any{"query": q}), true
 	case text == "/preset list" || text == "/presets":
 		return b.tgLocalJSON(ctx, http.MethodGet, "/router/presets", nil), true
 	case strings.HasPrefix(text, "/preset use "):
@@ -403,6 +406,62 @@ func (b *Bridge) tgHandleWifiConnect(ctx context.Context, tgClient *http.Client,
 	}
 	ssid := strings.TrimSpace(parts[0])
 	res := b.tgTiinyPost(ctx, "/api/v1/sys/wifi/wifi_connect", "wifi.api.tiiny", map[string]string{"wifi_name": ssid, "password": parts[1]})
-	b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("Wi-Fi connect requested for SSID %q (password message deleted): %s", ssid, res))
+	b.sendTelegramText(ctx, tgClient, chatID, fmt.Sprintf("Wi-Fi connect requested for SSID %q (password message deleted): %s", ssid, res))
+}
+
+func (b *Bridge) tgSendTyping(ctx context.Context, tgClient *http.Client, chatID int64) {
+	if b.cfg.TGToken == "" {
+		return
+	}
+	payload, _ := json.Marshal(map[string]any{"chat_id": chatID, "action": "typing"})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("https://api.telegram.org/bot%s/sendChatAction", b.cfg.TGToken), bytes.NewReader(payload))
+	if err == nil {
+		req.Header.Set("Content-Type", "application/json")
+		if resp, err := tgClient.Do(req); err == nil {
+			_ = resp.Body.Close()
+		}
+	}
+}
+
+func (b *Bridge) tgEditMessage(ctx context.Context, tgClient *http.Client, chatID, messageID int64, text string) {
+	if b.cfg.TGToken == "" || messageID == 0 {
+		return
+	}
+	payload, _ := json.Marshal(map[string]any{"chat_id": chatID, "message_id": messageID, "text": text})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("https://api.telegram.org/bot%s/editMessageText", b.cfg.TGToken), bytes.NewReader(payload))
+	if err == nil {
+		req.Header.Set("Content-Type", "application/json")
+		if resp, err := tgClient.Do(req); err == nil {
+			_ = resp.Body.Close()
+		}
+	}
+}
+
+func (b *Bridge) tgSetMyCommands(ctx context.Context, tgClient *http.Client) {
+	if b.cfg.TGToken == "" {
+		return
+	}
+	cmds := []map[string]string{
+		{"command": "menu", "description": "Interactive quick menu"},
+		{"command": "status", "description": "Device & bridge status"},
+		{"command": "models", "description": "List installed models"},
+		{"command": "ask", "description": "Ask active model"},
+		{"command": "research", "description": "Run local deep research"},
+		{"command": "benchmark", "description": "Sequential model benchmark"},
+		{"command": "logs", "description": "Show recent bridge logs"},
+		{"command": "donate", "description": "Project repo & support"},
+	}
+	payload, _ := json.Marshal(map[string]any{"commands": cmds})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("https://api.telegram.org/bot%s/setMyCommands", b.cfg.TGToken), bytes.NewReader(payload))
+	if err == nil {
+		req.Header.Set("Content-Type", "application/json")
+		if resp, err := tgClient.Do(req); err == nil {
+			_ = resp.Body.Close()
+		}
+	}
+}
+
+func (b *Bridge) sendTelegramText(ctx context.Context, tgClient *http.Client, chatID int64, text string) {
+	b.tgSendMessage(ctx, tgClient, chatID, text)
 }
 

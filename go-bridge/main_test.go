@@ -1715,3 +1715,57 @@ func TestUnifiedModelsQuotaRerankConfigAndHeaders(t *testing.T) {
 		t.Fatalf("config export failed: %d %s", expRec.Code, expRec.Body.String())
 	}
 }
+
+func TestResearchFIMAndPWA(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/models/running":
+			_, _ = w.Write([]byte(`{"running":["m1"]}`))
+		case "/v1/chat/completions":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"c1","choices":[{"message":{"content":"return x + 1"}}],"usage":{"prompt_tokens":2,"completion_tokens":3,"total_tokens":5}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	b, err := newBridge(Config{
+		DeviceIP:       strings.TrimPrefix(srv.URL, "http://"),
+		OpenAIUpstream: srv.URL + "/v1",
+		AnthropicUp:    srv.URL,
+		OllamaUp:       srv.URL,
+		DefaultModel:   "m1",
+		OfflineMode:    true,
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+
+	// X-FIM (/v1/fim/completions)
+	fimRec := httptest.NewRecorder()
+	b.ServeHTTP(fimRec, httptest.NewRequest(http.MethodPost, "/v1/fim/completions", strings.NewReader(`{"model":"tiiny-auto","prefix":"func add(x int) int {\n  ","suffix":"\n}"}`)))
+	if fimRec.Code != http.StatusOK || !strings.Contains(fimRec.Body.String(), "return x + 1") {
+		t.Fatalf("FIM failed: %d %s", fimRec.Code, fimRec.Body.String())
+	}
+
+	// PWA manifest & sw.js (W7)
+	mRec := httptest.NewRecorder()
+	b.ServeHTTP(mRec, httptest.NewRequest(http.MethodGet, "/manifest.json", nil))
+	if mRec.Code != http.StatusOK || !strings.Contains(mRec.Body.String(), "TiinyBridge") {
+		t.Fatalf("manifest failed: %d", mRec.Code)
+	}
+	swRec := httptest.NewRecorder()
+	b.ServeHTTP(swRec, httptest.NewRequest(http.MethodGet, "/sw.js", nil))
+	if swRec.Code != http.StatusOK {
+		t.Fatalf("sw.js failed: %d", swRec.Code)
+	}
+
+	// Research job (R-RES)
+	resRec := httptest.NewRecorder()
+	b.ServeHTTP(resRec, httptest.NewRequest(http.MethodPost, "/router/research", strings.NewReader(`{"query":"test topic"}`)))
+	if resRec.Code != http.StatusAccepted {
+		t.Fatalf("research start failed: %d %s", resRec.Code, resRec.Body.String())
+	}
+}
