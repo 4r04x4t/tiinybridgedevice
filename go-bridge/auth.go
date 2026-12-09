@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 type AuthStore struct {
@@ -84,28 +85,31 @@ func (b *Bridge) loginWithPassword(ctx context.Context, password string) (int, [
 	return code, raw, nil
 }
 
-func extractClientCredential(r *http.Request) string {
-	if auth := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(strings.ToLower(auth), "bearer ") {
-		return strings.TrimSpace(auth[7:])
-	}
-	if key := strings.TrimSpace(r.Header.Get("x-api-key")); key != "" {
-		return key
-	}
-	return ""
-}
-
-// ensureAuthFromRequest exchanges a client-supplied Tiiny password (via Bearer or x-api-key)
-// for a real Tiiny auth_key when no token is loaded yet.
-func (b *Bridge) ensureAuthFromRequest(ctx context.Context, r *http.Request) {
+// ensureAuthFromRequest may use only the bridge's configured password.
+func (b *Bridge) ensureAuthFromRequest(ctx context.Context, _ *http.Request) {
 	if b.auth.Get() != "" {
 		return
 	}
-	cred := extractClientCredential(r)
-	if cred == "" || (b.cfg.BridgeToken != "" && cred == b.cfg.BridgeToken) {
-		return
+	_, _ = b.refreshTiinyAuth(ctx, "")
+}
+
+func (b *Bridge) refreshTiinyAuth(ctx context.Context, staleToken string) (bool, error) {
+	password := strings.TrimSpace(b.cfg.TiinyPassword)
+	if password == "" {
+		return false, nil
 	}
-	// Try logging in with cred as Tiiny password; if cred is already a token, login fails harmlessly.
-	_, _, _ = b.loginWithPassword(ctx, cred)
+	b.authRefreshMu.Lock()
+	defer b.authRefreshMu.Unlock()
+	current := b.auth.Get()
+	if staleToken != "" && current != "" && current != staleToken {
+		return true, nil
+	}
+	if !b.lastAuthRefresh.IsZero() && time.Since(b.lastAuthRefresh) < 30*time.Second {
+		return false, nil
+	}
+	b.lastAuthRefresh = time.Now()
+	status, _, err := b.loginWithPassword(ctx, password)
+	return err == nil && status < http.StatusBadRequest && b.auth.Get() != "", err
 }
 
 func (b *Bridge) handleAuthLogin(w http.ResponseWriter, r *http.Request) {

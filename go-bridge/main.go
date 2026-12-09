@@ -88,24 +88,26 @@ type Config struct {
 }
 
 type Bridge struct {
-	cfg          Config
-	openaiURL    *url.URL
-	anthroURL    *url.URL
-	ollamaURL    *url.URL
-	deviceURL    *url.URL
-	wifiURL      *url.URL
-	state        *TransportState
-	npuSem       chan struct{}
-	adminSem     chan struct{}
-	pullSem      chan struct{}
-	owuiMu       sync.Mutex
-	owuiKnownUp  time.Time
-	owuiStarting chan struct{}
-	tokens       *TokenStats
-	auth         *AuthStore
-	routes       *ClientRouteStore
-	authFailures *AuthFailureLimiter
-	httpClient   *http.Client
+	cfg             Config
+	openaiURL       *url.URL
+	anthroURL       *url.URL
+	ollamaURL       *url.URL
+	deviceURL       *url.URL
+	wifiURL         *url.URL
+	state           *TransportState
+	npuSem          chan struct{}
+	adminSem        chan struct{}
+	pullSem         chan struct{}
+	owuiMu          sync.Mutex
+	owuiKnownUp     time.Time
+	owuiStarting    chan struct{}
+	tokens          *TokenStats
+	auth            *AuthStore
+	routes          *ClientRouteStore
+	authFailures    *AuthFailureLimiter
+	httpClient      *http.Client
+	authRefreshMu   sync.Mutex
+	lastAuthRefresh time.Time
 }
 
 func newBridge(cfg Config) (*Bridge, error) {
@@ -442,8 +444,8 @@ func isLANOrLoopback(remoteAddr string) bool {
 
 func (b *Bridge) applyUpstreamAuth(dst *http.Request, src *http.Request) {
 	tiinyTok := b.auth.Get()
-	// If bridge has its own token AND a Tiiny token is loaded, always inject it upstream.
-	if (b.cfg.BridgeToken != "" || b.cfg.ClientTokens != "") && tiinyTok != "" {
+	// A captured/configured Tiiny token is authoritative; never forward a client credential as device auth.
+	if tiinyTok != "" {
 		dst.Header.Set("Authorization", "Bearer "+tiinyTok)
 		return
 	}
@@ -920,32 +922,51 @@ func (b *Bridge) callDevice(ctx context.Context, base *url.URL, method, path, ho
 
 func (b *Bridge) callDeviceQuery(ctx context.Context, base *url.URL, method, path, rawQuery, hostHeader string, body []byte) (int, []byte, error) {
 	targetURL := joinUpstreamURL(base, path, rawQuery)
-	var reader io.Reader
-	if body != nil {
-		reader = bytes.NewReader(body)
+	var staleToken string
+	authRefreshed := false
+	for {
+		var reader io.Reader
+		if body != nil {
+			reader = bytes.NewReader(body)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, targetURL, reader)
+		if err != nil {
+			return 0, nil, err
+		}
+		if hostHeader != "" {
+			req.Host = hostHeader
+		} else {
+			req.Host = base.Host
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		staleToken = b.auth.Get()
+		if staleToken != "" {
+			req.Header.Set("Authorization", "Bearer "+staleToken)
+		}
+		resp, err := b.httpClient.Do(req)
+		if err != nil {
+			return 0, nil, err
+		}
+		if resp.StatusCode == http.StatusUnauthorized &&
+			!authRefreshed &&
+			path != "/api/v1/account/auth" {
+			refreshed, refreshErr := b.refreshTiinyAuth(ctx, staleToken)
+			if refreshErr != nil {
+				_ = resp.Body.Close()
+				return http.StatusUnauthorized, nil, refreshErr
+			}
+			if refreshed {
+				_ = resp.Body.Close()
+				authRefreshed = true
+				continue
+			}
+		}
+		raw, readErr := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		return resp.StatusCode, raw, readErr
 	}
-	req, err := http.NewRequestWithContext(ctx, method, targetURL, reader)
-	if err != nil {
-		return 0, nil, err
-	}
-	if hostHeader != "" {
-		req.Host = hostHeader
-	} else {
-		req.Host = base.Host
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if tok := b.auth.Get(); tok != "" {
-		req.Header.Set("Authorization", "Bearer "+tok)
-	}
-	resp, err := b.httpClient.Do(req)
-	if err != nil {
-		return 0, nil, err
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(resp.Body)
-	return resp.StatusCode, raw, err
 }
 
 func (b *Bridge) effectiveTarget(logicalBase *url.URL, reqPath string, rawQuery string) (string, string) {
@@ -1275,6 +1296,7 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 	}
 
 	var resp *http.Response
+	authRefreshed := false
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		var bodyReader io.Reader
 		if isLargeUpload {
@@ -1312,6 +1334,24 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
 			return
+		}
+
+		if resp.StatusCode == http.StatusUnauthorized && authKind == "tiiny" && !authRefreshed {
+			staleToken := b.auth.Get()
+			refreshed, refreshErr := b.refreshTiinyAuth(r.Context(), staleToken)
+			if refreshErr != nil {
+				_ = resp.Body.Close()
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadGateway)
+				_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(refreshErr.Error())))
+				return
+			}
+			if refreshed {
+				_ = resp.Body.Close()
+				authRefreshed = true
+				attempt--
+				continue
+			}
 		}
 
 		// Tiiny returns 529 when the model is still loading; wait Retry-After and retry transparently.
@@ -1534,6 +1574,7 @@ func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, 
 	chatBytes, _ := json.Marshal(chatReq)
 
 	var resp *http.Response
+	authRefreshed := false
 	for attempt := 1; attempt <= 3; attempt++ {
 		upReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(chatBytes))
 		if err != nil {
@@ -1553,6 +1594,23 @@ func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, 
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
 			return
+		}
+		if resp.StatusCode == http.StatusUnauthorized && authKind == "tiiny" && !authRefreshed {
+			staleToken := b.auth.Get()
+			refreshed, refreshErr := b.refreshTiinyAuth(r.Context(), staleToken)
+			if refreshErr != nil {
+				_ = resp.Body.Close()
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadGateway)
+				_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(refreshErr.Error())))
+				return
+			}
+			if refreshed {
+				_ = resp.Body.Close()
+				authRefreshed = true
+				attempt--
+				continue
+			}
 		}
 		if resp.StatusCode == 529 && attempt < 3 {
 			delay := parseRetryAfter(resp.Header.Get("Retry-After"))
