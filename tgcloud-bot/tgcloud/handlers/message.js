@@ -1,6 +1,6 @@
 import { api, db } from 'sdk';
 import { chatHistory } from '../schema.js';
-import { DEFAULT_MODEL, callBridge, isUserWhitelisted } from '../lib/bridge.js';
+import { DEFAULT_MODEL, callBridge, isUserWhitelisted, setupBridge } from '../lib/bridge.js';
 
 async function sendReply(chatId, text) {
   const limit = 4000;
@@ -25,6 +25,16 @@ export default async function (message) {
   }
 
   try {
+    if (text === '/setup' || text.startsWith('/setup ')) {
+      const fields = text.split(/\s+/);
+      if (fields.length !== 3) {
+        await sendReply(chatId, 'Usage: /setup <https-url> <token>');
+        return;
+      }
+      await setupBridge(fields[1], fields[2]);
+      await sendReply(chatId, 'Bridge URL and token saved to kv.');
+      return;
+    }
     if (text === '/status') {
       const data = await callBridge('/health');
       await sendReply(chatId, JSON.stringify(data, null, 2));

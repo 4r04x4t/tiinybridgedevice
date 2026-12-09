@@ -1,11 +1,7 @@
-import { db, fetch } from 'sdk';
+import { db, fetch, kv } from 'sdk';
 import { eq } from 'sdk/db';
 import { allowedUsers } from '../schema.js';
 
-// Fill these in before running `npx tgcloud push`:
-// BRIDGE_URL must be an HTTPS tunnel URL pointing to tiiny-bridge (e.g. Cloudflare Tunnel or Tailscale Funnel).
-export const BRIDGE_URL = 'https://your-tiiny-bridge-tunnel.example.com';
-export const BRIDGE_AUTH_TOKEN = 'CHANGE_ME_BRIDGE_AUTH_TOKEN';
 export const DEFAULT_MODEL = '';
 
 // Default-deny whitelist: add your numeric Telegram user ID(s) here (or insert rows into `allowed_users`).
@@ -27,15 +23,22 @@ export async function isUserWhitelisted(userId) {
 }
 
 export async function callBridge(path, method = 'GET', body = null) {
+  const [url, token] = await Promise.all([
+    kv.get('bridge_url'),
+    kv.get('bridge_auth_token'),
+  ]);
+  if (!url || !token) {
+    throw new Error('Bridge is not configured; run /setup <https-url> <token>.');
+  }
   const headers = {
-    Authorization: `Bearer ${BRIDGE_AUTH_TOKEN}`,
+    Authorization: `Bearer ${token}`,
   };
   const init = { method, headers };
   if (body !== null) {
     headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(body);
   }
-  const res = await fetch(`${BRIDGE_URL}${path}`, init);
+  const res = await fetch(`${String(url).replace(/\/+$/, '')}${path}`, init);
   const text = await res.text();
   if (!res.ok) {
     throw new Error(`Bridge HTTP ${res.status}: ${text}`);
@@ -45,5 +48,24 @@ export async function callBridge(path, method = 'GET', body = null) {
   } catch {
     return text;
   }
+}
+
+export async function setupBridge(rawURL, token) {
+  let parsed;
+  try {
+    parsed = new URL(rawURL);
+  } catch {
+    throw new Error('Invalid bridge URL.');
+  }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+    throw new Error('Bridge URL must be HTTPS and must not contain credentials.');
+  }
+  if (!token.trim()) {
+    throw new Error('Bridge token is required.');
+  }
+  await Promise.all([
+    kv.set('bridge_url', parsed.toString().replace(/\/+$/, '')),
+    kv.set('bridge_auth_token', token.trim()),
+  ]);
 }
 
