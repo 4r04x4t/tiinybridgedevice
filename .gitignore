@@ -2,6 +2,10 @@
 __pycache__/
 *.pyc
 *.env
+secrets.env
+*.key
+*.pem
+state.json
 go-bridge/tiiny-bridge
 go-bridge/tiiny-bridge-*
 go-bridge/dist/

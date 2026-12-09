@@ -1443,7 +1443,7 @@ func TestExampleConfigsContainNoLiveSecrets(t *testing.T) {
 		"../go-bridge/tiiny-bridge.service",
 		"../go-bridge/tiiny-discovery.md",
 	}
-	forbidden := []string{"admin@localhost", "diagnostic_probe", "BEGIN RSA PRIVATE KEY", "BEGIN OPENSSH PRIVATE KEY", "ghp_", "xoxb-"}
+	forbidden := []string{"admin@" + "localhost", "diagnostic_" + "probe", "BEGIN " + "RSA PRIVATE KEY", "BEGIN " + "OPENSSH PRIVATE KEY", "ghp" + "_", "xoxb" + "-"}
 	for _, p := range paths {
 		raw, err := os.ReadFile(p)
 		if err != nil {
