@@ -687,6 +687,17 @@ func (b *Bridge) handleWebAppPortProxy(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(`{"error":"invalid_port","message":"Use /webapp/<port>/..."}`)))
 		return
 	}
+	if port == 9891 || fmt.Sprintf("%d", port) == b.ollamaPort() {
+		recordAudit(r, "openwebui_proxy_block", "denied", r.URL.Path)
+		writeJSON(w, http.StatusForbidden, map[string]any{
+			"error": map[string]any{
+				"message": "OpenWebUI (:9891) is a private backend of the bridge",
+				"type":    "permission_error",
+				"code":    "openwebui_private",
+			},
+		})
+		return
+	}
 	active := b.activeDeviceURL()
 	if active == nil {
 		w.Header().Set("Content-Type", "application/json")
@@ -1262,23 +1273,30 @@ func (b *Bridge) handleRouterClientConfig(w http.ResponseWriter, r *http.Request
 	switch client {
 	case "codex":
 		filename = "config.toml"
+		mode := strings.ToLower(strings.TrimSpace(q.Get("mode")))
+		fastModel := b.cfg.HelperModel
+		if fastModel == "" {
+			fastModel = model
+		}
 		var sb strings.Builder
-		fmt.Fprintf(&sb, "model = %q\n", model)
-		fmt.Fprintf(&sb, "model_provider = %q\n", providerID)
-		fmt.Fprintf(&sb, "model_context_window = %d\n", prof.ContextWindow)
-		fmt.Fprintf(&sb, "model_auto_compact_token_limit = %d\n", prof.AutoCompactLimit)
-		fmt.Fprintf(&sb, "tool_output_token_limit = %d\n", prof.ToolOutputLimit)
-		if prof.ReasoningEffort != "" {
-			fmt.Fprintf(&sb, "model_reasoning_effort = %q\n", prof.ReasoningEffort)
-		}
-		if prof.ReasoningSummary != "" {
-			fmt.Fprintf(&sb, "model_reasoning_summary = %q\n", prof.ReasoningSummary)
-		}
-		if approvalPolicy != "" {
-			fmt.Fprintf(&sb, "approval_policy = %q\n", approvalPolicy)
-		}
-		if sandboxMode != "" {
-			fmt.Fprintf(&sb, "sandbox_mode = %q\n", sandboxMode)
+		if mode != "profile" {
+			fmt.Fprintf(&sb, "model = %q\n", model)
+			fmt.Fprintf(&sb, "model_provider = %q\n", providerID)
+			fmt.Fprintf(&sb, "model_context_window = %d\n", prof.ContextWindow)
+			fmt.Fprintf(&sb, "model_auto_compact_token_limit = %d\n", prof.AutoCompactLimit)
+			fmt.Fprintf(&sb, "tool_output_token_limit = %d\n", prof.ToolOutputLimit)
+			if prof.ReasoningEffort != "" {
+				fmt.Fprintf(&sb, "model_reasoning_effort = %q\n", prof.ReasoningEffort)
+			}
+			if prof.ReasoningSummary != "" {
+				fmt.Fprintf(&sb, "model_reasoning_summary = %q\n", prof.ReasoningSummary)
+			}
+			if approvalPolicy != "" {
+				fmt.Fprintf(&sb, "approval_policy = %q\n", approvalPolicy)
+			}
+			if sandboxMode != "" {
+				fmt.Fprintf(&sb, "sandbox_mode = %q\n", sandboxMode)
+			}
 		}
 		fmt.Fprintf(&sb, "\n[model_providers.%s]\n", providerID)
 		fmt.Fprintf(&sb, "base_url = %q\n", baseOrigin+openAIPath)
@@ -1287,25 +1305,50 @@ func (b *Bridge) handleRouterClientConfig(w http.ResponseWriter, r *http.Request
 		}
 		fmt.Fprintf(&sb, "name = %q\n", providerName)
 		fmt.Fprintf(&sb, "wire_api = %q\n", wireAPI)
-		for _, proj := range strings.Split(trustedProjects, ",") {
-			p := strings.TrimSpace(proj)
-			if p != "" {
-				fmt.Fprintf(&sb, "\n[projects.%q]\ntrust_level = \"trusted\"\n", p)
+		if mode != "profile" {
+			for _, proj := range strings.Split(trustedProjects, ",") {
+				p := strings.TrimSpace(proj)
+				if p != "" {
+					fmt.Fprintf(&sb, "\n[projects.%q]\ntrust_level = \"trusted\"\n", p)
+				}
 			}
+			fmt.Fprintf(&sb, "\n[sandbox_workspace_write]\nnetwork_access = %v\n", netAccess)
 		}
-		fmt.Fprintf(&sb, "\n[sandbox_workspace_write]\nnetwork_access = %v\n", netAccess)
 		if includeMCP {
 			fmt.Fprintf(&sb, "\n[mcp_servers.tiiny-bridge]\nurl = %q\n", baseOrigin+"/mcp")
 		}
+		fmt.Fprintf(&sb, "\n# Temporary local profiles (codex --profile tiiny / codex --profile tiiny-fast):\n# Optional shell aliases: alias codex-local='codex --profile tiiny'  alias codex-cloud='codex'\n[profiles.tiiny]\nmodel = %q\nmodel_provider = %q\n\n[profiles.tiiny-fast]\nmodel = %q\nmodel_provider = %q\n",
+			model, providerID, fastModel, providerID)
 		cfgText = sb.String()
 	case "claude":
-		filename = "claude-tiiny.sh"
-		keyRef := "tiiny"
+		filename = "tiiny.json"
+		keyRef := "${TIINY_BRIDGE_TOKEN}"
 		if envKey != "" {
-			keyRef = fmt.Sprintf("${%s:-tiiny}", envKey)
+			keyRef = fmt.Sprintf("${%s}", envKey)
 		}
-		cfgText = fmt.Sprintf("export ANTHROPIC_BASE_URL=%q\nexport ANTHROPIC_API_KEY=%q\nexport ANTHROPIC_MODEL=%q\nexport CLAUDE_CODE_MAX_OUTPUT_TOKENS=%d\n",
-			baseOrigin+"/anthropic", keyRef, model, prof.MaxOutputTokens)
+		haikuModel := b.cfg.HelperModel
+		if haikuModel == "" {
+			haikuModel = model
+		}
+		settingsObj := map[string]any{
+			"_comment": "Unsupported by Anthropic: Mode A fully-local Claude Code profile. Launch with: claude --settings ~/.claude/tiiny.json",
+			"env": map[string]any{
+				"ANTHROPIC_BASE_URL":                       baseOrigin + "/anthropic",
+				"ANTHROPIC_AUTH_TOKEN":                     keyRef,
+				"ANTHROPIC_MODEL":                          model,
+				"ANTHROPIC_DEFAULT_OPUS_MODEL":             model,
+				"ANTHROPIC_DEFAULT_SONNET_MODEL":           model,
+				"ANTHROPIC_DEFAULT_HAIKU_MODEL":            haikuModel,
+				"CLAUDE_CODE_MAX_OUTPUT_TOKENS":            fmt.Sprintf("%d", prof.MaxOutputTokens),
+				"CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS":   "1",
+				"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+				"DISABLE_PROMPT_CACHING":                   "1",
+				"CLAUDE_CODE_DISABLE_THINKING":             "1",
+				"CLAUDE_CODE_ATTRIBUTION_HEADER":           "0",
+			},
+		}
+		bObj, _ := json.MarshalIndent(settingsObj, "", "  ")
+		cfgText = string(bObj) + "\n"
 	case "opencode":
 		filename = "opencode.json"
 		apiKeyVal := "tiiny"
@@ -1362,7 +1405,71 @@ base_url: %s/v1
 api_key: tiiny
 model: %s
 `, baseOrigin, model)
-	case "obsidian", "continue", "zed", "aider", "kali", "blackarch":
+	case "aider":
+		filename = ".aider.conf.yml"
+		weak := b.cfg.HelperModel
+		if weak == "" {
+			weak = model
+		}
+		cfgText = fmt.Sprintf("# Aider config (use --weak-model for local commits/summaries)\nopenai-api-base: %s/v1\nopenai-api-key: ${TIINY_BRIDGE_TOKEN}\nmodel: openai/%s\nweak-model: openai/%s\n", baseOrigin, model, weak)
+	case "cline", "roo":
+		filename = client + "-tiiny.json"
+		bObj, _ := json.MarshalIndent(map[string]any{
+			"apiProvider":       "openai",
+			"openAiBaseUrl":     baseOrigin + "/v1",
+			"openAiModelId":     model,
+			"openAiApiKey":      "${TIINY_BRIDGE_TOKEN}",
+			"planActSeparate":   true,
+			"recommended_split": "Plan on cloud, Act on local Tiiny",
+		}, "", "  ")
+		cfgText = string(bObj) + "\n"
+	case "continue":
+		filename = "continue-tiiny.json"
+		fim := b.cfg.HelperModel
+		if fim == "" {
+			fim = model
+		}
+		bObj, _ := json.MarshalIndent(map[string]any{
+			"models": []map[string]any{
+				{"title": "Tiiny Local Chat", "provider": "openai", "apiBase": baseOrigin + "/v1", "model": model, "apiKey": "${TIINY_BRIDGE_TOKEN}", "roles": []string{"chat", "edit", "apply"}},
+			},
+			"tabAutocompleteModel": map[string]any{
+				"title": "Tiiny Local FIM", "provider": "openai", "apiBase": baseOrigin + "/v1", "model": fim, "apiKey": "${TIINY_BRIDGE_TOKEN}",
+			},
+		}, "", "  ")
+		cfgText = string(bObj) + "\n"
+	case "zed":
+		filename = "zed-settings.json"
+		bObj, _ := json.MarshalIndent(map[string]any{
+			"language_models": map[string]any{
+				"openai": map[string]any{"api_url": baseOrigin + "/v1", "available_models": []map[string]any{{"name": model, "max_tokens": prof.ContextWindow}}},
+				"ollama": map[string]any{"api_url": baseOrigin + "/ollama"},
+			},
+		}, "", "  ")
+		cfgText = string(bObj) + "\n"
+	case "copilot":
+		filename = "vscode-copilot-byok.json"
+		bObj, _ := json.MarshalIndent(map[string]any{
+			"github.copilot.chat.byok.ollamaEndpoint": baseOrigin + "/ollama",
+			"model": model,
+		}, "", "  ")
+		cfgText = string(bObj) + "\n"
+	case "goose":
+		filename = "goose-profiles.yaml"
+		cfgText = fmt.Sprintf("default:\n  provider: openai\n  processor: %s\n  openai_host: %s\n  openai_api_key: ${TIINY_BRIDGE_TOKEN}\n", model, baseOrigin+"/v1")
+	case "gemini-cli", "cursor":
+		filename = client + "-mcp.json"
+		bObj, _ := json.MarshalIndent(map[string]any{
+			"_note": "Use MCP delegation (T-AG-4) with tiiny-bridge --mcp-stdio",
+			"mcpServers": map[string]any{
+				"tiiny-bridge": map[string]any{
+					"command": "tiiny-bridge",
+					"args":    []string{"--mcp-stdio", "--mcp-url", baseOrigin + "/mcp"},
+				},
+			},
+		}, "", "  ")
+		cfgText = string(bObj) + "\n"
+	case "obsidian", "kali", "blackarch":
 		filename = client + "-tiiny.json"
 		bObj, _ := json.MarshalIndent(map[string]any{
 			"provider": "openai",
@@ -1372,7 +1479,7 @@ model: %s
 		}, "", "  ")
 		cfgText = string(bObj) + "\n"
 	default:
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unsupported client (use codex|claude|opencode|mcp|tiiny-desktop|home-assistant|obsidian|continue|zed|aider|kali|blackarch)"})
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unsupported client (use codex|claude|opencode|aider|cline|roo|continue|zed|copilot|goose|gemini-cli|cursor|mcp|tiiny-desktop|home-assistant|obsidian|kali|blackarch)"})
 		return
 	}
 

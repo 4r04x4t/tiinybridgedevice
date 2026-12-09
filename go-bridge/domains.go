@@ -50,7 +50,7 @@ func trimOptionalPrefix(path, prefix string) string {
 func (b *Bridge) tryDispatchByHost(w http.ResponseWriter, r *http.Request, start time.Time) bool {
 	switch classifyHostProtocol(r.Host) {
 	case "anthropic":
-		b.proxyWithHost(w, r, b.anthroURL, b.anthroURL.Host, trimOptionalPrefix(r.URL.Path, "/anthropic"), start)
+		b.handleAnthropicRoute(w, r, trimOptionalPrefix(r.URL.Path, "/anthropic"), start)
 		return true
 	case "ollama":
 		b.proxyWithHost(w, r, b.ollamaURL, b.ollamaURL.Host, trimOptionalPrefix(r.URL.Path, "/ollama"), start)

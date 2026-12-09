@@ -1,10 +1,16 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -192,4 +198,736 @@ func copyAndFlush(dst http.ResponseWriter, src io.Reader) (int64, error) {
 			return total, err
 		}
 	}
+}
+
+func (b *Bridge) handleAnthropicRoute(w http.ResponseWriter, r *http.Request, trimmed string, start time.Time) {
+	switch {
+	case trimmed == "/v1/messages" && r.Method == http.MethodPost:
+		b.handleAnthropicMessages(w, r, start)
+	case trimmed == "/v1/messages/count_tokens" && r.Method == http.MethodPost:
+		b.handleAnthropicCountTokens(w, r)
+	case trimmed == "/v1/models" && r.Method == http.MethodGet:
+		b.handleAnthropicModels(w, r)
+	case trimmed == "/api/hello" && r.Method == http.MethodHead:
+		w.WriteHeader(http.StatusOK)
+	default:
+		b.proxyWithHost(w, r, b.anthroURL, b.anthroURL.Host, trimmed, start)
+	}
+}
+
+func writeAnthropicError(w http.ResponseWriter, status int, errType, msg string, retryAfterSec int) {
+	if retryAfterSec > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfterSec))
+	}
+	writeJSON(w, status, map[string]any{
+		"type": "error",
+		"error": map[string]any{
+			"type":    errType,
+			"message": msg,
+		},
+	})
+}
+
+func extractAnthropicSystem(raw any) string {
+	switch s := raw.(type) {
+	case string:
+		return s
+	case []any:
+		var parts []string
+		for _, item := range s {
+			if m, ok := item.(map[string]any); ok {
+				if txt, _ := m["text"].(string); txt != "" {
+					parts = append(parts, txt)
+				}
+			}
+		}
+		return strings.Join(parts, "\n")
+	default:
+		return ""
+	}
+}
+
+func convertAnthropicMessagesToOpenAI(system any, msgs []any) []map[string]any {
+	var out []map[string]any
+	if sys := extractAnthropicSystem(system); strings.TrimSpace(sys) != "" {
+		out = append(out, map[string]any{"role": "system", "content": sys})
+	}
+	for _, item := range msgs {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		role, _ := m["role"].(string)
+		switch c := m["content"].(type) {
+		case string:
+			out = append(out, map[string]any{"role": role, "content": c})
+		case []any:
+			out = append(out, convertAnthropicBlocks(role, c)...)
+		}
+	}
+	return out
+}
+
+func convertAnthropicBlocks(role string, blocks []any) []map[string]any {
+	var out []map[string]any
+	var textParts []string
+	var contentParts []map[string]any
+	var toolCalls []map[string]any
+	hasImage := false
+
+	for _, raw := range blocks {
+		blk, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		bType, _ := blk["type"].(string)
+		switch bType {
+		case "text":
+			txt, _ := blk["text"].(string)
+			textParts = append(textParts, txt)
+			contentParts = append(contentParts, map[string]any{"type": "text", "text": txt})
+		case "image":
+			if src, ok := blk["source"].(map[string]any); ok {
+				mt, _ := src["media_type"].(string)
+				data, _ := src["data"].(string)
+				if mt != "" && data != "" {
+					hasImage = true
+					contentParts = append(contentParts, map[string]any{
+						"type":      "image_url",
+						"image_url": map[string]any{"url": "data:" + mt + ";base64," + data},
+					})
+				}
+			}
+		case "tool_use":
+			id, _ := blk["id"].(string)
+			name, _ := blk["name"].(string)
+			argBytes, _ := json.Marshal(blk["input"])
+			toolCalls = append(toolCalls, map[string]any{
+				"id":   id,
+				"type": "function",
+				"function": map[string]any{
+					"name":      name,
+					"arguments": string(argBytes),
+				},
+			})
+		case "tool_result":
+			id, _ := blk["tool_use_id"].(string)
+			resText := extractAnthropicSystem(blk["content"])
+			if resText == "" {
+				if rawBytes, err := json.Marshal(blk["content"]); err == nil {
+					resText = string(rawBytes)
+				}
+			}
+			out = append(out, map[string]any{
+				"role":         "tool",
+				"tool_call_id": id,
+				"content":      resText,
+			})
+		}
+	}
+
+	if hasImage || len(textParts) > 0 || len(toolCalls) > 0 {
+		msg := map[string]any{"role": role}
+		if hasImage {
+			msg["content"] = contentParts
+		} else {
+			msg["content"] = strings.Join(textParts, "\n")
+		}
+		if len(toolCalls) > 0 {
+			msg["tool_calls"] = toolCalls
+		}
+		out = append([]map[string]any{msg}, out...)
+	}
+	return out
+}
+
+func convertAnthropicToolsToOpenAI(tools []any) []map[string]any {
+	var out []map[string]any
+	for _, raw := range tools {
+		tm, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		name, _ := tm["name"].(string)
+		if name == "" {
+			continue
+		}
+		fn := map[string]any{"name": name}
+		if desc, _ := tm["description"].(string); desc != "" {
+			fn["description"] = desc
+		}
+		if schema, ok := tm["input_schema"]; ok {
+			fn["parameters"] = schema
+		}
+		out = append(out, map[string]any{"type": "function", "function": fn})
+	}
+	return out
+}
+
+func anthropicToOpenAIRequest(reqMap map[string]any, model string) map[string]any {
+	msgsRaw, _ := reqMap["messages"].([]any)
+	oai := map[string]any{
+		"model":    model,
+		"messages": convertAnthropicMessagesToOpenAI(reqMap["system"], msgsRaw),
+	}
+	if stream, ok := reqMap["stream"].(bool); ok {
+		oai["stream"] = stream
+	}
+	if mt := int(int64FromAny(reqMap["max_tokens"])); mt > 0 {
+		oai["max_tokens"] = mt
+	}
+	if temp, ok := reqMap["temperature"]; ok {
+		oai["temperature"] = temp
+	}
+	if stops, ok := reqMap["stop_sequences"]; ok {
+		oai["stop"] = stops
+	}
+	if toolsRaw, ok := reqMap["tools"].([]any); ok && len(toolsRaw) > 0 {
+		oai["tools"] = convertAnthropicToolsToOpenAI(toolsRaw)
+	}
+	if tc, ok := reqMap["tool_choice"].(map[string]any); ok {
+		switch tc["type"] {
+		case "auto":
+			oai["tool_choice"] = "auto"
+		case "any":
+			oai["tool_choice"] = "required"
+		case "tool":
+			if name, _ := tc["name"].(string); name != "" {
+				oai["tool_choice"] = map[string]any{"type": "function", "function": map[string]any{"name": name}}
+			}
+		}
+	}
+	return oai
+}
+
+func (b *Bridge) applyAnthropicContextGuard(oai map[string]any) (int, error) {
+	maxCtxChars := b.cfg.MaxContextChars
+	if maxCtxChars <= 0 {
+		maxCtxChars = 128000
+	}
+	raw, _ := json.Marshal(oai["messages"])
+	if len(raw) <= maxCtxChars {
+		return estimateTokenCount(string(raw)), nil
+	}
+	msgs, _ := oai["messages"].([]map[string]any)
+	if len(msgs) > 5 {
+		var compacted []map[string]any
+		if msgs[0]["role"] == "system" {
+			compacted = append(compacted, msgs[0])
+		}
+		tail := msgs[len(msgs)-4:]
+		compacted = append(compacted, tail...)
+		oai["messages"] = compacted
+		raw2, _ := json.Marshal(compacted)
+		if len(raw2) <= maxCtxChars {
+			return estimateTokenCount(string(raw2)), nil
+		}
+	}
+	return estimateTokenCount(string(raw)), fmt.Errorf("prompt exceeds local model context window (%d chars); please run /compact", maxCtxChars)
+}
+
+func readLimitedJSONBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 4*1024*1024))
+	if err != nil {
+		writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", "failed to read request body", 0)
+		return nil, false
+	}
+	return body, true
+}
+
+func (b *Bridge) handleAnthropicMessages(w http.ResponseWriter, r *http.Request, start time.Time) {
+	body, ok := readLimitedJSONBody(w, r)
+	if !ok {
+		return
+	}
+	var reqMap map[string]any
+	if err := json.Unmarshal(body, &reqMap); err != nil {
+		writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", "invalid JSON body", 0)
+		return
+	}
+	if _, hasMsgs := reqMap["messages"]; !hasMsgs && b.anthroURL != nil {
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		b.proxyWithHost(w, r, b.anthroURL, b.anthroURL.Host, "/v1/messages", start)
+		return
+	}
+
+	model := b.resolveSmartModel(w, reqMap)
+	if hasSubscriptionOAuthToken(r) {
+		writeAnthropicError(w, http.StatusForbidden, "permission_error", "claude.ai subscription OAuth tokens are never proxied; use an Anthropic API key in bridge secrets", 0)
+		return
+	}
+	if isCloudClaudeModel(model) {
+		b.handleAnthropicCloudPassthrough(w, r, body, model)
+		return
+	}
+	if agentName, isAgent := parseTiinyAgentModel(model); isAgent {
+		task := extractLastUserMessage(reqMap)
+		trace, _ := b.runAgentLoop(r.Context(), agentName, task, "", w.Header().Get("X-Tiiny-Request-Id"), nil)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"id":          trace.ID,
+			"type":        "message",
+			"role":        "assistant",
+			"model":       "tiiny-agent:" + agentName,
+			"content":     []map[string]any{{"type": "text", "text": trace.Result}},
+			"stop_reason": "end_turn",
+			"usage":       map[string]any{"input_tokens": 1, "output_tokens": trace.TotalTokens},
+		})
+		return
+	}
+	if model == "" {
+		model = b.tgPickModel(r.Context())
+	}
+	if model == "" {
+		model = b.cfg.DefaultModel
+	}
+	if model == "" {
+		writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", "model is required", 0)
+		return
+	}
+
+	oai := anthropicToOpenAIRequest(reqMap, model)
+	inTokens, err := b.applyAnthropicContextGuard(oai)
+	if err != nil {
+		writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", err.Error(), 0)
+		return
+	}
+
+	targetURL, targetHost, authKind := b.resolveInferenceTarget(model, "/v1/chat/completions")
+	if targetURL == "" {
+		targetURL, targetHost = b.effectiveTarget(b.openaiURL, "/v1/chat/completions", "")
+		authKind = "tiiny"
+	}
+	if targetURL == "" {
+		writeAnthropicError(w, http.StatusBadGateway, "api_error", "no inference upstream configured", 0)
+		return
+	}
+	if authKind == "tiiny" && !b.cfg.OfflineMode {
+		b.ensureModelRunning(r.Context(), model)
+	}
+	release, ok := b.acquireInferenceSlot(r.Context())
+	if !ok {
+		writeAnthropicError(w, http.StatusServiceUnavailable, "overloaded_error", "inference queue busy; retry shortly", 5)
+		return
+	}
+	defer release()
+
+	oaiBody, _ := json.Marshal(oai)
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(oaiBody))
+	if err != nil {
+		writeAnthropicError(w, http.StatusBadGateway, "api_error", err.Error(), 0)
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if targetHost != "" {
+		req.Host = targetHost
+	}
+	b.applyTargetAuth(req, r, authKind)
+
+	resp, err := b.httpClient.Do(req)
+	if err != nil {
+		writeAnthropicError(w, http.StatusBadGateway, "api_error", err.Error(), 2)
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == 529 || resp.StatusCode == http.StatusTooManyRequests {
+		writeAnthropicError(w, resp.StatusCode, "overloaded_error", "upstream overloaded", 5)
+		return
+	}
+	if resp.StatusCode >= 400 {
+		rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+		writeAnthropicError(w, resp.StatusCode, "api_error", string(rawErr), 0)
+		return
+	}
+
+	if stream, _ := oai["stream"].(bool); stream {
+		b.streamOpenAIToAnthropicSSE(w, resp.Body, model, inTokens)
+		return
+	}
+	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	if err != nil {
+		writeAnthropicError(w, http.StatusBadGateway, "api_error", err.Error(), 0)
+		return
+	}
+	b.tokens.RecordUsageFromBytes(rawResp)
+	writeJSON(w, http.StatusOK, openAIRespToAnthropic(rawResp, model, inTokens))
+}
+
+func mapStopReason(finish string) string {
+	switch finish {
+	case "tool_calls":
+		return "tool_use"
+	case "length":
+		return "max_tokens"
+	default:
+		return "end_turn"
+	}
+}
+
+func openAIRespToAnthropic(raw []byte, model string, fallbackInTokens int) map[string]any {
+	var parsed struct {
+		ID      string `json:"id"`
+		Choices []struct {
+			FinishReason string `json:"finish_reason"`
+			Message      struct {
+				Content   string `json:"content"`
+				ToolCalls []struct {
+					ID       string `json:"id"`
+					Function struct {
+						Name      string `json:"name"`
+						Arguments string `json:"arguments"`
+					} `json:"function"`
+				} `json:"tool_calls"`
+			} `json:"message"`
+		} `json:"choices"`
+		Usage struct {
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
+		} `json:"usage"`
+	}
+	_ = json.Unmarshal(raw, &parsed)
+
+	var content []map[string]any
+	stopReason := "end_turn"
+	if len(parsed.Choices) > 0 {
+		ch := parsed.Choices[0]
+		stopReason = mapStopReason(ch.FinishReason)
+		if ch.Message.Content != "" {
+			content = append(content, map[string]any{"type": "text", "text": ch.Message.Content})
+		}
+		for _, tc := range ch.Message.ToolCalls {
+			var inputObj any = map[string]any{}
+			if tc.Function.Arguments != "" {
+				_ = json.Unmarshal([]byte(tc.Function.Arguments), &inputObj)
+			}
+			content = append(content, map[string]any{
+				"type":  "tool_use",
+				"id":    tc.ID,
+				"name":  tc.Function.Name,
+				"input": inputObj,
+			})
+		}
+	}
+	if len(content) == 0 {
+		content = append(content, map[string]any{"type": "text", "text": ""})
+	}
+	inTok := parsed.Usage.PromptTokens
+	if inTok == 0 {
+		inTok = fallbackInTokens
+	}
+	outTok := parsed.Usage.CompletionTokens
+	if outTok == 0 {
+		outTok = 1
+	}
+	msgID := parsed.ID
+	if msgID == "" {
+		msgID = fmt.Sprintf("msg_%d", time.Now().UnixNano())
+	}
+	return map[string]any{
+		"id":            msgID,
+		"type":          "message",
+		"role":          "assistant",
+		"model":         model,
+		"content":       content,
+		"stop_reason":   stopReason,
+		"stop_sequence": nil,
+		"usage": map[string]any{
+			"input_tokens":  inTok,
+			"output_tokens": outTok,
+		},
+	}
+}
+
+func writeSSEEvent(w http.ResponseWriter, flusher http.Flusher, event string, payload any) {
+	b, _ := json.Marshal(payload)
+	_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, string(b))
+	if flusher != nil {
+		flusher.Flush()
+	}
+}
+
+func (b *Bridge) streamOpenAIToAnthropicSSE(w http.ResponseWriter, body io.Reader, model string, inTokens int) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.WriteHeader(http.StatusOK)
+	flusher, _ := w.(http.Flusher)
+
+	msgID := fmt.Sprintf("msg_%d", time.Now().UnixNano())
+	writeSSEEvent(w, flusher, "message_start", map[string]any{
+		"type": "message_start",
+		"message": map[string]any{
+			"id":            msgID,
+			"type":          "message",
+			"role":          "assistant",
+			"model":         model,
+			"content":       []any{},
+			"stop_reason":   nil,
+			"stop_sequence": nil,
+			"usage":         map[string]any{"input_tokens": inTokens, "output_tokens": 0},
+		},
+	})
+	writeSSEEvent(w, flusher, "ping", map[string]any{"type": "ping"})
+
+	textOpen := false
+	nextIdx := 0
+	toolIdx := make(map[int]int)
+	stopReason := "end_turn"
+	outChars := 0
+
+	scanner := bufio.NewScanner(body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if data == "[DONE]" {
+			break
+		}
+		var chunk struct {
+			Choices []struct {
+				FinishReason string `json:"finish_reason"`
+				Delta        struct {
+					Content   string `json:"content"`
+					ToolCalls []struct {
+						Index    int    `json:"index"`
+						ID       string `json:"id"`
+						Function struct {
+							Name      string `json:"name"`
+							Arguments string `json:"arguments"`
+						} `json:"function"`
+					} `json:"tool_calls"`
+				} `json:"delta"`
+			} `json:"choices"`
+		}
+		if json.Unmarshal([]byte(data), &chunk) != nil || len(chunk.Choices) == 0 {
+			continue
+		}
+		ch := chunk.Choices[0]
+		if ch.FinishReason != "" {
+			stopReason = mapStopReason(ch.FinishReason)
+		}
+		if ch.Delta.Content != "" {
+			if !textOpen {
+				writeSSEEvent(w, flusher, "content_block_start", map[string]any{
+					"type":          "content_block_start",
+					"index":         nextIdx,
+					"content_block": map[string]any{"type": "text", "text": ""},
+				})
+				textOpen = true
+				nextIdx++
+			}
+			outChars += len(ch.Delta.Content)
+			writeSSEEvent(w, flusher, "content_block_delta", map[string]any{
+				"type":  "content_block_delta",
+				"index": 0,
+				"delta": map[string]any{"type": "text_delta", "text": ch.Delta.Content},
+			})
+		}
+		for _, tc := range ch.Delta.ToolCalls {
+			if textOpen {
+				writeSSEEvent(w, flusher, "content_block_stop", map[string]any{"type": "content_block_stop", "index": 0})
+				textOpen = false
+			}
+			blockIdx, exists := toolIdx[tc.Index]
+			if !exists {
+				blockIdx = nextIdx
+				nextIdx++
+				toolIdx[tc.Index] = blockIdx
+				id := tc.ID
+				if id == "" {
+					id = fmt.Sprintf("toolu_%d_%d", time.Now().UnixNano(), tc.Index)
+				}
+				writeSSEEvent(w, flusher, "content_block_start", map[string]any{
+					"type":  "content_block_start",
+					"index": blockIdx,
+					"content_block": map[string]any{
+						"type":  "tool_use",
+						"id":    id,
+						"name":  tc.Function.Name,
+						"input": map[string]any{},
+					},
+				})
+			}
+			if tc.Function.Arguments != "" {
+				outChars += len(tc.Function.Arguments)
+				writeSSEEvent(w, flusher, "content_block_delta", map[string]any{
+					"type":  "content_block_delta",
+					"index": blockIdx,
+					"delta": map[string]any{"type": "input_json_delta", "partial_json": tc.Function.Arguments},
+				})
+			}
+		}
+	}
+
+	if textOpen {
+		writeSSEEvent(w, flusher, "content_block_stop", map[string]any{"type": "content_block_stop", "index": 0})
+	}
+	for _, blockIdx := range toolIdx {
+		writeSSEEvent(w, flusher, "content_block_stop", map[string]any{"type": "content_block_stop", "index": blockIdx})
+	}
+	outTok := outChars / 4
+	if outTok < 1 {
+		outTok = 1
+	}
+	b.tokens.RecordUsageFromBytes([]byte(fmt.Sprintf(`{"usage":{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d}}`, inTokens, outTok, inTokens+outTok)))
+	writeSSEEvent(w, flusher, "message_delta", map[string]any{
+		"type":  "message_delta",
+		"delta": map[string]any{"stop_reason": stopReason, "stop_sequence": nil},
+		"usage": map[string]any{"output_tokens": outTok},
+	})
+	writeSSEEvent(w, flusher, "message_stop", map[string]any{"type": "message_stop"})
+}
+
+func (b *Bridge) handleAnthropicCountTokens(w http.ResponseWriter, r *http.Request) {
+	body, ok := readLimitedJSONBody(w, r)
+	if !ok {
+		return
+	}
+	var reqMap map[string]any
+	if err := json.Unmarshal(body, &reqMap); err != nil {
+		writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", "invalid JSON body", 0)
+		return
+	}
+	tok := estimateTokenCount(string(body))
+	writeJSON(w, http.StatusOK, map[string]any{"input_tokens": tok})
+}
+
+func (b *Bridge) handleAnthropicModels(w http.ResponseWriter, r *http.Request) {
+	rec := httptest.NewRecorder()
+	b.handleUnifiedModels(rec, r)
+	var parsed struct {
+		Data []map[string]any `json:"data"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &parsed)
+	var out []map[string]any
+	for _, m := range parsed.Data {
+		id, _ := m["id"].(string)
+		if id == "" {
+			continue
+		}
+		out = append(out, map[string]any{
+			"id":           id,
+			"type":         "model",
+			"display_name": id,
+			"created_at":   "2026-01-01T00:00:00Z",
+		})
+	}
+	if loadUpstreamCloudKey("ANTHROPIC_UPSTREAM_API_KEY") != "" {
+		for _, cid := range []string{"claude-opus-4-20250514", "claude-sonnet-4-20250514", "claude-haiku-4-20250514"} {
+			out = append(out, map[string]any{
+				"id":           cid,
+				"type":         "model",
+				"display_name": cid + " (cloud, unsupported gateway)",
+				"created_at":   "2026-01-01T00:00:00Z",
+			})
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": out, "has_more": false})
+}
+
+func isCloudClaudeModel(model string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(model)), "claude-")
+}
+
+func hasSubscriptionOAuthToken(r *http.Request) bool {
+	auth := strings.ToLower(r.Header.Get("Authorization"))
+	xkey := strings.ToLower(r.Header.Get("x-api-key"))
+	return strings.Contains(auth, "sk-ant-oat") || strings.Contains(xkey, "sk-ant-oat")
+}
+
+func (b *Bridge) cloudDailyBudgetExceeded() bool {
+	raw := strings.TrimSpace(os.Getenv("TIINY_CLOUD_DAILY_TOKEN_BUDGET"))
+	if raw == "" {
+		return false
+	}
+	limit, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || limit <= 0 {
+		return false
+	}
+	b.tokens.mu.Lock()
+	used := b.tokens.CloudTotalTokens
+	b.tokens.mu.Unlock()
+	return used >= limit
+}
+
+func (b *Bridge) handleAnthropicCloudPassthrough(w http.ResponseWriter, r *http.Request, body []byte, model string) {
+	if !b.clientAllowsCloud(r) {
+		writeAnthropicError(w, http.StatusForbidden, "permission_error", "client token does not have cloud permission", 0)
+		return
+	}
+	if b.cloudDailyBudgetExceeded() {
+		writeAnthropicError(w, http.StatusTooManyRequests, "rate_limit_error", "daily cloud token budget exceeded", 60)
+		return
+	}
+	upKey := loadUpstreamCloudKey("ANTHROPIC_UPSTREAM_API_KEY")
+	if upKey == "" {
+		writeAnthropicError(w, http.StatusServiceUnavailable, "api_error", "ANTHROPIC_UPSTREAM_API_KEY is not configured in bridge secrets", 0)
+		return
+	}
+	cloudBase := strings.TrimRight(strings.TrimSpace(os.Getenv("TIINY_ANTHROPIC_CLOUD_URL")), "/")
+	if cloudBase == "" {
+		cloudBase = "https://api.anthropic.com"
+	}
+	upReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, cloudBase+"/v1/messages", bytes.NewReader(body))
+	if err != nil {
+		writeAnthropicError(w, http.StatusBadGateway, "api_error", err.Error(), 0)
+		return
+	}
+	upReq.Header.Set("Content-Type", "application/json")
+	upReq.Header.Set("x-api-key", upKey)
+	if v := r.Header.Get("anthropic-version"); v != "" {
+		upReq.Header.Set("anthropic-version", v)
+	} else {
+		upReq.Header.Set("anthropic-version", "2023-06-01")
+	}
+	for _, beta := range r.Header.Values("anthropic-beta") {
+		upReq.Header.Add("anthropic-beta", beta)
+	}
+	resp, err := b.httpClient.Do(upReq)
+	if err != nil {
+		writeAnthropicError(w, http.StatusBadGateway, "api_error", err.Error(), 2)
+		return
+	}
+	defer resp.Body.Close()
+
+	for k, vals := range resp.Header {
+		lk := strings.ToLower(k)
+		if lk == "content-type" || lk == "retry-after" || strings.HasPrefix(lk, "anthropic-") {
+			for _, v := range vals {
+				w.Header().Add(k, v)
+			}
+		}
+	}
+	w.WriteHeader(resp.StatusCode)
+	if strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") {
+		flusher, _ := w.(http.Flusher)
+		buf := make([]byte, 4096)
+		for {
+			n, rErr := resp.Body.Read(buf)
+			if n > 0 {
+				_, _ = w.Write(buf[:n])
+				if flusher != nil {
+					flusher.Flush()
+				}
+			}
+			if rErr != nil {
+				break
+			}
+		}
+		return
+	}
+	rawResp, _ := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	var usageWrap struct {
+		Usage struct {
+			InputTokens  int64 `json:"input_tokens"`
+			OutputTokens int64 `json:"output_tokens"`
+		} `json:"usage"`
+	}
+	if json.Unmarshal(rawResp, &usageWrap) == nil && (usageWrap.Usage.InputTokens > 0 || usageWrap.Usage.OutputTokens > 0) {
+		b.tokens.RecordCloudUsage(usageWrap.Usage.InputTokens, usageWrap.Usage.OutputTokens)
+	}
+	_, _ = w.Write(rawResp)
 }

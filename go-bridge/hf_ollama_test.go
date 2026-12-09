@@ -66,6 +66,8 @@ func TestRouterHFOllamaFallback(t *testing.T) {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"token":"test-token"}`))
+		case r.URL.Path == "/api/v1/auths/admin/config" && r.Method == http.MethodPost:
+			w.WriteHeader(http.StatusOK)
 		case r.URL.Path == "/ollama/api/tags":
 			if r.Header.Get("Authorization") != "Bearer test-token" {
 				w.WriteHeader(http.StatusUnauthorized)

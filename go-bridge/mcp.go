@@ -30,7 +30,8 @@ type mcpResponse struct {
 }
 
 func mcpToolList() []map[string]any {
-	return []map[string]any{
+	// Note: append local_* token-saving tools below
+	tools := []map[string]any{
 		{
 			"name":        "route_set",
 			"description": "Set the local, cloud, or auto inference route for one named client.",
@@ -146,7 +147,7 @@ func mcpToolList() []map[string]any {
 		},
 		{
 			"name":        "tiiny_model_test",
-			"description": "Run sequential model benchmark suite (smoke|multilingual|coding|reasoning) across one or more models.",
+			"description": "Run sequential model benchmark suite (smoke|multilingual|coding|coding-agent|reasoning) across one or more models.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -156,7 +157,39 @@ func mcpToolList() []map[string]any {
 				"required": []string{"models"},
 			},
 		},
+		{
+			"name":        "agent_run",
+			"description": "Run a named bridge agent (default: web) with a task and return the trace result.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"agent": map[string]any{"type": "string"},
+					"task":  map[string]any{"type": "string"},
+					"model": map[string]any{"type": "string"},
+				},
+				"required": []string{"task"},
+			},
+		},
+		{
+			"name":        "job_status",
+			"description": "Get durable agent job status by job_id.",
+			"inputSchema": map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"job_id": map[string]any{"type": "string"}},
+				"required":   []string{"job_id"},
+			},
+		},
+		{
+			"name":        "job_result",
+			"description": "Get durable agent job final result by job_id.",
+			"inputSchema": map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"job_id": map[string]any{"type": "string"}},
+				"required":   []string{"job_id"},
+			},
+		},
 	}
+	return append(tools, mcpLocalTokenToolDefs()...)
 }
 
 func mcpTextResult(text string, isErr bool) map[string]any {
@@ -174,7 +207,7 @@ func (b *Bridge) dispatchMCP(ctx context.Context, req mcpRequest) *mcpResponse {
 			ID:      req.ID,
 			Result: map[string]any{
 				"protocolVersion": "2024-11-05",
-				"capabilities":    map[string]any{"tools": map[string]any{}},
+				"capabilities":    map[string]any{"tools": map[string]any{}, "resources": map[string]any{}, "prompts": map[string]any{}},
 				"serverInfo":      map[string]any{"name": "tiiny-bridge", "version": "0.2.0"},
 			},
 		}
@@ -182,6 +215,18 @@ func (b *Bridge) dispatchMCP(ctx context.Context, req mcpRequest) *mcpResponse {
 		return nil
 	case "ping":
 		return &mcpResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{}}
+	case "resources/list":
+		return &mcpResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Result:  map[string]any{"resources": b.mcpAgentResources()},
+		}
+	case "prompts/list":
+		return &mcpResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Result:  map[string]any{"prompts": b.mcpAgentPrompts()},
+		}
 	case "tools/list":
 		return &mcpResponse{
 			JSONRPC: "2.0",
@@ -414,7 +459,31 @@ func (b *Bridge) executeMCPTool(ctx context.Context, name string, args map[strin
 		b.ServeHTTP(rec, req)
 		return mcpTextResult(rec.Body.String(), rec.Code >= 400)
 
+	case "job_status", "job_result":
+		id, _ := args["job_id"].(string)
+		j, ok := loadAgentJobCheckpoint(id)
+		if !ok {
+			return mcpTextResult("job not found: "+id, true)
+		}
+		out, _ := json.MarshalIndent(j, "", "  ")
+		return mcpTextResult(string(out), false)
+	case "agent_run":
+		agentName, _ := args["agent"].(string)
+		if strings.TrimSpace(agentName) == "" {
+			agentName = "web"
+		}
+		task, _ := args["task"].(string)
+		if strings.TrimSpace(task) == "" {
+			return mcpTextResult("Missing required argument: task", true)
+		}
+		model, _ := args["model"].(string)
+		trace, _ := b.runAgentLoop(ctx, agentName, task, model, "", nil)
+		out, _ := json.MarshalIndent(trace, "", "  ")
+		return mcpTextResult(string(out), trace.Status == "failed")
 	default:
+		if isLocalTokenTool(name) {
+			return executeLocalMCPTool(ctx, resolveProjectRoot(), name, args, b.runBridgeChatForLocalMCP, b.tokens)
+		}
 		return mcpTextResult("Unknown tool: "+name, true)
 	}
 }
@@ -504,6 +573,19 @@ func runMCPStdio(b *Bridge, remoteURL, bridgeToken string) {
 			continue
 		}
 		if remoteURL != "" {
+			var req mcpRequest
+			if err := json.Unmarshal(line, &req); err == nil && req.Method == "tools/call" {
+				name, _ := req.Params["name"].(string)
+				args, _ := req.Params["arguments"].(map[string]any)
+				if isLocalTokenTool(name) {
+					res := executeLocalMCPTool(context.Background(), resolveProjectRoot(), name, args, func(c context.Context, model, sys, prompt string, maxTok int) (string, error) {
+						return runRemoteChatCompletions(c, client, remoteURL, bridgeToken, model, sys, prompt, maxTok)
+					}, b.tokens)
+					out, _ := json.Marshal(mcpResponse{JSONRPC: "2.0", ID: req.ID, Result: res})
+					fmt.Println(string(out))
+					continue
+				}
+			}
 			respBytes, err := forwardMCPHTTP(client, remoteURL, bridgeToken, line)
 			if err != nil {
 				errResp, _ := json.Marshal(mcpResponse{

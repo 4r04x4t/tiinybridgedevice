@@ -240,21 +240,39 @@ func (b *Bridge) handleRouterHFCompatible(w http.ResponseWriter, r *http.Request
 	})
 }
 
+func isBlockedSSRFIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
+		return true
+	}
+	// Block CGNAT 100.64.0.0/10 (Tailscale/ISP shared address space)
+	if ip4 := ip.To4(); ip4 != nil && ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127 {
+		return true
+	}
+	return false
+}
+
 func validatePublicFetchURL(rawURL string, allowPrivate bool) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
 		return nil, fmt.Errorf("invalid http/https URL")
 	}
+	if u.Port() == "9891" {
+		return nil, fmt.Errorf("port 9891 is forbidden by SSRF policy")
+	}
 	if allowPrivate {
 		return u, nil
 	}
 	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
-	if host == "localhost" || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".localhost") {
+	if host == "localhost" || strings.HasSuffix(host, ".local") ||
+		strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".internal") {
 		return nil, fmt.Errorf("private/local URLs are blocked by SSRF policy")
 	}
 	if ip := net.ParseIP(host); ip != nil {
-		if isPrivateOrLocalIP(ip) {
-			return nil, fmt.Errorf("private IP URLs are blocked by SSRF policy")
+		if isBlockedSSRFIP(ip) {
+			return nil, fmt.Errorf("private/metadata IP URLs are blocked by SSRF policy")
 		}
 	}
 	return u, nil

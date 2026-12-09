@@ -60,12 +60,15 @@ func safeDialContextFunc(allowPrivate bool, lookup safeIPLookup, dial safeDialCo
 		if err != nil {
 			return nil, err
 		}
+		if port == "9891" {
+			return nil, fmt.Errorf("port 9891 is forbidden by SSRF policy")
+		}
 		addresses, err := lookupHostAddresses(ctx, host, lookup)
 		if err != nil {
 			return nil, err
 		}
 		for _, address := range addresses {
-			if !allowPrivate && isPrivateOrLocalIP(address.IP) {
+			if !allowPrivate && isBlockedSSRFIP(address.IP) {
 				return nil, fmt.Errorf("private/local target %s is blocked by SSRF policy", address.IP)
 			}
 		}

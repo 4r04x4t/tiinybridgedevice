@@ -49,11 +49,9 @@ Important: Always set the harness model name to an **actually loaded Tiiny model
 ---
 
 ## 3. Anthropic-Compatible Harnesses (e.g. Claude Code)
-```sh
-export ANTHROPIC_BASE_URL="http://<BRIDGE_HOST>:11435/anthropic"
-export ANTHROPIC_AUTH_TOKEN="<your_token_or_bridge_token>"
-```
-*(Tip: To disable reasoning/thinking blocks on Tiiny's Anthropic endpoint, pass `"thinking": {"type": "disabled"}` in the request body.)*
+> **Note:** Anthropic states that routing Claude Code to non-Claude models via `ANTHROPIC_BASE_URL` is **unsupported by Anthropic**. Prefer **MCP delegation** (`local_*` tools in `--mcp-stdio`) whenever possible, and **never** proxy `claude.ai` subscription OAuth tokens (`sk-ant-oat*`).
+
+For Mode A (`~/.claude/tiiny.json`), fetch `/router/client-config?client=claude&format=raw` and launch `claude --settings ~/.claude/tiiny.json` with `ANTHROPIC_AUTH_TOKEN` set to a scoped bridge token (or `tiiny-bridge cli token --ttl 1h`). See `go-bridge/agents-setup.md` for Codex `[profiles.tiiny]`, OpenCode, Aider, Cline, Continue, Zed, Copilot, Goose, and Cursor profiles.
 
 ---
 

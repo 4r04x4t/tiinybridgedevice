@@ -155,7 +155,7 @@ func (b *Bridge) handleRouterRoute(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (b *Bridge) resolveSmartModel(requested string) string {
+func (b *Bridge) resolveConfiguredAutoModel(requested string) string {
 	if !strings.EqualFold(strings.TrimSpace(requested), "tiiny-auto") {
 		return requested
 	}

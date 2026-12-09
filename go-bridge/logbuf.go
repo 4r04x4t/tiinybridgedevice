@@ -418,6 +418,10 @@ func (b *Bridge) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 	sb.WriteString(fmt.Sprintf("tiiny_npu_busy %d\n", busyVal))
 	sb.WriteString(fmt.Sprintf("tiiny_watchdog_recoveries_total %d\n", wd.Recoveries))
+	if b.agents != nil {
+		ar, ac, af, as := b.agents.MetricsSnapshot()
+		sb.WriteString(fmt.Sprintf("tiiny_agent_runs_total %d\ntiiny_agent_runs_completed %d\ntiiny_agent_runs_failed %d\ntiiny_agent_steps_total %d\n", ar, ac, af, as))
+	}
 	sb.WriteString(fmt.Sprintf("# active_transport=%s\n", active))
 	if disc := disconnectStatsSnapshot(); len(disc) > 0 {
 		sb.WriteString("# TYPE tiiny_disconnects_total counter\n")

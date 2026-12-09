@@ -25,91 +25,96 @@ import (
 )
 
 type Config struct {
-	ListenAddr             string
-	LocalDomain            string
-	OfflineMode            bool
-	LanPassthrough         bool
-	TailscaleOnly          bool
-	DeviceIP               string
-	WifiIP                 string
-	OpenAIUpstream         string
-	AnthropicUp            string
-	OllamaUp               string
-	CloudOpenAIUpstream    string
-	CloudAnthropicUpstream string
-	CloudOpenAIAPIKey      string
-	CloudAnthropicAPIKey   string
-	OllamaPort             string
-	OllamaMaxModelGB       int
-	OpenWebUIEmail         string
-	OpenWebUIPassword      string
-	AllowPrivateURLs       bool
-	AllowWANAdmin          bool
-	ComputePlan            string
-	TiinyAPIKey            string
-	TiinyPassword          string
-	BridgeToken            string
-	ClientTokens           string
-	KioskToken             string
-	ResponsesMode          string
-	PinnedModel            string
-	PinInterval            time.Duration
-	PinForceReload         bool
-	WebTools               bool
-	MaxOutputTokens        int
-	MaxContextChars        int
-	ModelMap               string
-	DefaultModel           string
-	HelperModel            string
-	FallbackChain          string
-	MockModel              bool
-	Timeout                time.Duration
-	TLSCert                string
-	TLSKey                 string
-	TLSAuto                bool
-	DynDNSProvider         string
-	DynDNSDomain           string
-	DynDNSToken            string
-	DynDNSInterval         time.Duration
-	IdleUnloadMinutes      int
-	TGToken                string
-	TGAllowedUsers         string
-	TGModel                string
-	TGMode                 string
-	TGWebhookSecret        string
-	TiinyOSCompat          bool
-	TiinyOSUDPAddr         string
-	TiinyOSDiscoveryAddr   string
-	TiinyOSHTTPAddr        string
-	TiinyOSUpgradeAddr     string
-	MCPStdio               bool
-	MCPURL                 string
-	Debug                  bool
+	ListenAddr                 string
+	LocalDomain                string
+	OfflineMode                bool
+	LanPassthrough             bool
+	TailscaleOnly              bool
+	DeviceIP                   string
+	WifiIP                     string
+	OpenAIUpstream             string
+	AnthropicUp                string
+	OllamaUp                   string
+	CloudOpenAIUpstream        string
+	CloudAnthropicUpstream     string
+	CloudOpenAIAPIKey          string
+	CloudAnthropicAPIKey       string
+	OllamaPort                 string
+	OllamaMaxModelGB           int
+	OpenWebUIEmail             string
+	OpenWebUIPassword          string
+	OpenWebUIBootstrapEmail    string
+	OpenWebUIBootstrapPassword string
+	AllowPrivateURLs           bool
+	AllowWANAdmin              bool
+	ComputePlan                string
+	TiinyAPIKey                string
+	TiinyPassword              string
+	BridgeToken                string
+	ClientTokens               string
+	KioskToken                 string
+	ResponsesMode              string
+	PinnedModel                string
+	PinInterval                time.Duration
+	PinForceReload             bool
+	WebTools                   bool
+	MaxOutputTokens            int
+	MaxContextChars            int
+	ModelMap                   string
+	DefaultModel               string
+	HelperModel                string
+	FallbackChain              string
+	MockModel                  bool
+	Timeout                    time.Duration
+	TLSCert                    string
+	TLSKey                     string
+	TLSAuto                    bool
+	DynDNSProvider             string
+	DynDNSDomain               string
+	DynDNSToken                string
+	DynDNSInterval             time.Duration
+	IdleUnloadMinutes          int
+	TGToken                    string
+	TGAllowedUsers             string
+	TGModel                    string
+	TGMode                     string
+	TGWebhookSecret            string
+	TiinyOSCompat              bool
+	TiinyOSUDPAddr             string
+	TiinyOSDiscoveryAddr       string
+	TiinyOSHTTPAddr            string
+	TiinyOSUpgradeAddr         string
+	MCPStdio                   bool
+	MCPURL                     string
+	Debug                      bool
 }
 
 type Bridge struct {
-	cfg             Config
-	openaiURL       *url.URL
-	anthroURL       *url.URL
-	ollamaURL       *url.URL
-	deviceURL       *url.URL
-	wifiURL         *url.URL
-	state           *TransportState
-	npuSem          chan struct{}
-	adminSem        chan struct{}
-	pullSem         chan struct{}
-	owuiMu          sync.Mutex
-	owuiKnownUp     time.Time
-	owuiStarting    chan struct{}
-	tokens          *TokenStats
-	auth            *AuthStore
-	routes          *ClientRouteStore
-	authFailures    *AuthFailureLimiter
-	httpClient      *http.Client
-	authRefreshMu   sync.Mutex
-	lastAuthRefresh time.Time
-	healthRegistry  *HealthRegistry
-	circuits        *CircuitBreakers
+	cfg              Config
+	openaiURL        *url.URL
+	anthroURL        *url.URL
+	ollamaURL        *url.URL
+	deviceURL        *url.URL
+	wifiURL          *url.URL
+	state            *TransportState
+	npuSem           chan struct{}
+	adminSem         chan struct{}
+	pullSem          chan struct{}
+	owuiMu           sync.Mutex
+	owuiKnownUp      time.Time
+	owuiStarting     chan struct{}
+	owuiSessionToken string
+	owuiAuthOK       bool
+	tokens           *TokenStats
+	auth             *AuthStore
+	routes           *ClientRouteStore
+	authFailures     *AuthFailureLimiter
+	agents           *AgentStore
+	httpClient       *http.Client
+	authRefreshMu    sync.Mutex
+	lastAuthRefresh  time.Time
+	healthRegistry   *HealthRegistry
+	circuits         *CircuitBreakers
 }
 
 func newBridge(cfg Config) (*Bridge, error) {
@@ -168,6 +173,7 @@ func newBridge(cfg Config) (*Bridge, error) {
 		adminSem:     make(chan struct{}, 2),
 		pullSem:      make(chan struct{}, 1),
 		auth:         newAuthStore(cfg.TiinyAPIKey),
+		agents:       newAgentStore(),
 		httpClient:   &http.Client{Transport: transport},
 	}
 	bridge.healthRegistry = newHealthRegistry(bridge)
@@ -261,20 +267,8 @@ func extractClientBearerOrKey(r *http.Request) string {
 }
 
 func matchClientTokenInList(spec, tok string) (string, bool) {
-	if spec == "" || tok == "" {
-		return "", false
-	}
-	for _, pair := range strings.Split(spec, ",") {
-		kv := strings.SplitN(strings.TrimSpace(pair), "=", 2)
-		if len(kv) != 2 {
-			continue
-		}
-		name, secret := strings.TrimSpace(kv[0]), strings.TrimSpace(kv[1])
-		if name != "" && secret != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(secret)) == 1 {
-			return strings.ToLower(name), true
-		}
-	}
-	return "", false
+	name, _, _, ok := parseClientTokenLimits(spec, tok)
+	return name, ok
 }
 
 func normalizeErrorBytes(status int, raw []byte) []byte {
@@ -412,7 +406,10 @@ func (b *Bridge) checkBridgeAuth(r *http.Request) bool {
 	if isAdminRoute(r.URL.Path) && b.cfg.BridgeToken != "" {
 		return false
 	}
-	_, ok := matchClientTokenInList(b.cfg.ClientTokens, tok)
+	if _, ok := matchClientTokenInList(b.cfg.ClientTokens, tok); ok {
+		return true
+	}
+	_, ok := matchEphemeralToken(tok)
 	return ok
 }
 
@@ -478,9 +475,18 @@ func joinUpstreamURL(base *url.URL, reqPath string, rawQuery string) string {
 func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer b.recoverHTTPPanic(w, r)
 	start := time.Now()
+	applySecurityHeaders(w, r.URL.Path == "/" || r.URL.Path == "/ui")
 
 	if r.URL.Path == "/" || r.URL.Path == "/ui" {
 		b.handleWebUI(w, r)
+		return
+	}
+	if r.URL.Path == "/manifest.json" {
+		b.handlePWAManifest(w, r)
+		return
+	}
+	if r.URL.Path == "/sw.js" {
+		b.handlePWAServiceWorker(w, r)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/cgi-bin/luci") {
@@ -563,6 +569,10 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b.authFailures.Clear(remoteIP)
+	if ok, msg := b.checkClientQuota(r); !ok {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": map[string]any{"message": msg, "type": "rate_limit_error", "code": "rate_limit_exceeded"}})
+		return
+	}
 
 	if r.Method == http.MethodPost && r.Header.Get("X-Tiiny-Telegram-Chat-ID") != "" &&
 		(r.URL.Path == "/v1/chat/completions" || r.URL.Path == "/v1/responses") {
@@ -599,6 +609,22 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(r.URL.Path, "/router/modeltest") {
 		b.handleRouterModelTest(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/router/research") {
+		b.handleRouterResearch(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/router/agents") {
+		b.handleRouterAgents(w, r)
+		return
+	}
+	if r.URL.Path == "/.well-known/agent.json" {
+		b.handleA2AAgentCard(w, r)
+		return
+	}
+	if r.URL.Path == "/a2a/tasks" {
+		b.handleA2ATask(w, r)
 		return
 	}
 	switch r.URL.Path {
@@ -662,6 +688,12 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/router/token":
 		b.handleRouterToken(w, r)
 		return
+	case "/router/config/export":
+		b.handleRouterConfigExport(w, r)
+		return
+	case "/router/config/import":
+		b.handleRouterConfigImport(w, r)
+		return
 	case "/router/settings":
 		b.handleRouterSettings(w, r)
 		return
@@ -670,6 +702,9 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/router/route":
 		b.handleRouterRoute(w, r)
+		return
+	case "/router/tokens/ephemeral":
+		b.handleRouterEphemeralToken(w, r)
 		return
 	case "/router/time":
 		b.handleRouterTime(w, r)
@@ -807,7 +842,7 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b.proxyDeviceDiscovery(w, r, start)
 	case strings.HasPrefix(r.URL.Path, "/anthropic/"):
 		trimmed := strings.TrimPrefix(r.URL.Path, "/anthropic")
-		b.proxyWithHost(w, r, b.anthroURL, b.anthroURL.Host, trimmed, start)
+		b.handleAnthropicRoute(w, r, trimmed, start)
 	case strings.HasPrefix(r.URL.Path, "/ollama/"):
 		trimmed := strings.TrimPrefix(r.URL.Path, "/ollama")
 		b.proxyWithHost(w, r, b.ollamaURL, b.ollamaURL.Host, trimmed, start)
@@ -882,6 +917,7 @@ func (b *Bridge) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 	b.owuiMu.Lock()
 	owuiUp := time.Now().Before(b.owuiKnownUp)
+	owuiAuthOK := b.owuiAuthOK
 	b.owuiMu.Unlock()
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -889,6 +925,7 @@ func (b *Bridge) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"repo_url":           projectRepoURL,
 		"clock_sane":         isClockSane(),
 		"openwebui_up":       owuiUp,
+		"openwebui_auth_ok":  owuiAuthOK,
 		"free_ram_kb":        readFreeRAMKB(),
 		"last_error":         lastErrorLogLine(),
 		"npu_busy":           npuBusy,
@@ -928,6 +965,10 @@ func (b *Bridge) callDevice(ctx context.Context, base *url.URL, method, path, ho
 }
 
 func (b *Bridge) callDeviceQuery(ctx context.Context, base *url.URL, method, path, rawQuery, hostHeader string, body []byte) (int, []byte, error) {
+	return b.callDeviceQueryLimited(ctx, base, method, path, rawQuery, hostHeader, body, 0)
+}
+
+func (b *Bridge) callDeviceQueryLimited(ctx context.Context, base *url.URL, method, path, rawQuery, hostHeader string, body []byte, maxResponseBytes int64) (int, []byte, error) {
 	targetURL := joinUpstreamURL(base, path, rawQuery)
 	var staleToken string
 	authRefreshed := false
@@ -970,7 +1011,17 @@ func (b *Bridge) callDeviceQuery(ctx context.Context, base *url.URL, method, pat
 				continue
 			}
 		}
-		raw, readErr := io.ReadAll(resp.Body)
+		var raw []byte
+		var readErr error
+		if maxResponseBytes > 0 {
+			raw, readErr = io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+			if readErr == nil && int64(len(raw)) > maxResponseBytes {
+				readErr = fmt.Errorf("response exceeded %d bytes", maxResponseBytes)
+				raw = nil
+			}
+		} else {
+			raw, readErr = io.ReadAll(resp.Body)
+		}
 		_ = resp.Body.Close()
 		return resp.StatusCode, raw, readErr
 	}
@@ -984,6 +1035,18 @@ func (b *Bridge) effectiveTarget(logicalBase *url.URL, reqPath string, rawQuery 
 }
 
 func (b *Bridge) proxyOpenAI(w http.ResponseWriter, r *http.Request, start time.Time) {
+	if r.URL.Path == "/v1/models" && r.Method == http.MethodGet {
+		b.handleUnifiedModels(w, r)
+		return
+	}
+	if r.URL.Path == "/v1/rerank" {
+		b.handleRerank(w, r)
+		return
+	}
+	if r.URL.Path == "/v1/fim/completions" {
+		b.handleFIMCompletions(w, r)
+		return
+	}
 	targetURL, hostHeader := b.effectiveTarget(b.openaiURL, r.URL.Path, r.URL.RawQuery)
 	b.doProxy(w, r, hostHeader, targetURL, r.URL.Path == "/v1/models", start)
 }
@@ -1055,14 +1118,11 @@ func isGuardrailPath(path string) bool {
 }
 
 func (b *Bridge) prepareInferenceMap(r *http.Request, reqMap map[string]any) bool {
+	return b.prepareInferenceMapWithWriter(nil, r, reqMap)
+}
+
+func (b *Bridge) prepareInferenceMapWithWriter(w http.ResponseWriter, r *http.Request, reqMap map[string]any) bool {
 	changed := false
-	if requested, _ := reqMap["model"].(string); requested != "" {
-		resolved := b.resolveSmartModel(requested)
-		if resolved != requested {
-			reqMap["model"] = resolved
-			changed = true
-		}
-	}
 	if b.cfg.HelperModel != "" {
 		curM, _ := reqMap["model"].(string)
 		if strings.EqualFold(r.Header.Get("X-Tiiny-Helper"), "true") || strings.EqualFold(curM, "helper") || strings.EqualFold(curM, "fast") {
@@ -1080,6 +1140,10 @@ func (b *Bridge) prepareInferenceMap(r *http.Request, reqMap map[string]any) boo
 		changed = true
 	}
 	if b.applyComputePlan(r, reqMap) {
+		changed = true
+	}
+	if sm := b.resolveSmartModel(w, reqMap); sm != "" && sm != reqMap["model"] {
+		reqMap["model"] = sm
 		changed = true
 	}
 	if b.injectVaultRAGIfRequested(r, reqMap) {
@@ -1271,7 +1335,13 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 			var reqMap map[string]any
 			if json.Unmarshal(rawReq, &reqMap) == nil {
 				inferenceReq = reqMap
-				if b.prepareInferenceMap(r, reqMap) {
+				if m, _ := reqMap["model"].(string); m != "" {
+					if agentName, isAgent := parseTiinyAgentModel(m); isAgent {
+						b.handleTiinyAgentChat(w, r, rawReq, agentName)
+						return
+					}
+				}
+				if b.prepareInferenceMapWithWriter(w, r, reqMap) {
 					if updated, mErr := json.Marshal(reqMap); mErr == nil {
 						rawReq = updated
 					}
@@ -1293,7 +1363,9 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 			}
 		}
 	}
-	if localModel != "" {
+	_, scopedClient := bClientTokenFromReq(r)
+	explicitClientRoute := strings.TrimSpace(r.Header.Get("X-Tiiny-Client")) != "" || scopedClient
+	if localModel != "" && (w.Header().Get("X-Tiiny-Served-By") == "" || explicitClientRoute) {
 		w.Header().Set("X-Tiiny-Served-By", "local:"+localModel)
 	}
 
@@ -1581,9 +1653,11 @@ func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, 
 	b.ensureAuthFromRequest(r.Context(), r)
 
 	chatReq := responsesToChatRequest(reqMap)
-	b.prepareInferenceMap(r, chatReq)
+	b.prepareInferenceMapWithWriter(w, r, chatReq)
 	localModel, _ := chatReq["model"].(string)
-	if localModel != "" {
+	_, scopedClient := bClientTokenFromReq(r)
+	explicitClientRoute := strings.TrimSpace(r.Header.Get("X-Tiiny-Client")) != "" || scopedClient
+	if localModel != "" && (w.Header().Get("X-Tiiny-Served-By") == "" || explicitClientRoute) {
 		w.Header().Set("X-Tiiny-Served-By", "local:"+localModel)
 	}
 	targetURL, hostHeader := b.effectiveTarget(b.openaiURL, "/v1/chat/completions", "")
@@ -2114,6 +2188,8 @@ func main() {
 	flag.IntVar(&cfg.OllamaMaxModelGB, "ollama-max-model-gb", 30, "Max Ollama GGUF model size in GB before preflight rejects")
 	flag.StringVar(&cfg.OpenWebUIEmail, "openwebui-email", os.Getenv("OPENWEBUI_EMAIL"), "Rotated OpenWebUI account email (store in /etc/tiiny-bridge/secrets.env)")
 	flag.StringVar(&cfg.OpenWebUIPassword, "openwebui-password", os.Getenv("OPENWEBUI_PASSWORD"), "Rotated OpenWebUI account password (store in /etc/tiiny-bridge/secrets.env)")
+	flag.StringVar(&cfg.OpenWebUIBootstrapEmail, "openwebui-bootstrap-email", os.Getenv("OPENWEBUI_BOOTSTRAP_EMAIL"), "One-time OpenWebUI bootstrap email for automatic credential rotation")
+	flag.StringVar(&cfg.OpenWebUIBootstrapPassword, "openwebui-bootstrap-password", os.Getenv("OPENWEBUI_BOOTSTRAP_PASSWORD"), "One-time OpenWebUI bootstrap password for automatic credential rotation")
 	flag.BoolVar(&cfg.AllowPrivateURLs, "allow-private-urls", false, "Allow private/LAN URLs in pull-url (disabled by default for SSRF protection)")
 	flag.StringVar(&cfg.ComputePlan, "compute-plan", os.Getenv("TIINY_COMPUTE_PLAN"), "Dual compute pool config (e.g. npu=Qwen/Qwen3-Coder-Next,cpu=hf.co/bartowski/Llama-3.2-1B-Instruct-GGUF:Q4_K_M)")
 	flag.StringVar(&cfg.TiinyAPIKey, "tiiny-key", os.Getenv("TIINY_API_KEY"), "Tiiny API key (optional fallback/injection)")

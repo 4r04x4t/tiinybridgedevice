@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"runtime/debug"
@@ -35,6 +36,27 @@ func (b *Bridge) goSafe(name string, fn func(), options ...GoSafeOptions) {
 			backoff = nextSupervisorBackoff(backoff)
 		}
 	}()
+}
+
+func (b *Bridge) goSafeLoop(ctx context.Context, name string, fn func()) {
+	b.goSafe(name, func() {
+		backoff := time.Second
+		for ctx.Err() == nil {
+			if !runSafeJob(name, fn, nil) {
+				return
+			}
+			timer := time.NewTimer(backoff)
+			select {
+			case <-ctx.Done():
+				if !timer.Stop() {
+					<-timer.C
+				}
+				return
+			case <-timer.C:
+			}
+			backoff = nextSupervisorBackoff(backoff)
+		}
+	})
 }
 
 func runSafeJob(name string, fn func(), onPanic func(any)) (panicked bool) {
@@ -72,6 +94,7 @@ func recordSupervisorPanic(name string, recovered any, stack []byte) {
 	if len(stackText) > 8*1024 {
 		stackText = stackText[:8*1024]
 	}
+	recordBridgePanic(name, recovered, []byte(stackText))
 	log.Printf("[supervisor] panic in %s: %v\n%s", name, recovered, stackText)
 }
 

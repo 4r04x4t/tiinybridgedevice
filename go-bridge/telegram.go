@@ -120,11 +120,12 @@ func (b *Bridge) handleTelegramWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	msg := u.Message
 	b.goSafe("telegram-webhook-message", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), b.cfg.Timeout)
 		defer cancel()
 		tgClient := &http.Client{Timeout: 45 * time.Second}
-		b.handleTGMessage(ctx, tgClient, u.Message)
+		b.handleTGMessage(ctx, tgClient, msg)
 	})
 
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -142,6 +143,7 @@ func (b *Bridge) startTelegramBot(ctx context.Context) {
 	}
 
 	tgClient := &http.Client{Timeout: 45 * time.Second}
+	b.tgSetMyCommands(ctx, tgClient)
 	var offset int64
 
 	for {

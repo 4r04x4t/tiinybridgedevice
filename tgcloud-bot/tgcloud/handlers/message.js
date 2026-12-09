@@ -36,8 +36,11 @@ export default async function (message, ctx) {
         await sendReply(chatId, 'Usage: /setup <https-url> <token>');
         return;
       }
-      await setupBridge(fields[1], fields[2]);
-      await sendReply(chatId, 'Bridge URL and token saved to kv.');
+      if (message.message_id) {
+        try { await api.deleteMessage({ chat_id: chatId, message_id: message.message_id }); } catch {}
+      }
+      await setupBridge(fields[1], fields[2], chatId);
+      await sendReply(chatId, 'Bridge URL and token saved securely; setup message deleted.');
       return;
     }
     if (text === '/status') {
