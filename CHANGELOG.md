@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Added durable agent jobs (`U4`) in [agent_jobs.go](go-bridge/agent_jobs.go) and [mcp.go](go-bridge/mcp.go): atomic step checkpoints in state dir, `/router/agents/jobs` create/status/approve/deny/cancel/resume endpoints, NPU priority slot integration, and MCP `job_status`/`job_result`.
 - Added agent observability (`U8`) in [agent_runtime.go](go-bridge/agent_runtime.go) and [logbuf.go](go-bridge/logbuf.go): bounded trace ring buffer, redacted tool args, `/router/agents/runs` JSON/Markdown/SSE export, `/router/agents/runs/<id>/replay`, and `tiiny_agent_*` Prometheus metrics.
 - Added `/router/agents` CRUD with versioned JSON agent definitions, config export/import integration, and the WebUI "Agents" tab in [agent_runtime.go](go-bridge/agent_runtime.go), [p_features.go](go-bridge/p_features.go), and [webui.html](go-bridge/webui.html) (`U2`).
 - Added generic server-side Bridge Agent Runtime loop (`U1`) in [agent_runtime.go](go-bridge/agent_runtime.go): multi-step tool loop with SSE step streaming and `<tool_output trust="untrusted_data">` prompt-injection wrapping, exposed via `tiiny-agent` / `tiiny-agent:<name>` on `/v1/chat/completions` & `/anthropic/v1/messages`, MCP `agent_run`, and Telegram `/agent`, replacing the legacy non-streaming `handleChatWithWebTools` loop in [webtools.go](go-bridge/webtools.go).

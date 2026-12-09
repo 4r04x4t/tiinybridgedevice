@@ -157,6 +157,24 @@ func mcpToolList() []map[string]any {
 				"required": []string{"task"},
 			},
 		},
+		{
+			"name":        "job_status",
+			"description": "Get durable agent job status by job_id.",
+			"inputSchema": map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"job_id": map[string]any{"type": "string"}},
+				"required":   []string{"job_id"},
+			},
+		},
+		{
+			"name":        "job_result",
+			"description": "Get durable agent job final result by job_id.",
+			"inputSchema": map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"job_id": map[string]any{"type": "string"}},
+				"required":   []string{"job_id"},
+			},
+		},
 	}
 	return append(tools, mcpLocalTokenToolDefs()...)
 }
@@ -320,7 +338,15 @@ func (b *Bridge) executeMCPTool(ctx context.Context, name string, args map[strin
 				return mcpTextResult(fmt.Sprintf("HTTP %d err=%v: %s", code, err, string(raw)), true)
 			}
 			return mcpTextResult(string(raw), false)
-			case "agent_run":
+			case "job_status", "job_result":
+		id, _ := args["job_id"].(string)
+		j, ok := loadAgentJobCheckpoint(id)
+		if !ok {
+			return mcpTextResult("job not found: "+id, true)
+		}
+		out, _ := json.MarshalIndent(j, "", "  ")
+		return mcpTextResult(string(out), false)
+	case "agent_run":
 		agentName, _ := args["agent"].(string)
 		if strings.TrimSpace(agentName) == "" {
 			agentName = "web"
@@ -411,6 +437,14 @@ func (b *Bridge) executeMCPTool(ctx context.Context, name string, args map[strin
 		b.ServeHTTP(rec, req)
 		return mcpTextResult(rec.Body.String(), rec.Code >= 400)
 
+	case "job_status", "job_result":
+		id, _ := args["job_id"].(string)
+		j, ok := loadAgentJobCheckpoint(id)
+		if !ok {
+			return mcpTextResult("job not found: "+id, true)
+		}
+		out, _ := json.MarshalIndent(j, "", "  ")
+		return mcpTextResult(string(out), false)
 	case "agent_run":
 		agentName, _ := args["agent"].(string)
 		if strings.TrimSpace(agentName) == "" {

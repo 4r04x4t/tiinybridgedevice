@@ -173,6 +173,10 @@ func (b *Bridge) handleRouterAgents(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if strings.HasPrefix(rest, "jobs") {
+		b.handleRouterAgentJobs(w, r, rest)
+		return
+	}
 	if strings.HasPrefix(rest, "runs") {
 		b.handleRouterAgentRuns(w, r, rest)
 		return

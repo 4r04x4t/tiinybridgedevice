@@ -2434,3 +2434,76 @@ func TestAgentTracesAndMetrics(t *testing.T) {
 		t.Fatalf("metrics missing tiiny_agent_runs_total")
 	}
 }
+
+func TestAgentDurableJobsAndApprovals(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"Job Done"}}],"usage":{"total_tokens":5}}`))
+	}))
+	defer srv.Close()
+
+	origDir := agentJobsDir
+	agentJobsDir = t.TempDir()
+	defer func() { agentJobsDir = origDir }()
+
+	b, err := newBridge(Config{
+		DeviceIP:       srv.URL[7:],
+		OpenAIUpstream: srv.URL + "/v1",
+		DefaultModel:   "local-coder",
+		Timeout:        2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+	b.agents.Upsert(AgentDefinition{
+		Name:      "guarded",
+		Tools:     []string{"tiiny_health"},
+		Approvals: []string{"tiiny_health"},
+	})
+
+	rCreate := httptest.NewRecorder()
+	b.ServeHTTP(rCreate, httptest.NewRequest(http.MethodPost, "/router/agents/jobs", strings.NewReader(`{"agent":"guarded","task":"check"}`)))
+	if rCreate.Code != http.StatusAccepted {
+		t.Fatalf("expected 202, got %d %s", rCreate.Code, rCreate.Body.String())
+	}
+	var created AgentJob
+	_ = json.Unmarshal(rCreate.Body.Bytes(), &created)
+
+	// Wait briefly for pause at approval gate
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		j, ok := loadAgentJobCheckpoint(created.ID)
+		if ok && j.Status == "waiting_approval" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	j, _ := loadAgentJobCheckpoint(created.ID)
+	if j.Status != "waiting_approval" {
+		t.Fatalf("expected waiting_approval, got %s", j.Status)
+	}
+
+	// Approve and verify completion
+	rApp := httptest.NewRecorder()
+	b.ServeHTTP(rApp, httptest.NewRequest(http.MethodPost, "/router/agents/jobs/"+created.ID+"/approve", nil))
+	if rApp.Code != http.StatusOK {
+		t.Fatalf("approve failed: %d", rApp.Code)
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		j, _ = loadAgentJobCheckpoint(created.ID)
+		if j.Status == "completed" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if j.Status != "completed" {
+		t.Fatalf("expected completed after approval, got %s", j.Status)
+	}
+
+	// Verify MCP job_status
+	res := b.executeMCPTool(context.Background(), "job_status", map[string]any{"job_id": created.ID})
+	if isErr, _ := res["isError"].(bool); isErr {
+		t.Fatalf("job_status failed: %#v", res)
+	}
+}
