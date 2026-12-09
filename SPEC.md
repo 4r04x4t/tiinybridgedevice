@@ -188,6 +188,7 @@ Ideas distilled from community Tiiny tools (`0xStian/tiiny-control-panel`, `thez
 30. **MCP Authorization Scope** — tool definitions advertise read-only/destructive hints, and `/mcp` side-effecting tools require the admin bridge token (direct U4 execution remains separately approval-gated).
 31. **Telegram Route Scope (`SW-1` follow-up)** — explicit per-client names, admin-chat gating, confirmation for every mode, and anonymous per-client hash keys.
 32. **OpenWebUI Credential Rollback (`R2`)** — definite password-update rejection restores/removes the persisted credential and fails closed; only transport ambiguity keeps the new credential.
+33. **Private Crash/State Storage** — bridge state and crash diagnostics use atomic `0600` files in a `0700` private state directory; no `/tmp` fallback, and panic values are omitted from crash files.
 
 ### Future Lightweight Enhancements (Planned Roadmap)
 - **WireGuard Client QR Code in WebUI:** zero-dependency client-side SVG/canvas QR rendering alongside the `.conf` download/copy controls.

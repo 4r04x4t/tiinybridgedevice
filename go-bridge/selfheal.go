@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"runtime/debug"
 	"sync"
 	"sync/atomic"
@@ -12,11 +13,16 @@ import (
 )
 
 var panicCount atomic.Int64
+var bridgePrivateStateDir = "/etc/tiiny-bridge/state"
 
 func recordBridgePanic(name string, recovered any, stack []byte) {
 	panicCount.Add(1)
-	line := fmt.Sprintf("%s [%s] panic: %v\n%s\n", time.Now().UTC().Format(time.RFC3339), name, recovered, string(stack))
-	_ = os.WriteFile("/tmp/tiiny-bridge-crash.log", []byte(line), 0600)
+	_ = writePrivateStateAtomic("tiiny-bridge-crash.log", []byte(fmt.Sprintf(
+		"%s [%s] panic recovered\n%s\n",
+		time.Now().UTC().Format(time.RFC3339),
+		name,
+		string(stack),
+	)))
 }
 
 type upstreamBreaker struct {
@@ -85,11 +91,58 @@ func (b *Bridge) recoverMiddleware(w http.ResponseWriter, r *http.Request) {
 }
 
 func bridgeStatePath() string {
-	const dir = "/etc/tiiny-bridge/state"
-	if err := os.MkdirAll(dir, 0700); err == nil {
-		return dir + "/bridge-state.json"
+	dir, err := ensurePrivateStateDir()
+	if err != nil {
+		return ""
 	}
-	return "/tmp/tiiny-bridge-state.json"
+	return filepath.Join(dir, "bridge-state.json")
+}
+
+func ensurePrivateStateDir() (string, error) {
+	dir := bridgePrivateStateDir
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return "", err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return "", fmt.Errorf("private state path is not a directory")
+	}
+	if err := os.Chmod(dir, 0700); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+func writePrivateStateAtomic(name string, data []byte) error {
+	dir, err := ensurePrivateStateDir()
+	if err != nil {
+		return err
+	}
+	temp, err := os.CreateTemp(dir, "."+name+"-*")
+	if err != nil {
+		return err
+	}
+	tempName := temp.Name()
+	defer os.Remove(tempName)
+	if err := temp.Chmod(0600); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if _, err := temp.Write(data); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if err := temp.Sync(); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if err := temp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tempName, filepath.Join(dir, name))
 }
 
 func (b *Bridge) saveBridgeState() {
@@ -102,9 +155,5 @@ func (b *Bridge) saveBridgeState() {
 	if err != nil {
 		return
 	}
-	p := bridgeStatePath()
-	tmp := p + ".tmp"
-	if os.WriteFile(tmp, raw, 0600) == nil {
-		_ = os.Rename(tmp, p)
-	}
+	_ = writePrivateStateAtomic("bridge-state.json", raw)
 }
