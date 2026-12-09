@@ -57,6 +57,7 @@ type Config struct {
 	ModelMap             string
 	DefaultModel         string
 	HelperModel          string
+	FallbackChain        string
 	Timeout              time.Duration
 	TLSCert              string
 	TLSKey               string
@@ -246,20 +247,8 @@ func extractClientBearerOrKey(r *http.Request) string {
 }
 
 func matchClientTokenInList(spec, tok string) (string, bool) {
-	if spec == "" || tok == "" {
-		return "", false
-	}
-	for _, pair := range strings.Split(spec, ",") {
-		kv := strings.SplitN(strings.TrimSpace(pair), "=", 2)
-		if len(kv) != 2 {
-			continue
-		}
-		name, secret := strings.TrimSpace(kv[0]), strings.TrimSpace(kv[1])
-		if name != "" && secret != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(secret)) == 1 {
-			return strings.ToLower(name), true
-		}
-	}
-	return "", false
+	name, _, _, ok := parseClientTokenLimits(spec, tok)
+	return name, ok
 }
 
 func normalizeErrorBytes(status int, raw []byte) []byte {
@@ -460,6 +449,7 @@ func joinUpstreamURL(base *url.URL, reqPath string, rawQuery string) string {
 func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer b.recoverMiddleware(w, r)
 	start := time.Now()
+	applySecurityHeaders(w, r.URL.Path == "/" || r.URL.Path == "/ui")
 
 	if r.URL.Path == "/" || r.URL.Path == "/ui" {
 		b.handleWebUI(w, r)
@@ -515,6 +505,10 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write(normalizeErrorBytes(http.StatusUnauthorized, []byte(`{"error":"unauthorized","message":"Invalid or missing bridge token"}`)))
+		return
+	}
+	if ok, msg := b.checkClientQuota(r); !ok {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": map[string]any{"message": msg, "type": "rate_limit_error", "code": "rate_limit_exceeded"}})
 		return
 	}
 
@@ -608,6 +602,12 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/router/token":
 		b.handleRouterToken(w, r)
+		return
+	case "/router/config/export":
+		b.handleRouterConfigExport(w, r)
+		return
+	case "/router/config/import":
+		b.handleRouterConfigImport(w, r)
 		return
 	case "/router/settings":
 		b.handleRouterSettings(w, r)
@@ -907,6 +907,14 @@ func (b *Bridge) effectiveTarget(logicalBase *url.URL, reqPath string, rawQuery 
 }
 
 func (b *Bridge) proxyOpenAI(w http.ResponseWriter, r *http.Request, start time.Time) {
+	if r.URL.Path == "/v1/models" && r.Method == http.MethodGet {
+		b.handleUnifiedModels(w, r)
+		return
+	}
+	if r.URL.Path == "/v1/rerank" {
+		b.handleRerank(w, r)
+		return
+	}
 	targetURL, hostHeader := b.effectiveTarget(b.openaiURL, r.URL.Path, r.URL.RawQuery)
 	b.doProxy(w, r, hostHeader, targetURL, r.URL.Path == "/v1/models", start)
 }
@@ -1878,6 +1886,7 @@ func main() {
 	flag.StringVar(&cfg.ModelMap, "model-map", os.Getenv("TIINY_MODEL_MAP"), "Comma-separated model rewrites (e.g. deepseek-chat=Qwen/Qwen3-Coder-Next,*=Qwen/Qwen3-Coder-Next)")
 	flag.StringVar(&cfg.DefaultModel, "default-model", os.Getenv("TIINY_DEFAULT_MODEL"), "Fallback model ID when request model is empty")
 	flag.StringVar(&cfg.HelperModel, "helper-model", os.Getenv("TIINY_HELPER_MODEL"), "Optional fast helper model ID when X-Tiiny-Helper: true or model=helper/fast")
+	flag.StringVar(&cfg.FallbackChain, "fallback-chain", os.Getenv("TIINY_FALLBACK_CHAIN"), "Fallback model chain (e.g. Qwen/Qwen3-Coder-Next>hf.co/bartowski/Llama-3.2-1B-Instruct-GGUF:Q4_K_M)")
 	flag.IntVar(&timeoutSec, "timeout", 240, "Upstream response header timeout in seconds")
 	flag.StringVar(&cfg.TLSCert, "tls-cert", os.Getenv("BRIDGE_TLS_CERT"), "Optional TLS cert file")
 	flag.StringVar(&cfg.TLSKey, "tls-key", os.Getenv("BRIDGE_TLS_KEY"), "Optional TLS key file")

@@ -1,0 +1,376 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"math"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// --- P7: Unified /v1/models catalog (10s cache) ---
+
+var (
+	modelsCacheMu    sync.Mutex
+	modelsCacheBytes []byte
+	modelsCacheUntil time.Time
+)
+
+func (b *Bridge) handleUnifiedModels(w http.ResponseWriter, r *http.Request) {
+	modelsCacheMu.Lock()
+	if time.Now().Before(modelsCacheUntil) && len(modelsCacheBytes) > 0 {
+		cached := modelsCacheBytes
+		modelsCacheMu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(cached)
+		return
+	}
+	modelsCacheMu.Unlock()
+
+	var merged []map[string]any
+	if b.openaiURL != nil {
+		targetURL, hostHeader := b.effectiveTarget(b.openaiURL, "/v1/models", r.URL.RawQuery)
+		req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, targetURL, nil)
+		if err == nil {
+			req.Host = hostHeader
+			b.applyUpstreamAuth(req, r)
+			if resp, rErr := b.httpClient.Do(req); rErr == nil {
+				raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+				_ = resp.Body.Close()
+				if resp.StatusCode < 400 {
+					var npu struct {
+						Data []map[string]any `json:"data"`
+					}
+					if json.Unmarshal(raw, &npu) == nil {
+						for _, m := range npu.Data {
+							if _, has := m["owned_by"]; !has {
+								m["owned_by"] = "tiiny-npu"
+							}
+							merged = append(merged, m)
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if resp, err := b.openWebUIRequest(r, http.MethodGet, "/ollama/api/tags", nil); err == nil {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+		_ = resp.Body.Close()
+		if resp.StatusCode < 400 {
+			var ol struct {
+				Models []struct {
+					Name string `json:"name"`
+				} `json:"models"`
+			}
+			if json.Unmarshal(raw, &ol) == nil {
+				for _, m := range ol.Models {
+					if m.Name != "" {
+						merged = append(merged, map[string]any{
+							"id":       m.Name,
+							"object":   "model",
+							"owned_by": "ollama",
+						})
+					}
+				}
+			}
+		}
+	}
+
+	out, _ := json.Marshal(map[string]any{"object": "list", "data": merged})
+	modelsCacheMu.Lock()
+	modelsCacheBytes = out
+	modelsCacheUntil = time.Now().Add(10 * time.Second)
+	modelsCacheMu.Unlock()
+
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(out)
+}
+
+// --- P8: Fallback routing chain ---
+
+func (b *Bridge) resolveFallbackModel(failedModel string) string {
+	chain := strings.TrimSpace(b.cfg.FallbackChain)
+	if chain == "" {
+		return ""
+	}
+	parts := strings.Split(chain, ">")
+	for i := 0; i < len(parts)-1; i++ {
+		if strings.TrimSpace(parts[i]) == strings.TrimSpace(failedModel) {
+			return strings.TrimSpace(parts[i+1])
+		}
+	}
+	if len(parts) >= 2 && strings.TrimSpace(parts[0]) == "*" {
+		return strings.TrimSpace(parts[1])
+	}
+	return ""
+}
+
+// --- P9: Per-client RPM/TPD quotas ---
+
+type clientQuotaBucket struct {
+	minuteStart time.Time
+	minCount    int
+	dayStart    time.Time
+	dayTokens   int64
+}
+
+var (
+	quotaMu      sync.Mutex
+	quotaBuckets = map[string]*clientQuotaBucket{}
+)
+
+func parseClientTokenLimits(spec, tok string) (name string, rpm int, tpd int64, ok bool) {
+	if spec == "" || tok == "" {
+		return "", 0, 0, false
+	}
+	for _, entry := range strings.Split(spec, ",") {
+		segs := strings.Split(strings.TrimSpace(entry), ":")
+		kv := strings.SplitN(segs[0], "=", 2)
+		if len(kv) != 2 {
+			continue
+		}
+		n, secret := strings.TrimSpace(kv[0]), strings.TrimSpace(kv[1])
+		if n == "" || secret == "" || tok != secret {
+			continue
+		}
+		for _, opt := range segs[1:] {
+			if strings.HasPrefix(opt, "rpm=") {
+				rpm, _ = strconv.Atoi(strings.TrimPrefix(opt, "rpm="))
+			} else if strings.HasPrefix(opt, "tpd=") {
+				tpd, _ = strconv.ParseInt(strings.TrimPrefix(opt, "tpd="), 10, 64)
+			}
+		}
+		return strings.ToLower(n), rpm, tpd, true
+	}
+	return "", 0, 0, false
+}
+
+func (b *Bridge) checkClientQuota(r *http.Request) (bool, string) {
+	tok := extractClientBearerOrKey(r)
+	name, rpm, tpd, ok := parseClientTokenLimits(b.cfg.ClientTokens, tok)
+	if !ok || (rpm <= 0 && tpd <= 0) {
+		return true, ""
+	}
+	now := time.Now()
+	quotaMu.Lock()
+	defer quotaMu.Unlock()
+	bk, exists := quotaBuckets[name]
+	if !exists {
+		if len(quotaBuckets) >= 64 {
+			quotaBuckets = map[string]*clientQuotaBucket{}
+		}
+		bk = &clientQuotaBucket{minuteStart: now, dayStart: now}
+		quotaBuckets[name] = bk
+	}
+	if now.Sub(bk.minuteStart) >= time.Minute {
+		bk.minuteStart = now
+		bk.minCount = 0
+	}
+	if now.Sub(bk.dayStart) >= 24*time.Hour {
+		bk.dayStart = now
+		bk.dayTokens = 0
+	}
+	if rpm > 0 && bk.minCount >= rpm {
+		return false, "client RPM quota exceeded"
+	}
+	if tpd > 0 {
+		snap := b.tokens.SnapshotWithClients()
+		if clients, ok := snap["clients"].(map[string]ClientUsage); ok {
+			if cu, ok := clients[name]; ok && cu.TotalTokens >= tpd {
+				return false, "client daily token quota exceeded"
+			}
+		}
+	}
+	bk.minCount++
+	return true, ""
+}
+
+// --- P13: POST /v1/rerank ---
+
+func cosineSim(a, b []float64) float64 {
+	if len(a) == 0 || len(a) != len(b) {
+		return 0
+	}
+	var dot, na, nb float64
+	for i := range a {
+		dot += a[i] * b[i]
+		na += a[i] * a[i]
+		nb += b[i] * b[i]
+	}
+	if na == 0 || nb == 0 {
+		return 0
+	}
+	return dot / (math.Sqrt(na) * math.Sqrt(nb))
+}
+
+func (b *Bridge) fetchEmbeddings(ctx context.Context, model string, inputs []string) ([][]float64, int, error) {
+	body, _ := json.Marshal(map[string]any{"model": model, "input": inputs})
+	targetURL, hostHeader := b.effectiveTarget(b.openaiURL, "/v1/embeddings", "")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
+	if err != nil {
+		return nil, http.StatusBadGateway, err
+	}
+	req.Host = hostHeader
+	req.Header.Set("Content-Type", "application/json")
+	if tok := b.auth.Get(); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	resp, err := b.httpClient.Do(req)
+	if err != nil {
+		return nil, http.StatusBadGateway, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
+	if resp.StatusCode >= 400 {
+		return nil, resp.StatusCode, &upstreamStatusError{status: resp.StatusCode, message: string(raw)}
+	}
+	var parsed struct {
+		Data []struct {
+			Index     int       `json:"index"`
+			Embedding []float64 `json:"embedding"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return nil, http.StatusBadGateway, err
+	}
+	out := make([][]float64, len(inputs))
+	for _, d := range parsed.Data {
+		if d.Index >= 0 && d.Index < len(out) {
+			out[d.Index] = d.Embedding
+		}
+	}
+	return out, http.StatusOK, nil
+}
+
+func (b *Bridge) handleRerank(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		Model     string   `json:"model"`
+		Query     string   `json:"query"`
+		Documents []string `json:"documents"`
+		TopN      int      `json:"top_n"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 512*1024)).Decode(&req); err != nil || req.Query == "" || len(req.Documents) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": "query and documents are required", "type": "invalid_request_error", "code": "invalid_request"}})
+		return
+	}
+	if len(req.Documents) > 64 {
+		req.Documents = req.Documents[:64]
+	}
+	model := strings.TrimSpace(req.Model)
+	if model == "" {
+		model = b.pickInstalledModelByType(r.Context(), "embedding")
+	}
+	inputs := append([]string{req.Query}, req.Documents...)
+	vecs, code, err := b.fetchEmbeddings(r.Context(), model, inputs)
+	if err != nil || len(vecs) < 2 {
+		msg := "embedding error"
+		if err != nil {
+			msg = err.Error()
+		}
+		writeJSON(w, code, map[string]any{"error": map[string]any{"message": msg, "type": "server_error", "code": "rerank_failed"}})
+		return
+	}
+	type rankItem struct {
+		Index          int     `json:"index"`
+		RelevanceScore float64 `json:"relevance_score"`
+		Document       string  `json:"document"`
+	}
+	results := make([]rankItem, 0, len(req.Documents))
+	for i, doc := range req.Documents {
+		results = append(results, rankItem{
+			Index:          i,
+			RelevanceScore: cosineSim(vecs[0], vecs[i+1]),
+			Document:       doc,
+		})
+	}
+	sort.Slice(results, func(i, j int) bool { return results[i].RelevanceScore > results[j].RelevanceScore })
+	if req.TopN > 0 && req.TopN < len(results) {
+		results = results[:req.TopN]
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"model": model, "results": results})
+}
+
+// --- P15: Config backup export & import ---
+
+func (b *Bridge) handleRouterConfigExport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	inc := r.URL.Query().Get("include_secrets") == "1"
+	cfg := map[string]any{
+		"listen":              b.cfg.ListenAddr,
+		"local_domain":        b.cfg.LocalDomain,
+		"device_ip":           b.cfg.DeviceIP,
+		"wifi_ip":             b.cfg.WifiIP,
+		"default_model":       b.cfg.DefaultModel,
+		"helper_model":        b.cfg.HelperModel,
+		"pinned_model":        b.getPinnedModel(),
+		"model_map":           b.cfg.ModelMap,
+		"fallback_chain":      b.cfg.FallbackChain,
+		"max_output_tokens":   b.cfg.MaxOutputTokens,
+		"max_context_chars":   b.cfg.MaxContextChars,
+		"idle_unload_minutes": b.cfg.IdleUnloadMinutes,
+		"web_tools":           b.cfg.WebTools,
+		"offline_mode":        b.cfg.OfflineMode,
+	}
+	if inc {
+		cfg["bridge_token_set"] = b.cfg.BridgeToken != ""
+		cfg["tiiny_key_set"] = b.auth.Get() != ""
+	}
+	w.Header().Set("Content-Disposition", `attachment; filename="tiiny-bridge-config.json"`)
+	writeJSON(w, http.StatusOK, cfg)
+}
+
+func (b *Bridge) handleRouterConfigImport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var in map[string]any
+	if err := json.NewDecoder(io.LimitReader(r.Body, 128*1024)).Decode(&in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid json"})
+		return
+	}
+	if v, ok := in["default_model"].(string); ok {
+		b.cfg.DefaultModel = v
+	}
+	if v, ok := in["helper_model"].(string); ok {
+		b.cfg.HelperModel = v
+	}
+	if v, ok := in["model_map"].(string); ok {
+		b.cfg.ModelMap = v
+	}
+	if v, ok := in["fallback_chain"].(string); ok {
+		b.cfg.FallbackChain = v
+	}
+	if v, ok := in["pinned_model"].(string); ok && v != "" {
+		b.SetPinnedModel(v)
+	}
+	b.saveBridgeState()
+	recordAudit(r, "config_import", "ok", "")
+	writeJSON(w, http.StatusOK, map[string]any{"imported": true})
+}
+
+func applySecurityHeaders(w http.ResponseWriter, isHTML bool) {
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	if isHTML {
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'")
+	}
+}
+
+var _ = bytes.Buffer{}
+

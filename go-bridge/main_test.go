@@ -1138,7 +1138,7 @@ func TestHFRoutingAuthAndGuardrails(t *testing.T) {
 	u, _ := url.Parse(owuiSrv.URL)
 
 	b, err := newBridge(Config{
-		DeviceIP:          u.Hostname(),
+		DeviceIP:          u.Host,
 		OllamaPort:        u.Port(),
 		OpenWebUIEmail:    "owui-test@example.invalid",
 		OpenWebUIPassword: "rotated-test-pass",
@@ -1636,5 +1636,82 @@ func TestPanicRecoveryBreakerAndNoClientCredLogin(t *testing.T) {
 	time.Sleep(60 * time.Millisecond)
 	if !cb.Allow() {
 		t.Fatal("breaker should allow half-open probe after cooldown")
+	}
+}
+
+func TestUnifiedModelsQuotaRerankConfigAndHeaders(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"npu-m1","object":"model"}]}`))
+		case "/v1/embeddings":
+			_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":[1,0]},{"index":1,"embedding":[0.1,0.9]},{"index":2,"embedding":[0.95,0.05]}]}`))
+		case "/api/v1/auths/signin":
+			_, _ = w.Write([]byte(`{"token":"owui-tok"}`))
+		case "/api/v1/auths/admin/config":
+			w.WriteHeader(http.StatusOK)
+		case "/ollama/api/tags":
+			_, _ = w.Write([]byte(`{"models":[{"name":"hf.co/o/m:Q4_K_M"}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+
+	b, err := newBridge(Config{
+		DeviceIP:          u.Host,
+		OllamaPort:        u.Port(),
+		OpenWebUIEmail:    "owui@example.invalid",
+		OpenWebUIPassword: "rotated-pass",
+		BridgeToken:       "admin-exp",
+		ClientTokens:      "codex=tok-q:rpm=2",
+		OpenAIUpstream:    srv.URL + "/v1",
+		AnthropicUp:       srv.URL,
+		OllamaUp:          srv.URL,
+		FallbackChain:     "npu-m1>hf.co/o/m:Q4_K_M",
+		Timeout:           2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("newBridge failed: %v", err)
+	}
+	if fb := b.resolveFallbackModel("npu-m1"); fb != "hf.co/o/m:Q4_K_M" {
+		t.Fatalf("unexpected fallback model %q", fb)
+	}
+
+	// Unified /v1/models + security headers (P7, N6) + RPM quota (P9)
+	req1 := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	req1.Header.Set("Authorization", "Bearer tok-q")
+	rec1 := httptest.NewRecorder()
+	b.ServeHTTP(rec1, req1)
+	if rec1.Code != http.StatusOK || !strings.Contains(rec1.Body.String(), "hf.co/o/m:Q4_K_M") || rec1.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("unified models failed: code=%d body=%s", rec1.Code, rec1.Body.String())
+	}
+
+	// Rerank (P13)
+	req2 := httptest.NewRequest(http.MethodPost, "/v1/rerank", strings.NewReader(`{"model":"emb","query":"q","documents":["doc0","doc1"]}`))
+	req2.Header.Set("Authorization", "Bearer tok-q")
+	rec2 := httptest.NewRecorder()
+	b.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusOK || !strings.Contains(rec2.Body.String(), `"index":1`) {
+		t.Fatalf("rerank failed: code=%d body=%s", rec2.Code, rec2.Body.String())
+	}
+
+	// 3rd request hits rpm=2 quota (429)
+	req3 := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	req3.Header.Set("Authorization", "Bearer tok-q")
+	rec3 := httptest.NewRecorder()
+	b.ServeHTTP(rec3, req3)
+	if rec3.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 on 3rd request, got %d", rec3.Code)
+	}
+
+	// Config export/import (P15)
+	expReq := httptest.NewRequest(http.MethodGet, "/router/config/export", nil)
+	expReq.Header.Set("Authorization", "Bearer admin-exp")
+	expRec := httptest.NewRecorder()
+	b.ServeHTTP(expRec, expReq)
+	if expRec.Code != http.StatusOK || !strings.Contains(expRec.Body.String(), "fallback_chain") {
+		t.Fatalf("config export failed: %d %s", expRec.Code, expRec.Body.String())
 	}
 }

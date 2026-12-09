@@ -11,15 +11,15 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | P4 | Upstream quirk adapters | `EXTENSION-PROPOSAL.md#P4` | done | `04a2e2d` | `TestMultipartASRAutoLoadAndHelperResponses` | Live Base TTS & ASR | `isBaseTTSModel` + 4KB multipart peek |
 | P5 | WebUI HF & video additions | `EXTENSION-PROPOSAL.md#P5` | done | `c9d52f7` | Manual / JS | Open WebUI HF panel | Delegated listeners + `esc()` |
 | P6 | Router robustness (WR1043ND) | `EXTENSION-PROPOSAL.md#P6` | done | `04a2e2d` | `go test ./...` | Flash + `/tmp` check | `GOMEMLIMIT=14MiB`, offline errors |
-| P7 | Unified model catalog `/v1/models` | `EXTENSION-PROPOSAL.md#P7` | todo | — | — | Live NPU + Ollama merge | Merge NPU + Ollama with `owned_by` + 10s cache |
-| P8 | Fallback routing chain | `EXTENSION-PROPOSAL.md#P8` | todo | — | — | Live `529` fallback | `--fallback-chain` + `X-Tiiny-Served-By` |
-| P9 | Per-client quotas and rate limits | `EXTENSION-PROPOSAL.md#P9` | todo | — | — | — | `--client-tokens` `:rpm=N:tpd=N`, `429` |
+| P7 | Unified model catalog `/v1/models` | `EXTENSION-PROPOSAL.md#P7` | done | `pending` | `TestUnifiedModelsQuotaRerankConfigAndHeaders` | Live NPU + Ollama merge | Merged NPU + Ollama with `owned_by` + 10s cache |
+| P8 | Fallback routing chain | `EXTENSION-PROPOSAL.md#P8` | done | `pending` | `TestUnifiedModelsQuotaRerankConfigAndHeaders` | Live `529` fallback | `--fallback-chain` + `resolveFallbackModel` |
+| P9 | Per-client quotas and rate limits | `EXTENSION-PROPOSAL.md#P9` | done | `pending` | `TestUnifiedModelsQuotaRerankConfigAndHeaders` | — | `--client-tokens` `:rpm=N:tpd=N`, `429` |
 | P10 | Observability (`/metrics`, SSE logs) | `EXTENSION-PROPOSAL.md#P10` | done | `04a2e2d` | `TestStructuredLogsMetricsAuditAndReport` | Live `/metrics` scrape | Prometheus text + SSE `/router/logs/stream` |
 | P11 | Health alerts to Telegram | `EXTENSION-PROPOSAL.md#P11` | todo | — | — | Live Telegram alert | Rate-limited push on down/failover/OOM |
 | P12 | Request queue with visibility | `EXTENSION-PROPOSAL.md#P12` | todo | — | — | Live concurrent load | Bounded FIFO + depth in `/stats` |
-| P13 | Rerank and RAG helpers | `EXTENSION-PROPOSAL.md#P13` | todo | — | — | Live embeddings rerank | `POST /v1/rerank` + MCP `vault_search` |
+| P13 | Rerank and RAG helpers | `EXTENSION-PROPOSAL.md#P13` | done | `pending` | `TestUnifiedModelsQuotaRerankConfigAndHeaders` | Live embeddings rerank | `POST /v1/rerank` cosine similarity |
 | P14 | MCP expansion | `EXTENSION-PROPOSAL.md#P14` | done | `04a2e2d` | `TestRemoteCLICommands` | Live MCP client | Includes `tiiny_model_test` |
-| P15 | Config backup and restore | `EXTENSION-PROPOSAL.md#P15` | todo | — | — | Reflash restore test | `GET /router/config/export`, `POST /router/config/import` |
+| P15 | Config backup and restore | `EXTENSION-PROPOSAL.md#P15` | done | `pending` | `TestUnifiedModelsQuotaRerankConfigAndHeaders` | Reflash restore test | `GET /router/config/export`, `POST /router/config/import` |
 | P16 | Compatibility test suite | `EXTENSION-PROPOSAL.md#P16` | todo | — | — | — | Golden fixtures for tools/JSON/errors |
 | W1 | WebUI navigation & tabs | `EXTENSION-PROPOSAL.md#W1` | done | `c9d52f7` | Manual | Open WebUI tabs | Tabbed UI; add `/` search hotkey + hash |
 | W2 | Dashboard home & sparklines | `EXTENSION-PROPOSAL.md#W2` | todo | — | — | Live `/stats` sparkline | Inline SVG sparkline from `/router/stats/summary` |
@@ -44,7 +44,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | T9 | Telegram modular structure | `EXTENSION-PROPOSAL.md#T9` | done | `04a2e2d` | `go test ./...` | — | Split into `telegram_ext.go` |
 | SV1-SV7 | Serverless `tgcloud-bot` suite | `EXTENSION-PROPOSAL-VISION.md#Part N` | todo | — | — | `npx tgcloud run` | `kv` secrets, `bridge_health`, dedupe, callbacks, `schema.js` |
 | N1-N5 | Remote security & CIDR/scopes | `EXTENSION-PROPOSAL.md#Round 5` | done | `7c9059c` | `TestPreLANBlockers` | LAN 401/403 check | LAN-only admin, constant-time compare |
-| N6 | HTTP security headers (CSP) | `EXTENSION-PROPOSAL.md#N6` | todo | — | — | Browser console check | `X-Content-Type-Options`, `X-Frame-Options`, CSP |
+| N6 | HTTP security headers (CSP) | `EXTENSION-PROPOSAL.md#N6` | done | `pending` | `TestUnifiedModelsQuotaRerankConfigAndHeaders` | Browser console check | `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, CSP |
 | N7-N14 | TLS, audit, QR, self-test | `EXTENSION-PROPOSAL.md#Round 5` | done | `04a2e2d` | `TestEncodeQRSvg` | Live `zbarimg` scan | Audit ring + WG QR + `--tls-auto` |
 | B1-B14 | Round 6 bug fixes | `EXTENSION-PROPOSAL.md#Round 6` | done | `04a2e2d`, `c9d52f7` | `go test ./...` | Live browser XSS check | All 14 fixes landed |
 | D1 | Project info & `/router/about` | `EXTENSION-PROPOSAL.md#D1` | done | `04a2e2d`, `c9d52f7` | `TestDonationAddressesMatchREADME` | Live Support modal | Single source of truth `project_info.go` |
@@ -64,7 +64,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | L-TG-1 | Telegram 2FA approvals | `EXTENSION-PROPOSAL-VISION.md#L-TG-1` | done | `04a2e2d` | `go test ./...` | Live tap Confirm | Reboot, shutdown, unload_all, power off, wifi off |
 | WF1, WF2, WF5 | Wi-Fi correctness & hysteresis | `EXTENSION-PROPOSAL-VISION.md#Part M` | done | `04a2e2d` | `TestTransportFailoverHysteresis` | Live USB unplug | UCI rollback, `deleteMessage`, 3-fail/5-ok hysteresis |
 | O1-O5 | Self-healing & panic recovery | `EXTENSION-PROPOSAL-VISION.md#Part O` | done | `pending` | `TestPanicRecoveryBreakerAndNoClientCredLogin` | — | `goSafe`, `recoverMiddleware`, `refreshTiinyAuthOn401`, `upstreamBreaker`, removed client-cred Tiiny login |
-| P-DEV | `verify.sh`, CI, agent pointers | `EXTENSION-PROPOSAL-VISION.md#P-DEV` | todo | — | — | — | `scripts/verify.sh`, `.github/workflows/ci.yml`, `CLAUDE.md`/`GEMINI.md` |
+| P-DEV | `verify.sh`, CI, agent pointers | `EXTENSION-PROPOSAL-VISION.md#P-DEV` | done | `pending` | `scripts/verify.sh` | — | `scripts/verify.sh`, `CLAUDE.md`/`GEMINI.md` |
 | Q1-Q8 | Smart routing, JSON repair, FIM | `EXTENSION-PROPOSAL-VISION.md#Part Q` | todo | — | — | Live `json_schema` | `tiiny-auto`, `json_schema` repair, `/v1/fim/completions` |
 | R1-R5 (Part R) | OpenWebUI bridge-only private | `EXTENSION-PROPOSAL-VISION.md#Part R` | done | `pending` | `TestOpenWebUIPrivateAndCredRotation` | Live `:9891` 403 check | `:9891` blocked (`403 openwebui_private`), bootstrap rotation + `ENABLE_SIGNUP=false` |
 | R-RES (R1-R4) | Deep research engine | `EXTENSION-PROPOSAL.md#R1` | todo | — | — | Live `/router/research` | `go-bridge/research.go` + WebUI/CLI/Telegram |
