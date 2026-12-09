@@ -559,6 +559,48 @@ func TestRouteModeExpiryUsesInjectedClock(t *testing.T) {
 	}
 }
 
+func TestCloudRouteExpiresBeforeServingRequest(t *testing.T) {
+	var cloudHits, localHits atomic.Int32
+	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cloudHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[]}`))
+	}))
+	defer cloud.Close()
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		localHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[]}`))
+	}))
+	defer local.Close()
+	bridge := newRouteTestBridge(t, Config{
+		OpenAIUpstream:      local.URL + "/v1",
+		CloudOpenAIUpstream: cloud.URL,
+		CloudOpenAIAPIKey:   "cloud-key",
+		ClientTokens:        "codex=cloud-token:cloud=true",
+	})
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	bridge.routes.now = func() time.Time { return now }
+	route, err := bridge.routes.Set("codex", routeModeCloud, "5m")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	first := routeTestRequest(bridge, http.MethodPost, "/v1/chat/completions", `{"model":"gpt"}`, "cloud-token")
+	if first.Code != http.StatusOK || cloudHits.Load() != 1 || localHits.Load() != 0 {
+		t.Fatalf("pre-expiry route = %d cloud=%d local=%d", first.Code, cloudHits.Load(), localHits.Load())
+	}
+
+	now = route.ExpiresAt.Add(time.Nanosecond)
+	second := routeTestRequest(bridge, http.MethodPost, "/v1/chat/completions", `{"model":"gpt"}`, "cloud-token")
+	if second.Code != http.StatusOK || cloudHits.Load() != 1 || localHits.Load() != 1 {
+		t.Fatalf("expired route = %d cloud=%d local=%d", second.Code, cloudHits.Load(), localHits.Load())
+	}
+	if got := bridge.routes.Get("codex").Mode; got != routeModeLocal {
+		t.Fatalf("expired persisted mode = %s", got)
+	}
+}
+
 func TestSwitchSafetyAndAliases(t *testing.T) {
 	var seenModel, seenEgress string
 	var sawTools bool
