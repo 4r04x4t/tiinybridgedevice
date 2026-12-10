@@ -31,10 +31,11 @@ func (b *Bridge) proxyTransparent(w http.ResponseWriter, r *http.Request, target
 // proxyTiinyOSCompat relays a request of the TiinyOS desktop client. Its
 // listeners take no bridge credential: what the client sends is its own
 // device session and goes to the device as it is. The bridge's device token
-// is added to a request without a credential only when mayAddToken allows it.
-func (b *Bridge) proxyTiinyOSCompat(w http.ResponseWriter, r *http.Request, targetHostPort string, mayAddToken func(*http.Request) bool) {
+// is added to a request without a credential only when
+// tiinyOSMayAddDeviceToken allows it.
+func (b *Bridge) proxyTiinyOSCompat(w http.ResponseWriter, r *http.Request, targetHostPort string) {
 	b.serveTransparentProxy(w, r, targetHostPort, "", func(pr *httputil.ProxyRequest) {
-		if mayAddToken(pr.In) {
+		if tiinyOSMayAddDeviceToken(pr.In) {
 			b.injectDeviceTokenIfAbsent(pr)
 		}
 	})
@@ -46,17 +47,13 @@ func (b *Bridge) proxyTiinyOSCompat(w http.ResponseWriter, r *http.Request, targ
 // a browser send one of them through DNS rebinding.
 var tiinyOSVirtualHostSuffixes = []string{"api.tiiny", "tiiny.local"}
 
-// tiinyOSMayAddDeviceToken reports whether the vhost relay may add the
-// bridge's device token: only for a TiinyOS desktop request, never for a
-// browser's cross-site or DNS-rebinding request, and never on a device
-// system path, which the main listener keeps behind the admin token.
+// tiinyOSMayAddDeviceToken reports whether the vhost and upgrade relays may
+// add the bridge's device token: only for a TiinyOS desktop request, never
+// for a browser's cross-site or DNS-rebinding request, and never on a
+// device system path, which the main listener keeps behind the admin token.
 func tiinyOSMayAddDeviceToken(r *http.Request) bool {
 	return !isBrowserCrossSiteRequest(r) && isTiinyOSCompatHost(r) && !isTiinyOSSystemPath(r.URL.Path)
 }
-
-// tiinyOSNeverAddDeviceToken is the rule of the firmware upgrade relay: the
-// whole :5555 service is a device system service.
-func tiinyOSNeverAddDeviceToken(*http.Request) bool { return false }
 
 // isBrowserCrossSiteRequest reports a request a web page made: browsers
 // send Origin on cross-origin and on non-GET requests, and Sec-Fetch-Site on
@@ -202,12 +199,13 @@ func (b *Bridge) resolveUpstreamTarget(upstreamPort string) (string, bool) {
 
 // newTiinyOSVHostHandler relays the desktop's virtual-host requests (:80).
 func (b *Bridge) newTiinyOSVHostHandler(upstreamPort string) http.Handler {
-	return b.newTiinyOSRelayHandler(upstreamPort, tiinyOSMayAddDeviceToken)
+	return b.newTiinyOSRelayHandler(upstreamPort)
 }
 
-// newTiinyOSUpgradeHandler relays the firmware upgrade service (:5555).
+// newTiinyOSUpgradeHandler relays the firmware upgrade service (:5555) with
+// the same token rule as the vhost relay.
 func (b *Bridge) newTiinyOSUpgradeHandler(upstreamPort string) http.Handler {
-	return b.newTiinyOSRelayHandler(upstreamPort, tiinyOSNeverAddDeviceToken)
+	return b.newTiinyOSRelayHandler(upstreamPort)
 }
 
 // tiinyOSTunnelLimit caps the WebSocket tunnels each relay keeps open. A
@@ -215,7 +213,7 @@ func (b *Bridge) newTiinyOSUpgradeHandler(upstreamPort string) http.Handler {
 // desktop opens only a few (NPU load, running models).
 const tiinyOSTunnelLimit = 8
 
-func (b *Bridge) newTiinyOSRelayHandler(upstreamPort string, mayAddToken func(*http.Request) bool) http.Handler {
+func (b *Bridge) newTiinyOSRelayHandler(upstreamPort string) http.Handler {
 	tunnels := make(chan struct{}, tiinyOSTunnelLimit)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		targetHostPort, ok := b.resolveUpstreamTarget(upstreamPort)
@@ -234,7 +232,7 @@ func (b *Bridge) newTiinyOSRelayHandler(upstreamPort string, mayAddToken func(*h
 				return
 			}
 		}
-		b.proxyTiinyOSCompat(w, r, targetHostPort, mayAddToken)
+		b.proxyTiinyOSCompat(w, r, targetHostPort)
 	})
 }
 

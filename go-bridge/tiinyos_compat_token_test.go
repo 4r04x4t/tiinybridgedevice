@@ -40,6 +40,7 @@ func compatTokenCases() []compatTokenCase {
 	return []compatTokenCase{
 		{name: "desktop vhost request", path: "/kb/status", host: "kb.api.tiiny", wantToken: true},
 		{name: "bare api vhost with port", path: "/api/v1/models", host: "api.tiiny:80", wantToken: true},
+		{name: "desktop firmware upgrade request", path: "/upgrade", host: "upgrade.api.tiiny:5555", wantToken: true},
 		{name: "navigation from the address bar", path: "/kb/status", host: "kb.api.tiiny",
 			headers: map[string]string{"Sec-Fetch-Site": "none"}, wantToken: true},
 		{name: "listener's own IP literal", path: "/kb/status", host: "198.51.100.7", localAddr: listenerAddr, wantToken: true},
@@ -71,23 +72,34 @@ func compatTokenCases() []compatTokenCase {
 	}
 }
 
+// compatRelays are the two token-adding relays; both follow one rule.
+var compatRelays = []struct {
+	name    string
+	handler func(*Bridge) http.Handler
+}{
+	{"vhost relay (:80)", func(b *Bridge) http.Handler { return b.newTiinyOSVHostHandler("") }},
+	{"upgrade relay (:5555)", func(b *Bridge) http.Handler { return b.newTiinyOSUpgradeHandler("") }},
+}
+
 // The compat listeners take no bridge credential, so the bridge's device
 // token may only be added to a genuine TiinyOS desktop request for an
 // ordinary path: never to a browser's cross-site or DNS-rebinding request
-// and never to a device system path.
+// and never to a device system path. The firmware upgrade relay follows
+// the same rule as the vhost relay.
 func TestTiinyOSCompatAddsTheDeviceTokenOnlyForDesktopRequests(t *testing.T) {
-	for _, c := range compatTokenCases() {
-		t.Run(c.name, func(t *testing.T) {
-			device := newPassthroughDevice(t)
-			bridge := device.bridge(t, Config{BridgeToken: "admin-token"}, "device-session")
-			rec := httptest.NewRecorder()
-			bridge.newTiinyOSVHostHandler("").ServeHTTP(rec, c.request())
+	for _, relay := range compatRelays {
+		for _, c := range compatTokenCases() {
+			t.Run(relay.name+"/"+c.name, func(t *testing.T) {
+				device := newPassthroughDevice(t)
+				bridge := device.bridge(t, Config{BridgeToken: "admin-token"}, "device-session")
+				relay.handler(bridge).ServeHTTP(httptest.NewRecorder(), c.request())
 
-			authorization, _ := device.received(t)
-			if gotToken := strings.HasSuffix(authorization, "device-session"); gotToken != c.wantToken {
-				t.Fatalf("device received Authorization %q, want the device token: %v", authorization, c.wantToken)
-			}
-		})
+				authorization, _ := device.received(t)
+				if gotToken := strings.HasSuffix(authorization, "device-session"); gotToken != c.wantToken {
+					t.Fatalf("device received Authorization %q, want the device token: %v", authorization, c.wantToken)
+				}
+			})
+		}
 	}
 }
 
@@ -104,19 +116,5 @@ func TestTiinyOSCompatStillForwardsTheCallersOwnSession(t *testing.T) {
 
 	if authorization, _ := device.received(t); authorization != "Bearer tiinyos-session" {
 		t.Fatalf("device received %q, want the caller's own session", authorization)
-	}
-}
-
-// The firmware upgrade relay (:5555) is a device system service: the
-// bridge never adds its device token there.
-func TestTiinyOSUpgradeRelayNeverAddsTheDeviceToken(t *testing.T) {
-	device := newPassthroughDevice(t)
-	bridge := device.bridge(t, Config{BridgeToken: "admin-token"}, "device-session")
-	req := compatTokenCase{path: "/upgrade", host: "upgrade.api.tiiny:5555"}.request()
-
-	bridge.newTiinyOSUpgradeHandler("").ServeHTTP(httptest.NewRecorder(), req)
-
-	if authorization, _ := device.received(t); authorization != "" {
-		t.Fatalf("upgrade relay: device received Authorization %q, want none", authorization)
 	}
 }
