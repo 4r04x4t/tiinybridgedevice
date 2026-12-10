@@ -240,6 +240,7 @@
   "webui.heading.token_usage": "Token Usage (/stats)",
   "webui.heading.vault_content_explorer_file_manager": "Vault Content Explorer & File Manager (/manage/vault/*)",
   "webui.heading.wireguard_server_tailscale": "WireGuard Server & Tailscale (/router/vpn)",
+  "webui.status.form_not_loaded": "Not saved. The current settings could not be loaded, and saving now would overwrite them with empty values. Check the connection and try again.",
   "webui.status.no_telemetry": "No telemetry available.",
   "webui.status.request_failed": "Request failed (HTTP {status}): {error}",
   "webui.status.unreachable": "The bridge could not be reached: {error}",

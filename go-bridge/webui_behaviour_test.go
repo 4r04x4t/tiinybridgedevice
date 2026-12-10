@@ -172,3 +172,44 @@ func TestWebUIRefreshIsIndependentGuardedAndPausable(t *testing.T) {
 		t.Errorf("the kiosk timer does not follow the tab visibility")
 	}
 }
+
+// Finding 4: a settings form is saved only after the current values were
+// loaded into it; otherwise the save is refused with a visible message.
+func TestWebUIFormsAreNotSavedUnloaded(t *testing.T) {
+	page := servedWebUI(t)
+	guards := map[string]string{
+		"saveTelegram":        "if (!(await ensureFormLoaded('tgOut', loadTelegram, 'tgOut'))) return;",
+		"saveServerlessToken": "if (!(await ensureFormLoaded('tgOut', loadTelegram, 'serverlessOut'))) return;",
+		"saveSettings":        "if (!(await ensureFormLoaded('settingsOut', loadSettings, 'settingsOut'))) return;",
+		"saveDynDNS":          "if (!(await ensureFormLoaded('dynOut', loadDynDNS, 'dynOut'))) return;",
+	}
+	for name, guard := range guards {
+		body := webuiFunction(t, page, name)
+		at := strings.Index(body, guard)
+		if at < 0 {
+			t.Errorf("%s saves without checking that the form was loaded", name)
+			continue
+		}
+		if call := strings.Index(body, "api("); call < at {
+			t.Errorf("%s posts before the loaded check", name)
+		}
+	}
+	loaders := map[string][2]string{
+		"loadTelegram": {"if (!reportPanel('tgOut', res)) {", "formLoaded.tgOut = true;"},
+		"loadSettings": {"if (!reportPanel('settingsOut', res)) return;", "formLoaded.settingsOut = true;"},
+		"loadDynDNS":   {"if (!reportPanel('dynOut', res)) return;", "formLoaded.dynOut = true;"},
+	}
+	for name, marks := range loaders {
+		body := webuiFunction(t, page, name)
+		failed, loaded := strings.Index(body, marks[0]), strings.Index(body, marks[1])
+		if failed < 0 || loaded < failed {
+			t.Errorf("%s must mark the form as loaded only after a successful answer", name)
+		}
+	}
+	ensure := webuiFunction(t, page, "ensureFormLoaded")
+	for _, marker := range []string{"if (formLoaded[formOut]) return true;", "await load();", "setPanelStatus(messageOut, t('webui.status.form_not_loaded', "} {
+		if !strings.Contains(ensure, marker) {
+			t.Errorf("ensureFormLoaded lacks %q", marker)
+		}
+	}
+}

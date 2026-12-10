@@ -931,10 +931,28 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     // line after a success. Returns res.ok. Unchanged text is not written again, so a
     // repeated failure is announced once.
     function reportPanel(outId, res) {
-      const status = document.getElementById(outId)?.closest('.card, dialog')?.querySelector('.panel-status');
-      const text = res.ok ? '' : failureText(res);
-      if (status && status.textContent !== text) status.textContent = text;
+      setPanelStatus(outId, res.ok ? '' : failureText(res));
       return res.ok;
+    }
+    function setPanelStatus(outId, text) {
+      const status = document.getElementById(outId)?.closest('.card, dialog')?.querySelector('.panel-status');
+      if (status && status.textContent !== text) status.textContent = text;
+    }
+    // A settings form may only be saved after the current values were read into it: the
+    // server stores every posted field, so an unloaded form would overwrite real settings
+    // with blanks. Keys are the output ids of the cards that hold the forms.
+    const formLoaded = { tgOut: false, settingsOut: false, dynOut: false };
+    document.querySelector('main').addEventListener('input', ev => { ev.target.dataset.edited = '1'; });
+    // Loads the form once if that has not worked yet, keeping what the user already typed.
+    // Returns false, with a visible message in the card around messageOut, when it cannot.
+    async function ensureFormLoaded(formOut, load, messageOut) {
+      if (formLoaded[formOut]) return true;
+      const fields = [...document.getElementById(formOut).closest('.card').querySelectorAll('input, select, textarea')];
+      const typed = fields.filter(el => el.dataset.edited).map(el => [el, el.type === 'checkbox' ? el.checked : el.value]);
+      await load();
+      typed.forEach(([el, value]) => { if (el.type === 'checkbox') el.checked = value; else el.value = value; });
+      if (!formLoaded[formOut]) setPanelStatus(messageOut, t('webui.status.form_not_loaded', null, 'Not saved. The current settings could not be loaded, and saving now would overwrite them with empty values. Check the connection and try again.'));
+      return formLoaded[formOut];
     }
     function setPre(id, val) { document.getElementById(id).textContent = typeof val === 'string' ? val : JSON.stringify(val, null, 2); }
     function addBadge(parent, label, ok) {
@@ -2068,9 +2086,11 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         document.getElementById('setTiinyOS').checked = !!res.data.tiinyos_compat;
         document.getElementById('setLanPass').checked = !!res.data.lan_passthrough;
         document.getElementById('setOffline').checked = !!res.data.offline_mode;
+        formLoaded.settingsOut = true;
       }
     }
-    function saveSettings(restart) {
+    async function saveSettings(restart) {
+      if (!(await ensureFormLoaded('settingsOut', loadSettings, 'settingsOut'))) return;
       confirmIf(restart ? 'restartSettings' : '', null, async () => {
         const res = await api('/router/settings', {
           method:'POST', headers:{'Content-Type':'application/json'},
@@ -2099,9 +2119,13 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         document.getElementById('dynProv').value = res.data.dyndns.provider || '';
         document.getElementById('dynDom').value = res.data.dyndns.domain || '';
       }
-      if (res.data) document.getElementById('tlsAuto').checked = !!res.data.tls_auto;
+      if (res.data && typeof res.data === 'object') {
+        document.getElementById('tlsAuto').checked = !!res.data.tls_auto;
+        formLoaded.dynOut = true;
+      }
     }
-    function saveDynDNS(restart) {
+    async function saveDynDNS(restart) {
+      if (!(await ensureFormLoaded('dynOut', loadDynDNS, 'dynOut'))) return;
       confirmIf(restart ? 'restartDynDNS' : '', null, async () => {
         const res = await api('/router/dyndns', {
           method:'POST', headers:{'Content-Type':'application/json'},
@@ -2264,15 +2288,17 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         document.getElementById('tgModel').value = res.data.model || '';
         if (res.data.mode) document.getElementById('tgMode').value = res.data.mode;
         document.getElementById('tgOnline').checked = !res.data.offline_mode;
+        formLoaded.tgOut = true;
         setPre('serverlessOut',
           `Bridge Auth Token : ${res.data.bridge_token_set ? 'CONFIGURED' : 'NOT SET (recommended for public tunnel)'}\n` +
           `Async Endpoint    : ${location.origin}/v1/chat/completions  (Header: X-Tiiny-Telegram-Chat-ID)\n` +
           `Deploy tgcloud-bot: cd tgcloud-bot && npx tgcloud push && npx tgcloud migrate`);
       }
     }
-    function saveServerlessToken() {
+    async function saveServerlessToken() {
       const tok = document.getElementById('tgBridgeToken').value.trim();
       if (!tok) { setPre('serverlessOut', 'Enter a Bridge Auth Token first.'); return; }
+      if (!(await ensureFormLoaded('tgOut', loadTelegram, 'serverlessOut'))) return;
       confirmDestructive('restartToken', null, async () => {
         const res = await api('/router/telegram', {
           method:'POST', headers:{'Content-Type':'application/json'},
@@ -2286,7 +2312,8 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         setPre('serverlessOut', res.data);
       });
     }
-    function saveTelegram(restart) {
+    async function saveTelegram(restart) {
+      if (!(await ensureFormLoaded('tgOut', loadTelegram, 'tgOut'))) return;
       confirmIf(restart ? 'restartTelegram' : '', null, async () => {
         const res = await api('/router/telegram', {
           method:'POST', headers:{'Content-Type':'application/json'},
