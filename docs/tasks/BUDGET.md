@@ -20,6 +20,33 @@ The RSS numbers cover the Go test process containing the bridge and fake HTTP se
 
 The three runs reported idle / load RSS of 10,776 / 13,432 KiB, 12,668 / 16,452 KiB and 12,660 / 18,484 KiB. The fake streams each emit 128 SSE data events before waiting for a shared release. The active-load measurement is taken only after all five streams have reached the upstream and flushed data.
 
+## Router readiness probes
+
+Measured on 2026-12-10 on the development host for the TL-WR1043ND v1 (MIPS 32-bit big-endian soft-float, about 7.9 MB of RAM free for the bridge on stock OpenWrt 22.03.5). Nothing ran on the router. Sizes are for Go 1.22 with `-ldflags="-s -w"`; the SquashFS figures come from `mksquashfs` 4.5.1 with `-comp xz -b 262144`, as in the firmware image. Memory figures come from the real stripped binary built for `GOARCH=386` (32-bit, like the router) with `GOMAXPROCS=1 GOMEMLIMIT=14MiB GOGC=50`, run on loopback against a fake device; `RssAnon` is the memory that cannot be evicted, while the binary's text and read-only data are file-backed and come from SquashFS on the router.
+
+| Item | Result |
+|---|---:|
+| Stripped MIPS soft-float binary, code of 2026-12-10 | 9,633,975 bytes (9.19 MiB) |
+| Stripped MIPS soft-float binary, base `fd018f7` plus the router-readiness fixes of this batch | 9,699,511 bytes (9.25 MiB) |
+| Same binary in an XZ SquashFS (code of 2026-12-10) | 2,398,646 bytes (2.29 MiB) |
+| Binary running on the router (build of 2026-12-08/09), stripped / in SquashFS | 7,798,967 / 1,970,818 bytes |
+| `-gcflags=-l` (no inlining in the main package only), stripped / in SquashFS | 9,240,759 / 2,311,458 bytes (−87,188 bytes of SquashFS) |
+| UPX 5.2.0 `--best --lzma`, file / anonymous RAM filled at every start | 2,196,316 bytes / 9,824,012 bytes (RW segment `MemSiz`); does not fit |
+| `RssAnon` idle (30 s) | 840 KiB |
+| `RssAnon` after loading the WebUI | 1,084 KiB |
+| `RssAnon` peak with five streams, production NPU slot (1 active, 4 queued) | 1.68 to 1.70 MB (one run: 3.39 MB) |
+| `RssAnon` peak with five truly concurrent streams | 1.90 to 1.91 MB |
+| Go heap in use (`HeapAlloc`) idle / five streams | 159 kB / 507 kB |
+| One 1,000,000-byte chat body | live heap 3 MB, `RssAnon` 5.75 MB 3 s later |
+| One 4,000,000-byte chat body (allowed by the 4 MiB cap) | live heap 15 MB, `VmHWM` 24,192 KiB: more than the router has |
+| Estimated router `RssAnon` idle / five streams | about 0.9 to 1.2 MB / about 1.8 to 3.5 MB |
+| Tests on MIPS under `qemu-mips` 7.2 (code of 2026-12-10) | 1,426 run, 1,425 passed, 1 failed (`TestResponsesViaChatUpstreamUnreachable`, a qemu errno artefact), 0 skipped; 32 s, 42 s on one CPU with `GOMAXPROCS=1` |
+| Tests on MIPS under `qemu-mips` 7.2 (same base and batch) | 1,496 run (693 top-level), all passed, 0 skipped; 27 s |
+| Tests on amd64 (code of 2026-12-10) | 1,426 run, all passed; 17 s |
+| MIPS test binary (not stripped) | 17,211,158 bytes (same base and batch: 17,528,619 bytes) |
+
+The large-body rows show that one request at the current 4 MiB body cap needs more memory than the router can give. The gate runs the whole suite with `GOARCH=386` as well (stage 4b), so a narrowing `int` conversion that truncates on the router fails a test on the development host.
+
 ## Reproduction
 
 MIPS binary:
