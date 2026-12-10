@@ -1593,22 +1593,74 @@ func rvcEmptyStreamCase() rvcCase {
 	))
 }
 
-// Current behaviour: when the upstream answers a streaming request with plain
-// JSON, its usage is counted but its text is lost; the client gets an empty
-// completed response. The event model is the resolved request model.
-func rvcNonSSEStreamCase() rvcCase {
+// An upstream that answers a streaming request with one plain JSON completion
+// still yields the full event sequence, text and tool calls included. The
+// event model is the resolved request model.
+func rvcJSONReplyStreamCase() rvcCase {
+	weather := rvcCall{"fc_GEN1", "call_abc", "get_weather", `{"city":"Paris"}`}
+	clock := rvcCall{"fc_GEN2", "call_GEN1", "get_time", `{"zone":"CET"}`}
+	reply := `{"model":"upstream-model","choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":"Checking.","tool_calls":[
+		{"id":"call_abc","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Paris\"}"}},
+		"junk",
+		{"type":"function","function":{"name":"get_time","arguments":{"zone":"CET"}}}]}}],
+		"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}`
 	return rvcCase{
 		name:     "upstream answers a streaming request with plain JSON",
 		cfg:      Config{DefaultModel: "default-model"},
 		body:     `{"input":"Hello","stream":true}`,
-		replies:  []rvcReply{{body: `{"model":"upstream-model","choices":[{"message":{"content":"not a stream"}}],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}` + "\n"}},
+		replies:  []rvcReply{{body: "\n  " + reply + "\n"}},
 		upstream: rvcWantUpstream{bodies: []string{`{"model":"default-model","messages":[{"role":"user","content":"Hello"}],"stream":true}`}},
 		want: rvcWant{
 			status: http.StatusOK,
 			header: map[string]string{"Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache", "X-Tiiny-Served-By": "local:default-model"},
-			events: rvcEvents(rvcJoin(rvcOpening("default-model"), []string{rvcCompleted("default-model", "")})...),
+			events: rvcEvents(rvcJoin(
+				rvcOpening("default-model"),
+				rvcMessageOpen(0),
+				[]string{
+					rvcTextDelta(0, "Checking."),
+					weather.open(1), weather.delta(1, weather.args),
+					clock.open(2), clock.delta(2, clock.args),
+				},
+				rvcMessageClose(0, "Checking."), weather.close(1), clock.close(2),
+				[]string{rvcCompleted("default-model", `{"input_tokens":2,"output_tokens":1,"total_tokens":3}`,
+					rvcMessageItem("Checking."), weather.json("completed", weather.args), clock.json("completed", clock.args))},
+			)...),
 		},
 		usage: rvcUsage{requests: 1, prompt: 2, completion: 1, total: 3},
+	}
+}
+
+// A finish reason marks the reply complete even without a [DONE] line.
+func rvcFinishWithoutDoneStreamCase() rvcCase {
+	upstream := rvcSSEBody(
+		`data: {"choices":[{"delta":{"content":"All of it."}}]}`,
+		``,
+		`data: {"choices":[{"delta":{},"finish_reason":"stop"}]}`,
+	)
+	return rvcStreamCase("finish reason without DONE", upstream, rvcUsage{}, rvcJoin(
+		rvcOpening("test-model"),
+		rvcMessageOpen(0),
+		[]string{rvcTextDelta(0, "All of it.")},
+		rvcMessageClose(0, "All of it."),
+		[]string{rvcCompleted("test-model", "", rvcMessageItem("All of it."))},
+	))
+}
+
+func rvcFailed(model, message string) string {
+	return fmt.Sprintf(`{"type":"response.failed","response":{"id":"resp_GEN1","object":"response","created_at":0,"status":"failed","model":%q,"output":[],
+		"error":{"code":"upstream_stream_error","message":%q}}}`, model, message)
+}
+
+// A streaming request that the upstream answers with a broken JSON body is
+// refused before any event is sent.
+func rvcBrokenJSONReplyStreamCase() rvcCase {
+	return rvcCase{
+		name:     "upstream answers a streaming request with broken JSON",
+		body:     `{"model":"test-model","input":"Hello","stream":true}`,
+		replies:  []rvcReply{{body: `{"choices":`}},
+		upstream: rvcWantUpstream{bodies: []string{rvcStreamChat}},
+		want: rvcErrorWant(http.StatusBadGateway, "local:test-model",
+			`{"error":{"code":"http_502","message":"unexpected end of JSON input","type":"server_error"}}`),
 	}
 }
 
@@ -1619,6 +1671,58 @@ func TestResponsesViaChatStreaming(t *testing.T) {
 		rvcMixedStreamCase(),
 		rvcToolThenTextStreamCase(),
 		rvcEmptyStreamCase(),
-		rvcNonSSEStreamCase(),
+		rvcFinishWithoutDoneStreamCase(),
+		rvcJSONReplyStreamCase(),
+		rvcBrokenJSONReplyStreamCase(),
 	})
+}
+
+// rvcServeStream sends the standard streaming request and returns the reply
+// plus how many disconnects of the given category it added to the counters.
+func rvcServeStream(t *testing.T, upstreamSSE, category string) (*httptest.ResponseRecorder, *rvcUpstream, int64) {
+	t.Helper()
+	up := newRVCUpstream(t, rvcReply{header: rvcSSEReplyHeader, body: upstreamSSE})
+	bridge := newRVCBridge(t, up, Config{TiinyAPIKey: rvcDeviceToken})
+	before := disconnectStatsSnapshot()[category]
+	rec := rvcServe(bridge, rvcRequest(`{"model":"test-model","input":"Hello","stream":true}`, nil))
+	return rec, up, disconnectStatsSnapshot()[category] - before
+}
+
+// A stream that stops without [DONE] or a finish reason was cut short: the
+// client is told it failed and the cut is counted as a disconnect.
+func TestResponsesViaChatTruncatedStreamFails(t *testing.T) {
+	upstream := rvcSSEBody(`data: {"choices":[{"delta":{"content":"Half an ans"}}]}`, ``)
+
+	rec, up, disconnects := rvcServeStream(t, upstream, "unexpected_eof")
+
+	assertRVCResponse(t, rec, up, rvcWant{status: http.StatusOK, header: rvcSSEWantHeader, events: rvcEvents(rvcJoin(
+		rvcOpening("test-model"),
+		rvcMessageOpen(0),
+		[]string{rvcTextDelta(0, "Half an ans"), rvcFailed("test-model", "upstream stream ended before completion")},
+	)...)})
+	if disconnects != 1 {
+		t.Errorf("unexpected_eof disconnects recorded = %d, want 1", disconnects)
+	}
+}
+
+// An upstream line beyond the 4 MB scanner limit ends the stream as failed.
+func TestResponsesViaChatOverlongStreamLineFails(t *testing.T) {
+	upstream := rvcSSEBody(
+		`data: {"choices":[{"delta":{"content":"Start"}}]}`,
+		``,
+		`data: {"choices":[{"delta":{"content":"`+strings.Repeat("x", 4*1024*1024)+`"}}]}`,
+		``,
+		`data: [DONE]`,
+	)
+
+	rec, up, disconnects := rvcServeStream(t, upstream, "io_error")
+
+	assertRVCResponse(t, rec, up, rvcWant{status: http.StatusOK, header: rvcSSEWantHeader, events: rvcEvents(rvcJoin(
+		rvcOpening("test-model"),
+		rvcMessageOpen(0),
+		[]string{rvcTextDelta(0, "Start"), rvcFailed("test-model", "upstream stream could not be read: bufio.Scanner: token too long")},
+	)...)})
+	if disconnects != 1 {
+		t.Errorf("io_error disconnects recorded = %d, want 1", disconnects)
+	}
 }

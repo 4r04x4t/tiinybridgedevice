@@ -231,23 +231,88 @@ func (b *Bridge) writeResponsesJSONReply(w http.ResponseWriter, r *http.Request,
 	}
 }
 
+// streamResponsesReply answers a streaming request. Until the first event is
+// sent the reply can still be an error status; after that a failure can only
+// be reported in-band, as response.failed.
 func (b *Bridge) streamResponsesReply(w http.ResponseWriter, r *http.Request, resp *http.Response, model string, start time.Time) {
+	body := bufio.NewReaderSize(resp.Body, 64*1024)
+	if chatReplyIsJSON(resp, body) {
+		b.streamResponsesJSONReply(w, r, body, model, start)
+		return
+	}
 	stream := newResponsesStream(w, model)
 	stream.sendOpening()
-	clientName := detectClientName(r)
-	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		b.tokens.RecordStreamLineUsage(clientName, []byte(line))
-		if !stream.handleLine(line) {
-			break
-		}
+	if failure, cause := b.pumpResponsesStream(r, stream, body); cause != nil {
+		logDisconnect(r, start, "sse_stream", cause)
+		stream.sendFailed(failure)
+		return
 	}
 	stream.sendClosing()
 	if b.cfg.Debug {
 		log.Printf("POST /v1/responses(->chat) SSE -> 200 (%s)", time.Since(start).Round(time.Millisecond))
 	}
+}
+
+// chatReplyIsJSON reports whether the upstream answered a streaming request
+// with a plain JSON body. An event-stream reply is never inspected, so its
+// first event is not held back waiting for upstream bytes.
+func chatReplyIsJSON(resp *http.Response, body *bufio.Reader) bool {
+	if strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
+		return false
+	}
+	for {
+		next, err := body.Peek(1)
+		if err != nil {
+			return false
+		}
+		if !strings.ContainsRune(" \t\r\n", rune(next[0])) {
+			return next[0] == '{'
+		}
+		_, _ = body.Discard(1)
+	}
+}
+
+// streamResponsesJSONReply replays a complete chat reply as the event
+// sequence a streaming client expects.
+func (b *Bridge) streamResponsesJSONReply(w http.ResponseWriter, r *http.Request, body io.Reader, model string, start time.Time) {
+	rawResp, _ := io.ReadAll(body)
+	var chatResp map[string]any
+	if err := json.Unmarshal(rawResp, &chatResp); err != nil {
+		writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	b.tokens.RecordClientUsageFromBytes(detectClientName(r), rawResp)
+	stream := newResponsesStream(w, model)
+	stream.sendOpening()
+	stream.handleChatMessage(chatResponseMessage(chatResp))
+	stream.usage = responsesStreamUsage(mapFromAny(chatResp["usage"]))
+	stream.sendClosing()
+	if b.cfg.Debug {
+		log.Printf("POST /v1/responses(->chat) JSON as SSE -> 200 (%s)", time.Since(start).Round(time.Millisecond))
+	}
+}
+
+// pumpResponsesStream feeds upstream SSE lines to the stream until [DONE] or
+// the end of the body. When the upstream was cut short it returns the message
+// for the client and the cause for the disconnect log.
+func (b *Bridge) pumpResponsesStream(r *http.Request, stream *responsesStream, body io.Reader) (failure string, cause error) {
+	clientName := detectClientName(r)
+	scanner := bufio.NewScanner(body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		b.tokens.RecordStreamLineUsage(clientName, []byte(line))
+		if !stream.handleLine(line) {
+			return "", nil
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return "upstream stream could not be read: " + err.Error(), err
+	}
+	if !stream.finished {
+		return "upstream stream ended before completion", io.ErrUnexpectedEOF
+	}
+	return "", nil
 }
 
 // --- Responses output items and usage -----------------------------------------
@@ -367,6 +432,7 @@ type responsesStream struct {
 	toolCalls map[int]*responsesStreamToolCall // by upstream tool call index
 	items     []responsesStreamItem            // by output_index
 	usage     map[string]any
+	finished  bool // the upstream sent a finish reason or [DONE]
 }
 
 // newResponsesStream commits the 200 SSE response; errors can no longer be
@@ -415,13 +481,15 @@ func (s *responsesStream) sendOpening() {
 }
 
 // handleLine consumes one upstream SSE line. It returns false at [DONE];
-// lines that are not a usable data chunk are skipped.
+// lines that are not a usable data chunk are skipped. A finish reason or
+// [DONE] marks the reply as complete.
 func (s *responsesStream) handleLine(line string) bool {
 	if !strings.HasPrefix(line, "data:") {
 		return true
 	}
 	dataStr := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 	if dataStr == "[DONE]" {
+		s.finished = true
 		return false
 	}
 	var chunk map[string]any
@@ -436,8 +504,10 @@ func (s *responsesStream) handleLine(line string) bool {
 		return true
 	}
 	c0, _ := choices[0].(map[string]any)
-	delta, _ := c0["delta"].(map[string]any)
-	s.handleDelta(delta)
+	if reason, _ := c0["finish_reason"].(string); reason != "" {
+		s.finished = true
+	}
+	s.handleDelta(mapFromAny(c0["delta"]))
 	return true
 }
 
@@ -552,6 +622,34 @@ func (st *responsesStreamToolCall) close(s *responsesStream) map[string]any {
 	item := responsesOutputFunctionCall(st.itemID, st.callID, st.name, arguments, "completed")
 	s.send("response.output_item.done", map[string]any{"output_index": st.outIdx, "item": item})
 	return item
+}
+
+// handleChatMessage replays a complete chat message as one delta, so a
+// non-streamed reply produces the same events as a streamed one.
+func (s *responsesStream) handleChatMessage(msg map[string]any) {
+	toolCalls, _ := msg["tool_calls"].([]any)
+	deltas := make([]any, 0, len(toolCalls))
+	for index, rawToolCall := range toolCalls {
+		toolCall, ok := rawToolCall.(map[string]any)
+		if !ok {
+			continue
+		}
+		fn := mapFromAny(toolCall["function"])
+		deltas = append(deltas, map[string]any{
+			"index":    index,
+			"id":       toolCall["id"],
+			"function": map[string]any{"name": fn["name"], "arguments": chatToolCallArguments(fn["arguments"])},
+		})
+	}
+	s.handleDelta(map[string]any{"content": msg["content"], "tool_calls": deltas})
+}
+
+// sendFailed ends a stream whose upstream was cut short. Open items are not
+// closed: the client must not take the partial output for a complete reply.
+func (s *responsesStream) sendFailed(message string) {
+	response := s.response("failed", []any{})
+	response["error"] = map[string]any{"code": "upstream_stream_error", "message": message}
+	s.send("response.failed", map[string]any{"response": response})
 }
 
 // sendClosing closes every open item in output order and completes the
