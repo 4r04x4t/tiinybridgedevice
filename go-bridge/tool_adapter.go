@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 )
 
@@ -26,7 +27,12 @@ func prepareToolCallingProtocol(reqMap map[string]any) bool {
 		reqMap["system"] = instruction + "\n\n" + system
 		return true
 	}
-	messages, _ := reqMap["messages"].([]any)
+	// Bodies that carry their prompt elsewhere ("input", "prompt") must not
+	// grow a messages array the upstream endpoint does not expect.
+	messages, ok := reqMap["messages"].([]any)
+	if !ok {
+		return false
+	}
 	prefix := []any{map[string]any{"role": "system", "content": instruction}}
 	reqMap["messages"] = append(prefix, messages...)
 	return true
@@ -51,6 +57,9 @@ func normalizeToolResponse(raw []byte) ([]byte, bool) {
 		}
 		message, _ := choice["message"].(map[string]any)
 		if normalizeMessageToolUse(message) {
+			// A reply that now carries tool calls must say so, or clients
+			// treat it as a finished answer and never run the tool.
+			choice["finish_reason"] = "tool_calls"
 			changed = true
 		}
 	}
@@ -166,11 +175,32 @@ func toolResponseNeedsRepair(raw []byte) bool {
 	choice, _ := choices[0].(map[string]any)
 	message, _ := choice["message"].(map[string]any)
 	content, _ := message["content"].(string)
-	trimmed := strings.TrimSpace(content)
-	if trimmed == "" || (!strings.HasPrefix(trimmed, "{") && !strings.HasPrefix(trimmed, "[")) {
+	return looksLikeBrokenToolCall(strings.TrimSpace(content))
+}
+
+// maxToolCallSniffBytes is how much of a reply is searched for the keys of
+// an attempted tool call; a tool call names itself at its very start.
+const maxToolCallSniffBytes = 4096
+
+var (
+	toolCallNameKey      = regexp.MustCompile(`"(tool|tool_call|name|function)"\s*:`)
+	toolCallArgumentsKey = regexp.MustCompile(`"arguments"\s*:`)
+)
+
+// looksLikeBrokenToolCall reports whether text is an attempted fallback tool
+// call ({"tool":...,"arguments":...}) that is not valid JSON. Ordinary
+// answers that merely start with a bracket (lists, citations, sets, JSON
+// followed by prose) are not: asking the model again would only replace a
+// good answer.
+func looksLikeBrokenToolCall(text string) bool {
+	if !strings.HasPrefix(text, "{") || json.Valid([]byte(text)) {
 		return false
 	}
-	return json.Unmarshal([]byte(trimmed), &map[string]any{}) != nil
+	head := text
+	if len(head) > maxToolCallSniffBytes {
+		head = head[:maxToolCallSniffBytes]
+	}
+	return toolCallNameKey.MatchString(head) && toolCallArgumentsKey.MatchString(head)
 }
 
 func addToolRepairHint(reqMap map[string]any) {

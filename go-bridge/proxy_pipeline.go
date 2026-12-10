@@ -125,10 +125,12 @@ func (b *Bridge) applyProxyInferenceTransforms(
 	pipeline *proxyPipeline,
 ) {
 	request := pipeline.inferenceRequest
-	if b.prepareInferenceMapWithWriter(w, r, request) {
+	// The tool instruction is part of the prompt: it goes in before the
+	// context guardrail so that the guardrail counts it.
+	if prepareToolCallingProtocol(request) {
 		pipeline.rawRequest, _ = json.Marshal(request)
 	}
-	if prepareToolCallingProtocol(request) {
+	if b.prepareInferenceMapWithWriter(w, r, request) {
 		pipeline.rawRequest, _ = json.Marshal(request)
 	}
 	if prepareStructuredOutput(request, r.URL.Path) {
@@ -487,11 +489,11 @@ func (b *Bridge) readAndRepairProxyResponse(
 		streamProxyBody(w, r, pipeline.response, raw, start)
 		return nil, contentType, false
 	}
-	if !b.repairProxyToolResponse(w, r, pipeline, &raw, &contentType) {
-		return nil, contentType, false
-	}
-	if normalized, changed := normalizeToolResponse(raw); changed {
-		raw, contentType = normalized, "application/json"
+	if hasToolRequest(pipeline.inferenceRequest) {
+		b.repairProxyToolResponse(r, pipeline, &raw, &contentType)
+		if normalized, changed := normalizeToolResponse(raw); changed {
+			raw, contentType = normalized, "application/json"
+		}
 	}
 	if !b.repairProxyStructuredResponse(w, r, pipeline, &raw, &contentType) {
 		return nil, contentType, false
@@ -499,32 +501,34 @@ func (b *Bridge) readAndRepairProxyResponse(
 	return raw, contentType, true
 }
 
+// repairProxyToolResponse asks the model once more when its reply is a
+// broken fallback tool call. The repair is best effort: when the second call
+// fails, cannot be read or returns an error status, the original reply stays.
 func (b *Bridge) repairProxyToolResponse(
-	w http.ResponseWriter,
 	r *http.Request,
 	pipeline *proxyPipeline,
 	raw *[]byte,
 	contentType *string,
-) bool {
-	if !hasToolRequest(pipeline.inferenceRequest) || !toolResponseNeedsRepair(*raw) {
-		return true
+) {
+	if !toolResponseNeedsRepair(*raw) {
+		return
 	}
 	repair, err := b.retryToolCall(r, pipeline.inferenceRequest, pipeline.targetURL,
 		pipeline.hostHeader, pipeline.authKind)
 	if err != nil {
-		writeOpenAIError(w, http.StatusBadGateway, "server_error", "tool_repair_error", err.Error())
-		return false
+		log.Printf("[tools] repair call failed, keeping the original reply: %v", err)
+		return
 	}
 	updated, err := io.ReadAll(io.LimitReader(repair.Body, maxProxyJSONResponseBytes))
 	_ = repair.Body.Close()
-	if err != nil {
-		writeOpenAIError(w, http.StatusBadGateway, "server_error", "tool_repair_read_error", err.Error())
-		return false
+	if err != nil || repair.StatusCode >= http.StatusBadRequest {
+		log.Printf("[tools] repair call unusable (status %d, read error %v), keeping the original reply",
+			repair.StatusCode, err)
+		return
 	}
 	pipeline.response = repair
 	*raw = updated
 	*contentType = repair.Header.Get("Content-Type")
-	return true
 }
 
 func (b *Bridge) repairProxyStructuredResponse(
