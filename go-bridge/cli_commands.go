@@ -63,7 +63,7 @@ func cliModelCommands() map[string]cliCommand {
 			return cliRequestResult(do, http.MethodPost, "/router/hf/ollama/pull", map[string]any{"model": args[0], "stream": false})
 		}),
 		"hf-del": cliRequiredCommand("hf-del <hf.co/owner/repo:tag>", 1, func(do cliRequestFunc, args []string) (cliResult, int) {
-			return cliRequestResult(do, http.MethodDelete, "/router/hf/ollama/delete", map[string]any{"name": args[0]})
+			return cliRequestResult(do, http.MethodDelete, "/router/hf/ollama/delete", map[string]any{"model": args[0]})
 		}),
 		"ask":   cliRequiredCommand("ask <model> <prompt...>", 2, runCLIAsk),
 		"agent": cliRequiredCommand("agent <name> <task...>", 2, runCLIAgent),
