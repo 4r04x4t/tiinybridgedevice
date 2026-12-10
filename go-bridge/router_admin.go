@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -97,13 +99,19 @@ var secretEnvKeys = map[string]bool{
 	"CLOUD_ANTHROPIC_API_KEY": true,
 }
 
+// System files that hold persisted settings. They are variables so tests can
+// point them at a temporary directory instead of the host's /etc.
+var (
+	initScriptPath = "/etc/init.d/tiiny-bridge"
+	secretsEnvPath = "/etc/tiiny-bridge/secrets.env"
+)
+
 func persistSecretsEnvFile(updates map[string]string) error {
-	const secretsPath = "/etc/tiiny-bridge/secrets.env"
-	if err := os.MkdirAll("/etc/tiiny-bridge", 0700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(secretsEnvPath), 0700); err != nil {
 		return err
 	}
 	existing := map[string]string{}
-	if raw, err := os.ReadFile(secretsPath); err == nil {
+	if raw, err := os.ReadFile(secretsEnvPath); err == nil {
 		for _, ln := range strings.Split(string(raw), "\n") {
 			if kv := strings.SplitN(strings.TrimSpace(ln), "=", 2); len(kv) == 2 && kv[0] != "" {
 				existing[kv[0]] = kv[1]
@@ -113,13 +121,18 @@ func persistSecretsEnvFile(updates map[string]string) error {
 	for k, v := range updates {
 		existing[k] = fmt.Sprintf(`"%s"`, sanitizeShellValue(v))
 	}
-	var lines []string
+	lines := make([]string, 0, len(existing))
 	for k, v := range existing {
 		lines = append(lines, k+"="+v)
 	}
-	return os.WriteFile(secretsPath, []byte(strings.Join(lines, "\n")+"\n"), 0600)
+	sort.Strings(lines)
+	return os.WriteFile(secretsEnvPath, []byte(strings.Join(lines, "\n")+"\n"), 0600)
 }
 
+// persistInitEnvVars saves settings so they survive a restart: secrets go to
+// the 0600 secrets file, everything else into the init script. It reports
+// false with an error when a setting could not be stored, so callers never
+// tell the user "saved" for a value that will be gone after the restart.
 func persistInitEnvVars(updates map[string]string) (bool, error) {
 	secretUpdates := map[string]string{}
 	initUpdates := map[string]string{}
@@ -134,30 +147,76 @@ func persistInitEnvVars(updates map[string]string) (bool, error) {
 		if err := persistSecretsEnvFile(secretUpdates); err != nil {
 			return false, err
 		}
-		if len(initUpdates) == 0 {
-			return true, nil
-		}
 	}
-	const initPath = "/etc/init.d/tiiny-bridge"
-	raw, err := os.ReadFile(initPath)
+	if len(initUpdates) == 0 {
+		return len(secretUpdates) > 0, nil
+	}
+	raw, err := os.ReadFile(initScriptPath)
 	if err != nil {
-		return len(secretUpdates) > 0, err
+		return false, err
 	}
-	lines := strings.Split(string(raw), "\n")
-	applied := 0
+	updated, missing := applyInitScriptUpdates(string(raw), initUpdates)
+	if err := os.WriteFile(initScriptPath, []byte(updated), 0755); err != nil {
+		return false, err
+	}
+	if len(missing) > 0 {
+		return false, fmt.Errorf("init script does not forward %s; update %s", strings.Join(missing, ", "), initScriptPath)
+	}
+	return true, nil
+}
+
+// initScriptInsertMarker is the line before which new settings are added.
+const initScriptInsertMarker = "SECRETS_FILE="
+
+// applyInitScriptUpdates rewrites KEY="value" lines in the init script. A key
+// without such a line is added before the secrets marker, provided the script
+// forwards that variable to the service; keys the script never forwards are
+// returned so the caller can report them.
+func applyInitScriptUpdates(script string, updates map[string]string) (string, []string) {
+	lines := strings.Split(script, "\n")
+	pending := make(map[string]string, len(updates))
+	for k, v := range updates {
+		pending[k] = fmt.Sprintf(`%s="%s"`, k, sanitizeShellValue(v))
+	}
 	for i, line := range lines {
-		for k, v := range initUpdates {
-			if strings.HasPrefix(line, k+"=") {
-				lines[i] = fmt.Sprintf(`%s="%s"`, k, sanitizeShellValue(v))
-				applied++
-				break
-			}
+		key, _, found := strings.Cut(line, "=")
+		if replacement, ok := pending[key]; found && ok {
+			lines[i] = replacement
+			delete(pending, key)
 		}
 	}
-	if applied == 0 && len(secretUpdates) == 0 {
-		return false, fmt.Errorf("no matching keys found in %s", initPath)
+	var added, missing []string
+	for key, definition := range pending {
+		if strings.Contains(script, "\"$"+key+"\"") {
+			added = append(added, definition)
+		} else {
+			missing = append(missing, key)
+		}
 	}
-	return true, os.WriteFile(initPath, []byte(strings.Join(lines, "\n")), 0755)
+	sort.Strings(added)
+	sort.Strings(missing)
+	at := initScriptInsertIndex(lines)
+	if len(added) > 0 && at < 0 {
+		for _, definition := range added {
+			key, _, _ := strings.Cut(definition, "=")
+			missing = append(missing, key)
+		}
+		sort.Strings(missing)
+		return strings.Join(lines, "\n"), missing
+	}
+	if len(added) > 0 {
+		lines = append(lines[:at], append(added, lines[at:]...)...)
+	}
+	return strings.Join(lines, "\n"), missing
+}
+
+func initScriptInsertIndex(lines []string) int {
+	for i, line := range lines {
+		if strings.HasPrefix(line, initScriptInsertMarker) || strings.HasPrefix(line, "start_service()") {
+			return i
+		}
+	}
+	return -1
 }
 
 func persistPinnedModelInit(model string) (bool, error) {

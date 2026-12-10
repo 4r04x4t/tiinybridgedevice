@@ -19,9 +19,16 @@ TIINY_PINNED_MODEL=""            # Optional: e.g. "Qwen/Qwen3-Coder-Next"
 TIINY_PIN_FORCE_RELOAD="true"    # If start fails, unload_all -> start
 TIINY_IDLE_UNLOAD_MINUTES="15"   # Auto-unload idle NPU models after N min (0 = disabled)
 TIINY_DEFAULT_MODEL=""           # Fallback model ID when client leaves model empty
+TIINY_HELPER_MODEL=""            # Optional small model for short prompts (tiiny-auto)
 TIINY_WEB_TOOLS="true"           # Enable built-in web_search/web_fetch tools
 TIINY_MAX_OUTPUT_TOKENS="4096"   # Optional output token cap (0 = unlimited)
 TIINY_MAX_CONTEXT_CHARS="48000"  # Optional context char budget before trimming (0 = disabled)
+TELEGRAM_ALLOWED_USERS=""        # Comma-separated Telegram user IDs allowed to use the bot
+TELEGRAM_MODEL=""                # Optional model for Telegram chats
+TELEGRAM_MODE=""                 # "polling", "webhook" or "serverless"
+DYNDNS_PROVIDER=""               # "duckdns" or "dynv6" (token lives in secrets.env)
+DYNDNS_DOMAIN=""                 # DynDNS host name
+BRIDGE_TLS_AUTO=""               # "true" = self-signed HTTPS on the listen address
 # Secrets are stored in /etc/tiiny-bridge/secrets.env (chmod 0600, root-owned) instead of this init script.
 SECRETS_FILE="/etc/tiiny-bridge/secrets.env"
 
@@ -65,6 +72,13 @@ start_service() {
     [ -n "$TIINY_API_KEY" ] && procd_append_param env "TIINY_API_KEY=$TIINY_API_KEY"
     [ -n "$TIINY_PASSWORD" ] && procd_append_param env "TIINY_PASSWORD=$TIINY_PASSWORD"
     [ -n "$BRIDGE_AUTH_TOKEN" ] && procd_append_param env "BRIDGE_AUTH_TOKEN=$BRIDGE_AUTH_TOKEN"
+    [ -n "$BRIDGE_KIOSK_TOKEN" ] && procd_append_param env "BRIDGE_KIOSK_TOKEN=$BRIDGE_KIOSK_TOKEN"
+    [ -n "$CLOUD_OPENAI_API_KEY" ] && procd_append_param env "CLOUD_OPENAI_API_KEY=$CLOUD_OPENAI_API_KEY"
+    [ -n "$CLOUD_ANTHROPIC_API_KEY" ] && procd_append_param env "CLOUD_ANTHROPIC_API_KEY=$CLOUD_ANTHROPIC_API_KEY"
+    [ -n "$OPENWEBUI_EMAIL" ] && procd_append_param env "OPENWEBUI_EMAIL=$OPENWEBUI_EMAIL"
+    [ -n "$OPENWEBUI_PASSWORD" ] && procd_append_param env "OPENWEBUI_PASSWORD=$OPENWEBUI_PASSWORD"
+    [ -n "$OPENWEBUI_BOOTSTRAP_EMAIL" ] && procd_append_param env "OPENWEBUI_BOOTSTRAP_EMAIL=$OPENWEBUI_BOOTSTRAP_EMAIL"
+    [ -n "$OPENWEBUI_BOOTSTRAP_PASSWORD" ] && procd_append_param env "OPENWEBUI_BOOTSTRAP_PASSWORD=$OPENWEBUI_BOOTSTRAP_PASSWORD"
     [ -n "$TELEGRAM_BOT_TOKEN" ] && procd_append_param env "TELEGRAM_BOT_TOKEN=$TELEGRAM_BOT_TOKEN"
     [ -n "$TELEGRAM_ALLOWED_USERS" ] && procd_append_param env "TELEGRAM_ALLOWED_USERS=$TELEGRAM_ALLOWED_USERS"
     [ -n "$TELEGRAM_MODEL" ] && procd_append_param env "TELEGRAM_MODEL=$TELEGRAM_MODEL"
