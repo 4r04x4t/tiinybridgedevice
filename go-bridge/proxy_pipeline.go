@@ -543,6 +543,11 @@ func (b *Bridge) repairProxyToolResponse(
 	*contentType = repair.Header.Get("Content-Type")
 }
 
+// repairProxyStructuredResponse asks the model once more when its reply does
+// not match the requested JSON schema. Like the tool repair it is best
+// effort: when the second call fails, cannot be read, is too large or returns
+// an error status, the original reply stays. Only a repair reply that is
+// itself invalid is refused; false is then returned with a 422 written.
 func (b *Bridge) repairProxyStructuredResponse(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -558,24 +563,13 @@ func (b *Bridge) repairProxyStructuredResponse(
 	if validationErr == nil {
 		return true
 	}
-	repair, err := b.retryStructuredResponse(r, pipeline.inferenceRequest, validationErr,
-		pipeline.targetURL, pipeline.hostHeader, pipeline.authKind)
-	if err != nil {
-		writeOpenAIError(w, http.StatusBadGateway, "server_error", "structured_output_retry_error", err.Error())
-		return false
-	}
-	updated, err := io.ReadAll(repair.Body)
-	_ = repair.Body.Close()
-	if err != nil {
-		writeOpenAIError(w, http.StatusBadGateway, "server_error", "structured_output_retry_read_error", err.Error())
-		return false
+	repair, updated, ok := b.fetchStructuredRepair(r, pipeline, validationErr)
+	if !ok {
+		return true
 	}
 	pipeline.response = repair
 	*raw = updated
 	*contentType = repair.Header.Get("Content-Type")
-	if repair.StatusCode >= http.StatusBadRequest {
-		return true
-	}
 	validationErr = validateStructuredResponseContext(r.Context(), *raw, schema)
 	if validationErr != nil {
 		writeOpenAIError(w, http.StatusUnprocessableEntity, "invalid_request_error",
@@ -583,6 +577,29 @@ func (b *Bridge) repairProxyStructuredResponse(
 		return false
 	}
 	return true
+}
+
+// fetchStructuredRepair makes the repair call and reads its reply. It returns
+// false when the reply cannot replace the original one.
+func (b *Bridge) fetchStructuredRepair(
+	r *http.Request,
+	pipeline *proxyPipeline,
+	validationErr error,
+) (*http.Response, []byte, bool) {
+	repair, err := b.retryStructuredResponse(r, pipeline.inferenceRequest, validationErr,
+		pipeline.targetURL, pipeline.hostHeader, pipeline.authKind)
+	if err != nil {
+		log.Printf("[structured] repair call failed, keeping the original reply: %v", err)
+		return nil, nil, false
+	}
+	updated, err := io.ReadAll(io.LimitReader(repair.Body, maxProxyJSONResponseBytes+1))
+	_ = repair.Body.Close()
+	if err != nil || repair.StatusCode >= http.StatusBadRequest || len(updated) > maxProxyJSONResponseBytes {
+		log.Printf("[structured] repair call unusable (status %d, %d bytes, read error %v), keeping the original reply",
+			repair.StatusCode, len(updated), err)
+		return nil, nil, false
+	}
+	return repair, updated, true
 }
 
 func (b *Bridge) recordProxyJSONResponse(r *http.Request, raw []byte) {
