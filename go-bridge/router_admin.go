@@ -1115,6 +1115,7 @@ type routerSettingsRequest struct {
 	LanPassthrough    *bool   `json:"lan_passthrough"`
 	OfflineMode       *bool   `json:"offline_mode"`
 	AgentScheduler    *bool   `json:"agent_scheduler"`
+	HFMakeRoom        *string `json:"hf_make_room"`
 	Restart           bool    `json:"restart"`
 }
 
@@ -1167,6 +1168,10 @@ func applyRouterSettings(cfg *Config, req routerSettingsRequest) map[string]stri
 		cfg.ClientTokens = strings.TrimSpace(*req.ClientTokens)
 		env["BRIDGE_CLIENT_TOKENS"] = cfg.ClientTokens
 	}
+	if req.HFMakeRoom != nil && validHFMakeRoom(*req.HFMakeRoom) && *req.HFMakeRoom != "" {
+		cfg.HFMakeRoom = *req.HFMakeRoom
+		env["TIINY_HF_MAKE_ROOM"] = cfg.HFMakeRoom
+	}
 	if req.ResponsesMode != nil && (*req.ResponsesMode == "translate" || *req.ResponsesMode == "passthrough") {
 		cfg.ResponsesMode = *req.ResponsesMode
 		env["TIINY_RESPONSES_MODE"] = cfg.ResponsesMode
@@ -1193,6 +1198,7 @@ func (b *Bridge) writeRouterSettings(w http.ResponseWriter) {
 		"offline_mode":        cfg.OfflineMode,
 		"agent_scheduler":     cfg.AgentScheduler,
 		"schedule_utc_offset": cfg.ScheduleUTCOffset,
+		"hf_make_room":        hfMakeRoomOrDefault(cfg.HFMakeRoom),
 	})
 }
 

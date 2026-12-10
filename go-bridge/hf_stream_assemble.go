@@ -74,3 +74,14 @@ func assembleChatStream(stream io.Reader, model string, limit int64) ([]byte, er
 	}
 	return json.Marshal(reply)
 }
+
+// jsonStringField is the string value of key in a JSON object, or "".
+func jsonStringField(raw []byte, key string) string {
+	var object map[string]json.RawMessage
+	if json.Unmarshal(raw, &object) != nil {
+		return ""
+	}
+	var value string
+	_ = json.Unmarshal(object[key], &value)
+	return value
+}

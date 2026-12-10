@@ -74,6 +74,7 @@ type Config struct {
 	MockModel                  bool
 	Timeout                    time.Duration
 	HFTimeout                  time.Duration // response-header timeout for hf.co/ models (OpenWebUI); 0 = defaultHFTimeout
+	HFMakeRoom                 string        // off | ollama | all: what the bridge frees when an hf.co/ model does not fit (empty = ollama)
 	TLSCert                    string
 	TLSKey                     string
 	TLSAuto                    bool
@@ -130,6 +131,7 @@ type Bridge struct {
 	agents           *AgentStore
 	httpClient       *http.Client
 	hfHTTPClient     *http.Client // httpClient with the longer hf.co/ header timeout
+	makeRoomMu       sync.Mutex   // one hf.co/ make-room round at a time
 	authRefreshMu    sync.Mutex
 	lastAuthRefresh  time.Time
 	healthRegistry   *HealthRegistry
@@ -172,6 +174,9 @@ func newBridge(cfg Config) (*Bridge, error) {
 	}
 	if err := checkExtMCPSetting(cfg); err != nil {
 		return nil, err
+	}
+	if !validHFMakeRoom(cfg.HFMakeRoom) {
+		return nil, fmt.Errorf("invalid --hf-make-room %q: use off, ollama or all", cfg.HFMakeRoom)
 	}
 
 	transport := &http.Transport{
@@ -220,6 +225,7 @@ func newBridge(cfg Config) (*Bridge, error) {
 		httpClient:   &http.Client{Transport: transport},
 		hfHTTPClient: newHFHTTPClient(transport, cfg.HFTimeout),
 	}
+	bridge.hfHTTPClient.Transport = &hfMakeRoomTransport{base: bridge.hfHTTPClient.Transport.(*http.Transport), bridge: bridge}
 	bridge.healthRegistry = newHealthRegistry(bridge)
 	bridge.circuits = NewCircuitBreakers()
 	bridge.localSessions = newLocalSessionStore()
@@ -1440,6 +1446,7 @@ func main() {
 	flag.BoolVar(&cfg.MockModel, "mock-model", os.Getenv("TIINY_MOCK_MODEL") == "true", "Enable deterministic tiiny-mock inference for offline CI and app tests")
 	flag.IntVar(&timeoutSec, "timeout", 240, "Upstream response header timeout in seconds")
 	flag.IntVar(&hfTimeoutSec, "hf-timeout", envIntOr("TIINY_HF_TIMEOUT", 900), "Response header timeout in seconds for hf.co/ models served by the Tiiny's OpenWebUI/Ollama (CPU model loading is slow)")
+	flag.StringVar(&cfg.HFMakeRoom, "hf-make-room", envOr("TIINY_HF_MAKE_ROOM", "ollama"), "When an hf.co/ model does not fit in the Tiiny's RAM, free memory and retry once: off, ollama (unload other Ollama models) or all (also stop NPU models and other web apps)")
 	flag.StringVar(&cfg.TLSCert, "tls-cert", os.Getenv("BRIDGE_TLS_CERT"), "Optional TLS cert file")
 	flag.StringVar(&cfg.TLSKey, "tls-key", os.Getenv("BRIDGE_TLS_KEY"), "Optional TLS key file")
 	flag.BoolVar(&cfg.TLSAuto, "tls-auto", os.Getenv("BRIDGE_TLS_AUTO") == "true", "Auto-generate self-signed ECDSA TLS certificate for HTTPS proxy")

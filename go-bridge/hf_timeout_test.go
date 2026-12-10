@@ -81,7 +81,11 @@ func TestHFChatTimeoutIsModelLoadingTimeout(t *testing.T) {
 // default rather than the general header timeout.
 func TestHFTimeoutDefaultsToFifteenMinutes(t *testing.T) {
 	bridge := newRouteTestBridge(t, Config{})
-	transport, ok := bridge.upstreamClient("openwebui").Transport.(*http.Transport)
+	wrapped, ok := bridge.upstreamClient("openwebui").Transport.(*hfMakeRoomTransport)
+	var transport *http.Transport
+	if ok {
+		transport = wrapped.base
+	}
 	if !ok || transport.ResponseHeaderTimeout != defaultHFTimeout || defaultHFTimeout != 900*time.Second {
 		t.Fatalf("hf.co/ header timeout = %v, want 900s", transport.ResponseHeaderTimeout)
 	}

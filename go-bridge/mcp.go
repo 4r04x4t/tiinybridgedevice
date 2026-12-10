@@ -221,11 +221,13 @@ func mcpToolList() []map[string]any {
 		},
 		{
 			"name":        "tiiny_hf_unload",
-			"description": "Unload an hf.co model from the Tiiny's RAM (POST /router/hf/ollama/unload, keep_alive 0) to make room for another model. Admin only.",
+			"description": "Unload an hf.co model from the Tiiny's RAM (POST /router/hf/ollama/unload, keep_alive 0) to make room for another model; all=true unloads every loaded Ollama model. Admin only.",
 			"inputSchema": map[string]any{
-				"type":       "object",
-				"properties": map[string]any{"model": map[string]any{"type": "string", "description": "hf.co/<owner>/<repo>:<tag>"}},
-				"required":   []string{"model"},
+				"type": "object",
+				"properties": map[string]any{
+					"model": map[string]any{"type": "string", "description": "hf.co/<owner>/<repo>:<tag>"},
+					"all":   map[string]any{"type": "boolean", "description": "Unload every loaded Ollama model"},
+				},
 			},
 		},
 		{
@@ -474,6 +476,9 @@ func (b *Bridge) executeMCPChat(ctx context.Context, args map[string]any) map[st
 	reply := extractChatContent(raw)
 	if reply == "" {
 		reply = "(Empty model response)"
+	}
+	if freed := jsonStringField(raw, "tiiny_freed"); freed != "" {
+		reply += "\n\n[tiiny-bridge freed memory for this model: " + freed + "]"
 	}
 	return mcpTextResult(reply, false)
 }

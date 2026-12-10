@@ -31,7 +31,7 @@
 - `tiiny_hf_delete` — delete a pulled `hf.co/...` model (`DELETE /router/hf/ollama/delete`)
 - `tiiny_hf_ps` — list the `hf.co/...` models loaded in the Tiiny's RAM, with size and expiry (`GET /router/hf/ollama/ps`; read-only, but admin because it may start OpenWebUI)
 - `tiiny_hf_load` — load an `hf.co/...` model into RAM and keep it there (`keep_alive`, default `30m`) before a chat (`POST /router/hf/ollama/load`)
-- `tiiny_hf_unload` — unload an `hf.co/...` model to free RAM (`POST /router/hf/ollama/unload`)
+- `tiiny_hf_unload` — unload an `hf.co/...` model to free RAM (`POST /router/hf/ollama/unload`); `all: true` unloads every loaded Ollama model
 - `local_summarize_file`, `local_summarize_dir`, `local_grep_explain`, `local_log_digest`, `local_extract`, `local_draft`, `local_llm` — hand reading, searching, digesting and drafting to the local model to save cloud tokens
 - `local_agent_task` — run a complete task on the local model with read-only PC tools
 

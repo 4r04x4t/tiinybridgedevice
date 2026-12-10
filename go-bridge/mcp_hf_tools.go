@@ -70,6 +70,9 @@ func (b *Bridge) executeMCPHFLoad(ctx context.Context, args map[string]any) map[
 // executeMCPHFUnload frees an hf.co model's RAM through
 // POST /router/hf/ollama/unload.
 func (b *Bridge) executeMCPHFUnload(ctx context.Context, args map[string]any) map[string]any {
+	if all, _ := args["all"].(bool); all {
+		return b.mcpInternalRoute(ctx, http.MethodPost, "/router/hf/ollama/unload", map[string]any{"all": true})
+	}
 	model, _ := args["model"].(string)
 	if strings.TrimSpace(model) == "" {
 		return mcpTextResult("Missing required argument: model", true)

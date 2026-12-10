@@ -34,6 +34,7 @@ var hfMemoryPattern = regexp.MustCompile(`requires more system memory \(([^)]+)\
 type ollamaLoadRequest struct {
 	Model     string `json:"model"`
 	KeepAlive any    `json:"keep_alive"`
+	All       bool   `json:"all"`
 }
 
 func (b *Bridge) handleRouterHFOllamaPS(w http.ResponseWriter, r *http.Request) {
@@ -54,7 +55,7 @@ func (b *Bridge) handleRouterHFOllamaPS(w http.ResponseWriter, r *http.Request) 
 }
 
 func (b *Bridge) handleRouterHFOllamaLoad(w http.ResponseWriter, r *http.Request) {
-	payload, ok := decodeOllamaLoadRequest(w, r)
+	payload, ok := decodeOllamaLoadRequest(w, r, false)
 	if !ok {
 		return
 	}
@@ -69,16 +70,26 @@ func (b *Bridge) handleRouterHFOllamaLoad(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var reply struct {
-		LoadDuration int64 `json:"load_duration"`
+		LoadDuration int64  `json:"load_duration"`
+		Freed        string `json:"tiiny_freed"`
 	}
 	_ = json.Unmarshal(raw, &reply)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "loaded": true, "model": payload.Model,
-		"keep_alive": keepAlive, "load_duration_ms": reply.LoadDuration / 1e6})
+	out := map[string]any{"ok": true, "loaded": true, "model": payload.Model,
+		"keep_alive": keepAlive, "load_duration_ms": reply.LoadDuration / 1e6}
+	if reply.Freed != "" {
+		out["freed"] = reply.Freed
+		w.Header().Set(hfFreedHeader, reply.Freed)
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (b *Bridge) handleRouterHFOllamaUnload(w http.ResponseWriter, r *http.Request) {
-	payload, ok := decodeOllamaLoadRequest(w, r)
+	payload, ok := decodeOllamaLoadRequest(w, r, true)
 	if !ok {
+		return
+	}
+	if payload.All {
+		b.unloadAllOllamaModels(w, r)
 		return
 	}
 	if _, ok := b.ollamaGenerateState(r.Context(), w, payload.Model, 0); ok {
@@ -137,7 +148,7 @@ func writeHFStateError(w http.ResponseWriter, err error) {
 	writeOpenAIError(w, http.StatusBadGateway, "server_error", "openwebui_unreachable", err.Error())
 }
 
-func decodeOllamaLoadRequest(w http.ResponseWriter, r *http.Request) (ollamaLoadRequest, bool) {
+func decodeOllamaLoadRequest(w http.ResponseWriter, r *http.Request, allowAll bool) (ollamaLoadRequest, bool) {
 	var payload ollamaLoadRequest
 	if r.Method != http.MethodPost {
 		writeMethodNotAllowed(w, "POST")
@@ -146,6 +157,9 @@ func decodeOllamaLoadRequest(w http.ResponseWriter, r *http.Request) (ollamaLoad
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
 	if err == nil {
 		err = json.Unmarshal(raw, &payload)
+	}
+	if err == nil && allowAll && payload.All {
+		return payload, true
 	}
 	if err != nil || strings.TrimSpace(payload.Model) == "" {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_json", `A JSON body with "model" is required`)
@@ -188,4 +202,27 @@ func hfMemoryProblem(model, detail string) (hfProblem, bool) {
 			"hf.co/ models run on the CPU). Free memory first: unload other hf.co/ models with POST /router/hf/ollama/unload "+
 			"(MCP tiiny_hf_unload; see GET /router/hf/ollama/ps), stop an NPU model with tiiny_model_control, "+
 			"or pull a smaller quantization. Ollama said: %s", model, match[1], match[2], detail)}, true
+}
+
+// unloadAllOllamaModels frees the RAM of every loaded Ollama model (the
+// WebUI's "Free memory").
+func (b *Bridge) unloadAllOllamaModels(w http.ResponseWriter, r *http.Request) {
+	loaded, err := b.ollamaLoadedModels(r.Context())
+	if err != nil {
+		writeHFStateError(w, err)
+		return
+	}
+	unloaded, failed := []string{}, []string{}
+	var freed int64
+	for _, model := range loaded {
+		if err := b.unloadOllamaModel(r.Context(), model.id()); err != nil {
+			failed = append(failed, model.id()+": "+err.Error())
+			continue
+		}
+		unloaded = append(unloaded, model.id())
+		freed += model.Size
+	}
+	recordAudit(r, "hf_unload_all", "ok", strings.Join(unloaded, ", "))
+	writeJSON(w, http.StatusOK, map[string]any{"ok": len(failed) == 0, "unloaded": unloaded, "failed": failed,
+		"freed_bytes": freed, "freed": formatGiB(freed)})
 }

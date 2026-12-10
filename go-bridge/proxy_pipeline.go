@@ -436,6 +436,9 @@ func (b *Bridge) writeProxyPipelineResponse(
 ) {
 	response := pipeline.response
 	pipeline.releaseRequest()
+	if freed := response.Header.Get(hfFreedHeader); freed != "" {
+		w.Header().Set(hfFreedHeader, freed)
+	}
 	proxyReplyReadHook(pipeline)
 	if b.writeHFProxyError(w, pipeline) {
 		return

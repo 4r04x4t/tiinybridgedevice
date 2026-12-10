@@ -56,6 +56,7 @@ The WebUI does not save every setting: the kiosk token (`BRIDGE_KIOSK_TOKEN`) an
 | `--mock-model` | `TIINY_MOCK_MODEL` | `false` | Enable deterministic offline `tiiny-mock` responses. |
 | `--timeout` | — | `240` | Upstream response-header timeout in seconds. |
 | `--hf-timeout` | `TIINY_HF_TIMEOUT` | `900` | Response-header timeout in seconds for hf.co/ models (the Tiiny's OpenWebUI/Ollama, CPU only). Loading a model into RAM takes minutes, so these requests get their own, longer limit; when it runs out the reply is 504 `model_loading_timeout`. See [hf-models-openwebui.md](hf-models-openwebui.md). |
+| `--hf-make-room` | `TIINY_HF_MAKE_ROOM` | `ollama` | What the bridge frees when Ollama refuses an hf.co/ model for lack of RAM, before it retries the request once: `off` (nothing; 507 `model_too_large_for_memory`), `ollama` (unload other loaded Ollama models, the one expiring first first), `all` (also stop the running NPU models, the pinned one included, and every web app except OpenWebUI and its Ollama). Saved by `POST /router/settings` (`hf_make_room`) and the WebUI. See [hf-models-openwebui.md](hf-models-openwebui.md). |
 | `--tls-cert` | `BRIDGE_TLS_CERT` | unset | TLS certificate path. |
 | `--tls-key` | `BRIDGE_TLS_KEY` | unset | TLS private-key path. |
 | `--tls-auto` | `BRIDGE_TLS_AUTO` | `false` | Generate a self-signed certificate automatically. |

@@ -572,6 +572,9 @@ func (b *Bridge) openWebUIAttempt(r *http.Request, base *url.URL, method, path s
 
 func writeOpenWebUIResponse(w http.ResponseWriter, resp *http.Response) {
 	defer resp.Body.Close()
+	if freed := resp.Header.Get(hfFreedHeader); freed != "" {
+		w.Header().Set(hfFreedHeader, freed)
+	}
 	if resp.StatusCode >= 400 {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
 		writeJSON(w, resp.StatusCode, json.RawMessage(normalizeErrorBytes(resp.StatusCode, raw)))

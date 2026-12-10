@@ -41,6 +41,9 @@ func (b *Bridge) mcpModelChat(ctx context.Context, model string, body []byte) (i
 	defer resp.Body.Close()
 	if resp.StatusCode < http.StatusBadRequest && strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") {
 		raw, err := assembleChatStream(resp.Body, model, tgMaxChatReplyBytes)
+		if freed := resp.Header.Get(hfFreedHeader); freed != "" && err == nil {
+			raw = withJSONField(raw, "tiiny_freed", freed)
+		}
 		return resp.StatusCode, raw, openWebUITransportError("openwebui", err)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, tgMaxChatReplyBytes))
