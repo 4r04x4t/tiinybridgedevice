@@ -142,32 +142,11 @@ func TestLogStreamEmitsRecordAndStopsOnCancellation(t *testing.T) {
 }
 
 func TestLogMetricsAndDisconnectStateRemainBounded(t *testing.T) {
-	routeStatsMu.Lock()
-	oldRoutes := routeCounts
-	routeCounts = make(map[string]int64)
-	routeStatsMu.Unlock()
-	t.Cleanup(func() {
-		routeStatsMu.Lock()
-		routeCounts = oldRoutes
-		routeStatsMu.Unlock()
-	})
-	for i := 0; i < 240; i++ {
-		recordRouteHit(fmt.Sprintf("/route-%d", i), http.StatusOK)
-	}
-	recordRouteHit("/route-0", http.StatusOK)
-	routeStatsMu.Lock()
-	routeCount := len(routeCounts)
-	routeStatsMu.Unlock()
-	if routeCount > 200 {
-		t.Fatalf("route stat map grew to %d", routeCount)
-	}
-
 	bridge := newRouteTestBridge(t, Config{})
 	recordDisconnectCount("upstream_timeout")
 	rec := httptest.NewRecorder()
 	bridge.handleMetrics(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
-	if !strings.Contains(rec.Body.String(), "tiiny_disconnects_total") ||
-		!strings.Contains(rec.Body.String(), "tiiny_http_route_requests_total") {
+	if !strings.Contains(rec.Body.String(), "tiiny_disconnects_total") {
 		t.Fatalf("metrics = %s", rec.Body.String())
 	}
 	report := httptest.NewRecorder()

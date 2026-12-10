@@ -46,8 +46,6 @@ var (
 	auditMu       sync.Mutex
 	auditRecords  []AuditRecord
 	maxAuditItems = 100
-	routeStatsMu  sync.Mutex
-	routeCounts   = map[string]int64{}
 )
 
 func init() {
@@ -221,15 +219,6 @@ func auditSnapshot() []AuditRecord {
 	out := make([]AuditRecord, len(auditRecords))
 	copy(out, auditRecords)
 	return out
-}
-
-func recordRouteHit(route string, status int) {
-	key := fmt.Sprintf("%s|%d", route, status)
-	routeStatsMu.Lock()
-	if len(routeCounts) < 200 || routeCounts[key] > 0 {
-		routeCounts[key]++
-	}
-	routeStatsMu.Unlock()
 }
 
 func (l *ringLogBuffer) Subscribe() (chan LogRecord, func()) {
@@ -429,17 +418,6 @@ func (b *Bridge) handleMetrics(w http.ResponseWriter, r *http.Request) {
 			sb.WriteString(fmt.Sprintf("tiiny_disconnects_total{reason=%q} %d\n", k, v))
 		}
 	}
-	routeStatsMu.Lock()
-	if len(routeCounts) > 0 {
-		sb.WriteString("# TYPE tiiny_http_route_requests_total counter\n")
-		for k, v := range routeCounts {
-			parts := strings.SplitN(k, "|", 2)
-			if len(parts) == 2 {
-				sb.WriteString(fmt.Sprintf("tiiny_http_route_requests_total{route=%q,status=%q} %d\n", parts[0], parts[1], v))
-			}
-		}
-	}
-	routeStatsMu.Unlock()
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	_, _ = w.Write([]byte(sb.String()))
 }
