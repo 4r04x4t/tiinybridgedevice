@@ -5,19 +5,49 @@ import (
 	"strings"
 )
 
-// encodeQRSvg renders a compact, zero-dependency ISO/IEC 18004 QR Code SVG (Byte mode, ECC-L, versions 1-10)
-// for WireGuard peer .conf strings. Returns "" if data exceeds capacity.
-func encodeQRSvg(data string) string {
+// qrModules returns the module matrix (true = dark) of an ISO/IEC 18004 QR
+// code for data: byte mode, error correction level L, versions 1-10, mask 0.
+// It returns nil when data is empty or exceeds the capacity.
+func qrModules(data string) [][]bool {
 	raw := []byte(data)
-	if len(raw) == 0 || len(raw) > 271 {
-		return ""
-	}
 	ver, totalCW, eccCW, blocks := pickQRVersionL(len(raw))
-	if ver == 0 {
+	if len(raw) == 0 || ver == 0 {
+		return nil
+	}
+	codewords := qrInterleave(qrDataCodewords(raw, ver, totalCW-eccCW*blocks), eccCW, blocks)
+	mat := newQRMatrix(ver)
+	mat.drawFunctionPatterns(ver)
+	mat.placeData(codewords)
+	mat.drawFormatBits()
+	return mat.modules()
+}
+
+// encodeQRSvg renders a compact, zero-dependency QR Code SVG for WireGuard
+// peer .conf strings. Returns "" if data exceeds capacity.
+func encodeQRSvg(data string) string {
+	mat := qrModules(data)
+	if mat == nil {
 		return ""
 	}
-	// Build byte-mode data codewords
-	dataCW := totalCW - eccCW*blocks
+	size := len(mat)
+	var sb strings.Builder
+	quiet := 2
+	svgSize := size + quiet*2
+	fmt.Fprintf(&sb, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" width="180" height="180" style="background:#fff;border-radius:6px"><path fill="#000" d="`, svgSize, svgSize)
+	for r := 0; r < size; r++ {
+		for c := 0; c < size; c++ {
+			if mat[r][c] {
+				fmt.Fprintf(&sb, "M%d,%dh1v1h-1z", c+quiet, r+quiet)
+			}
+		}
+	}
+	sb.WriteString(`"/></svg>`)
+	return sb.String()
+}
+
+// qrDataCodewords builds the byte-mode data codewords: mode, length, data,
+// terminator and pad bytes up to dataCW codewords.
+func qrDataCodewords(raw []byte, ver, dataCW int) []byte {
 	bits := make([]int, 0, dataCW*8)
 	appendBits := func(val, n int) {
 		for i := n - 1; i >= 0; i-- {
@@ -51,124 +81,144 @@ func encodeQRSvg(data string) string {
 	for i := 0; len(cw) < dataCW; i++ {
 		cw = append(cw, pad[i%2])
 	}
+	return cw
+}
 
-	// Split into blocks & compute RS ECC
-	b1, b2 := blocks, 0
-	if blocks > 1 && dataCW%blocks != 0 {
-		b2 = dataCW % blocks
-		b1 = blocks - b2
-	}
-	s1 := dataCW / blocks
+// qrInterleave splits the data codewords into blocks (the shorter ones
+// first), adds Reed-Solomon codewords to each and interleaves the result.
+func qrInterleave(cw []byte, eccCW, blocks int) []byte {
+	longBlocks := len(cw) % blocks
+	shortSize := len(cw) / blocks
 	dataBlocks := make([][]byte, blocks)
 	eccBlocks := make([][]byte, blocks)
 	pos := 0
 	for i := 0; i < blocks; i++ {
-		sz := s1
-		if i >= b1 {
+		sz := shortSize
+		if i >= blocks-longBlocks {
 			sz++
 		}
 		dataBlocks[i] = cw[pos : pos+sz]
 		eccBlocks[i] = qrReedSolomon(dataBlocks[i], eccCW)
 		pos += sz
 	}
-
-	// Interleave data and ECC codewords
-	finalCW := make([]byte, 0, totalCW)
-	maxD := s1
-	if b2 > 0 {
-		maxD++
-	}
-	for col := 0; col < maxD; col++ {
+	out := make([]byte, 0, len(cw)+eccCW*blocks)
+	for col := 0; col <= shortSize; col++ {
 		for i := 0; i < blocks; i++ {
 			if col < len(dataBlocks[i]) {
-				finalCW = append(finalCW, dataBlocks[i][col])
+				out = append(out, dataBlocks[i][col])
 			}
 		}
 	}
 	for col := 0; col < eccCW; col++ {
 		for i := 0; i < blocks; i++ {
-			finalCW = append(finalCW, eccBlocks[i][col])
+			out = append(out, eccBlocks[i][col])
 		}
 	}
+	return out
+}
 
+// qrMatrix holds one value per module, indexed [row][column]: -1 not set
+// yet, 0/1 light/dark data, 2/3 light/dark function pattern.
+type qrMatrix [][]int8
+
+func newQRMatrix(ver int) qrMatrix {
 	size := ver*4 + 17
-	mat := make([][]int8, size) // -1 unset, 0 light, 1 dark, 2/3 reserved
+	mat := make(qrMatrix, size)
 	for i := range mat {
 		mat[i] = make([]int8, size)
 		for j := range mat[i] {
 			mat[i][j] = -1
 		}
 	}
-	setFunc := func(r, c int, dark bool) {
-		if r >= 0 && r < size && c >= 0 && c < size {
-			if dark {
-				mat[r][c] = 3
-			} else {
-				mat[r][c] = 2
-			}
+	return mat
+}
+
+func (mat qrMatrix) setFunc(r, c int, dark bool) {
+	if r < 0 || r >= len(mat) || c < 0 || c >= len(mat) {
+		return
+	}
+	mat[r][c] = 2
+	if dark {
+		mat[r][c] = 3
+	}
+}
+
+// reserve marks a module as a function module without changing one that is
+// already set; the format bits are written there after the data.
+func (mat qrMatrix) reserve(r, c int) {
+	if mat[r][c] == -1 {
+		mat[r][c] = 2
+	}
+}
+
+func (mat qrMatrix) drawFinder(r, c int) {
+	for dr := -1; dr <= 7; dr++ {
+		for dc := -1; dc <= 7; dc++ {
+			dark := dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6 &&
+				(dr == 0 || dr == 6 || dc == 0 || dc == 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4))
+			mat.setFunc(r+dr, c+dc, dark)
 		}
 	}
-	drawFinder := func(r, c int) {
-		for dr := -1; dr <= 7; dr++ {
-			for dc := -1; dc <= 7; dc++ {
-				dark := dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6 &&
-					(dr == 0 || dr == 6 || dc == 0 || dc == 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4))
-				setFunc(r+dr, c+dc, dark)
-			}
-		}
-	}
-	drawFinder(0, 0)
-	drawFinder(0, size-7)
-	drawFinder(size-7, 0)
+}
+
+func (mat qrMatrix) drawFunctionPatterns(ver int) {
+	size := len(mat)
+	mat.drawFinder(0, 0)
+	mat.drawFinder(0, size-7)
+	mat.drawFinder(size-7, 0)
 	for i := 8; i < size-8; i++ {
-		setFunc(6, i, i%2 == 0)
-		setFunc(i, 6, i%2 == 0)
+		mat.setFunc(6, i, i%2 == 0)
+		mat.setFunc(i, 6, i%2 == 0)
 	}
-	setFunc(size-8, 8, true)
+	mat.setFunc(size-8, 8, true) // the module that is always dark
 	for i := 0; i < 9; i++ {
-		if mat[8][i] == -1 {
-			mat[8][i] = 2
-		}
-		if mat[i][8] == -1 {
-			mat[i][8] = 2
-		}
+		mat.reserve(8, i)
+		mat.reserve(i, 8)
 	}
 	for i := 0; i < 8; i++ {
-		if mat[8][size-1-i] == -1 {
-			mat[8][size-1-i] = 2
-		}
-		if mat[size-1-i][8] == -1 {
-			mat[size-1-i][8] = 2
-		}
+		mat.reserve(8, size-1-i)
+		mat.reserve(size-1-i, 8)
 	}
-	if ver >= 2 {
-		ap := qrAlignPos(ver)
-		for _, r := range ap {
-			for _, c := range ap {
-				if mat[r][c] != -1 {
-					continue
-				}
-				for dr := -2; dr <= 2; dr++ {
-					for dc := -2; dc <= 2; dc++ {
-						dark := dr == -2 || dr == 2 || dc == -2 || dc == 2 || (dr == 0 && dc == 0)
-						setFunc(r+dr, c+dc, dark)
-					}
-				}
-			}
-		}
-	}
+	mat.drawAlignmentPatterns(ver)
 	if ver >= 7 {
 		vInfo := qrVersionInfo(ver)
 		for i := 0; i < 18; i++ {
 			dark := ((vInfo >> i) & 1) == 1
-			setFunc(size-11+(i%3), i/3, dark)
-			setFunc(i/3, size-11+(i%3), dark)
+			mat.setFunc(size-11+(i%3), i/3, dark)
+			mat.setFunc(i/3, size-11+(i%3), dark)
 		}
 	}
+}
 
-	// Place data bits with mask 0 ((r+c)%2 == 0)
+// drawAlignmentPatterns draws a pattern on every pair of the version's
+// centre coordinates except the three that lie under a finder pattern.
+// Centres on a timing line (versions 7 and up) are drawn: the pattern and
+// the timing line agree there. Skipping them, as an "is this module already
+// set" test did, shifts every data module that follows.
+func (mat qrMatrix) drawAlignmentPatterns(ver int) {
+	coords := qrAlignPos(ver)
+	last := len(coords) - 1
+	for i, r := range coords {
+		for j, c := range coords {
+			if (i == 0 && j == 0) || (i == 0 && j == last) || (i == last && j == 0) {
+				continue
+			}
+			for dr := -2; dr <= 2; dr++ {
+				for dc := -2; dc <= 2; dc++ {
+					dark := dr == -2 || dr == 2 || dc == -2 || dc == 2 || (dr == 0 && dc == 0)
+					mat.setFunc(r+dr, c+dc, dark)
+				}
+			}
+		}
+	}
+}
+
+// placeData writes the codeword bits into the free modules, in two-module
+// columns from the bottom right upwards, with mask 0 ((row+column)%2 == 0).
+func (mat qrMatrix) placeData(codewords []byte) {
+	size := len(mat)
 	bitIdx := 0
-	totalBits := len(finalCW) * 8
+	totalBits := len(codewords) * 8
 	up := true
 	for col := size - 1; col > 0; col -= 2 {
 		if col == 6 {
@@ -186,7 +236,7 @@ func encodeQRSvg(data string) string {
 				}
 				var bit int
 				if bitIdx < totalBits {
-					bit = int((finalCW[bitIdx/8] >> (7 - (bitIdx % 8))) & 1)
+					bit = int((codewords[bitIdx/8] >> (7 - (bitIdx % 8))) & 1)
 					bitIdx++
 				}
 				if (r+c)%2 == 0 {
@@ -197,42 +247,50 @@ func encodeQRSvg(data string) string {
 		}
 		up = !up
 	}
+}
 
-	// Format info for ECC-L (01) + Mask 0 (000) -> 0b01000 -> BCH = 0x77C4
-	const fmtBits = 0x77C4
+// qrFormatBitsL0 is the format information for level L (01) with mask 0
+// (000), including its BCH bits and the fixed XOR mask.
+const qrFormatBitsL0 = 0x77C4
+
+// drawFormatBits writes both copies of the format information; bit 0 is the
+// least significant. All coordinates are (row, column), like the data: the
+// first copy runs down column 8 beside the top-left finder and then left
+// along row 8, the second runs left along row 8 from the right edge and
+// then down column 8 to the bottom edge.
+func (mat qrMatrix) drawFormatBits() {
+	size := len(mat)
 	for i := 0; i < 15; i++ {
-		dark := ((fmtBits >> i) & 1) == 1
-		if i < 6 {
-			setFunc(8, i, dark)
-		} else if i == 6 {
-			setFunc(8, 7, dark)
-		} else if i == 7 {
-			setFunc(8, 8, dark)
-		} else if i == 8 {
-			setFunc(7, 8, dark)
-		} else {
-			setFunc(14-i, 8, dark)
+		dark := ((qrFormatBitsL0 >> i) & 1) == 1
+		switch {
+		case i < 6:
+			mat.setFunc(i, 8, dark)
+		case i == 6:
+			mat.setFunc(7, 8, dark)
+		case i == 7:
+			mat.setFunc(8, 8, dark)
+		case i == 8:
+			mat.setFunc(8, 7, dark)
+		default:
+			mat.setFunc(8, 14-i, dark)
 		}
 		if i < 8 {
-			setFunc(size-1-i, 8, dark)
+			mat.setFunc(8, size-1-i, dark)
 		} else {
-			setFunc(8, size-15+i, dark)
+			mat.setFunc(size-15+i, 8, dark)
 		}
 	}
+}
 
-	var sb strings.Builder
-	quiet := 2
-	svgSize := size + quiet*2
-	fmt.Fprintf(&sb, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" width="180" height="180" style="background:#fff;border-radius:6px"><path fill="#000" d="`, svgSize, svgSize)
-	for r := 0; r < size; r++ {
-		for c := 0; c < size; c++ {
-			if mat[r][c]&1 == 1 {
-				fmt.Fprintf(&sb, "M%d,%dh1v1h-1z", c+quiet, r+quiet)
-			}
+func (mat qrMatrix) modules() [][]bool {
+	out := make([][]bool, len(mat))
+	for r := range mat {
+		out[r] = make([]bool, len(mat))
+		for c := range mat[r] {
+			out[r][c] = mat[r][c]&1 == 1
 		}
 	}
-	sb.WriteString(`"/></svg>`)
-	return sb.String()
+	return out
 }
 
 func pickQRVersionL(n int) (ver, totalCW, eccCW, blocks int) {
