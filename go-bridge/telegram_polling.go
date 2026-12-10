@@ -154,6 +154,10 @@ func (b *Bridge) tgDispatchUpdate(parent context.Context, tgClient *http.Client,
 		defer release()
 		ctx, cancel := context.WithTimeout(parent, b.tgHandlerTimeout(job))
 		defer cancel()
+		if !job.control {
+			// Inference work can take minutes: show that it is in progress.
+			defer b.tgShowTyping(ctx, tgClient, job.chatID)()
+		}
 		job.run(ctx, tgClient)
 	})
 }

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -108,17 +107,11 @@ func (b *Bridge) tgSetMyCommands(ctx context.Context, tgClient *http.Client) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, tgCommandSetupBudget)
 	defer cancel()
-	b.tgRegisterCommands(ctx, tgClient, map[string]any{"commands": tgMenuCommandList(false)})
+	b.tgCallLogged(ctx, tgClient, "setMyCommands", map[string]any{"commands": tgMenuCommandList(false)})
 	for _, chatID := range b.tgAdminChats() {
-		b.tgRegisterCommands(ctx, tgClient, map[string]any{
+		b.tgCallLogged(ctx, tgClient, "setMyCommands", map[string]any{
 			"commands": tgMenuCommandList(true),
 			"scope":    map[string]any{"type": "chat", "chat_id": chatID},
 		})
-	}
-}
-
-func (b *Bridge) tgRegisterCommands(ctx context.Context, tgClient *http.Client, payload map[string]any) {
-	if err := b.tgPostJSON(ctx, tgClient, "setMyCommands", payload); err != nil {
-		log.Printf("[telegram] setMyCommands failed: %s", scrubSecrets(err.Error()))
 	}
 }

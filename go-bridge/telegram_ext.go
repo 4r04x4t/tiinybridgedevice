@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -80,39 +79,18 @@ func getOrCreateTGChatState(chatID int64) *tgChatState {
 }
 
 func (b *Bridge) tgSendWithKeyboard(ctx context.Context, tgClient *http.Client, chatID int64, text string, rows [][]tgInlineButton) {
-	if b.cfg.TGToken == "" {
-		return
-	}
-	payload, _ := json.Marshal(map[string]any{
+	b.tgCallLogged(ctx, tgClient, "sendMessage", map[string]any{
 		"chat_id":      chatID,
 		"text":         text,
 		"reply_markup": map[string]any{"inline_keyboard": rows},
 	})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/bot%s/sendMessage", telegramAPIBase, b.cfg.TGToken), bytes.NewReader(payload))
-	if err != nil {
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := tgClient.Do(req)
-	if err == nil {
-		_ = resp.Body.Close()
-	}
 }
 
 func (b *Bridge) tgAnswerCallbackQuery(ctx context.Context, tgClient *http.Client, id, text string) {
-	if b.cfg.TGToken == "" || id == "" {
+	if id == "" {
 		return
 	}
-	payload, _ := json.Marshal(map[string]any{"callback_query_id": id, "text": text})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/bot%s/answerCallbackQuery", telegramAPIBase, b.cfg.TGToken), bytes.NewReader(payload))
-	if err != nil {
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := tgClient.Do(req)
-	if err == nil {
-		_ = resp.Body.Close()
-	}
+	b.tgCallLogged(ctx, tgClient, "answerCallbackQuery", map[string]any{"callback_query_id": id, "text": text})
 }
 
 // tgSendMenu sends the button menu, under intro when there is one (the
@@ -610,32 +588,11 @@ func (b *Bridge) tgHandleWifiConnect(ctx context.Context, tgClient *http.Client,
 	b.tgReply(ctx, tgClient, chatID, trCtx(ctx, "telegram.wifi_connect_requested", "ssid", strconv.Quote(ssid), "result", res)+"\n"+note)
 }
 
-func (b *Bridge) tgSendTyping(ctx context.Context, tgClient *http.Client, chatID int64) {
-	if b.cfg.TGToken == "" {
-		return
-	}
-	payload, _ := json.Marshal(map[string]any{"chat_id": chatID, "action": "typing"})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/bot%s/sendChatAction", telegramAPIBase, b.cfg.TGToken), bytes.NewReader(payload))
-	if err == nil {
-		req.Header.Set("Content-Type", "application/json")
-		if resp, err := tgClient.Do(req); err == nil {
-			_ = resp.Body.Close()
-		}
-	}
-}
-
 func (b *Bridge) tgEditMessage(ctx context.Context, tgClient *http.Client, chatID, messageID int64, text string) {
-	if b.cfg.TGToken == "" || messageID == 0 {
+	if messageID == 0 {
 		return
 	}
-	payload, _ := json.Marshal(map[string]any{"chat_id": chatID, "message_id": messageID, "text": text})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/bot%s/editMessageText", telegramAPIBase, b.cfg.TGToken), bytes.NewReader(payload))
-	if err == nil {
-		req.Header.Set("Content-Type", "application/json")
-		if resp, err := tgClient.Do(req); err == nil {
-			_ = resp.Body.Close()
-		}
-	}
+	b.tgCallLogged(ctx, tgClient, "editMessageText", map[string]any{"chat_id": chatID, "message_id": messageID, "text": text})
 }
 
 // tgSenderKey carries the Telegram user who sent the current update.

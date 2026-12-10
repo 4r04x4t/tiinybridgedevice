@@ -68,7 +68,7 @@ func tgAPIFailure(method string, resp *http.Response) *tgAPIError {
 }
 
 // tgPostJSON makes one Bot API call and returns a *tgAPIError when Telegram
-// refuses it.
+// refuses it, with an error status or with "ok": false in the reply.
 func (b *Bridge) tgPostJSON(ctx context.Context, client *http.Client, method string, payload any) error {
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -87,16 +87,25 @@ func (b *Bridge) tgPostJSON(ctx context.Context, client *http.Client, method str
 	if resp.StatusCode >= http.StatusBadRequest {
 		return tgAPIFailure(method, resp)
 	}
+	// A reply that is cut at the read limit or is not JSON counts as accepted:
+	// the status said so, and a refusal is always short.
+	var reply struct {
+		OK          *bool  `json:"ok"`
+		Description string `json:"description"`
+	}
+	answer, _ := io.ReadAll(io.LimitReader(resp.Body, tgMaxAPIReplyBytes))
+	if json.Unmarshal(answer, &reply) == nil && reply.OK != nil && !*reply.OK {
+		return &tgAPIError{method: method, status: resp.StatusCode, description: reply.Description}
+	}
 	return nil
 }
 
-// tgSendPart sends one message part. After a 429 it waits as long as Telegram
+// tgCallAPI makes a Bot API call. After a 429 it waits as long as Telegram
 // asks, but at most tgMaxRetryAfter, and tries again at most tgMaxSendRetries
 // times.
-func (b *Bridge) tgSendPart(ctx context.Context, client *http.Client, chatID int64, part string) error {
-	payload := map[string]any{"chat_id": chatID, "text": part}
+func (b *Bridge) tgCallAPI(ctx context.Context, client *http.Client, method string, payload any) error {
 	for attempt := 0; ; attempt++ {
-		err := b.tgPostJSON(ctx, client, "sendMessage", payload)
+		err := b.tgPostJSON(ctx, client, method, payload)
 		var refused *tgAPIError
 		if !errors.As(err, &refused) || refused.status != http.StatusTooManyRequests || attempt >= tgMaxSendRetries {
 			return err
@@ -105,6 +114,23 @@ func (b *Bridge) tgSendPart(ctx context.Context, client *http.Client, chatID int
 			return ctx.Err()
 		}
 	}
+}
+
+// tgCallLogged is tgCallAPI for a call whose failure the caller cannot act
+// on (a keyboard, a button answer, an edit, the command menu): the failure is
+// logged once, without the bot token.
+func (b *Bridge) tgCallLogged(ctx context.Context, client *http.Client, method string, payload any) {
+	if b.cfg.TGToken == "" || client == nil {
+		return
+	}
+	if err := b.tgCallAPI(ctx, client, method, payload); err != nil {
+		log.Printf("[telegram] %s failed: %s", method, scrubSecrets(err.Error()))
+	}
+}
+
+// tgSendPart sends one message part, with the bounded retry of tgCallAPI.
+func (b *Bridge) tgSendPart(ctx context.Context, client *http.Client, chatID int64, part string) error {
+	return b.tgCallAPI(ctx, client, "sendMessage", map[string]any{"chat_id": chatID, "text": part})
 }
 
 // tgSendMessage sends text to a chat in parts of at most tgMessageUnits. An
@@ -226,4 +252,42 @@ func (b *Bridge) tgReply(ctx context.Context, client *http.Client, chatID int64,
 	sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tgReplyBudget)
 	defer cancel()
 	b.tgSendMessage(sendCtx, client, chatID, text)
+}
+
+// tgTypingInterval is how often the "typing" chat action is renewed; Telegram
+// shows it for about five seconds.
+var tgTypingInterval = 4 * time.Second
+
+func (b *Bridge) tgSendTyping(ctx context.Context, tgClient *http.Client, chatID int64) {
+	if b.cfg.TGToken == "" || tgClient == nil {
+		return
+	}
+	// The indicator is a courtesy: a failed call is neither retried nor logged.
+	_ = b.tgPostJSON(ctx, tgClient, "sendChatAction", map[string]any{"chat_id": chatID, "action": "typing"})
+}
+
+// tgShowTyping keeps the "typing" indicator on in a chat while a request is
+// being processed, so the user does not look at a silent chat for minutes. It
+// sends one chat action every tgTypingInterval until the returned function
+// is called or ctx (the deadline of the handler) ends. The returned function
+// waits until no further action can be sent.
+func (b *Bridge) tgShowTyping(ctx context.Context, tgClient *http.Client, chatID int64) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	b.goSafe("telegram-typing", func() {
+		defer close(done)
+		ticker := time.NewTicker(tgTypingInterval)
+		defer ticker.Stop()
+		for ctx.Err() == nil {
+			b.tgSendTyping(ctx, tgClient, chatID)
+			select {
+			case <-ctx.Done():
+			case <-ticker.C:
+			}
+		}
+	})
+	return func() {
+		cancel()
+		<-done
+	}
 }
