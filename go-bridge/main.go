@@ -453,7 +453,9 @@ func (b *Bridge) checkBridgeAuth(r *http.Request) bool {
 		}
 		return true
 	}
-	if isAdminRoute(r.URL.Path) && b.cfg.BridgeToken != "" {
+	// Only the admin bridge token opens admin routes. Without one configured
+	// they are closed to every scoped token rather than open to all of them.
+	if isAdminRoute(r.URL.Path) {
 		return false
 	}
 	if name, ok := matchClientTokenInList(b.cfg.ClientTokens, tok); ok {
@@ -1442,6 +1444,7 @@ func main() {
 	}
 
 	log.SetOutput(scrubbingWriter{dst: io.MultiWriter(os.Stderr, globalLogBuf)})
+	warnIfAdminRoutesDisabled(cfg)
 
 	cfg.Timeout = time.Duration(timeoutSec) * time.Second
 	cfg.PinInterval = time.Duration(pinIntervalSec) * time.Second

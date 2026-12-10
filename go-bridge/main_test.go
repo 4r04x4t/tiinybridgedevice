@@ -904,8 +904,8 @@ func TestScopedClientTokensAndStreamStats(t *testing.T) {
 	reqCodex.Header.Set("Authorization", "Bearer tok-codex")
 	recCodex := httptest.NewRecorder()
 	b.ServeHTTP(recCodex, reqCodex)
-	if recCodex.Code != http.StatusOK {
-		t.Fatalf("expected 200 with codex token, got %d", recCodex.Code)
+	if recCodex.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for a client token on an admin route without a bridge token, got %d", recCodex.Code)
 	}
 
 	b.tokens.RecordStreamLineUsage("codex", []byte(`data: {"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`))

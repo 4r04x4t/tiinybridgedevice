@@ -1,33 +1,5 @@
-status: 200
-content-type: "text/plain; charset=utf-8"
-content-disposition: "attachment; filename=\"config.toml\""
+status: 401
+content-type: "application/json"
+content-disposition: ""
 
-model = "local-coder"
-model_provider = "tiiny"
-model_context_window = 131072
-model_auto_compact_token_limit = 89128
-tool_output_token_limit = 3500
-model_reasoning_effort = "medium"
-model_reasoning_summary = "concise"
-
-[model_providers.tiiny]
-base_url = "http://192.168.8.1:11435/v1"
-env_key = "TIINY_API_KEY"
-name = "Tiiny NPU (local-coder)"
-wire_api = "responses"
-
-[sandbox_workspace_write]
-network_access = true
-
-[mcp_servers.tiiny-bridge]
-url = "http://192.168.8.1:11435/mcp"
-
-# Temporary local profiles (codex --profile tiiny / codex --profile tiiny-fast):
-# Optional shell aliases: alias codex-local='codex --profile tiiny'  alias codex-cloud='codex'
-[profiles.tiiny]
-model = "local-coder"
-model_provider = "tiiny"
-
-[profiles.tiiny-fast]
-model = "local-coder"
-model_provider = "tiiny"
+{"error":{"code":"unauthorized","message":"Invalid or missing bridge token","type":"authentication_error"}}

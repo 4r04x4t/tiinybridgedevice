@@ -157,3 +157,11 @@ func writeAuthThrottle(w http.ResponseWriter, delay time.Duration) {
 func (b *Bridge) alertAuthLockout(_ context.Context, remoteIP string) {
 	b.sendBridgeAlert("auth-lockout", fmt.Sprintf("Bridge auth lockout: %s", remoteIP))
 }
+
+// warnIfAdminRoutesDisabled tells the operator why /router/* answers 401 when
+// scoped tokens are configured without an admin bridge token.
+func warnIfAdminRoutesDisabled(cfg Config) {
+	if cfg.BridgeToken == "" && (cfg.ClientTokens != "" || cfg.KioskToken != "") {
+		logEvent("warn", "auth", "admin routes are disabled: client or kiosk tokens are set but no bridge token; set BRIDGE_AUTH_TOKEN to administer the bridge", nil)
+	}
+}
