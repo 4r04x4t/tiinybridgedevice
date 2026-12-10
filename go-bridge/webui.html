@@ -685,12 +685,8 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
 
     <section id="features" class="panel">
       <div class="card" style="grid-column:1 / -1">
-        <h2 data-i18n="webui.heading.all_available_features_endpoints">All Available Features &amp; Endpoints</h2>
-        <p style="font-size:12px;color:var(--muted);margin:0 0 10px">Complete catalog of every protocol, control-plane route, MCP tool interface, and router restore capability active in <code>tiiny-bridge</code>. Click <b>Run</b> on any GET endpoint or <b>Load</b> to test POST/MCP requests below.</p>
-        <div id="featureCatalog" style="display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))"></div>
-      </div>
-      <div class="card" style="grid-column:1 / -1">
         <h2 data-i18n="webui.heading.interactive_api_mcp_tester">Interactive API &amp; MCP Tester</h2>
+        <p style="font-size:12px;color:var(--muted);margin:0 0 10px"><span data-i18n="webui.api.docs_pointer">The routes of the bridge are listed in the route table of the documentation; the MCP server lists its own tools (tools/list).</span> <a href="https://github.com/4r04x4t/tiinybridgedevice/blob/main/SPEC.md" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">SPEC.md</a></p>
         <div class="row">
           <select id="testMethod" aria-label="HTTP method" data-i18n-attr="aria-label:webui.label.test_method" style="width:100px"><option>GET</option><option>POST</option></select>
           <input id="testPath" aria-label="Request path" data-i18n-attr="aria-label:webui.label.test_path" value="/mcp" style="flex:1;min-width:200px" />
@@ -699,7 +695,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         </div>
         <label for="testBody">JSON Body (for POST)</label>
         <textarea id="testBody" rows="3">{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}</textarea>
-        <pre id="featureOut">Click any endpoint above or press "MCP tools/list".</pre>
+        <pre id="featureOut" data-i18n="webui.api.tester_hint">Enter a path and press Send Request, or press "MCP tools/list".</pre>
       </div>
     </section>
   </main>
@@ -1171,7 +1167,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         `Responses API   : ${base}/v1/responses  (mode: ${h.data.responses_mode})\n` +
         `Anthropic URL   : ${base}/anthropic\n` +
         `Ollama URL      : ${base}/ollama\n` +
-        `MCP HTTP JSONRPC: ${base}/mcp  (tools: tiiny_health, tiiny_stats, tiiny_list_models, tiiny_model_control, tiiny_chat, tiiny_npu_status, tiiny_vault_query, tiiny_sys_status, tiiny_webapp_control, tiiny_generate_image, tiiny_tts)\n` +
+        `MCP HTTP JSONRPC: ${base}/mcp  (${t('webui.connect.mcp_tools', null, 'the server lists its tools itself: tools/list')})\n` +
         `MCP Stdio Bridge: tiiny-bridge --mcp-stdio --mcp-url ${base}/mcp\n` +
         `Codex CLI       : base_url = "${base}/v1"  |  Claude Code: ANTHROPIC_BASE_URL="${base}/anthropic"\n` +
         `Guardrails      : max_output_tokens=${h.data.max_output_tokens ?? 0}, max_context_chars=${h.data.max_context_chars ?? 0}, offline=${!!h.data.offline_mode}, lan_passthrough=${!!h.data.lan_passthrough}`);
@@ -2480,122 +2476,6 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const res = await api(endpoint, { method:'POST', headers:{'X-Confirm-Restore':'yes'}, body:fd });
       setPre(outId, res.data);
     }
-    const FEATURES = [
-      { cat:'OpenAI & Responses API', items:[
-        ['GET', '/v1/models', 'List available / loaded models'],
-        ['POST', '/v1/chat/completions', 'OpenAI Chat Completions (+ --web-tools)', '{"model":"","messages":[{"role":"user","content":"Hello"}],"stream":false}'],
-        ['POST', '/v1/responses', 'OpenAI Responses API (translated to Chat)', '{"model":"","input":"Hello"}'],
-        ['POST', '/v1/files', 'Streaming file upload (no RAM buffering)'],
-        ['POST', '/v1/images/generations', 'OpenAI Image Generation (Z-Image-Turbo / Qwen-Image)'],
-        ['POST', '/v1/audio/transcriptions', 'OpenAI Speech-to-Text / ASR (Whisper / Qwen3-ASR, streamed)'],
-        ['POST', '/v1/audio/speech', 'OpenAI Text-to-Speech / TTS (Qwen3-TTS / VoxCPM2)'],
-        ['POST', '/v1/embeddings', 'OpenAI embeddings pass-through'],
-        ['POST', '/v1/rerank', 'Rerank document candidates with the local model', '{"model":"","query":"","documents":[]}'],
-        ['POST', '/v1/fim/completions', 'Fill-in-the-middle code completion', '{"model":"","prompt":"","suffix":""}']
-      ]},
-      { cat:'Anthropic & Ollama APIs', items:[
-        ['POST', '/anthropic/v1/messages', 'Anthropic Messages adapter + optional API-key hybrid (unsupported by Anthropic)', '{"model":"","max_tokens":128,"messages":[{"role":"user","content":"Hi"}]}'],
-        ['GET', '/ollama/api/tags', 'Ollama model list'],
-        ['POST', '/ollama/api/chat', 'Ollama chat completions'],
-        ['POST', '/ollama/api/generate', 'Ollama text generation']
-      ]},
-      { cat:'Tiiny Device & NPU (/api/v1/*)', items:[
-        ['GET', '/device.json', 'Tiiny device discovery metadata (:39218)'],
-        ['GET', '/api/v1/models', 'All downloaded/installed models on Tiiny'],
-        ['GET', '/api/v1/models/online_models', 'Downloadable models from Tiiny online store'],
-        ['GET', '/api/v1/npu/status', 'NPU readiness, CPU & memory usage'],
-        ['GET', '/api/v1/models/running', 'Currently loaded models in NPU'],
-        ['POST', '/api/v1/models/unload_all', 'Unload all models from NPU', '{}'],
-        ['POST', '/api/v1/models/interrupt_all', 'Interrupt active inference tasks', '{}']
-      ]},
-      { cat:'Auth, Wi-Fi, Vault & Connector', items:[
-        ['POST', '/manage/auth/login', 'Login with password & capture Tiiny token', '{"password":""}'],
-        ['POST', '/manage/auth/connect', 'Query Tiiny account & lock state', '{}'],
-        ['GET', '/manage/wifi/sys/wifi/connection_status', 'Tiiny Wi-Fi connection status'],
-        ['GET', '/manage/wifi/sys/wifi/wifi_list', 'Scan nearby Wi-Fi networks'],
-        ['POST', '/manage/vault/kb/query', 'Query Tiiny Knowledge Base / Vault', '{"query":""}'],
-        ['GET', '/manage/connector/status', 'Connector service pass-through (connector.api.tiiny)'],
-        ['GET', '/manage/agents/', 'Agent Store pass-through (agents.api.tiiny)'],
-        ['GET', '/manage/p8800/', 'Agent Store p8800 pass-through (p8800.api.tiiny)']
-      ]},
-      { cat:'Routing, MCP, Telegram & Telemetry', items:[
-        ['INFO', 'WebUI Routing', 'Keyboard-reachable local | cloud | auto controls, optional expiry, inline status, and paid-cloud confirmation'],
-        ['GET', '/router/route', 'List per-client local, cloud and auto route modes'],
-        ['POST', '/router/route', 'Set a client route mode and optional expiry', '{"client":"codex","mode":"local","for":"15m"}'],
-        ['GET', '/router/route/aliases', 'List deterministic per-client model aliases'],
-        ['POST', '/router/tokens/ephemeral', 'Issue a bounded short-lived client token', '{"name":"web-client","ttl":"1h","cloud":false}'],
-        ['POST', '/mcp', 'MCP JSON-RPC 2.0 server (tools/list, tools/call)', '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'],
-        ['GET', '/router/agents', 'List bridge agent definitions and runtime state'],
-        ['GET', '/health', 'Bridge transport, USB/Wi-Fi, token & watchdog status'],
-        ['GET', '/stats', 'Token counters & guardrail snapshot'],
-        ['GET', '/metrics', 'Prometheus bridge, token, route and component metrics'],
-        ['POST', '/telegram/webhook', 'Telegram bot webhook (+ X-Tiiny-Telegram-Chat-ID async)'],
-        ['INFO', 'Telegram Commands', '/help, /status, /models, /usage, /load, /unload, /interrupt, /web, /ask'],
-        ['INFO', 'CLI / Guardrails', '--web-tools (DDG search+fetch), --max-output-tokens, --max-context-chars, --model-map, --default-model, --tailscale-only, --tiinyos-compat']
-      ]},
-      { cat:'Router Admin & Virtual Hosts', items:[
-        ['GET', '/router/info', 'Router uptime, memory & restore binary checks'],
-        ['GET', '/router/selftest', '1-click full link, token, NPU & WireGuard self-test'],
-        ['GET', '/router/devices', 'Discover all reachable Tiiny devices (USB /30, UDP, LAN)'],
-        ['GET', '/router/autostart', 'Get/Set pinned auto-start model & watchdog state'],
-        ['GET', '/router/telegram', 'Get/Set Telegram bot token, allowed users & mode'],
-        ['GET', '/router/wifi', 'Get/Set router Wi-Fi radio ON/OFF'],
-        ['GET', '/router/vpn', 'WireGuard (wg0) & Tailscale status'],
-        ['GET', '/router/dyndns', 'HTTPS auto-TLS & DuckDNS / dynv6 DynDNS config'],
-        ['GET', '/router/logs', 'Live ring-buffer bridge logs'],
-        ['GET', '/router/token', 'Reveal/copy active Tiiny API key'],
-        ['GET', '/router/settings', 'Get/Set idle unload, guardrails, WebTools, TiinyOS & Offline mode'],
-        ['POST', '/router/factory-reset', 'OpenWrt overlay wipe (requires confirm:RESET)', '{"confirm":"RESET"}'],
-        ['POST', '/router/upload-sysupgrade', 'Stream & flash OpenWrt sysupgrade.bin'],
-        ['POST', '/router/upload-tplink', 'Stream & flash TP-Link stock firmware (mtd)'],
-        ['INFO', 'Host: *.tiiny.local', 'Virtual Host dispatch: openai.*, anthropic.*, ollama.*, auth.*, wifi.*, vault.*, connector.*, agents.*, p8800.*']
-      ]}
-    ];
-    function renderFeatures() {
-      const root = document.getElementById('featureCatalog');
-      root.replaceChildren();
-      root.setAttribute('aria-label', 'Available bridge features and endpoints');
-      FEATURES.forEach((group, index) => {
-        const box = document.createElement('section');
-        const headingId = 'feature-heading-' + index;
-        box.setAttribute('aria-labelledby', headingId);
-        box.style.cssText = 'border:1px solid var(--border);border-radius:8px;padding:10px;background:#0f172a';
-        const h = document.createElement('h3');
-        h.id = headingId;
-        h.style.cssText = 'margin:0 0 6px;font-weight:700;font-size:13px;color:var(--accent)';
-        h.textContent = group.cat;
-        box.appendChild(h);
-        group.items.forEach(([m, p, desc, body]) => {
-          const row = document.createElement('div');
-          row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0;border-top:1px solid #1e293b;font-size:12px';
-          const info = document.createElement('div');
-          const endpoint = document.createElement('code');
-          endpoint.textContent = m + ' ' + p;
-          const description = document.createElement('div');
-          description.style.cssText = 'color:var(--muted);font-size:11px';
-          description.textContent = desc;
-          info.append(endpoint, description);
-          row.appendChild(info);
-          if (m !== 'INFO') {
-            const b = document.createElement('button');
-            b.type = 'button';
-            b.className = 'sec';
-            b.style.cssText = 'margin:0;padding:4px 8px;font-size:11px;white-space:nowrap';
-            b.textContent = m === 'GET' ? 'Run' : 'Load';
-            b.setAttribute('aria-label', (m === 'GET' ? 'Run ' : 'Load ') + m + ' ' + p);
-            b.onclick = () => {
-              document.getElementById('testMethod').value = m;
-              document.getElementById('testPath').value = p;
-              if (body) document.getElementById('testBody').value = body;
-              if (m === 'GET') runCustomApi();
-            };
-            row.appendChild(b);
-          }
-          box.appendChild(row);
-        });
-        root.appendChild(box);
-      });
-    }
     async function runCustomApi() {
       const m = document.getElementById('testMethod').value;
       const p = document.getElementById('testPath').value.trim();
@@ -2658,7 +2538,6 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     themeSel.addEventListener('change', () => setTheme(themeSel.value));
     document.getElementById('cfgClient').addEventListener('change', () => generateClientConfig());
     document.getElementById('cfgModel').addEventListener('change', () => generateClientConfig(true));
-    renderFeatures();
     // The first load waits for the language catalog, so the texts it builds are translated.
     i18nReady.then(loadPage, loadPage);
     if (kioskMode) {

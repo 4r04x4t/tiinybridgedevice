@@ -173,3 +173,29 @@ func TestWebUIAgentRunShowsUnavailableTools(t *testing.T) {
 		t.Error("the run reply is not rendered as text into the status line")
 	}
 }
+
+// The page no longer keeps a hand-written copy of the route table or of the
+// MCP tool names: both went stale. It points to the documentation and to the
+// server's own tools/list instead.
+func TestWebUIHasNoHandWrittenRouteCatalog(t *testing.T) {
+	page := servedWebUI(t)
+	for _, gone := range []string{
+		"const FEATURES", "renderFeatures", `id="featureCatalog"`, "Complete catalog of every protocol",
+		"tiiny_health, tiiny_stats", "['GET', '/v1/models'", "'/router/upload-tplink', 'Stream",
+	} {
+		if strings.Contains(page, gone) {
+			t.Errorf("the page still contains %q", gone)
+		}
+	}
+	for _, marker := range []string{
+		`data-i18n="webui.api.docs_pointer"`,
+		`href="https://github.com/4r04x4t/tiinybridgedevice/blob/main/SPEC.md"`,
+		"t('webui.connect.mcp_tools', ",
+		`data-action="listMcpTools"`,
+		`data-action="runCustomApi"`,
+	} {
+		if !strings.Contains(page, marker) {
+			t.Errorf("WebUI lacks %q", marker)
+		}
+	}
+}
