@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -1864,59 +1865,78 @@ func TestSSRFProtectionAndRedirects(t *testing.T) {
 	}
 }
 
-func TestPanicRecoveryBreakerAndNoClientCredLogin(t *testing.T) {
-	clientCredSentToLogin := false
-	tiinySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "/login") {
-			clientCredSentToLogin = true
+// TestNoClientCredentialReachesDeviceLogin replaces the former
+// TestPanicRecoveryBreakerAndNoClientCredLogin, whose breaker and recover
+// parts exercised helpers that production no longer used. Panic recovery and
+// the circuit breakers have their own tests (supervisor_test.go,
+// circuit_breaker_test.go); what remains here is the live login behaviour:
+// the bridge signs in to the device with its configured password only, and a
+// client's credential never reaches the device.
+func TestNoClientCredentialReachesDeviceLogin(t *testing.T) {
+	const clientSecret = "client-secret-should-not-login"
+	type deviceRequest struct {
+		line, auth, body string
+	}
+	var mu sync.Mutex
+	var requests []deviceRequest
+	device := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		requests = append(requests, deviceRequest{line: r.Method + " " + r.URL.Path, auth: r.Header.Get("Authorization"), body: string(body)})
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/account/auth" {
+			_, _ = w.Write([]byte(`{"token":"device-token"}`))
+			return
 		}
-		w.WriteHeader(http.StatusOK)
+		if r.URL.Path == "/v1/chat/completions" {
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"pong"}}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"fullname":"model-a","status":"running"}]}`))
 	}))
-	defer tiinySrv.Close()
+	defer device.Close()
 
 	b, err := newBridge(Config{
-		DeviceIP:       strings.TrimPrefix(tiinySrv.URL, "http://"),
-		OpenAIUpstream: tiinySrv.URL + "/v1",
-		AnthropicUp:    tiinySrv.URL,
-		OllamaUp:       tiinySrv.URL,
+		DeviceIP:       strings.TrimPrefix(device.URL, "http://"),
+		OpenAIUpstream: device.URL + "/v1",
+		AnthropicUp:    device.URL,
+		OllamaUp:       device.URL,
+		TiinyPassword:  "configured-device-pass",
 		Timeout:        2 * time.Second,
 	})
 	if err != nil {
 		t.Fatalf("newBridge failed: %v", err)
 	}
+	mu.Lock()
+	requests = nil
+	mu.Unlock()
 
-	// Ensure ensureAuthFromRequest never sends client bearer token to Tiiny login (O2).
-	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
-	req.Header.Set("Authorization", "Bearer client-secret-should-not-login")
-	b.ensureAuthFromRequest(context.Background(), req)
-	if clientCredSentToLogin {
-		t.Fatalf("client credential must never be sent to Tiiny login endpoint")
-	}
-
-	// Test circuit breaker transitions (O3).
-	cb := newUpstreamBreaker(2, 50*time.Millisecond)
-	if !cb.Allow() {
-		t.Fatal("breaker should start closed")
-	}
-	cb.RecordFailure()
-	cb.RecordFailure()
-	if cb.Allow() {
-		t.Fatal("breaker should open after threshold failures")
-	}
-	time.Sleep(60 * time.Millisecond)
-	if !cb.Allow() {
-		t.Fatal("breaker should allow half-open probe after cooldown")
+	// An inference request is what makes the bridge sign in to the device.
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"model-a","messages":[{"role":"user","content":"ping"}]}`))
+	req.Header.Set("Authorization", "Bearer "+clientSecret)
+	rec := httptest.NewRecorder()
+	b.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "pong") {
+		t.Fatalf("chat request = %d %s", rec.Code, rec.Body.String())
 	}
 
-	// Test HTTP panic recovery middleware (O1).
-	panicRec := httptest.NewRecorder()
-	panicReq := httptest.NewRequest(http.MethodGet, "/panic", nil)
-	func() {
-		defer b.recoverMiddleware(panicRec, panicReq)
-		panic("boom")
-	}()
-	if panicRec.Code != http.StatusInternalServerError || !strings.Contains(panicRec.Body.String(), "internal_error") {
-		t.Fatalf("expected 500 internal_error from recoverMiddleware, got %d %s", panicRec.Code, panicRec.Body.String())
+	mu.Lock()
+	defer mu.Unlock()
+	byLine := map[string][]deviceRequest{}
+	for _, request := range requests {
+		byLine[request.line] = append(byLine[request.line], request)
+		if strings.Contains(request.body, clientSecret) || strings.Contains(request.auth, clientSecret) {
+			t.Fatalf("the client credential reached the device in %q (auth %q, body %q)", request.line, request.auth, request.body)
+		}
+	}
+	logins := byLine["POST /api/v1/account/auth"]
+	if len(logins) != 1 || logins[0].body != `{"password":"configured-device-pass"}` {
+		t.Fatalf("device logins = %+v, want one with the configured password only", logins)
+	}
+	chats := byLine["POST /v1/chat/completions"]
+	if len(chats) != 1 || chats[0].auth != "Bearer device-token" || b.auth.Get() != "device-token" {
+		t.Fatalf("chat upstream = %+v, stored token = %q; want the token the device issued", chats, b.auth.Get())
 	}
 }
 
