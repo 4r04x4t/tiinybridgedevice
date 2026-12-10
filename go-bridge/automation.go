@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -41,11 +42,7 @@ type BatchJob struct {
 
 var (
 	presetsMu   sync.Mutex
-	presetStore = map[string]PromptPreset{
-		"concise":        {Name: "concise", SystemPrompt: "Be concise and direct.", Temperature: 0.2, MaxTokens: 512},
-		"coder":          {Name: "coder", SystemPrompt: "You are an expert systems engineer. Provide clean code.", Temperature: 0.1, MaxTokens: 2048},
-		"security_audit": {Name: "security_audit", SystemPrompt: "Analyze authorized security tool outputs/logs defensively: summarize findings, severity, false positives, and concrete remediations.", Temperature: 0.1, MaxTokens: 2048},
-	}
+	presetStore = builtinPresets()
 
 	webhooksMu   sync.Mutex
 	webhookStore = map[string]WebhookSub{}
@@ -67,29 +64,44 @@ func (b *Bridge) handleRouterPresets(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"presets": out})
 	case http.MethodPost:
 		var p PromptPreset
-		if err := json.NewDecoder(io.LimitReader(r.Body, 32*1024)).Decode(&p); err != nil || strings.TrimSpace(p.Name) == "" {
+		if err := json.NewDecoder(io.LimitReader(r.Body, maxPresetBytes)).Decode(&p); err != nil || strings.TrimSpace(p.Name) == "" {
 			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "preset_name_required", "preset name is required")
 			return
 		}
 		p.Name = strings.TrimSpace(p.Name)
-		presetsMu.Lock()
-		if len(presetStore) >= 32 {
-			presetsMu.Unlock()
-			writeOpenAIError(w, http.StatusInsufficientStorage, "invalid_request_error", "preset_limit", "preset limit (32) reached")
+		err := commitAutomationChange(&presetsMu, &presetStore, presetsStateFile, maxPresetBytes, func(store map[string]PromptPreset) error {
+			if len(store) >= maxPresets {
+				return errPresetLimit
+			}
+			store[p.Name] = p
+			return nil
+		})
+		if err != nil {
+			writePresetSaveError(w, err)
 			return
 		}
-		presetStore[p.Name] = p
-		presetsMu.Unlock()
 		writeJSON(w, http.StatusOK, p)
 	case http.MethodDelete:
 		name := strings.TrimSpace(r.URL.Query().Get("name"))
-		presetsMu.Lock()
-		delete(presetStore, name)
-		presetsMu.Unlock()
+		_ = commitAutomationChange(&presetsMu, &presetStore, presetsStateFile, maxPresetBytes, func(store map[string]PromptPreset) error {
+			if _, ok := store[name]; !ok {
+				return errAutomationNoChange
+			}
+			delete(store, name)
+			return nil
+		})
 		writeJSON(w, http.StatusOK, map[string]any{"deleted": name})
 	default:
 		writeMethodNotAllowed(w, "GET, POST, DELETE")
 	}
+}
+
+func writePresetSaveError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errPresetLimit) {
+		writeOpenAIError(w, http.StatusInsufficientStorage, "invalid_request_error", "preset_limit", "preset limit (32) reached")
+		return
+	}
+	writeOpenAIError(w, http.StatusInsufficientStorage, "invalid_request_error", "preset_storage_full", "preset is too large to be saved")
 }
 
 func (b *Bridge) handleRouterWebhooks(w http.ResponseWriter, r *http.Request) {

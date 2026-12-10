@@ -1470,6 +1470,7 @@ func main() {
 		runMCPStdio(b, cfg.MCPURL, cfg.BridgeToken)
 		return
 	}
+	b.loadAutomationState()
 
 	botCtx, botCancel := context.WithCancel(context.Background())
 	defer botCancel()

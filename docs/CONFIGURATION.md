@@ -98,3 +98,11 @@ The bridge keeps its token counters across restarts in `token-stats.json` in its
 - Nothing is saved while the system clock is still before 2025 (a router without a battery clock starts in 1970 until NTP or the device sets it). Until then the day is not changed either: the restored cloud counters and alert flags stay, usage still counts toward them, and the usage history skips that time.
 - At start a missing, unreadable, oversized or wrong-version file is ignored with one log line, and the bridge starts from zero. When the UTC day changed while the bridge was down, the daily cloud counters and alert flags are reset, as a live day change does.
 - Delete the file while the bridge is stopped to reset every counter.
+
+## Saved admin state
+
+Some admin-defined stores are kept in the private state directory `/etc/tiiny-bridge/state` (mode `0700`, files `0600`, written atomically on every change) and read back once at start. A file that is missing, unreadable, larger than its cap or of another `version` is ignored with one log line and the built-in set is used. Entries the API would refuse are dropped on load with a log line, so a hand-edited file cannot bypass the API rules or caps.
+
+| File | Route | Cap | Load rules |
+|---|---|---:|---|
+| `presets.json` | `/router/presets` | 32 presets, 32 KiB each | Name must be non-empty after trimming; a duplicate name keeps the first entry. A saved file replaces the built-in presets, so a deleted built-in stays deleted. |
