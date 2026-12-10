@@ -278,7 +278,7 @@ func (b *Bridge) tgChatWithMemory(ctx context.Context, chatID int64, prompt stri
 		"stream":   false,
 	})
 	if rec.Code >= 400 {
-		return fmt.Sprintf("HTTP %d: %s", rec.Code, strings.TrimSpace(rec.Body.String()))
+		return tgChatErrorText(ctx, model, rec)
 	}
 	var resp struct {
 		Choices []struct {

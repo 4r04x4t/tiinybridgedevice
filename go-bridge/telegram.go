@@ -561,7 +561,7 @@ func (b *Bridge) tgChat(ctx context.Context, prompt string) string {
 		"stream":   false,
 	})
 	if rec.Code >= 400 {
-		return fmt.Sprintf("HTTP %d: %s", rec.Code, strings.TrimSpace(rec.Body.String()))
+		return tgChatErrorText(ctx, model, rec)
 	}
 	var resp struct {
 		Choices []struct {
