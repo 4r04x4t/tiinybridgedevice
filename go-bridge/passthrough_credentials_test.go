@@ -148,7 +148,11 @@ func TestTiinyOSCompatListenerKeepsTheCallersCredential(t *testing.T) {
 	device.hits = 0
 	device.mu.Unlock()
 	rec = httptest.NewRecorder()
-	handler.ServeHTTP(rec, passthroughRequest("/api/v1/sys/status", "", ""))
+	// The token is added only for a desktop vhost request on an ordinary
+	// path (see tiinyos_compat_token_test.go).
+	desktopRequest := passthroughRequest("/kb/status", "", "")
+	desktopRequest.Host = "kb.api.tiiny"
+	handler.ServeHTTP(rec, desktopRequest)
 	if authorization, _ := device.received(t); !strings.HasSuffix(authorization, "device-session") {
 		t.Fatalf("TiinyOS compat without a credential: device received %q, want the bridge's device token", authorization)
 	}
