@@ -121,3 +121,32 @@ func TestWebUILanguageSwitchRebuildsScriptTexts(t *testing.T) {
 		t.Error("the first load does not wait for the language catalog")
 	}
 }
+
+// Speech generation and the model test export read a body that is not JSON.
+// They go through api() as well, so a network failure is reported in the
+// card like every other failed request instead of ending in an unhandled
+// rejection.
+func TestWebUIRawDownloadsReportNetworkFailures(t *testing.T) {
+	page := servedWebUI(t)
+	api := webuiFunction(t, page, "api")
+	if !strings.Contains(api, "if (opts.raw && r.ok) return { ok: true, status: r.status, data: await r[opts.raw](), type: r.headers.get('Content-Type') };") {
+		t.Errorf("api() cannot return a raw body:\n%s", api)
+	}
+	if strings.Index(api, "opts.raw") < strings.Index(api, "try {") {
+		t.Error("api() reads the raw body outside its try block")
+	}
+	for name, marks := range map[string][2]string{
+		"runTTS":          {"raw:'blob'", "if (!reportPanel('ttsOut', res)) {"},
+		"exportModelTest": {"raw:'text'", "if (!reportPanel('mtOut', res)) {"},
+	} {
+		body := webuiFunction(t, page, name)
+		if strings.Contains(body, "fetch(") {
+			t.Errorf("%s still calls fetch directly", name)
+		}
+		for _, mark := range marks {
+			if !strings.Contains(body, mark) {
+				t.Errorf("%s lacks %q", name, mark)
+			}
+		}
+	}
+}

@@ -960,12 +960,14 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       return JSON.stringify(data, null, 2);
     }
     // api() never throws: a network failure comes back as status 0 with an error in the
-    // usual shape, so every caller has an answer to render.
+    // usual shape, so every caller has an answer to render. With opts.raw ('blob' or 'text')
+    // a successful answer is returned unparsed in that form, with its content type.
     async function api(path, opts = {}) {
       if (kioskMode && !/^(GET|HEAD)$/i.test(opts.method || 'GET')) return kioskRefusal();
       opts.headers = hdrs(opts.headers || {});
       try {
         const r = await fetch(path, opts);
+        if (opts.raw && r.ok) return { ok: true, status: r.status, data: await r[opts.raw](), type: r.headers.get('Content-Type') };
         const txt = await r.text();
         try { return { ok: r.ok, status: r.status, data: JSON.parse(txt) }; }
         catch { return { ok: r.ok, status: r.status, data: txt }; }
@@ -1872,12 +1874,12 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const model = document.getElementById('ttsModel').value;
       const bodyObj = { model, input };
       if (!/base/i.test(model)) bodyObj.voice = 'alloy';
-      const r = await fetch('/v1/audio/speech', {
-        method:'POST', headers:hdrs({'Content-Type':'application/json'}),
-        body:JSON.stringify(bodyObj)
+      const res = await api('/v1/audio/speech', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(bodyObj), raw:'blob'
       });
-      if (!r.ok) { setPre('ttsOut', await r.text()); return; }
-      const blob = await r.blob();
+      if (!reportPanel('ttsOut', res)) { setPre('ttsOut', humanText(res.data)); return; }
+      const blob = res.data;
       const url = URL.createObjectURL(blob);
       const au = document.getElementById('ttsAudio');
       const dl = document.getElementById('ttsDl');
@@ -2092,11 +2094,10 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     async function exportModelTest(format) {
       if (!lastModelTestID) { setPre('mtOut', 'Run a modeltest first.'); return; }
       const suffix = format === 'json' ? '' : `?format=${encodeURIComponent(format)}`;
-      const res = await fetch(`/router/modeltest/${lastModelTestID}${suffix}`, { headers:hdrs() });
-      const text = await res.text();
-      if (!res.ok) { setPre('mtOut', `Export failed: ${text}`); return; }
+      const res = await api(`/router/modeltest/${lastModelTestID}${suffix}`, { raw:'text' });
+      if (!reportPanel('mtOut', res)) { setPre('mtOut', humanText(res.data)); return; }
       const extension = format === 'markdown' ? 'md' : format;
-      const url = URL.createObjectURL(new Blob([text], { type:res.headers.get('Content-Type') || 'text/plain' }));
+      const url = URL.createObjectURL(new Blob([res.data], { type:res.type || 'text/plain' }));
       const link = document.createElement('a');
       link.href = url;
       link.download = `modeltest-${lastModelTestID}.${extension}`;
