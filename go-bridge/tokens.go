@@ -43,6 +43,7 @@ type TokenStats struct {
 	cloudAlertDay             string
 	cloudAlert80              bool
 	cloudAlert100             bool
+	history                   usageHistory
 }
 
 func (s *TokenStats) RecordClientCloudUsage(client string, inTok, outTok int64) {
@@ -50,8 +51,10 @@ func (s *TokenStats) RecordClientCloudUsage(client string, inTok, outTok int64) 
 		return
 	}
 	s.mu.Lock()
-	s.resetCloudDayLocked(s.clock())
+	now := s.clock()
+	s.resetCloudDayLocked(now)
 	s.addCloudUsageLocked(client, inTok, outTok)
+	s.history.add(now, usageCounts{CloudInputTokens: inTok, CloudOutputTokens: outTok})
 	s.mu.Unlock()
 }
 
@@ -198,6 +201,7 @@ func (s *TokenStats) RecordClientUsageFromBytes(client string, raw []byte) {
 		prompt = int64FromAny(parsed["prompt_eval_count"])
 		comp = int64FromAny(parsed["eval_count"])
 	} else {
+		s.recordErrorReply(parsed)
 		return
 	}
 	if total == 0 {
@@ -210,6 +214,7 @@ func (s *TokenStats) RecordClientUsageFromBytes(client string, raw []byte) {
 	s.PromptTokens += prompt
 	s.CompletionTokens += comp
 	s.TotalTokens += total
+	s.history.add(s.clock(), usageCounts{Requests: 1, LocalTokens: total})
 	if client != "" {
 		cu, ok := s.clientUsageLocked(client)
 		if ok {

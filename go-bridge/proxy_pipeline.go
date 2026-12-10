@@ -441,6 +441,7 @@ func (b *Bridge) writeProxyErrorResponse(
 		return false
 	}
 	raw, _ := io.ReadAll(io.LimitReader(response.Body, maxProxyErrorResponseBytes))
+	b.tokens.RecordUpstreamError()
 	if b.cfg.Debug {
 		log.Printf("%s %s -> %d (%s)", r.Method, r.URL.Path, response.StatusCode,
 			time.Since(start).Round(time.Millisecond))
