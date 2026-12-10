@@ -162,18 +162,18 @@ func (b *Bridge) handleTGCallbackQuery(ctx context.Context, tgClient *http.Clien
 
 	switch {
 	case data == "menu:status":
-		b.tgSendMessage(ctx, tgClient, chatID, b.tgFetchStatus(ctx))
+		b.tgReply(ctx, tgClient, chatID, b.tgFetchStatus(ctx))
 	case data == "menu:models":
-		b.tgSendMessage(ctx, tgClient, chatID, b.tgFetchModels(ctx))
+		b.tgReply(ctx, tgClient, chatID, b.tgFetchModels(ctx))
 	case data == "menu:running":
-		b.tgSendMessage(ctx, tgClient, chatID, b.tgTiinyGet(ctx, "/api/v1/models/running", ""))
+		b.tgReply(ctx, tgClient, chatID, b.tgTiinyGet(ctx, "/api/v1/models/running", ""))
 	case data == "menu:logs":
-		b.tgSendMessage(ctx, tgClient, chatID, b.tgLocalJSON(ctx, http.MethodGet, "/router/logs?format=text&limit=25", nil))
+		b.tgReply(ctx, tgClient, chatID, b.tgLocalJSON(ctx, http.MethodGet, "/router/logs?format=text&limit=25", nil))
 	case data == "menu:bench":
 		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.menu.benchmark_hint", "command", "/benchmark smoke <model1,model2>"))
 	case data == "menu:donate":
 		reply, _ := b.handleTGAdminCommand(ctx, "/donate")
-		b.tgSendMessage(ctx, tgClient, chatID, reply)
+		b.tgReply(ctx, tgClient, chatID, reply)
 	case strings.HasPrefix(data, "cxl:"):
 		tok := strings.TrimPrefix(data, "cxl:")
 		tgConfirmMu.Lock()
@@ -195,7 +195,7 @@ func (b *Bridge) tgExecuteConfirmed(ctx context.Context, tgClient *http.Client, 
 	if strings.HasPrefix(cmd, "/route ") {
 		fields := strings.Fields(cmd)
 		if len(fields) < 3 || len(fields) > 4 {
-			b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.confirm.invalid_route"))
+			b.tgReply(ctx, tgClient, chatID, trCtx(ctx, "telegram.confirm.invalid_route"))
 			return
 		}
 		client := fields[1]
@@ -206,31 +206,31 @@ func (b *Bridge) tgExecuteConfirmed(ctx context.Context, tgClient *http.Client, 
 		}
 		route, err := b.routes.Set(client, mode, duration)
 		if err != nil {
-			b.tgSendMessage(ctx, tgClient, chatID, err.Error())
+			b.tgReply(ctx, tgClient, chatID, err.Error())
 			return
 		}
-		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.route_set", "mode", route.Mode))
+		b.tgReply(ctx, tgClient, chatID, trCtx(ctx, "telegram.route_set", "mode", route.Mode))
 		return
 	}
 	switch cmd {
 	case "/unload_all":
 		base := b.activeDeviceURL()
 		if base == nil {
-			b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.no_device"))
+			b.tgReply(ctx, tgClient, chatID, trCtx(ctx, "telegram.no_device"))
 			return
 		}
 		c, raw, err := b.callDevice(ctx, base, http.MethodPost, "/api/v1/models/unload_all", base.Host, []byte("{}"))
-		b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("unload_all -> http=%d err=%v %s", c, err, strings.TrimSpace(string(raw))))
+		b.tgReply(ctx, tgClient, chatID, fmt.Sprintf("unload_all -> http=%d err=%v %s", c, err, strings.TrimSpace(string(raw))))
 	case "/tiiny_reboot":
-		b.tgSendMessage(ctx, tgClient, chatID, b.tgTiinyPost(ctx, "/api/v1/sys/reboot/", "", map[string]any{}))
+		b.tgReply(ctx, tgClient, chatID, b.tgTiinyPost(ctx, "/api/v1/sys/reboot/", "", map[string]any{}))
 	case "/tiiny_shutdown":
-		b.tgSendMessage(ctx, tgClient, chatID, b.tgTiinyPost(ctx, "/api/v1/sys/shutdown/", "", map[string]any{}))
+		b.tgReply(ctx, tgClient, chatID, b.tgTiinyPost(ctx, "/api/v1/sys/shutdown/", "", map[string]any{}))
 	case "/power off":
-		b.tgSendMessage(ctx, tgClient, chatID, b.tgTiinyPost(ctx, "/api/v1/sys/ac_power/", "", map[string]bool{"ac_power": false, "enabled": false}))
+		b.tgReply(ctx, tgClient, chatID, b.tgTiinyPost(ctx, "/api/v1/sys/ac_power/", "", map[string]bool{"ac_power": false, "enabled": false}))
 	case "/router_wifi off":
-		b.tgSendMessage(ctx, tgClient, chatID, b.tgLocalJSON(ctx, http.MethodPost, "/router/wifi", map[string]any{"enabled": false, "confirm": wifiOffConfirmation}))
+		b.tgReply(ctx, tgClient, chatID, b.tgLocalJSON(ctx, http.MethodPost, "/router/wifi", map[string]any{"enabled": false, "confirm": wifiOffConfirmation}))
 	case "/restart":
-		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.restarting"))
+		b.tgReply(ctx, tgClient, chatID, trCtx(ctx, "telegram.restarting"))
 		b.goSafe("telegram-confirmed-restart", func() {
 			time.Sleep(500 * time.Millisecond)
 			_ = b.tgRestartSelf()
@@ -239,7 +239,7 @@ func (b *Bridge) tgExecuteConfirmed(ctx context.Context, tgClient *http.Client, 
 		// Confirmed commands without a dedicated case (for example /hf_del)
 		// run through the normal admin command table.
 		if reply, handled := b.handleTGAdminCommand(ctx, cmd); handled {
-			b.tgSendMessage(ctx, tgClient, chatID, reply)
+			b.tgReply(ctx, tgClient, chatID, reply)
 		}
 	}
 }
@@ -572,7 +572,7 @@ func tgSecretNote(ctx context.Context, deleted bool) string {
 func (b *Bridge) tgHandleSecretCommand(ctx context.Context, tgClient *http.Client, chatID, messageID int64, text string) {
 	note := tgSecretNote(ctx, b.tgDeleteMessage(ctx, tgClient, chatID, messageID))
 	reply, _ := b.handleTGAdminCommand(ctx, text)
-	b.tgSendMessage(ctx, tgClient, chatID, reply+"\n"+note)
+	b.tgReply(ctx, tgClient, chatID, reply+"\n"+note)
 }
 
 func (b *Bridge) tgHandleWifiConnect(ctx context.Context, tgClient *http.Client, chatID, messageID int64, arg string) {
@@ -587,7 +587,7 @@ func (b *Bridge) tgHandleWifiConnect(ctx context.Context, tgClient *http.Client,
 	}
 	ssid := strings.TrimSpace(parts[0])
 	res := b.tgTiinyPost(ctx, "/api/v1/sys/wifi/wifi_connect", "wifi.api.tiiny", map[string]string{"wifi_name": ssid, "password": parts[1]})
-	b.sendTelegramText(ctx, tgClient, chatID, trCtx(ctx, "telegram.wifi_connect_requested", "ssid", strconv.Quote(ssid), "result", res)+"\n"+note)
+	b.tgReply(ctx, tgClient, chatID, trCtx(ctx, "telegram.wifi_connect_requested", "ssid", strconv.Quote(ssid), "result", res)+"\n"+note)
 }
 
 func (b *Bridge) tgSendTyping(ctx context.Context, tgClient *http.Client, chatID int64) {
@@ -637,10 +637,6 @@ func (b *Bridge) tgSetMyCommands(ctx context.Context, tgClient *http.Client) {
 			_ = resp.Body.Close()
 		}
 	}
-}
-
-func (b *Bridge) sendTelegramText(ctx context.Context, tgClient *http.Client, chatID int64, text string) {
-	b.tgSendMessage(ctx, tgClient, chatID, text)
 }
 
 // tgSenderKey carries the Telegram user who sent the current update.

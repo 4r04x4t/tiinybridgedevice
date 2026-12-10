@@ -122,6 +122,7 @@
   "telegram.state.unknown": "unknown",
   "telegram.state.up": "up",
   "telegram.system_prompt_updated": "System prompt updated for this chat.",
+  "telegram.took_too_long": "This took too long and was stopped. Please try again.",
   "telegram.tts_error": "TTS error (http={code} err={error}): {detail}",
   "telegram.unknown_command": "Unknown command. Send /help or /menu",
   "telegram.unknown_preset": "Unknown preset: {name}",

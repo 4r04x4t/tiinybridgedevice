@@ -120,6 +120,7 @@
   "telegram.state.unknown": "ismeretlen",
   "telegram.state.up": "fut",
   "telegram.system_prompt_updated": "A rendszerprompt frissítve ehhez a csevegéshez.",
+  "telegram.took_too_long": "Ez túl sokáig tartott, ezért leállítottam. Próbáld újra.",
   "telegram.tts_error": "TTS hiba (http={code} err={error}): {detail}",
   "telegram.unknown_command": "Ismeretlen parancs. Küldd el a /help vagy a /menu parancsot.",
   "telegram.unknown_preset": "Ismeretlen preset: {name}",

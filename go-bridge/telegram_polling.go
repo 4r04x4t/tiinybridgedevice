@@ -13,7 +13,7 @@ const (
 	tgMaxUpdateHandlers    = 4                // updates handled at once
 	tgMaxBusyReplies       = 2                // "busy" answers sent at once when all handlers are taken
 	tgBusyReplyTimeout     = 10 * time.Second // one "busy" answer
-	tgDefaultUpdateTimeout = 4 * time.Minute  // per update, when no request timeout is configured
+	tgDefaultUpdateTimeout = 4 * time.Minute  // upstream timeout assumed when none is configured
 )
 
 var (
@@ -73,13 +73,16 @@ func (b *Bridge) tgLogBlocked(kind string, userID int64) {
 	}
 }
 
-// tgUpdateTimeout is the deadline of one update handler: the configured
-// request timeout.
+// tgUpdateTimeout is the deadline of one update handler: twice the upstream
+// request timeout. A question may wait for the single inference slot or for a
+// cold model start before the upstream timeout of its own request even
+// begins, and the answer must still be delivered after that.
 func (b *Bridge) tgUpdateTimeout() time.Duration {
-	if b.cfg.Timeout > 0 {
-		return b.cfg.Timeout
+	upstream := b.cfg.Timeout
+	if upstream <= 0 {
+		upstream = tgDefaultUpdateTimeout
 	}
-	return tgDefaultUpdateTimeout
+	return 2 * upstream
 }
 
 // tgDispatchUpdate runs one update in its own goroutine with its own

@@ -395,19 +395,19 @@ func (b *Bridge) tgSendMedia(ctx context.Context, tgClient *http.Client, method 
 func (b *Bridge) tgHandlePhoto(ctx context.Context, tgClient *http.Client, chatID int64, fileID, caption string) {
 	text, err := b.tgExtractPhoto(ctx, tgClient, fileID, caption)
 	if err != nil {
-		b.tgSendMessage(ctx, tgClient, chatID, tgMediaErrorText(ctx, err))
+		b.tgReply(ctx, tgClient, chatID, tgMediaErrorText(ctx, err))
 		return
 	}
-	b.tgSendMessage(ctx, tgClient, chatID, text)
+	b.tgReply(ctx, tgClient, chatID, text)
 }
 
 func (b *Bridge) tgHandleAudio(ctx context.Context, tgClient *http.Client, chatID int64, fileID, filename string) {
 	text, err := b.tgTranscribeAudio(ctx, tgClient, fileID, filename)
 	if err != nil {
-		b.tgSendMessage(ctx, tgClient, chatID, tgMediaErrorText(ctx, err))
+		b.tgReply(ctx, tgClient, chatID, tgMediaErrorText(ctx, err))
 		return
 	}
-	b.tgSendMessage(ctx, tgClient, chatID, text)
+	b.tgReply(ctx, tgClient, chatID, text)
 }
 
 func (b *Bridge) tgTranscribeAudio(ctx context.Context, tgClient *http.Client, fileID, filename string) (string, error) {
@@ -483,12 +483,12 @@ func tgDeviceFailure(resp *http.Response, err error) (int, string, bool) {
 
 func (b *Bridge) tgGenerateTTS(ctx context.Context, tgClient *http.Client, chatID int64, text string) {
 	if text == "" {
-		b.tgSendMessage(ctx, tgClient, chatID, tgUsage(ctx, "/tts <text>"))
+		b.tgReply(ctx, tgClient, chatID, tgUsage(ctx, "/tts <text>"))
 		return
 	}
 	ttsModel := b.pickInstalledModelByType(ctx, "text-to-speech", "tts")
 	if ttsModel == "" {
-		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.no_tts_model"))
+		b.tgReply(ctx, tgClient, chatID, trCtx(ctx, "telegram.no_tts_model"))
 		return
 	}
 	b.ensureModelRunning(ctx, ttsModel)
@@ -499,7 +499,7 @@ func (b *Bridge) tgGenerateTTS(ctx context.Context, tgClient *http.Client, chatI
 	body, _ := json.Marshal(ttsPayload)
 	resp, err := b.tgDeviceResponse(ctx, http.MethodPost, "/v1/audio/speech", "", b.openaiURL.Host, body)
 	if code, detail, failed := tgDeviceFailure(resp, err); failed {
-		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.tts_error", "code", strconv.Itoa(code), "error", tgErrText(err), "detail", detail))
+		b.tgReply(ctx, tgClient, chatID, trCtx(ctx, "telegram.tts_error", "code", strconv.Itoa(code), "error", tgErrText(err), "detail", detail))
 		return
 	}
 	defer resp.Body.Close()
@@ -510,14 +510,14 @@ func (b *Bridge) tgGenerateTTS(ctx context.Context, tgClient *http.Client, chatI
 		})
 	}
 	if err != nil {
-		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.error", "error", tgMediaErrorText(ctx, err)))
+		b.tgReply(ctx, tgClient, chatID, trCtx(ctx, "telegram.error", "error", tgMediaErrorText(ctx, err)))
 	}
 }
 
 func (b *Bridge) tgGenerateImage(ctx context.Context, tgClient *http.Client, chatID int64, prompt string) {
 	imgModel := b.pickInstalledModelByType(ctx, "text-to-image")
 	if imgModel == "" {
-		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.no_image_model"))
+		b.tgReply(ctx, tgClient, chatID, trCtx(ctx, "telegram.no_image_model"))
 		return
 	}
 	b.ensureModelRunning(ctx, imgModel)
@@ -526,13 +526,13 @@ func (b *Bridge) tgGenerateImage(ctx context.Context, tgClient *http.Client, cha
 	})
 	resp, err := b.tgDeviceResponse(ctx, http.MethodPost, "/v1/images/generations", "", b.openaiURL.Host, body)
 	if code, detail, failed := tgDeviceFailure(resp, err); failed {
-		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.image_error", "code", strconv.Itoa(code), "error", tgErrText(err), "detail", detail))
+		b.tgReply(ctx, tgClient, chatID, trCtx(ctx, "telegram.image_error", "code", strconv.Itoa(code), "error", tgErrText(err), "detail", detail))
 		return
 	}
 	defer resp.Body.Close()
 	image, head, found := tgImageFromReply(resp.Body)
 	if !found {
-		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.image_response", "detail", head))
+		b.tgReply(ctx, tgClient, chatID, trCtx(ctx, "telegram.image_response", "detail", head))
 		return
 	}
 	err = b.tgSendMedia(ctx, tgClient, "sendPhoto", tgUpload{
@@ -542,9 +542,9 @@ func (b *Bridge) tgGenerateImage(ctx context.Context, tgClient *http.Client, cha
 	var corrupt base64.CorruptInputError
 	switch {
 	case errors.As(err, &corrupt):
-		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.image_decode_error", "error", err.Error()))
+		b.tgReply(ctx, tgClient, chatID, trCtx(ctx, "telegram.image_decode_error", "error", err.Error()))
 	case err != nil:
-		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.error", "error", tgMediaErrorText(ctx, err)))
+		b.tgReply(ctx, tgClient, chatID, trCtx(ctx, "telegram.error", "error", tgMediaErrorText(ctx, err)))
 	}
 }
 

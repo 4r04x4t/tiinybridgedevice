@@ -23,6 +23,7 @@ const (
 	tgMaxPollBackoff   = 2 * time.Minute  // longest wait between getUpdates attempts
 	tgMessageUnits     = 4000             // one message part, in UTF-16 units
 	tgSendNoticeBudget = 10 * time.Second // the "rest is missing" notice
+	tgReplyBudget      = 30 * time.Second // delivery of a handler's final reply, also after its deadline
 )
 
 // tgWait waits for d and reports whether it did so without ctx ending. Tests
@@ -210,4 +211,19 @@ func (m *tgPollMonitor) succeeded() {
 		log.Printf("[telegram] polling recovered (was: %s)", m.state)
 	}
 	m.state, m.backoff = "", 0
+}
+
+// tgReply sends the final reply of an update handler. It goes out on a
+// context of its own with a short budget: after a long wait for the
+// inference slot or a cold model start the deadline of the handler may have
+// passed, and a reply sent on that context would be lost. When the deadline
+// did pass, text only describes the call that was cut off, so the user is
+// told that the request took too long instead.
+func (b *Bridge) tgReply(ctx context.Context, client *http.Client, chatID int64, text string) {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		text = trCtx(ctx, "telegram.took_too_long")
+	}
+	sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tgReplyBudget)
+	defer cancel()
+	b.tgSendMessage(sendCtx, client, chatID, text)
 }
