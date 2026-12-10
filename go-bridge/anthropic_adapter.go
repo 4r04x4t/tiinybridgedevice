@@ -130,11 +130,9 @@ func (b *Bridge) applyLocalRouteAndCloudPassthrough(w http.ResponseWriter, r *ht
 	targetURL := joinUpstreamURL(target.base, target.path, r.URL.RawQuery)
 	body, contentLength, err := cloudRequestBody(r, target)
 	if err != nil {
-		status := http.StatusBadRequest
-		if err == errCloudRequestTooLarge {
-			status = http.StatusRequestEntityTooLarge
+		if !writeCloudBodyTooLarge(w, r, err) {
+			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "cloud_request_body", err.Error())
 		}
-		writeOpenAIError(w, status, "invalid_request_error", "cloud_request_body", err.Error())
 		return true
 	}
 	upReq, err := http.NewRequestWithContext(r.Context(), r.Method, targetURL, body)
@@ -147,6 +145,9 @@ func (b *Bridge) applyLocalRouteAndCloudPassthrough(w http.ResponseWriter, r *ht
 
 	resp, err := b.cloudHTTPClient(target.base).Do(upReq)
 	if err != nil {
+		if writeCloudBodyTooLarge(w, r, err) {
+			return true
+		}
 		writeOpenAIError(w, http.StatusBadGateway, "server_error", "cloud_upstream_error", err.Error())
 		return true
 	}
@@ -394,7 +395,7 @@ func ensureCloudStreamUsage(raw []byte) []byte {
 // chat requests are read (bounded) and rewritten to ask for usage; everything
 // else is passed through without buffering.
 func cloudRequestBody(r *http.Request, target cloudRouteTarget) (io.Reader, int64, error) {
-	if target.provider != "openai" || r.Method != http.MethodPost || !cloudStreamUsagePaths[target.path] {
+	if !cloudBuffersRequestBody(r, target) {
 		return r.Body, r.ContentLength, nil
 	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, maxCloudRequestBytes+1))
@@ -1372,4 +1373,33 @@ func anthropicAgentChatBody(reqMap map[string]any) map[string]any {
 		messages = append([]any{map[string]any{"role": "system", "content": system}}, messages...)
 	}
 	return map[string]any{"messages": messages, "max_tokens": reqMap["max_tokens"]}
+}
+
+// cloudBuffersRequestBody reports whether cloudRequestBody reads the body
+// into memory (to ask a streaming OpenAI request for usage).
+func cloudBuffersRequestBody(r *http.Request, target cloudRouteTarget) bool {
+	return target.provider == "openai" && r.Method == http.MethodPost && cloudStreamUsagePaths[target.path]
+}
+
+// cloudStreamsRequestBody reports whether route mode "cloud" will pass the
+// body of r to the cloud as it arrives, without holding it in memory.
+func (b *Bridge) cloudStreamsRequestBody(r *http.Request) bool {
+	if !cloudAllowedPaths[r.URL.Path] || b.routes.Get(b.clientTokenName(r)).Mode != routeModeCloud {
+		return false
+	}
+	target, err := b.cloudTarget(r)
+	return err == nil && !cloudBuffersRequestBody(r, target)
+}
+
+// writeCloudBodyTooLarge answers 413 when err comes from a body over the cap
+// and reports whether it did.
+func writeCloudBodyTooLarge(w http.ResponseWriter, r *http.Request, err error) bool {
+	limit, tooLarge := bodyTooLarge(err)
+	if !tooLarge && errors.Is(err, errCloudRequestTooLarge) {
+		limit, tooLarge = maxCloudRequestBytes, true
+	}
+	if tooLarge {
+		writeBodyTooLarge(w, r, limit)
+	}
+	return tooLarge
 }

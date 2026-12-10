@@ -71,7 +71,7 @@ func (b *Bridge) handleBridgePreAuthPolicy(w http.ResponseWriter, r *http.Reques
 		return true
 	}
 	if r.Body != nil && !isLargeUploadPath(r.URL.Path) {
-		r.Body = http.MaxBytesReader(w, r.Body, b.maxBodyBytes())
+		r.Body = http.MaxBytesReader(w, r.Body, b.requestBodyCap(r))
 	}
 	if isAdminRoute(r.URL.Path) && !isLANOrLoopback(r.RemoteAddr) {
 		recordAudit(r, "admin_wan_block", "denied", r.RemoteAddr)

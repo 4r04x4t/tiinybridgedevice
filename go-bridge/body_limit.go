@@ -72,17 +72,34 @@ func (b *Bridge) refuseDeclaredOversizedBody(w http.ResponseWriter, r *http.Requ
 	if r.Body == nil || isLargeUploadPath(r.URL.Path) {
 		return false
 	}
-	limit := b.maxBodyBytes()
+	limit := b.requestBodyCap(r)
 	if r.ContentLength <= limit {
 		return false
 	}
+	writeBodyTooLarge(w, r, limit)
+	return true
+}
+
+// requestBodyCap is the body cap for r. A body that route mode "cloud" streams
+// to the cloud unread (cloudStreamsRequestBody) is never held in memory, so a
+// cap lowered for memory does not apply to it: it keeps the built-in 4 MiB.
+func (b *Bridge) requestBodyCap(r *http.Request) int64 {
+	limit := b.maxBodyBytes()
+	if limit < defaultMaxBodyBytes && b.cloudStreamsRequestBody(r) {
+		return defaultMaxBodyBytes
+	}
+	return limit
+}
+
+// writeBodyTooLarge answers 413 request_too_large, in the Anthropic error
+// shape on the Anthropic routes and in the OpenAI shape everywhere else.
+func writeBodyTooLarge(w http.ResponseWriter, r *http.Request, limit int64) {
 	if strings.HasPrefix(r.URL.Path, "/anthropic/") || strings.HasPrefix(strings.ToLower(r.Host), "anthropic.") {
 		writeAnthropicError(w, http.StatusRequestEntityTooLarge, "request_too_large", bodyTooLargeMessage(limit), 0)
-		return true
+		return
 	}
 	writeOpenAIError(w, http.StatusRequestEntityTooLarge, "invalid_request_error", "request_too_large",
 		bodyTooLargeMessage(limit))
-	return true
 }
 
 // writeBodyReadError answers a failed body read: 413 when the body went past
