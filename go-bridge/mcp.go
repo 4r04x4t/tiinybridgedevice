@@ -387,7 +387,6 @@ func (b *Bridge) executeMCPChat(ctx context.Context, args map[string]any) map[st
 		return mcpTextResult("Cancelled while waiting in NPU queue", true)
 	}
 	defer release()
-	b.ensureModelRunning(ctx, model)
 
 	var msgs []map[string]string
 	if sys, _ := args["system"].(string); strings.TrimSpace(sys) != "" {
@@ -408,9 +407,9 @@ func (b *Bridge) executeMCPChat(ctx context.Context, args map[string]any) map[st
 	}
 
 	body, _ := json.Marshal(reqMap)
-	code, raw, err := b.tgCallTiinyLimit(ctx, http.MethodPost, "/v1/chat/completions", "", b.openaiURL.Host, body, tgMaxChatReplyBytes)
+	code, raw, err := b.mcpModelChat(ctx, model, body)
 	if err != nil {
-		return mcpTextResult("Tiiny error: "+err.Error(), true)
+		return mcpTextResult(mcpChatErrorText("Tiiny error: ", err), true)
 	}
 	if code >= 400 {
 		return mcpTextResult(fmt.Sprintf("HTTP %d: %s", code, string(raw)), true)

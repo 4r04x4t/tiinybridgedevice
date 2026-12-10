@@ -459,7 +459,6 @@ func (b *Bridge) runBridgeChatForLocalMCP(ctx context.Context, model, system, pr
 		return "", fmt.Errorf("cancelled while waiting in NPU queue")
 	}
 	defer release()
-	b.ensureModelRunning(ctx, model)
 
 	var msgs []map[string]string
 	if strings.TrimSpace(system) != "" {
@@ -474,7 +473,7 @@ func (b *Bridge) runBridgeChatForLocalMCP(ctx context.Context, model, system, pr
 		applyTokenGuardrails(reqMap, b.cfg.MaxOutputTokens, b.cfg.MaxContextChars)
 	}
 	body, _ := json.Marshal(reqMap)
-	code, raw, err := b.tgCallTiinyLimit(ctx, http.MethodPost, "/v1/chat/completions", "", b.openaiURL.Host, body, tgMaxChatReplyBytes)
+	code, raw, err := b.mcpModelChat(ctx, model, body)
 	if err != nil {
 		return "", err
 	}
