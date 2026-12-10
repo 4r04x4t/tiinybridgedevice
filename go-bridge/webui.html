@@ -697,11 +697,11 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         <div class="group-label" id="wgPeerGroup" data-i18n="webui.label.wg_peer_group">Add a device</div>
         <div class="fields" role="group" aria-labelledby="wgPeerGroup">
           <div><label for="wgPeerName" data-i18n="webui.label.wg_peer_name">Name</label><input id="wgPeerName" placeholder="phone" /></div>
-          <div><label for="wgAllowedIP" data-i18n="webui.label.wg_peer_allowed_ip">Allowed IP (CIDR)</label><input id="wgAllowedIP" value="10.66.66.2/32" /></div>
+          <div><label for="wgAllowedIP" data-i18n="webui.label.wg_peer_allowed_ip">Allowed IP (CIDR)</label><input id="wgAllowedIP" aria-describedby="wgPeerHint" /></div>
           <div><label for="wgEndpoint" data-i18n="webui.label.wg_peer_endpoint">Public endpoint (IP or DynDNS domain)</label><input id="wgEndpoint" /></div>
           <div><label for="wgPeerPub" data-i18n="webui.label.wg_peer_public_key">Client public key (optional)</label><input id="wgPeerPub" /></div>
         </div>
-        <p class="hint" data-i18n="webui.hint.wg_peer">Leave the public key empty to get a ready configuration file and QR code.</p>
+        <p class="hint" id="wgPeerHint" data-i18n="webui.hint.wg_peer">Leave Allowed IP empty to get the next free address. Leave the public key empty to get a ready configuration file and QR code.</p>
         <div class="row">
           <button class="pri" data-i18n="webui.action.add_peer" data-action="addWGPeer">Add device</button>
           <a id="wgConfDl" class="btn no-kiosk" data-i18n="webui.action.download_conf" hidden>Download .conf</a>

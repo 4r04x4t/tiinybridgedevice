@@ -340,7 +340,7 @@
   "webui.hint.store": "Az áruház eléréséhez a Tiinynek internetkapcsolat kell.",
   "webui.hint.telegram": "A Tiiny vezérlése Telegramról. Hagyd üresen a bot tokent, ha a tároltat megtartanád.",
   "webui.hint.tg_admins": "Csak ezek a felhasználók futtathatnak adminparancsokat, és csak a bottal folytatott privát csevegésükben. Ha üresen hagyod, minden engedélyezett felhasználó futtathatja őket.",
-  "webui.hint.wg_peer": "Hagyd üresen a nyilvános kulcsot, és kész konfigurációs fájlt meg QR-kódot kapsz.",
+  "webui.hint.wg_peer": "Hagyd üresen az engedélyezett IP-t, és a következő szabad címet kapod. Hagyd üresen a nyilvános kulcsot, és kész konfigurációs fájlt meg QR-kódot kapsz.",
   "webui.kiosk.enter_token": "A nézet betöltéséhez írd be fent a kioszk tokent, majd nyomd meg a Token mentése gombot.",
   "webui.kiosk.token_label": "Kioszk token",
   "webui.kiosk.token_placeholder": "Kioszk token (csak olvasás)",
