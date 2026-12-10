@@ -59,6 +59,13 @@ var routerWifiInstalled = func() bool {
 	return wifiErr == nil && uciErr == nil && wpadErr == nil
 }
 
+// writeMethodNotAllowed answers 405 in the OpenAI error shape and names the
+// methods the route accepts.
+func writeMethodNotAllowed(w http.ResponseWriter, allow string) {
+	w.Header().Set("Allow", allow)
+	writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method_not_allowed", "method not allowed")
+}
+
 func runCmdTrimmed(name string, args ...string) string {
 	out, err := routerExec(name, args...)
 	if err != nil && len(out) == 0 {
@@ -73,7 +80,7 @@ func execCommandRestart() error {
 
 func (b *Bridge) handleRouterInfo(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		writeMethodNotAllowed(w, "GET")
 		return
 	}
 	releaseBytes, _ := os.ReadFile("/etc/openwrt_release")
@@ -261,7 +268,7 @@ func (b *Bridge) handleRouterAutoStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodPost {
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		writeMethodNotAllowed(w, "GET, POST")
 		return
 	}
 	var req struct {
@@ -300,7 +307,7 @@ func (b *Bridge) handleRouterAutoStart(w http.ResponseWriter, r *http.Request) {
 
 func (b *Bridge) handleRouterDevices(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		writeMethodNotAllowed(w, "GET")
 		return
 	}
 	devs := b.discoverTiinyDevices(r.Context())
@@ -318,7 +325,7 @@ func (b *Bridge) handleRouterDevices(w http.ResponseWriter, r *http.Request) {
 
 func (b *Bridge) handleRouterDeviceSelect(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		writeMethodNotAllowed(w, "POST")
 		return
 	}
 	var req struct {
@@ -360,7 +367,7 @@ func (b *Bridge) handleRouterTelegram(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodPost {
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		writeMethodNotAllowed(w, "GET, POST")
 		return
 	}
 	var req struct {
@@ -1049,7 +1056,7 @@ func (b *Bridge) handleWebAppPortProxy(w http.ResponseWriter, r *http.Request) {
 
 func (b *Bridge) handleRouterSelfTest(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		writeMethodNotAllowed(w, "GET")
 		return
 	}
 	type checkItem struct {
@@ -1089,7 +1096,7 @@ func (b *Bridge) handleRouterSelfTest(w http.ResponseWriter, r *http.Request) {
 
 func (b *Bridge) handleRouterFactoryReset(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		writeMethodNotAllowed(w, "POST")
 		return
 	}
 	var req struct {
@@ -1307,7 +1314,7 @@ func stripBootloaderHeader(srcPath, dstPath string, skipBytes int64) error {
 
 func (b *Bridge) handleRouterHFSearch(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		writeMethodNotAllowed(w, "GET")
 		return
 	}
 	if b.cfg.OfflineMode {
@@ -1357,7 +1364,7 @@ func (b *Bridge) handleRouterHFSearch(w http.ResponseWriter, r *http.Request) {
 
 func (b *Bridge) handleRouterHFFiles(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		writeMethodNotAllowed(w, "GET")
 		return
 	}
 	if b.cfg.OfflineMode {
@@ -1551,7 +1558,7 @@ type clientConfigOptions struct {
 // the per-client builders and response writing live in client_config.go.
 func (b *Bridge) handleRouterClientConfig(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		writeMethodNotAllowed(w, "GET, POST")
 		return
 	}
 	req := b.parseClientConfigRequest(r)
@@ -1609,7 +1616,7 @@ func (b *Bridge) handleRouterTime(w http.ResponseWriter, r *http.Request) {
 		Unix int64 `json:"unix"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Unix < 1700000000 {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid unix timestamp"})
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_timestamp", "invalid unix timestamp")
 		return
 	}
 	synced := false

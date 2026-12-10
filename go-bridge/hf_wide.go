@@ -317,7 +317,7 @@ func judgeHFPullCandidates(res hfResolveResult, candidates []string, maxBytes in
 
 func (b *Bridge) handleRouterHFResolve(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost && r.Method != http.MethodGet {
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		writeMethodNotAllowed(w, "GET, POST")
 		return
 	}
 	repo := strings.TrimSpace(r.URL.Query().Get("repo"))
@@ -420,7 +420,7 @@ func (b *Bridge) handleRouterHFOllamaPullURL(w http.ResponseWriter, r *http.Requ
 
 func (b *Bridge) handleRouterHFOllamaSharded(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		writeMethodNotAllowed(w, "POST")
 		return
 	}
 	var body struct {

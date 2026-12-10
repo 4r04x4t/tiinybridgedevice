@@ -68,14 +68,14 @@ func (b *Bridge) handleRouterPresets(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPost:
 		var p PromptPreset
 		if err := json.NewDecoder(io.LimitReader(r.Body, 32*1024)).Decode(&p); err != nil || strings.TrimSpace(p.Name) == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "preset name is required"})
+			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "preset_name_required", "preset name is required")
 			return
 		}
 		p.Name = strings.TrimSpace(p.Name)
 		presetsMu.Lock()
 		if len(presetStore) >= 32 {
 			presetsMu.Unlock()
-			writeJSON(w, http.StatusInsufficientStorage, map[string]any{"error": "preset limit (32) reached"})
+			writeOpenAIError(w, http.StatusInsufficientStorage, "invalid_request_error", "preset_limit", "preset limit (32) reached")
 			return
 		}
 		presetStore[p.Name] = p
@@ -88,7 +88,7 @@ func (b *Bridge) handleRouterPresets(w http.ResponseWriter, r *http.Request) {
 		presetsMu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{"deleted": name})
 	default:
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		writeMethodNotAllowed(w, "GET, POST, DELETE")
 	}
 }
 
@@ -105,11 +105,11 @@ func (b *Bridge) handleRouterWebhooks(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPost:
 		var req WebhookSub
 		if err := json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&req); err != nil || req.URL == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "webhook url is required"})
+			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "webhook_url_required", "webhook url is required")
 			return
 		}
 		if _, err := validatePublicFetchURL(req.URL, b.cfg.AllowPrivateURLs); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "ssrf_blocked", err.Error())
 			return
 		}
 		if req.ID == "" {
@@ -118,7 +118,7 @@ func (b *Bridge) handleRouterWebhooks(w http.ResponseWriter, r *http.Request) {
 		webhooksMu.Lock()
 		if len(webhookStore) >= 16 {
 			webhooksMu.Unlock()
-			writeJSON(w, http.StatusInsufficientStorage, map[string]any{"error": "webhook limit (16) reached"})
+			writeOpenAIError(w, http.StatusInsufficientStorage, "invalid_request_error", "webhook_limit", "webhook limit (16) reached")
 			return
 		}
 		webhookStore[req.ID] = req
@@ -132,7 +132,7 @@ func (b *Bridge) handleRouterWebhooks(w http.ResponseWriter, r *http.Request) {
 		webhooksMu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{"deleted": id})
 	default:
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		writeMethodNotAllowed(w, "GET, POST, DELETE")
 	}
 }
 
@@ -177,7 +177,7 @@ func (b *Bridge) fireWebhookEvent(event string, payload map[string]any) {
 func (b *Bridge) handleBatchAPI(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/v1/batch" {
 		if r.Method != http.MethodPost {
-			w.WriteHeader(http.StatusMethodNotAllowed)
+			writeMethodNotAllowed(w, "POST")
 			return
 		}
 		raw, err := io.ReadAll(io.LimitReader(r.Body, 512*1024))
@@ -210,6 +210,7 @@ func (b *Bridge) handleBatchAPI(w http.ResponseWriter, r *http.Request) {
 			Total:     len(items),
 			CreatedAt: time.Now().UTC().Format(time.RFC3339),
 		}
+		accepted := *job // copied before the batch goroutine can touch it
 		batchMu.Lock()
 		if len(batchOrder) >= 10 {
 			oldest := batchOrder[0]
@@ -258,7 +259,7 @@ func (b *Bridge) handleBatchAPI(w http.ResponseWriter, r *http.Request) {
 			job.FinishedAt = time.Now().UTC().Format(time.RFC3339)
 			batchMu.Unlock()
 		}})
-		writeJSON(w, http.StatusAccepted, job)
+		writeJSON(w, http.StatusAccepted, accepted)
 		return
 	}
 
@@ -268,6 +269,7 @@ func (b *Bridge) handleBatchAPI(w http.ResponseWriter, r *http.Request) {
 	var cp BatchJob
 	if ok {
 		cp = *job
+		cp.Results = append([]map[string]any(nil), job.Results...)
 	}
 	batchMu.Unlock()
 	if !ok {

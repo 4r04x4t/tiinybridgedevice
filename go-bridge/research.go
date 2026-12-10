@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +21,7 @@ type ResearchJob struct {
 	Sources    []string `json:"sources,omitempty"`
 	CreatedAt  string   `json:"created_at"`
 	FinishedAt string   `json:"finished_at,omitempty"`
+	Error      string   `json:"error,omitempty"`
 }
 
 var (
@@ -28,49 +30,30 @@ var (
 	researchOrder []string
 )
 
+// snapshotResearchJobs returns copies of all jobs, oldest first. Handlers
+// encode these copies: a job itself keeps changing while its goroutine runs.
+func snapshotResearchJobs() []ResearchJob {
+	researchMu.Lock()
+	defer researchMu.Unlock()
+	list := make([]ResearchJob, 0, len(researchOrder))
+	for _, id := range researchOrder {
+		if job, ok := researchJobs[id]; ok {
+			list = append(list, *job)
+		}
+	}
+	return list
+}
+
 func (b *Bridge) handleRouterResearch(w http.ResponseWriter, r *http.Request) {
 	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/router/research"), "/")
 	if path == "" {
 		switch r.Method {
 		case http.MethodGet:
-			researchMu.Lock()
-			list := make([]*ResearchJob, 0, len(researchOrder))
-			for _, id := range researchOrder {
-				if j, ok := researchJobs[id]; ok {
-					list = append(list, j)
-				}
-			}
-			researchMu.Unlock()
-			writeJSON(w, http.StatusOK, map[string]any{"jobs": list})
+			writeJSON(w, http.StatusOK, map[string]any{"jobs": snapshotResearchJobs()})
 		case http.MethodPost:
-			var req struct {
-				Query string `json:"query"`
-				Model string `json:"model"`
-			}
-			if err := json.NewDecoder(io.LimitReader(r.Body, 32*1024)).Decode(&req); err != nil || strings.TrimSpace(req.Query) == "" {
-				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "query is required"})
-				return
-			}
-			job := &ResearchJob{
-				ID:        randID("res"),
-				Query:     strings.TrimSpace(req.Query),
-				Status:    "running",
-				CreatedAt: time.Now().UTC().Format(time.RFC3339),
-			}
-			researchMu.Lock()
-			if len(researchOrder) >= 10 {
-				oldest := researchOrder[0]
-				researchOrder = researchOrder[1:]
-				delete(researchJobs, oldest)
-			}
-			researchJobs[job.ID] = job
-			researchOrder = append(researchOrder, job.ID)
-			researchMu.Unlock()
-
-			b.goSafe("research_"+job.ID, func() { b.runResearchJob(job, strings.TrimSpace(req.Model)) })
-			writeJSON(w, http.StatusAccepted, job)
+			b.startResearchJob(w, r)
 		default:
-			w.WriteHeader(http.StatusMethodNotAllowed)
+			writeMethodNotAllowed(w, "GET, POST")
 		}
 		return
 	}
@@ -83,10 +66,40 @@ func (b *Bridge) handleRouterResearch(w http.ResponseWriter, r *http.Request) {
 	}
 	researchMu.Unlock()
 	if !ok {
-		writeJSON(w, http.StatusNotFound, map[string]any{"error": "research job not found"})
+		writeOpenAIError(w, http.StatusNotFound, "invalid_request_error", "not_found", "research job not found")
 		return
 	}
 	writeJSON(w, http.StatusOK, cp)
+}
+
+func (b *Bridge) startResearchJob(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Query string `json:"query"`
+		Model string `json:"model"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 32*1024)).Decode(&req); err != nil || strings.TrimSpace(req.Query) == "" {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "query_required", "query is required")
+		return
+	}
+	job := &ResearchJob{
+		ID:        randID("res"),
+		Query:     strings.TrimSpace(req.Query),
+		Status:    "running",
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	accepted := *job // copied before the job's goroutine can touch it
+	researchMu.Lock()
+	if len(researchOrder) >= 10 {
+		oldest := researchOrder[0]
+		researchOrder = researchOrder[1:]
+		delete(researchJobs, oldest)
+	}
+	researchJobs[job.ID] = job
+	researchOrder = append(researchOrder, job.ID)
+	researchMu.Unlock()
+
+	b.goSafe("research_"+job.ID, func() { b.runResearchJob(job, strings.TrimSpace(req.Model)) })
+	writeJSON(w, http.StatusAccepted, accepted)
 }
 
 func (b *Bridge) runResearchJob(job *ResearchJob, model string) {
@@ -119,22 +132,39 @@ func (b *Bridge) runResearchJob(job *ResearchJob, model string) {
 	rec := httptest.NewRecorder()
 	b.ServeHTTP(rec, req)
 
-	report := rec.Body.String()
-	var parsed map[string]any
-	if json.Unmarshal(rec.Body.Bytes(), &parsed) == nil {
-		if choices, ok := parsed["choices"].([]any); ok && len(choices) > 0 {
-			if c0, ok := choices[0].(map[string]any); ok {
-				if msg, ok := c0["message"].(map[string]any); ok {
-					if c, _ := msg["content"].(string); c != "" {
-						report = c
-					}
-				}
-			}
-		}
-	}
+	report, failure := researchOutcome(rec.Code, rec.Body.Bytes())
 	researchMu.Lock()
-	job.Report = report
-	job.Status = "completed"
+	job.Report, job.Error, job.Status = report, failure, "completed"
+	if failure != "" {
+		job.Status = "failed"
+	}
 	job.FinishedAt = time.Now().UTC().Format(time.RFC3339)
 	researchMu.Unlock()
+}
+
+// researchOutcome turns the reply of the internal chat call into the job's
+// report, or into its error when the call failed: an error body must not be
+// stored as the report of a job that "completed".
+func researchOutcome(status int, raw []byte) (report, failure string) {
+	var parsed struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	_ = json.Unmarshal(raw, &parsed)
+	if status >= 400 {
+		if parsed.Error.Message != "" {
+			return "", fmt.Sprintf("model call failed (HTTP %d): %s", status, parsed.Error.Message)
+		}
+		return "", fmt.Sprintf("model call failed (HTTP %d)", status)
+	}
+	if len(parsed.Choices) > 0 && parsed.Choices[0].Message.Content != "" {
+		return parsed.Choices[0].Message.Content, ""
+	}
+	return string(raw), ""
 }

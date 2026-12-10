@@ -1,4 +1,5 @@
 status: 405
-content-type: ""
+content-type: "application/json"
 content-disposition: ""
 
+{"error":{"code":"method_not_allowed","message":"method not allowed","type":"invalid_request_error"}}

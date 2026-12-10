@@ -324,7 +324,7 @@ func (b *Bridge) handleRouterLogs(w http.ResponseWriter, r *http.Request) {
 		recordAudit(r, "logs_clear", "ok", "")
 		writeJSON(w, http.StatusOK, map[string]any{"cleared": true})
 	default:
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		writeMethodNotAllowed(w, "GET, DELETE")
 	}
 }
 
@@ -334,14 +334,14 @@ func (b *Bridge) handleRouterLogsLevel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodPost {
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		writeMethodNotAllowed(w, "GET, POST")
 		return
 	}
 	var body struct {
 		Level string `json:"level"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid json"})
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_json", "Invalid JSON body")
 		return
 	}
 	lvl := setGlobalLogLevel(body.Level)
@@ -352,7 +352,7 @@ func (b *Bridge) handleRouterLogsLevel(w http.ResponseWriter, r *http.Request) {
 func (b *Bridge) handleRouterLogsStream(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
-		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		writeOpenAIError(w, http.StatusInternalServerError, "server_error", "streaming_unsupported", "streaming unsupported")
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")

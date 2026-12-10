@@ -74,6 +74,24 @@ var builtinTestSuites = map[string][]ModelTestPrompt{
 	},
 }
 
+// snapshotModelTestRuns returns copies of all runs, oldest first. Handlers
+// encode these copies: a run itself keeps changing while it executes.
+func snapshotModelTestRuns() []ModelTestRun {
+	modelTestMu.Lock()
+	runs := make([]*ModelTestRun, 0, len(modelTestOrder))
+	for _, id := range modelTestOrder {
+		if run, ok := modelTestRuns[id]; ok {
+			runs = append(runs, run)
+		}
+	}
+	modelTestMu.Unlock()
+	list := make([]ModelTestRun, 0, len(runs))
+	for _, run := range runs {
+		list = append(list, snapshotModelTestRun(run))
+	}
+	return list
+}
+
 func (b *Bridge) handleRouterModelTest(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/router/modeltest")
 	path = strings.Trim(path, "/")
@@ -81,19 +99,11 @@ func (b *Bridge) handleRouterModelTest(w http.ResponseWriter, r *http.Request) {
 	if path == "" {
 		switch r.Method {
 		case http.MethodGet:
-			modelTestMu.Lock()
-			list := make([]*ModelTestRun, 0, len(modelTestOrder))
-			for _, id := range modelTestOrder {
-				if run, ok := modelTestRuns[id]; ok {
-					list = append(list, run)
-				}
-			}
-			modelTestMu.Unlock()
-			writeJSON(w, http.StatusOK, map[string]any{"runs": list})
+			writeJSON(w, http.StatusOK, map[string]any{"runs": snapshotModelTestRuns()})
 		case http.MethodPost:
 			b.startModelTestRun(w, r)
 		default:
-			w.WriteHeader(http.StatusMethodNotAllowed)
+			writeMethodNotAllowed(w, "GET, POST")
 		}
 		return
 	}
@@ -107,7 +117,7 @@ func (b *Bridge) handleRouterModelTest(w http.ResponseWriter, r *http.Request) {
 	run, ok := modelTestRuns[runID]
 	modelTestMu.Unlock()
 	if !ok {
-		writeJSON(w, http.StatusNotFound, map[string]any{"error": "modeltest run not found"})
+		writeOpenAIError(w, http.StatusNotFound, "invalid_request_error", "not_found", "modeltest run not found")
 		return
 	}
 
@@ -139,10 +149,7 @@ func (b *Bridge) handleRouterModelTest(w http.ResponseWriter, r *http.Request) {
 			b.writeModelTestRegression(w, r, run)
 			return
 		}
-		modelTestMu.Lock()
-		cp := *run
-		modelTestMu.Unlock()
-		writeJSON(w, http.StatusOK, cp)
+		writeJSON(w, http.StatusOK, snapshotModelTestRun(run))
 	case http.MethodDelete:
 		modelTestMu.Lock()
 		if run.cancel != nil {
@@ -152,7 +159,7 @@ func (b *Bridge) handleRouterModelTest(w http.ResponseWriter, r *http.Request) {
 		modelTestMu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{"run_id": runID, "status": "canceled"})
 	default:
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		writeMethodNotAllowed(w, "GET, DELETE")
 	}
 }
 
@@ -164,11 +171,11 @@ func (b *Bridge) startModelTestRun(w http.ResponseWriter, r *http.Request) {
 		TimeoutPerSec int               `json:"timeout_per_sec"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 128*1024)).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid json"})
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_json", "Invalid JSON body")
 		return
 	}
 	if len(req.Models) == 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "models array is required"})
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "models_required", "models array is required")
 		return
 	}
 	prompts := req.Prompts
@@ -179,7 +186,7 @@ func (b *Bridge) startModelTestRun(w http.ResponseWriter, r *http.Request) {
 		}
 		p, ok := builtinTestSuites[suite]
 		if !ok {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unknown suite (use smoke|multilingual|coding|coding-agent|reasoning)"})
+			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "unknown_suite", "unknown suite (use smoke|multilingual|coding|coding-agent|reasoning)")
 			return
 		}
 		prompts = p
@@ -190,7 +197,7 @@ func (b *Bridge) startModelTestRun(w http.ResponseWriter, r *http.Request) {
 
 	run, err := b.beginModelTestRun(req.Models, suite, prompts, time.Duration(req.TimeoutPerSec)*time.Second)
 	if err != nil {
-		writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error()})
+		writeOpenAIError(w, http.StatusConflict, "invalid_request_error", "modeltest_busy", err.Error())
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"run_id": run.ID, "status": "running"})
@@ -348,7 +355,7 @@ func (b *Bridge) executeModelTestRun(ctx context.Context, run *ModelTestRun, pro
 func (b *Bridge) streamModelTestEvents(w http.ResponseWriter, r *http.Request, run *ModelTestRun) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
-		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		writeOpenAIError(w, http.StatusInternalServerError, "server_error", "streaming_unsupported", "streaming unsupported")
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -357,7 +364,7 @@ func (b *Bridge) streamModelTestEvents(w http.ResponseWriter, r *http.Request, r
 	modelTestMu.Lock()
 	if run.Status != "running" {
 		modelTestMu.Unlock()
-		raw, _ := json.Marshal(run)
+		raw, _ := json.Marshal(snapshotModelTestRun(run))
 		_, _ = fmt.Fprintf(w, "data: %s\n\n", raw)
 		flusher.Flush()
 		return
