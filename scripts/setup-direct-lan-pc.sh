@@ -65,8 +65,13 @@ if [[ "${DRY_RUN}" == "1" ]] || { [[ "${APPLY_HOSTS}" == "0" ]] && [[ "${APPLY_N
 fi
 
 if [[ "${APPLY_HOSTS}" == "1" ]]; then
+  # Build the new content in a temp file, then write it INTO the existing hosts file.
+  # Replacing the file (mv) would leave it with mktemp's 0600 mode and without its owner
+  # and SELinux label, so normal users could no longer resolve names.
   TMP_FILE="$(mktemp)"
+  trap 'rm -f "${TMP_FILE}"' EXIT
   if [[ -f "${HOSTS_FILE}" ]]; then
+    cp -p "${HOSTS_FILE}" "${HOSTS_FILE}.tiiny-bridge.bak"
     awk '
       /^# BEGIN tiiny-bridge$/ { skip=1; next }
       /^# END tiiny-bridge$/ { skip=0; next }
@@ -74,7 +79,7 @@ if [[ "${APPLY_HOSTS}" == "1" ]]; then
     ' "${HOSTS_FILE}" > "${TMP_FILE}"
   fi
   printf '%s\n' "${HOSTS_BLOCK}" >> "${TMP_FILE}"
-  mv "${TMP_FILE}" "${HOSTS_FILE}"
+  cat "${TMP_FILE}" > "${HOSTS_FILE}"
   echo "Updated ${HOSTS_FILE} with tiiny-bridge local domain entries."
 fi
 
