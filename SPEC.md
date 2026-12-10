@@ -237,6 +237,4 @@ Ideas distilled from community Tiiny tools (`0xStian/tiiny-control-panel`, `thez
 39. **Full Local Claude Launcher (`V-LM-3`)** — `claude-tiiny` launches Claude against the bridge Anthropic adapter, strips cloud/OAuth environment values, and documents the unsupported gateway.
 40. **Deterministic Router Budget** — bounded SSE line parsing, token/route/audit stores, and a fake-only five-stream RSS/goroutine regression test documented in [docs/tasks/BUDGET.md](docs/tasks/BUDGET.md).
 41. **Security/Clean-Code Verification Gate** — focused auth, MCP, SSRF, rotation, lockout, route, upload, resource, and refactor regressions keep Go coverage at or above 65% through `scripts/verify.sh`.
-
-### Future Lightweight Enhancements (Planned Roadmap)
-- **WireGuard Client QR Code in WebUI:** zero-dependency client-side SVG/canvas QR rendering alongside the `.conf` download/copy controls.
+42. **WireGuard Peer QR Code** — `POST /router/vpn` with `add_peer` returns the peer configuration as `qr_svg` (pure-Go QR generator in `go-bridge/qr.go`); the WebUI shows it on request next to the `.conf` download and copy controls.
