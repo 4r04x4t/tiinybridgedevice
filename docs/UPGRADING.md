@@ -101,6 +101,8 @@ The serverless bot no longer reads the bridge address and token from placeholder
 
 ## WebUI
 
+- **New layout:** seven tabs instead of ten, with the same functions: Overview, Models, Chat (chat, Vault files, agents), Media, Connect (client configuration, Telegram, API tester), Network (Wi-Fi, WireGuard, HTTPS/DynDNS) and System (Tiiny login, bridge settings, router, danger zone). The token field, language and theme are behind the Settings button in the header; it opens by itself after a `401`.
+- **Client name:** the page sends `X-Tiiny-Client: webui`. To let the WebUI reach the cloud or give its agents web tools, set the route of `webui` in the Routing panel.
 - **Kiosk view (`?kiosk=1`):** it no longer uses a bridge token saved in the normal view. Type the kiosk token (`BRIDGE_KIOSK_TOKEN`) into the kiosk view itself; it is kept only for that browser tab, so it must be entered again after the tab is closed. The page sends only GET and HEAD requests there.
 - **Confirmations:** Vault and fallback model delete, Unload All, Clear Logs, router Wi-Fi off and the "Save & Restart" buttons ask before they act.
 - **Content-Security-Policy:** inline scripts and inline event handlers are blocked. A browser extension or a custom snippet that injected inline code into the page will stop working.

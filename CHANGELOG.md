@@ -101,6 +101,8 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - **Build and deployment:** `WITH_WIREGUARD=1` and `WITH_MDNS=1` options and the `kmod-usb-net-cdc-ncm` driver in `build-openwrt-wr1043nd-v1.sh`; `scripts/setup-direct-lan-pc.sh` for a PC connected straight to the router; `scripts/router-restore.sh` for factory reset and firmware restore; `scripts/preflight.sh`, a read-only firewall and exposure check to run on the router.
 
 ### Changed
+- **WebUI:** The page is regrouped into seven tabs (Overview, Models, Chat, Media, Connect, Network, System) with everyday tasks first, advanced controls and raw JSON folded into sections, readable status tiles on the overview, one consistent layout that works on a phone, and language, theme and token behind a Settings button. Every label is translatable, and the Hungarian catalog covers the whole page.
+- **WebUI:** The hand-written route catalog and MCP tool list are gone; the page points to the route table in `SPEC.md` and to the server's own `tools/list`.
 - **Telegram bot:** `/help`, the command menu and the pinned dashboard are filtered by role: non-admins see the user-level commands only, and the last error line and the Logs button only appear in admin chats. Admin commands appear in Telegram's command menu only in admin chats. `/about` is open to all users.
 - **Telegram bot:** A handler may run for twice the request timeout; when that passes, the user gets a "took too long" message instead of nothing.
 - **Routing:** Callers without a client token have fixed client names: a request with the admin bridge token is `admin` unless it sends `X-Tiiny-Client`, the CLI sends `cli`, the WebUI `webui` and the Telegram bot `telegram`; on a bridge without tokens the header is honoured and a caller without it is `local`. These names are always listed by `GET /router/route` and in the WebUI Routing panel, so their route can be set.
@@ -122,6 +124,9 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - **Prototype:** The Python prototype `bridge.py`. The Go bridge is the only implementation and the repository contains no Python.
 
 ### Fixed
+- **WebUI:** The page names itself as client `webui`, and the Routing panel lists clients that are still in the default mode, so their route can be set.
+- **WebUI:** The kiosk view sends no protected request until a kiosk token is stored, so it no longer throttles its own address.
+- **WebUI:** Script-built texts follow a language switch at once; speech generation and the model-test export report network failures; the Agents tab shows which tools a run did not get; the Copy buttons work over plain HTTP; a route without a time limit shows "No expiry".
 - **Telegram bot:** A reply was lost when a request waited long for the inference slot or a cold model start.
 - **Telegram bot:** `/interrupt`, `/status`, `/menu`, `/help` and button presses are answered while chat messages hold every handler.
 - **Telegram bot:** `/hf_del` works after the confirmation (it sent the wrong field name); `/start` works; bare commands answer with their usage; `/help` lists every command; `/cmd@botname` is recognised.
