@@ -74,6 +74,10 @@ tiiny-bridge --cli models             # models on the Tiiny
 tiiny-bridge --cli hf-models          # pulled hf.co models
 tiiny-bridge --cli hf-pull hf.co/<owner>/<repo>:<quant>   # exact name; --skip-preflight to skip the size check
 tiiny-bridge --cli hf-del hf.co/<owner>/<repo>:<quant>
+tiiny-bridge --cli hf-ps                      # hf.co models loaded in the Tiiny's RAM
+tiiny-bridge --cli hf-mem                     # Tiiny RAM and what the bridge could free
+tiiny-bridge --cli hf-load hf.co/<owner>/<repo>:<quant> 2h   # load and keep it 2 h
+tiiny-bridge --cli hf-unload --all            # free the RAM of every hf.co model
 tiiny-bridge --cli stats --days 7
 tiiny-bridge --cli logs [filter]
 tiiny-bridge --cli help               # every command

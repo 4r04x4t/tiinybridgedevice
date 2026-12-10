@@ -67,8 +67,12 @@ func cliModelCommands() map[string]cliCommand {
 		"hf-del": cliRequiredCommand("hf-del <hf.co/owner/repo:tag>", 1, func(do cliRequestFunc, args []string) (cliResult, int) {
 			return cliRequestResult(do, http.MethodDelete, "/router/hf/ollama/delete", map[string]any{"model": args[0]})
 		}),
-		"ask":   cliRequiredCommand("ask <model> <prompt...>", 2, runCLIAsk),
-		"agent": cliRequiredCommand("agent <name> <task...>", 2, runCLIAgent),
+		"hf-ps":     cliStaticCommand(http.MethodGet, "/router/hf/ollama/ps", nil),
+		"hf-mem":    cliStaticCommand(http.MethodGet, "/router/hf/memory", nil),
+		"hf-load":   cliRequiredCommand("hf-load <hf.co/owner/repo:tag> [keep_alive]", 1, runCLIHFLoad),
+		"hf-unload": cliRequiredCommand("hf-unload <hf.co/owner/repo:tag | --all>", 1, runCLIHFUnload),
+		"ask":       cliRequiredCommand("ask <model> <prompt...>", 2, runCLIAsk),
+		"agent":     cliRequiredCommand("agent <name> <task...>", 2, runCLIAgent),
 	}
 }
 
@@ -345,4 +349,19 @@ func runCLICodexSetup(do cliRequestFunc, args []string) (cliResult, int) {
 		code: http.StatusOK,
 		raw:  []byte(fmt.Sprintf("Merged Codex %s config into %s (backup: %s.bak)\n", mode, configPath, configPath)),
 	}, -1
+}
+
+func runCLIHFLoad(do cliRequestFunc, args []string) (cliResult, int) {
+	body := map[string]any{"model": args[0]}
+	if len(args) > 1 {
+		body["keep_alive"] = args[1]
+	}
+	return cliRequestResult(do, http.MethodPost, "/router/hf/ollama/load", body)
+}
+
+func runCLIHFUnload(do cliRequestFunc, args []string) (cliResult, int) {
+	if args[0] == "--all" {
+		return cliRequestResult(do, http.MethodPost, "/router/hf/ollama/unload", map[string]any{"all": true})
+	}
+	return cliRequestResult(do, http.MethodPost, "/router/hf/ollama/unload", map[string]any{"model": args[0]})
 }

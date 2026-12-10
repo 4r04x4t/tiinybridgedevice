@@ -322,6 +322,7 @@ Commands:
   health | doctor | about | donate | status | npu | stats [--days N] | logs [filter]
   models | load <id> | unload <id> | unload-all
   hf-models | hf-pull [--skip-preflight] <hf.co/owner/repo[:quant]> | hf-del <id>
+  hf-ps | hf-mem | hf-load <id> [keep_alive] | hf-unload <id|--all>
   ask <model> <prompt...> | modeltest <suite> <m1,m2>
   client-config <codex|claude|opencode|mcp> [model]
   route [client [local|cloud|auto] [duration]]
