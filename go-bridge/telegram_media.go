@@ -483,7 +483,7 @@ func tgDeviceFailure(resp *http.Response, err error) (int, string, bool) {
 
 func (b *Bridge) tgGenerateTTS(ctx context.Context, tgClient *http.Client, chatID int64, text string) {
 	if text == "" {
-		b.tgReply(ctx, tgClient, chatID, tgUsage(ctx, "/tts <text>"))
+		b.tgReply(ctx, tgClient, chatID, tgUsageFor(ctx, "/tts"))
 		return
 	}
 	ttsModel := b.pickInstalledModelByType(ctx, "text-to-speech", "tts")

@@ -115,12 +115,18 @@ func (b *Bridge) tgAnswerCallbackQuery(ctx context.Context, tgClient *http.Clien
 	}
 }
 
-func (b *Bridge) tgSendMenu(ctx context.Context, tgClient *http.Client, chatID int64) {
+// tgSendMenu sends the button menu, under intro when there is one (the
+// greeting of /start).
+func (b *Bridge) tgSendMenu(ctx context.Context, tgClient *http.Client, chatID int64, intro string) {
 	rows := [][]tgInlineButton{
 		{tgMenuButton(ctx, "status", "menu:status"), tgMenuButton(ctx, "models", "menu:models"), tgMenuButton(ctx, "running", "menu:running")},
 		{tgMenuButton(ctx, "logs", "menu:logs"), tgMenuButton(ctx, "benchmark", "menu:bench"), tgMenuButton(ctx, "donate", "menu:donate")},
 	}
-	b.tgSendWithKeyboard(ctx, tgClient, chatID, trCtx(ctx, "telegram.menu.title"), rows)
+	title := trCtx(ctx, "telegram.menu.title")
+	if intro != "" {
+		title = intro + "\n" + title
+	}
+	b.tgSendWithKeyboard(ctx, tgClient, chatID, title, rows)
 }
 
 func (b *Bridge) tgRequestConfirm(ctx context.Context, tgClient *http.Client, chatID int64, cmd string) {
@@ -418,7 +424,7 @@ func (b *Bridge) handleTGConversationCommand(ctx context.Context, chatID int64, 
 func (b *Bridge) handleTGAgentCommand(ctx context.Context, argument string) string {
 	parts := strings.SplitN(argument, " ", 2)
 	if len(parts) < 2 || strings.TrimSpace(parts[1]) == "" {
-		return tgUsage(ctx, "/agent <name> <task>")
+		return tgUsageFor(ctx, "/agent")
 	}
 	// The bot only answers whitelisted users, who already hold admin commands.
 	trace, _ := b.runAgentLoop(withAgentAdmin(ctx), parts[0], parts[1], "", "", nil)
@@ -437,7 +443,7 @@ func (b *Bridge) handleTGLocalCommand(ctx context.Context, kind tgExtendedComman
 	case tgExtendedBenchmark:
 		parts := strings.Fields(argument)
 		if len(parts) < 2 {
-			return tgUsage(ctx, "/benchmark <smoke|multilingual|coding|reasoning> <model1,model2>")
+			return tgUsageFor(ctx, "/benchmark")
 		}
 		return b.tgLocalJSON(ctx, http.MethodPost, "/router/modeltest", map[string]any{
 			"suite": parts[0], "models": strings.Split(parts[1], ","),
@@ -527,9 +533,13 @@ func (b *Bridge) handleRouterTelegramCommand(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "text is required"})
 		return
 	}
-	text := strings.TrimSpace(body.Text)
+	text := tgNormalizeCommand(body.Text)
 	// The reply goes back to this HTTP client, so its Accept-Language decides.
 	ctx := withLang(r.Context(), i18n.langForRequest(r))
+	if usage, bare := tgCommandUsage[text]; bare {
+		writeJSON(w, http.StatusOK, map[string]any{"reply": tgUsage(ctx, usage)})
+		return
+	}
 	if reply, handled := b.handleTGExtendedCommand(ctx, b.httpClient, body.ChatID, text); handled {
 		writeJSON(w, http.StatusOK, map[string]any{"reply": reply})
 		return
@@ -591,7 +601,7 @@ func (b *Bridge) tgHandleWifiConnect(ctx context.Context, tgClient *http.Client,
 	note := tgSecretNote(ctx, b.tgDeleteMessage(ctx, tgClient, chatID, messageID))
 	parts := strings.SplitN(arg, "|", 2)
 	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" {
-		usage := tgUsage(ctx, "/wifi_connect <ssid>|<password> ("+trCtx(ctx, "telegram.wifi_usage_note")+")")
+		usage := tgUsage(ctx, tgCommandUsage["/wifi_connect"]+" ("+trCtx(ctx, "telegram.wifi_usage_note")+")")
 		b.tgSendMessage(ctx, tgClient, chatID, usage+"\n"+note)
 		return
 	}
@@ -620,27 +630,6 @@ func (b *Bridge) tgEditMessage(ctx context.Context, tgClient *http.Client, chatI
 	}
 	payload, _ := json.Marshal(map[string]any{"chat_id": chatID, "message_id": messageID, "text": text})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/bot%s/editMessageText", telegramAPIBase, b.cfg.TGToken), bytes.NewReader(payload))
-	if err == nil {
-		req.Header.Set("Content-Type", "application/json")
-		if resp, err := tgClient.Do(req); err == nil {
-			_ = resp.Body.Close()
-		}
-	}
-}
-
-func (b *Bridge) tgSetMyCommands(ctx context.Context, tgClient *http.Client) {
-	if b.cfg.TGToken == "" {
-		return
-	}
-	// The command list is registered once for all users, so it uses the
-	// bridge default language.
-	lang := i18n.defaultLanguage()
-	var cmds []map[string]string
-	for _, name := range []string{"menu", "status", "models", "ask", "research", "benchmark", "logs", "donate"} {
-		cmds = append(cmds, map[string]string{"command": name, "description": tr(lang, "telegram.command."+name)})
-	}
-	payload, _ := json.Marshal(map[string]any{"commands": cmds})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/bot%s/setMyCommands", telegramAPIBase, b.cfg.TGToken), bytes.NewReader(payload))
 	if err == nil {
 		req.Header.Set("Content-Type", "application/json")
 		if resp, err := tgClient.Do(req); err == nil {

@@ -43,13 +43,15 @@ func telegramCaptureClient(t *testing.T) (*http.Client, func() []string) {
 }
 
 const englishTelegramHelp = `Tiiny Bridge Bot Commands:
-Status & Diagnostics: /status /health /selftest /logs /router /npu /sysstatus /sysinfo
+General: /start /menu /help /whoami /about /donate
+Chat: /new /system <prompt> /model <id> /regenerate /presets /preset use <name>
+Status & Diagnostics: /status /health /selftest /logs [filter] /errors /report /usage /router /npu /sysstatus /sysinfo
 Devices: /devices /use_device <ip>
-Models: /models /running /load <id> /unload <id> /unload_all /interrupt /autostart [id|off]
+Models: /models /running /load <id> /unload <id> /unload_all /interrupt /autostart [id|off] /testmodel <id> /benchmark <suite> <model1,model2>
 Routing: /route [client [local|cloud|auto] [duration]]
 HF-GGUF: /hf_models /hf_pull <hf.co/...> /hf_del <id> /hf_ask <model> <prompt>
 Config: /client_config <codex|claude|opencode> [model]
-AI & Media: /ask <p> /web <q> /img <p> /tts <text> /embed <text> (or send Photo=OCR, Voice=ASR)
+AI & Media: /ask <p> /web <q> /research <topic> /img <p> /tts <text> /agent <name> <task> /embed <text> (or send Photo=OCR, Voice=ASR)
 Vault & Auth: /login <pw> /vault <q> /vault_files
 Apps & Power: /apps /webapp_start <name> /webapp_stop <name> /power [on|off] /tiiny_reboot /tiiny_shutdown
 Network & VPN: /wifi_status /wifi_scan /wifi_connect <ssid>|<pw> /router_wifi <on|off>
@@ -94,7 +96,8 @@ func TestTelegramReplyLanguageFollowsLanguageCode(t *testing.T) {
 }
 
 func TestTelegramHelpIsTranslatedAndEnglishIsUnchanged(t *testing.T) {
-	bridge := newRouteTestBridge(t, Config{TGToken: "telegram-token"})
+	// The asker is an admin, who is shown every command.
+	bridge := newRouteTestBridge(t, Config{TGToken: "telegram-token", TGAllowedUsers: "900102"})
 	client, sent := telegramCaptureClient(t)
 	ask := func(languageCode string) string {
 		bridge.handleTGMessage(context.Background(), client, &tgMessage{

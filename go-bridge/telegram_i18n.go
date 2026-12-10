@@ -28,28 +28,52 @@ func tgErrText(err error) string {
 }
 
 // tgHelpSections pairs a translatable heading with its fixed command list.
+// Each entry starts with the command it documents.
 var tgHelpSections = []struct {
 	key      string
-	commands string
+	commands []string
 }{
-	{"telegram.help.status", "/status /health /selftest /logs /router /npu /sysstatus /sysinfo"},
-	{"telegram.help.devices", "/devices /use_device <ip>"},
-	{"telegram.help.models", "/models /running /load <id> /unload <id> /unload_all /interrupt /autostart [id|off]"},
-	{"telegram.help.routing", "/route [client [local|cloud|auto] [duration]]"},
-	{"telegram.help.hf", "/hf_models /hf_pull <hf.co/...> /hf_del <id> /hf_ask <model> <prompt>"},
-	{"telegram.help.config", "/client_config <codex|claude|opencode> [model]"},
-	{"telegram.help.media", "/ask <p> /web <q> /img <p> /tts <text> /embed <text>"},
-	{"telegram.help.vault", "/login <pw> /vault <q> /vault_files"},
-	{"telegram.help.apps", "/apps /webapp_start <name> /webapp_stop <name> /power [on|off] /tiiny_reboot /tiiny_shutdown"},
-	{"telegram.help.network", "/wifi_status /wifi_scan /wifi_connect <ssid>|<pw> /router_wifi <on|off>"},
-	{"telegram.help.vpn", "/vpn /wg_setup /wg_peer [name] /dyndns <duckdns|dynv6|off> <domain> <token>"},
-	{"telegram.help.settings", "/settings /set <key> <val> /restart"},
+	{"telegram.help.general", []string{"/start", "/menu", "/help", "/whoami", "/about", "/donate"}},
+	{"telegram.help.chat", []string{"/new", "/system <prompt>", "/model <id>", "/regenerate", "/presets", "/preset use <name>"}},
+	{"telegram.help.status", []string{"/status", "/health", "/selftest", "/logs [filter]", "/errors", "/report", "/usage", "/router", "/npu", "/sysstatus", "/sysinfo"}},
+	{"telegram.help.devices", []string{"/devices", "/use_device <ip>"}},
+	{"telegram.help.models", []string{"/models", "/running", "/load <id>", "/unload <id>", "/unload_all", "/interrupt", "/autostart [id|off]", "/testmodel <id>", "/benchmark <suite> <model1,model2>"}},
+	{"telegram.help.routing", []string{"/route [client [local|cloud|auto] [duration]]"}},
+	{"telegram.help.hf", []string{"/hf_models", "/hf_pull <hf.co/...>", "/hf_del <id>", "/hf_ask <model> <prompt>"}},
+	{"telegram.help.config", []string{"/client_config <codex|claude|opencode> [model]"}},
+	{"telegram.help.media", []string{"/ask <p>", "/web <q>", "/research <topic>", "/img <p>", "/tts <text>", "/agent <name> <task>", "/embed <text>"}},
+	{"telegram.help.vault", []string{"/login <pw>", "/vault <q>", "/vault_files"}},
+	{"telegram.help.apps", []string{"/apps", "/webapp_start <name>", "/webapp_stop <name>", "/power [on|off]", "/tiiny_reboot", "/tiiny_shutdown"}},
+	{"telegram.help.network", []string{"/wifi_status", "/wifi_scan", "/wifi_connect <ssid>|<pw>", "/router_wifi <on|off>"}},
+	{"telegram.help.vpn", []string{"/vpn", "/wg_setup", "/wg_peer [name]", "/dyndns <duckdns|dynv6|off> <domain> <token>"}},
+	{"telegram.help.settings", []string{"/settings", "/set <key> <val>", "/restart"}},
 }
 
+// tgHelpCommands returns the commands of a section that the reader may run:
+// all of them for an admin, the user-level ones for everybody else.
+func tgHelpCommands(commands []string, admin bool) []string {
+	if admin {
+		return commands
+	}
+	var allowed []string
+	for _, command := range commands {
+		if tgUserCommands[tgCommandWord(command)] {
+			allowed = append(allowed, command)
+		}
+	}
+	return allowed
+}
+
+// tgHelpText lists the commands the sender may run. A sender who is not an
+// admin in this chat is shown only the user-level commands.
 func tgHelpText(ctx context.Context) string {
 	lines := []string{trCtx(ctx, "telegram.help.title")}
 	for _, section := range tgHelpSections {
-		line := trCtx(ctx, section.key) + ": " + section.commands
+		commands := tgHelpCommands(section.commands, !tgSenderIsNonAdmin(ctx))
+		if len(commands) == 0 {
+			continue
+		}
+		line := trCtx(ctx, section.key) + ": " + strings.Join(commands, " ")
 		if section.key == "telegram.help.media" {
 			line += " (" + trCtx(ctx, "telegram.help.media_hint") + ")"
 		}

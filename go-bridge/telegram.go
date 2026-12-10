@@ -226,34 +226,48 @@ func (b *Bridge) sendBridgeAlert(name, message string) {
 	})
 }
 
+// tgHandleAttachment handles a message that is not a text message of its own:
+// a forwarded item, a photo, a voice message or an audio file.
+func (b *Bridge) tgHandleAttachment(ctx context.Context, tgClient *http.Client, msg *tgMessage) bool {
+	chatID := msg.Chat.ID
+	switch {
+	case isForwardedTGMessage(msg):
+		b.handleTGForwardedMessage(ctx, tgClient, msg)
+	case len(msg.Photo) > 0:
+		b.tgHandlePhoto(ctx, tgClient, chatID, tgPickPhoto(msg.Photo, tgMaxPhotoBytes), msg.Caption)
+	case msg.Voice != nil:
+		b.tgHandleAudio(ctx, tgClient, chatID, msg.Voice.FileID, "voice.ogg")
+	case msg.Audio != nil:
+		b.tgHandleAudio(ctx, tgClient, chatID, msg.Audio.FileID, "audio.mp3")
+	default:
+		return false
+	}
+	return true
+}
+
 func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg *tgMessage) {
 	chatID := msg.Chat.ID
 	ctx = b.tgUpdateContext(ctx, msg.From, chatID)
-	if tgIsAdminCommand(msg.Text) && !b.tgAdminAllowed(ctx, chatID) {
+	// The command word is normalised once ("/Menu@my_bot" is "/menu"), so the
+	// permission check and every handler below see the same command.
+	text := tgNormalizeCommand(msg.Text)
+	if tgIsAdminCommand(text) && !b.tgAdminAllowed(ctx, chatID) {
 		b.tgRefuseAdminCommand(ctx, tgClient, msg)
 		return
 	}
-	if isForwardedTGMessage(msg) {
-		b.handleTGForwardedMessage(ctx, tgClient, msg)
+	if b.tgHandleAttachment(ctx, tgClient, msg) {
 		return
 	}
-	if len(msg.Photo) > 0 {
-		b.tgHandlePhoto(ctx, tgClient, chatID, tgPickPhoto(msg.Photo, tgMaxPhotoBytes), msg.Caption)
+	if usage, bare := tgCommandUsage[text]; bare {
+		b.tgSendMessage(ctx, tgClient, chatID, tgUsage(ctx, usage))
 		return
 	}
-	if msg.Voice != nil {
-		b.tgHandleAudio(ctx, tgClient, chatID, msg.Voice.FileID, "voice.ogg")
-		return
-	}
-	if msg.Audio != nil {
-		b.tgHandleAudio(ctx, tgClient, chatID, msg.Audio.FileID, "audio.mp3")
-		return
-	}
-
-	text := strings.TrimSpace(msg.Text)
 	switch {
+	case text == "/start":
+		b.tgSendMenu(ctx, tgClient, chatID, trCtx(ctx, "telegram.start_greeting"))
+
 	case text == "/menu":
-		b.tgSendMenu(ctx, tgClient, chatID)
+		b.tgSendMenu(ctx, tgClient, chatID, "")
 
 	case text == "/help":
 		b.tgSendMessage(ctx, tgClient, chatID, tgHelpText(ctx))
@@ -531,7 +545,7 @@ func (b *Bridge) tgWebChat(ctx context.Context, query string) string {
 
 func (b *Bridge) tgVaultQuery(ctx context.Context, q string) string {
 	if q == "" {
-		return tgUsage(ctx, "/vault <question>")
+		return tgUsageFor(ctx, "/vault")
 	}
 	code, raw, err := b.tgCallTiinyQuery(ctx, http.MethodGet, "/kb/query", url.Values{"question": {q}}.Encode(), "kb.tiiny.local", nil)
 	if err != nil || code >= 400 {
@@ -589,7 +603,7 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 	case strings.HasPrefix(text, "/hf_ask "):
 		parts := strings.Fields(strings.TrimSpace(strings.TrimPrefix(text, "/hf_ask ")))
 		if len(parts) < 2 {
-			return tgUsage(ctx, "/hf_ask <hf.co/model> <prompt>"), true
+			return tgUsageFor(ctx, "/hf_ask"), true
 		}
 		return b.tgLocalJSON(ctx, http.MethodPost, "/router/hf/ollama/chat", map[string]any{
 			"model": parts[0], "messages": []map[string]string{{"role": "user", "content": strings.Join(parts[1:], " ")}}, "stream": false,
@@ -597,7 +611,7 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 	case strings.HasPrefix(text, "/client_config "):
 		parts := strings.Fields(strings.TrimSpace(strings.TrimPrefix(text, "/client_config ")))
 		if len(parts) < 1 {
-			return tgUsage(ctx, "/client_config <codex|claude|opencode> [model]"), true
+			return tgUsageFor(ctx, "/client_config"), true
 		}
 		q := "?client=" + url.QueryEscape(parts[0])
 		if len(parts) > 1 {
@@ -661,7 +675,7 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 	case strings.HasPrefix(text, "/wifi_connect "):
 		parts := strings.SplitN(strings.TrimSpace(strings.TrimPrefix(text, "/wifi_connect ")), "|", 2)
 		if len(parts) != 2 {
-			return tgUsage(ctx, "/wifi_connect <ssid>|<password>"), true
+			return tgUsageFor(ctx, "/wifi_connect"), true
 		}
 		return b.tgTiinyPost(ctx, "/api/v1/sys/wifi/wifi_connect", "wifi.api.tiiny", map[string]string{"wifi_name": parts[0], "password": parts[1]}), true
 	case strings.HasPrefix(text, "/router_wifi "):
@@ -681,7 +695,7 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 	case strings.HasPrefix(text, "/dyndns "):
 		f := strings.Fields(strings.TrimPrefix(text, "/dyndns "))
 		if len(f) < 3 {
-			return tgUsage(ctx, "/dyndns <duckdns|dynv6|off> <domain> <token>"), true
+			return tgUsageFor(ctx, "/dyndns"), true
 		}
 		prov := f[0]
 		if prov == "off" {
@@ -722,7 +736,7 @@ func (b *Bridge) tgTiinyPost(ctx context.Context, path, host string, payload any
 func (b *Bridge) tgApplySetting(ctx context.Context, text string) string {
 	f := strings.Fields(strings.TrimPrefix(text, "/set "))
 	if len(f) < 2 {
-		return tgUsage(ctx, "/set <idle_unload_minutes|max_output_tokens|max_context_chars|default_model|web_tools|tiinyos_compat|lan_passthrough|offline_mode|tls_auto> <value>")
+		return tgUsageFor(ctx, "/set")
 	}
 	k, v := f[0], f[1]
 	envMap := map[string]string{
@@ -753,7 +767,7 @@ func (b *Bridge) tgRestartSelf() error {
 func (b *Bridge) tgPullHFOllamaAsync(ctx context.Context, tgClient *http.Client, chatID int64, model string) {
 	sendCtx := withLang(context.Background(), langFromContext(ctx))
 	if model == "" {
-		b.tgSendMessage(sendCtx, tgClient, chatID, tgUsage(sendCtx, "/hf_pull <hf.co/owner/repo>"))
+		b.tgSendMessage(sendCtx, tgClient, chatID, tgUsageFor(sendCtx, "/hf_pull"))
 		return
 	}
 	b.tgSendMessage(sendCtx, tgClient, chatID, trCtx(sendCtx, "telegram.hf_pull_started", "model", model))
