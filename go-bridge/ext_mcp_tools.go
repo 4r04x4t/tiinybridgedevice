@@ -106,13 +106,18 @@ type extRegistry struct {
 	mu        sync.Mutex
 	runtimes  map[string]*extRuntime
 	warm      sync.WaitGroup
+	// life ends the background re-warm loop; close cancels it.
+	life  context.Context
+	close context.CancelFunc
 }
 
 func newExtRegistry(mode extMCPMode, tiinyHost string, store *extStore) *extRegistry {
+	life, closeFn := context.WithCancel(context.Background())
 	return &extRegistry{
 		mode: mode, tiinyHost: tiinyHost, store: store,
 		sem: make(chan struct{}, extGlobalCalls), now: time.Now,
 		runtimes: map[string]*extRuntime{},
+		life:     life, close: closeFn,
 	}
 }
 
@@ -123,9 +128,13 @@ func configureExtMCP(mode extMCPMode, tiinyHost string) error {
 		extMCP = noExtMCP{}
 		return nil
 	}
+	if old, ok := extMCP.(*extRegistry); ok {
+		old.close()
+	}
 	reg := newExtRegistry(mode, tiinyHost, loadExtStore(tiinyHost))
 	extMCP = reg
 	reg.startWarmUp()
+	reg.startRewarm()
 	return nil
 }
 
@@ -149,6 +158,59 @@ func (r *extRegistry) startWarmUp() {
 			cancel()
 		}
 	}()
+}
+
+// extRewarmInterval is how often the background loop looks for servers whose
+// tools are still unknown or stale. Tests shorten it.
+var extRewarmInterval = 60 * time.Second
+
+// startRewarm starts the single background loop that repeats the warm-up for
+// a server that failed it (or whose list changed) once its backoff is over.
+// Without it, tools/list (which never dials) would hide that server's tools
+// until a client called one by name. The loop fetches one server at a time.
+func (r *extRegistry) startRewarm() {
+	interval := extRewarmInterval
+	go func() {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				recordBridgePanic("ext-mcp re-warm", recovered, debug.Stack())
+			}
+		}()
+		r.warm.Wait()
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-r.life.Done():
+				return
+			case <-ticker.C:
+				r.rewarmDue()
+			}
+		}
+	}()
+}
+
+// rewarmDue fetches every usable server that has no current tool list and is
+// past its backoff, one after the other.
+func (r *extRegistry) rewarmDue() {
+	for _, entry := range r.store.entries() {
+		if r.life.Err() != nil {
+			return
+		}
+		if !r.usable(entry) || !r.needsWarmUp(entry.Name) {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(r.life, extFetchTimeout)
+		_ = r.fetch(ctx, entry)
+		cancel()
+	}
+}
+
+func (r *extRegistry) needsWarmUp(name string) bool {
+	rt := r.runtime(name)
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	return (rt.fetched.IsZero() || rt.stale) && rt.refresh == nil && !r.now().Before(rt.retryAt)
 }
 
 func (r *extRegistry) Mode() extMCPMode { return r.mode }

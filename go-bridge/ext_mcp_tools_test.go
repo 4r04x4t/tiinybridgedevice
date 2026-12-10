@@ -49,7 +49,13 @@ func useExtMCPFake(t *testing.T, fake http.Handler) netip.AddrPort {
 func useExtMCPProvider(t *testing.T) {
 	t.Helper()
 	previous := extMCP
-	t.Cleanup(func() { extMCP = previous })
+	t.Cleanup(func() {
+		// A registry installed by the test stops its background loop.
+		if reg, ok := extMCP.(*extRegistry); ok && extMCP != previous {
+			reg.close()
+		}
+		extMCP = previous
+	})
 }
 
 func newTestExtRegistry(t *testing.T, mode extMCPMode, fake http.Handler) (*extRegistry, *extTestClock) {
