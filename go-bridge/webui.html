@@ -38,7 +38,7 @@
     main { max-width:1100px; margin:var(--s4) auto; padding:0 var(--s4) var(--s5); }
     .panel { display:grid; gap:var(--s4); grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr)); align-items:start; }
     .card { min-width:0; padding:var(--s4); background:var(--card); border:1px solid var(--border); border-radius:var(--r); }
-    .wide, .bar { grid-column:1 / -1; flex-basis:100%; }
+    .wide, .bar, .long { grid-column:1 / -1; flex-basis:100%; }
     .zone { border-color:var(--err); }
     .zone h2, .err { color:var(--err); }
     summary { padding:calc((var(--tap) - 1.45em) / 2) 0; color:var(--muted); font-weight:600; cursor:pointer; }
@@ -165,6 +165,14 @@
     <section id="overview" class="panel" role="tabpanel" aria-labelledby="tab-overview">
       <div class="card wide">
         <h2 data-i18n="webui.heading.status">Status</h2>
+        <dl id="statusCards" class="stats">
+          <div class="stat"><dt data-i18n="webui.stat.link">Device link</dt><dd id="stLink">–</dd><dd id="stLinkSub"></dd></div>
+          <div class="stat"><dt data-i18n="webui.stat.model">Model</dt><dd id="stModel">–</dd><dd id="stModelSub"></dd></div>
+          <div class="stat"><dt data-i18n="webui.stat.queue">Inference queue</dt><dd id="stQueue">–</dd></div>
+          <div class="stat"><dt data-i18n="webui.stat.tokens">Tokens used</dt><dd id="stTokens">–</dd><dd id="stTokensSub"></dd></div>
+          <div class="stat" id="stCloudBox" hidden><dt data-i18n="webui.stat.cloud">Cloud budget today</dt><dd id="stCloud">–</dd><dd id="stCloudSub"></dd></div>
+          <div class="stat long"><dt data-i18n="webui.stat.error">Last error</dt><dd id="stError">–</dd></div>
+        </dl>
         <div class="row">
           <button data-i18n="webui.action.selftest" data-action="runSelfTest">Run self-test</button>
         </div>
@@ -1337,9 +1345,47 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         renderMeter('Tiiny RAM', n.data?.memory?.usage_percent ?? 0) +
         renderMeter('Router RAM (WR1043ND)', rPct, rSub);
     }
+    // The status tiles of the overview. tone is '', 'ok', 'warn' or 'err'; the text carries
+    // the meaning and the colour only repeats it.
+    function setStat(id, value, sub, tone) {
+      const el = document.getElementById(id);
+      el.textContent = value;
+      el.className = tone || '';
+      const subEl = document.getElementById(id + 'Sub');
+      if (subEl) subEl.textContent = sub || '';
+    }
+    function renderHealthStats(d) {
+      const up = ok => ok ? t('webui.stat.up', null, 'up') : t('webui.stat.down', null, 'down');
+      const usb = up(d.usb_reachable), wifi = up(d.wifi_reachable);
+      const linked = d.usb_reachable || d.wifi_reachable;
+      const link = d.active_transport === 'wifi' || !d.usb_reachable ? 'Wi-Fi' : 'USB';
+      setStat('stLink', linked ? link : t('webui.stat.link_none', null, 'Not connected'),
+        t('webui.stat.link_sub', { usb, wifi }, 'USB {usb} · Wi-Fi {wifi}'), linked ? 'ok' : 'err');
+      const wd = d.watchdog || {};
+      const loaded = wd.is_loaded ? t('webui.stat.loaded', null, 'Loaded') : t('webui.stat.not_loaded', null, 'Not loaded');
+      setStat('stModel', wd.pinned_model || t('webui.stat.no_model', null, 'No pinned model'),
+        wd.pinned_model ? loaded : '', wd.pinned_model && !wd.is_loaded ? 'warn' : '');
+      setStat('stQueue', d.npu_busy ? t('webui.stat.busy', null, 'Busy') : t('webui.stat.idle', null, 'Idle'), '', d.npu_busy ? 'warn' : 'ok');
+      setStat('stError', d.last_error ? String(d.last_error).slice(0, 200) : t('webui.stat.no_error', null, 'None'), '', d.last_error ? 'err' : '');
+    }
+    function renderUsageStats(s) {
+      const num = n => (Number(n) || 0).toLocaleString(i18nState.lang);
+      const count = num(s.requests_total);
+      setStat('stTokens', num(s.total_tokens), t('webui.stat.requests', { count }, '{count} requests'));
+      const cloud = s.cloud || {};
+      const budget = Number(cloud.daily_budget) || 0;
+      document.getElementById('stCloudBox').hidden = !budget;
+      if (!budget) return;
+      const left = Number(cloud.remaining) || 0;
+      const used = num(budget - left), total = num(budget);
+      const time = cloud.resets_at ? new Date(cloud.resets_at).toLocaleTimeString(i18nState.lang, { hour: '2-digit', minute: '2-digit' }) : '';
+      setStat('stCloud', t('webui.stat.cloud_used', { used, total }, '{used} of {total}'),
+        time ? t('webui.stat.cloud_resets', { time }, 'Resets at {time}') : '', left ? (left < budget / 5 ? 'warn' : '') : 'err');
+    }
     function renderHealth(h) {
       const hb = document.getElementById('healthBadges'); hb.replaceChildren();
       if (!h.ok || !h.data || typeof h.data !== 'object') { setPre('clientConnectOut', humanText(h.data)); return; }
+      renderHealthStats(h.data);
       document.getElementById('authBanner').hidden = !!h.data.tiiny_token_loaded;
       addBadge(hb, 'USB: ' + (h.data.usb_reachable ? 'UP' : 'DOWN'), !!h.data.usb_reachable);
       addBadge(hb, 'Wi-Fi: ' + (h.data.wifi_reachable ? 'UP' : 'DOWN'), !!h.data.wifi_reachable);
@@ -1371,6 +1417,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const st = overview.stats = await api('/stats');
       setPre('statsOut', st.data);
       reportPanel('statsOut', st);
+      if (st.ok && st.data) renderUsageStats(st.data);
       renderMeters();
     }
     async function refreshDevice() {

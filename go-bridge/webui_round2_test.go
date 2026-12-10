@@ -437,3 +437,52 @@ func TestWebUIStaticTextsAreTranslated(t *testing.T) {
 		}
 	}
 }
+
+// The overview shows the state as a few readable tiles built from the
+// answers the page already fetches (/health and /stats); the raw JSON stays
+// available behind a disclosure.
+func TestWebUIOverviewShowsStatusTiles(t *testing.T) {
+	page := servedWebUI(t)
+	markup := webuiMarkup(t)
+	for _, tile := range []string{"stLink", "stModel", "stQueue", "stTokens", "stCloud", "stError"} {
+		if !regexp.MustCompile(`<div class="stat[^>]*><dt data-i18n="webui\.stat\.[a-z]+">[^<]+</dt><dd id="` + tile + `">`).MatchString(markup) {
+			t.Errorf("no status tile %s with a translated name", tile)
+		}
+		if webuiFoldDepth(markup, `id="`+tile+`"`) != 0 {
+			t.Errorf("status tile %s is folded away", tile)
+		}
+	}
+	if !strings.Contains(markup, `<div class="stat" id="stCloudBox" hidden>`) {
+		t.Error("the cloud budget tile must stay hidden until a budget is set")
+	}
+	for _, raw := range []string{`<pre id="healthOut">`, `<pre id="statsOut">`, `<pre id="deviceOut">`} {
+		if webuiFoldDepth(markup, raw) != 1 {
+			t.Errorf("%s is not behind the raw-data disclosure", raw)
+		}
+	}
+	set := webuiFunction(t, page, "setStat")
+	if !strings.Contains(set, "el.textContent = value;") || strings.Contains(set, "innerHTML") {
+		t.Errorf("setStat must write text only:\n%s", set)
+	}
+	health := webuiFunction(t, page, "renderHealthStats")
+	for _, field := range []string{"d.usb_reachable", "d.wifi_reachable", "d.watchdog", "d.npu_busy", "d.last_error"} {
+		if !strings.Contains(health, field) {
+			t.Errorf("renderHealthStats does not read %s", field)
+		}
+	}
+	usage := webuiFunction(t, page, "renderUsageStats")
+	for _, marker := range []string{"s.total_tokens", "cloud.daily_budget", "cloud.remaining", "document.getElementById('stCloudBox').hidden = !budget;"} {
+		if !strings.Contains(usage, marker) {
+			t.Errorf("renderUsageStats lacks %q", marker)
+		}
+	}
+	for name, call := range map[string]string{"renderHealth": "renderHealthStats(h.data);", "refreshStats": "if (st.ok && st.data) renderUsageStats(st.data);"} {
+		if !strings.Contains(webuiFunction(t, page, name), call) {
+			t.Errorf("%s does not fill the tiles (%s)", name, call)
+		}
+	}
+	// The tiles add no request: the overview still asks only what it asked before.
+	if strings.Contains(health+usage+set, "api(") || strings.Contains(health+usage+set, "fetch(") {
+		t.Error("the status tiles must not send requests of their own")
+	}
+}
