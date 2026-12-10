@@ -30,9 +30,12 @@ const (
 	maxWebhooks     = 16
 	maxWebhookBytes = 16 * 1024 // request body cap of POST /router/webhooks
 
-	// A file never holds more than the cap of entries at their body cap.
-	maxPresetsFileBytes  = maxPresets*maxPresetBytes + 1024
-	maxWebhooksFileBytes = maxWebhooks*maxWebhookBytes + 1024
+	// Flash budget of each whole file. The router overlay has well under
+	// 1 MiB free and an atomic write briefly needs room for the old file and
+	// its replacement, so these stay far below cap times entry size; a change
+	// that would pass them is refused with 507 like an oversized entry.
+	maxPresetsFileBytes  = 128 * 1024
+	maxWebhooksFileBytes = 64 * 1024
 
 	// maxLoggedDrops bounds the per-entry log lines of one load; the rest
 	// are counted in one summary line.
@@ -47,6 +50,19 @@ var (
 
 	// automationSaveMu keeps file writes in the same order as the changes.
 	automationSaveMu sync.Mutex
+)
+
+// automationFile names a state file and the size caps that the API and the
+// loader share for it.
+type automationFile struct {
+	name     string
+	entryCap int
+	fileCap  int
+}
+
+var (
+	presetsFile  = automationFile{name: presetsStateFile, entryCap: maxPresetBytes, fileCap: maxPresetsFileBytes}
+	webhooksFile = automationFile{name: webhooksStateFile, entryCap: maxWebhookBytes, fileCap: maxWebhooksFileBytes}
 )
 
 type automationStateDoc struct {
@@ -75,8 +91,9 @@ func marshalNoEscape(v any) ([]byte, error) {
 }
 
 // encodeAutomationState refuses a store whose entries the loader would drop
-// for size, so whatever the API accepted also loads after a restart.
-func encodeAutomationState[T any](store map[string]T, entryCap int) ([]byte, error) {
+// for size, or whose file would pass its flash budget, so whatever the API
+// accepted fits on flash and loads after a restart.
+func encodeAutomationState[T any](store map[string]T, spec automationFile) ([]byte, error) {
 	keys := make([]string, 0, len(store))
 	for key := range store {
 		keys = append(keys, key)
@@ -88,18 +105,22 @@ func encodeAutomationState[T any](store map[string]T, entryCap int) ([]byte, err
 		if err != nil {
 			return nil, err
 		}
-		if len(raw) > entryCap {
+		if len(raw) > spec.entryCap {
 			return nil, errAutomationStateTooLarge
 		}
 		doc.Entries = append(doc.Entries, raw)
 	}
-	return marshalNoEscape(doc)
+	raw, err := marshalNoEscape(doc)
+	if err == nil && len(raw) > spec.fileCap {
+		return nil, errAutomationStateTooLarge
+	}
+	return raw, err
 }
 
 // commitAutomationChange applies change to a copy of *store under mu and,
 // when it can be saved, makes the copy current and writes the file. A failed
 // write keeps the change in memory and logs one line (no entry content).
-func commitAutomationChange[T any](mu *sync.Mutex, store *map[string]T, file string, entryCap int, change func(map[string]T) error) error {
+func commitAutomationChange[T any](mu *sync.Mutex, store *map[string]T, spec automationFile, change func(map[string]T) error) error {
 	automationSaveMu.Lock()
 	defer automationSaveMu.Unlock()
 	mu.Lock()
@@ -110,7 +131,7 @@ func commitAutomationChange[T any](mu *sync.Mutex, store *map[string]T, file str
 	err := change(next)
 	var raw []byte
 	if err == nil {
-		raw, err = encodeAutomationState(next, entryCap)
+		raw, err = encodeAutomationState(next, spec)
 	}
 	if err != nil {
 		mu.Unlock()
@@ -121,8 +142,8 @@ func commitAutomationChange[T any](mu *sync.Mutex, store *map[string]T, file str
 	}
 	*store = next
 	mu.Unlock()
-	if err := writePrivateStateAtomic(file, raw); err != nil {
-		log.Printf("[automation] %s was not saved; the change is kept in memory only: %v", file, err)
+	if err := writePrivateStateAtomic(spec.name, raw); err != nil {
+		log.Printf("[automation] %s was not saved; the change is kept in memory only: %v", spec.name, err)
 	}
 	return nil
 }
@@ -130,7 +151,8 @@ func commitAutomationChange[T any](mu *sync.Mutex, store *map[string]T, file str
 // readAutomationState returns the entries of a saved state file. ok is false
 // when the file is missing, unreadable, too large or of another version;
 // that case is logged in one line and the caller keeps its built-in set.
-func readAutomationState(area, name string, maxBytes int64) ([]json.RawMessage, bool) {
+func readAutomationState(area string, spec automationFile) ([]json.RawMessage, bool) {
+	name, maxBytes := spec.name, int64(spec.fileCap)
 	dir, err := ensurePrivateStateDir()
 	if err != nil {
 		log.Printf("[%s] private state unavailable; using the built-in set: %v", area, err)
@@ -190,7 +212,7 @@ func (b *Bridge) loadAutomationState() {
 }
 
 func loadPresetState() {
-	entries, ok := readAutomationState("presets", presetsStateFile, maxPresetsFileBytes)
+	entries, ok := readAutomationState("presets", presetsFile)
 	if !ok {
 		return
 	}
@@ -235,7 +257,7 @@ func validSavedPreset(raw json.RawMessage, loaded map[string]PromptPreset) (Prom
 // loadWebhookState restores the saved webhooks. URLs may carry credentials,
 // so log lines name only the entry index and the reason.
 func (b *Bridge) loadWebhookState() {
-	entries, ok := readAutomationState("webhooks", webhooksStateFile, maxWebhooksFileBytes)
+	entries, ok := readAutomationState("webhooks", webhooksFile)
 	if !ok {
 		return
 	}

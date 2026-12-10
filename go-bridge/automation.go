@@ -70,7 +70,7 @@ func (b *Bridge) handleRouterPresets(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p.Name = strings.TrimSpace(p.Name)
-		err := commitAutomationChange(&presetsMu, &presetStore, presetsStateFile, maxPresetBytes, func(store map[string]PromptPreset) error {
+		err := commitAutomationChange(&presetsMu, &presetStore, presetsFile, func(store map[string]PromptPreset) error {
 			if len(store) >= maxPresets {
 				return errPresetLimit
 			}
@@ -84,7 +84,7 @@ func (b *Bridge) handleRouterPresets(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, p)
 	case http.MethodDelete:
 		name := strings.TrimSpace(r.URL.Query().Get("name"))
-		_ = commitAutomationChange(&presetsMu, &presetStore, presetsStateFile, maxPresetBytes, func(store map[string]PromptPreset) error {
+		_ = commitAutomationChange(&presetsMu, &presetStore, presetsFile, func(store map[string]PromptPreset) error {
 			if _, ok := store[name]; !ok {
 				return errAutomationNoChange
 			}
@@ -102,7 +102,7 @@ func writePresetSaveError(w http.ResponseWriter, err error) {
 		writeOpenAIError(w, http.StatusInsufficientStorage, "invalid_request_error", "preset_limit", "preset limit (32) reached")
 		return
 	}
-	writeOpenAIError(w, http.StatusInsufficientStorage, "invalid_request_error", "preset_storage_full", "preset is too large to be saved")
+	writeOpenAIError(w, http.StatusInsufficientStorage, "invalid_request_error", "preset_storage_full", "preset does not fit the saved preset storage (32 KiB per preset, 128 KiB in all); shorten or delete presets")
 }
 
 func (b *Bridge) handleRouterWebhooks(w http.ResponseWriter, r *http.Request) {
@@ -129,7 +129,7 @@ func (b *Bridge) handleRouterWebhooks(w http.ResponseWriter, r *http.Request) {
 		if req.ID == "" {
 			req.ID = randID("wh")
 		}
-		err := commitAutomationChange(&webhooksMu, &webhookStore, webhooksStateFile, maxWebhookBytes, func(store map[string]WebhookSub) error {
+		err := commitAutomationChange(&webhooksMu, &webhookStore, webhooksFile, func(store map[string]WebhookSub) error {
 			if len(store) >= maxWebhooks {
 				return errWebhookLimit
 			}
@@ -144,7 +144,7 @@ func (b *Bridge) handleRouterWebhooks(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, req)
 	case http.MethodDelete:
 		id := strings.TrimSpace(r.URL.Query().Get("id"))
-		_ = commitAutomationChange(&webhooksMu, &webhookStore, webhooksStateFile, maxWebhookBytes, func(store map[string]WebhookSub) error {
+		_ = commitAutomationChange(&webhooksMu, &webhookStore, webhooksFile, func(store map[string]WebhookSub) error {
 			if _, ok := store[id]; !ok {
 				return errAutomationNoChange
 			}
@@ -177,7 +177,7 @@ func writeWebhookSaveError(w http.ResponseWriter, err error) {
 		writeOpenAIError(w, http.StatusInsufficientStorage, "invalid_request_error", "webhook_limit", "webhook limit (16) reached")
 		return
 	}
-	writeOpenAIError(w, http.StatusInsufficientStorage, "invalid_request_error", "webhook_storage_full", "webhook is too large to be saved")
+	writeOpenAIError(w, http.StatusInsufficientStorage, "invalid_request_error", "webhook_storage_full", "webhook does not fit the saved webhook storage (16 KiB per webhook, 64 KiB in all); shorten or delete webhooks")
 }
 
 func (b *Bridge) fireWebhookEvent(event string, payload map[string]any) {
