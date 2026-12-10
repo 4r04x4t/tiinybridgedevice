@@ -46,7 +46,7 @@ unless named otherwise.
 | public | steps 1-2 | Avoid. No body cap there: read with `io.LimitReader` (as `handleTelegramWebhook`). Never call the device or the network (see the comment in `handleHealth`). |
 | client | `checkBridgeAuth` | Any bridge token: admin, `--client-tokens` / `BRIDGE_CLIENT_TOKENS`, or ephemeral. Open when no token is set (`bridgeAuthConfigured`). |
 | admin | `isAdminRoute` (main.go) | Put it under `/router/`. Admin token (`isAdminRequest`), or any caller in open mode (no token configured), or a kiosk GET on a `kioskReadOnlyPaths` entry. Always only from loopback, RFC 1918, link-local or `100.64.0.0/10`. |
-| kiosk | `kioskReadOnlyPaths` (kiosk.go) | Add the exact path only for a GET that has no side effect and returns no secret. Sub-paths match too. |
+| kiosk | `kioskReadOnlyPaths` (kiosk.go) | Add the exact path only for a GET that has no side effect and returns no secret. Matching is exact: list each sub-path the kiosk needs, and add it to the SPEC.md Kiosk column. |
 
 Admin-only parts of a client route check `b.callerIsAdmin(r)` (main.go). Never
 compare tokens by hand. A new `isAdminRoute` rule needs a row in
