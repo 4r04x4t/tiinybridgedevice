@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -10,6 +11,9 @@ import (
 	"sync"
 	"time"
 )
+
+// errSSRFPrivateTarget names no address: see safeDialContextFunc.
+var errSSRFPrivateTarget = errors.New("private/local target is blocked by SSRF policy")
 
 type safeIPLookup func(context.Context, string) ([]net.IPAddr, error)
 type safeDialContext func(context.Context, string, string) (net.Conn, error)
@@ -135,7 +139,11 @@ func safeDialContextFunc(allowPrivate bool, lookup safeIPLookup, dial safeDialCo
 		}
 		for _, address := range addresses {
 			if !allowPrivate && isBlockedSSRFIP(address.IP) {
-				return nil, fmt.Errorf("private/local target %s is blocked by SSRF policy", address.IP)
+				// The caller (often a model through web_fetch) sees only a
+				// generic refusal, so the router's resolver is no LAN DNS
+				// oracle; the address goes to the local debug log.
+				logEvent("debug", "ssrf_blocked", "private/local target refused", map[string]any{"host": host, "ip": address.IP.String()})
+				return nil, errSSRFPrivateTarget
 			}
 		}
 		var lastErr error
