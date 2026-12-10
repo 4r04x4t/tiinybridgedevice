@@ -331,6 +331,15 @@ func int64FromAny(v any) int64 {
 	}
 }
 
+// tokenValueOutsideCap reports whether a requested token count is missing,
+// not positive or above the cap. It compares in int64: a conversion to int
+// would keep only the low 32 bits on the 32-bit router build, so 2^32+100
+// would pass as 100 and the uncapped value would be forwarded.
+func tokenValueOutsideCap(v any, maxOutputTokens int) bool {
+	cur := int64FromAny(v)
+	return cur <= 0 || cur > int64(maxOutputTokens)
+}
+
 // applyTokenGuardrails caps output tokens and trims oldest non-system turns when maxContextChars > 0.
 func applyTokenGuardrails(reqMap map[string]any, maxOutputTokens, maxContextChars int) bool {
 	changed := false
@@ -339,14 +348,14 @@ func applyTokenGuardrails(reqMap map[string]any, maxOutputTokens, maxContextChar
 	if maxOutputTokens > 0 {
 		for _, key := range []string{"max_tokens", "max_output_tokens"} {
 			if val, exists := reqMap[key]; exists {
-				if cur := int(int64FromAny(val)); cur <= 0 || cur > maxOutputTokens {
+				if tokenValueOutsideCap(val, maxOutputTokens) {
 					reqMap[key] = maxOutputTokens
 					changed = true
 				}
 			}
 		}
 		if opts, ok := reqMap["options"].(map[string]any); ok {
-			if cur := int(int64FromAny(opts["num_predict"])); cur <= 0 || cur > maxOutputTokens {
+			if tokenValueOutsideCap(opts["num_predict"], maxOutputTokens) {
 				opts["num_predict"] = maxOutputTokens
 				changed = true
 			}
