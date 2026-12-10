@@ -399,12 +399,12 @@ func (b *Bridge) startTiinyOSCompat(ctx context.Context) []*http.Server {
 		{"upgrade", b.cfg.TiinyOSUpgradeAddr, b.newTiinyOSUpgradeHandler("5555")},
 	}
 
+	pool := newConnPool(tiinyOSCompatConnLimit)
 	var srvs []*http.Server
 	for _, l := range listeners {
 		if l.addr == "" {
 			continue
 		}
-		pool := newConnPool(tiinyOSCompatConnLimit)
 		s := newTiinyOSCompatServer(l.addr, l.handler)
 		s.ConnState = pool.trackState
 		srvs = append(srvs, s)
@@ -419,10 +419,15 @@ func (b *Bridge) startTiinyOSCompat(ctx context.Context) []*http.Server {
 	return srvs
 }
 
-// tiinyOSCompatConnLimit caps the open connections of each compat TCP
-// listener. The listeners take no bridge credential, so without a cap any
-// client that reaches them could hold connections until the router runs
-// out of memory. When the cap is full, the oldest idle keep-alive
+// tiinyOSCompatConnLimit caps the open connections of all compat TCP
+// listeners together (one shared pool). The listeners take no bridge
+// credential, so without a cap any client that reaches them could hold
+// connections until the router runs out of memory. A busy proxied
+// connection or WebSocket tunnel costs about 100 KB (goroutines, bufio
+// buffers, up to 20 KB of headers, 32 KB copy buffers and the upstream
+// connection), so the worst case is about 3.2 MB for all of them. The
+// desktop needs far fewer busy ones: its pooled per-host connections are
+// idle most of the time. When the cap is full, the oldest idle keep-alive
 // connection is closed for a new one; only busy connections make a new
 // client wait.
 const tiinyOSCompatConnLimit = 32
