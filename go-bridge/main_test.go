@@ -2599,7 +2599,12 @@ func TestAgentRuntimeLoop(t *testing.T) {
 
 	// Non-streaming tiiny-agent:web
 	r1 := httptest.NewRecorder()
-	b.ServeHTTP(r1, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"tiiny-agent:web","messages":[{"role":"user","content":"search tiiny"}]}`)))
+	req1 := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"tiiny-agent:web","messages":[{"role":"user","content":"search tiiny"}]}`))
+	// An agent inherits the caller's route mode; web tools need auto or cloud.
+	if _, err := b.routes.Set(b.clientTokenName(req1), routeModeAuto, ""); err != nil {
+		t.Fatal(err)
+	}
+	b.ServeHTTP(r1, req1)
 	if r1.Code != http.StatusOK || !strings.Contains(r1.Body.String(), "Agent final answer") {
 		t.Fatalf("tiiny-agent non-stream failed: %d %s", r1.Code, r1.Body.String())
 	}

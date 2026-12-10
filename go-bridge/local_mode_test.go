@@ -136,7 +136,7 @@ func TestLocalPCToolsRejectSecretsAndPathEscape(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	const escapes, denied = "path escapes project root", "access to secret or VCS path denied"
+	const escapes, denied = "path escapes project root", "access to secret, VCS or system path denied"
 	cases := []struct {
 		name    string
 		call    LocalToolCall

@@ -124,7 +124,6 @@ func TestLocalGitToolValidationAndSecretFiltering(t *testing.T) {
 
 func TestLocalGitLogLimits(t *testing.T) {
 	root := newLocalGitTestRepo(t)
-	t.Skip("known defect: git_log passes --no-pager after the log subcommand, so git rejects every call")
 
 	logCases := []struct {
 		limit any

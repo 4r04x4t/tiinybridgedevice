@@ -115,7 +115,19 @@ func newTGCommandBridge(t *testing.T) (*Bridge, *tgCommandFake, *http.Client) {
 	})
 	client := &http.Client{Transport: fake}
 	bridge.httpClient = client
+	// The bot calls the bridge's own API in process. Send those calls to the
+	// fake too, so the tests see them and no real admin handler runs.
+	previousLocal := tgServeLocalOverride
+	tgServeLocalOverride = func(_ *Bridge, w http.ResponseWriter, r *http.Request) {
+		var body []byte
+		if r.Body != nil {
+			body, _ = io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		}
+		r.URL.Host = "127.0.0.1:11435"
+		_, _ = io.WriteString(w, fake.record(r, strings.TrimSpace(string(body))))
+	}
 	t.Cleanup(func() {
+		tgServeLocalOverride = previousLocal
 		tgConvMu.Lock()
 		delete(tgConvStore, tgTestChat)
 		tgConvMu.Unlock()
@@ -178,7 +190,7 @@ func TestTGExtendedCommandMatrix(t *testing.T) {
 		{command: "/errors", reply: served("GET", "/router/logs"),
 			calls: []string{bridgeCall("GET", "/router/logs?level=error&format=text&limit=25")}},
 		{command: "/logs timeout", reply: served("GET", "/router/logs"),
-			calls: []string{bridgeCall("GET", "/router/logs?format=text&limit=30&filter=timeout")}},
+			calls: []string{bridgeCall("GET", "/router/logs?filter=timeout&format=text&limit=30")}},
 		{command: "/report", reply: served("GET", "/router/logs/report"),
 			calls: []string{bridgeCall("GET", "/router/logs/report")}},
 		{command: "/benchmark smoke model-a,model-b", reply: served("POST", "/router/modeltest"),
@@ -368,8 +380,7 @@ func tgMessageCases() []tgMessageCase {
 		{text: "/interrupt", send: plain, textHas: []string{"interrupt_all -> HTTP 200", served("POST", "/api/v1/models/interrupt_all")},
 			calls: []string{deviceCall("POST", tgTestDevice, "/api/v1/models/interrupt_all {}")}},
 		{text: "/vault question", send: plain, textHas: []string{served("GET", "/kb/query")},
-			calls:    []string{deviceCall("GET", "kb.tiiny.local", "/kb/query?question=question")},
-			knownBug: "/vault puts its query string into the URL path (the device receives /kb/query%3Fquestion=...)"},
+			calls: []string{deviceCall("GET", "kb.tiiny.local", "/kb/query?question=question")}},
 		{text: "/unknown", send: plain, textHas: []string{"Unknown command. Send /help or /menu"}},
 		{text: "/errors", send: plain, textHas: []string{served("GET", "/router/logs")},
 			calls: []string{bridgeCall("GET", "/router/logs?level=error&format=text&limit=25")}},
