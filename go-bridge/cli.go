@@ -152,6 +152,8 @@ func runCLISpecialCommand(baseURL, token, command string, args []string) (int, b
 		return runLocalControl(args), true
 	case "runner":
 		return runRunnerCLI(args), true
+	case "mcp-sync":
+		return runMCPSync(baseURL, token, args), true
 	case "hf-upload":
 		fmt.Fprintln(os.Stderr, hfUploadUnavailableMessage)
 		return 1, true
@@ -318,6 +320,7 @@ Commands:
   use <local|cloud|auto> --tools <name[,name...]> [--for 2h]
   local on [--for 2h] | local off | local-install | local-status | local-hook
   claude-tiiny [claude args...]
+  mcp-sync [--url URL] [--scope user|project|local] [--print [--show-token]] [--client NAME] [--force] [--quiet] | --install-hook | --uninstall-hook   (PC only)
   power [on|off] | apps | webapp-start <name> | webapp-stop <name>
   ext-mcp-list | ext-mcp-add <name> <url> --network lan|public [--timeout N] [--pin-all | --pin tool[:noapprove],...] [--token-file f | --token-stdin] | ext-mcp-refresh <name> | ext-mcp-pin <name> tool:sha256[:noapprove]... | ext-mcp-rm <name>
   runner --config <file> [--listen ip:port] [--allow-from ips] [--token-file f] [--approve tty|deny|bridge]   (PC only)`)

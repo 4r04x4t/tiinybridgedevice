@@ -68,6 +68,29 @@ For MCP clients supporting HTTP JSON-RPC endpoints, point directly to:
 - **Auth header (if `--bridge-token` is set):** `Authorization: Bearer <BRIDGE_AUTH_TOKEN>`
 - A client token (`BRIDGE_CLIENT_TOKENS`) works too, for the tools listed under "Any client token".
 
+### Always-fresh MCP config
+
+The bridge may run on the router (`http://192.168.1.1:11435`), on this PC (`tiiny-bridge --device-ip <tiiny-ip>`, `http://127.0.0.1:11435`) or behind WireGuard / Tailscale. `mcp-sync` (PC only) finds the one that answers now and points Claude Code's `tiiny` MCP server at it:
+
+```sh
+# once: keep the token in a private file (router: read it over ssh)
+mkdir -p ~/.config/tiiny-bridge
+ssh root@192.168.1.1 "sed -n 's/^BRIDGE_AUTH_TOKEN=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p' /etc/tiiny-bridge/secrets.env" > ~/.config/tiiny-bridge/token
+chmod 600 ~/.config/tiiny-bridge/token
+
+tiiny-bridge cli mcp-sync                 # find the bridge, update Claude Code if needed
+tiiny-bridge cli mcp-sync --install-hook  # re-check at every new Claude Code session
+```
+
+Probe order (each candidate about 1.5 s, all in parallel; the first working one in this order wins): `--url` or `TIINY_BRIDGE_URL`; `127.0.0.1:11435` (this PC); `tiiny-bridge.local:11435` (mDNS) and `192.168.1.1:11435` (router); the last working URL in `~/.config/tiiny-bridge/mcp-sync.json`; the `extra_candidates` list in that file, for VPN addresses, e.g. `{"extra_candidates": ["http://100.64.0.7:11435", "http://10.8.0.1:11435"]}`. A candidate counts only when `GET /health` answers as a tiiny-bridge and an MCP `initialize` with the token succeeds.
+
+Token: `BRIDGE_AUTH_TOKEN`, `--token-file`, else `~/.config/tiiny-bridge/token` (refused unless mode `0600`). It is never printed; `mcp-sync.json` keeps only its SHA-256.
+
+- Claude Code is changed (`claude mcp remove tiiny -s <scope>` then `claude mcp add --transport http --scope <scope> tiiny <url>/mcp --header "Authorization: Bearer ..."`) only when the URL, token or scope changed; `--force` re-adds anyway. `--scope user` (default), `project` or `local`.
+- `--print` prints the JSON config for other clients (token shown as `***` unless `--show-token`); `--client cursor|claude-desktop|vscode|...` prints the bridge's `/router/client-config` output for that client, built from the address you reached it at.
+- `--install-hook` adds a `SessionStart` hook to `~/.claude/settings.json` (other hooks are kept; running it twice adds one hook) that runs `tiiny-bridge --cli mcp-sync --quiet || true` with a 10 s timeout, so a missing bridge never blocks a session. `--uninstall-hook` removes it. When the address changed, the session that ran the hook may still hold the old one; the next session (or `/mcp` reconnect) uses the new one.
+- Exit codes: 0 found (and Claude Code up to date), 1 no bridge reachable (the tried URLs and reasons are listed) or Claude Code could not be updated, 2 usage error.
+
 ---
 
 ## External MCP servers
