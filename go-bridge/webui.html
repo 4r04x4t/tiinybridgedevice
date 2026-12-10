@@ -817,16 +817,22 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const wanted = [i18nStored(), ...(navigator.languages || [navigator.language]), i18nState.fallback].map(i18nNorm);
       await i18nApply(wanted.find(code => i18nState.langs.includes(code)) || 'en');
     }
+    // Status lines that scripts build with t() keep their language until they are built
+    // again, so a change of language runs the refresh of the page script below.
+    function i18nChanged() {
+      if (typeof refreshAll === 'function') refreshAll();
+    }
     langSel.addEventListener('change', async () => {
       const lang = i18nNorm(langSel.value);
       if (!(await i18nApply(lang))) return;
       try { localStorage.setItem(I18N_STORE, lang); } catch (err) { /* applied for this visit only */ }
+      i18nChanged();
     });
     window.addEventListener('storage', ev => {
       const lang = ev.key === I18N_STORE ? i18nNorm(ev.newValue) : '';
-      if (lang && lang !== i18nState.lang && i18nState.langs.includes(lang)) i18nApply(lang);
+      if (lang && lang !== i18nState.lang && i18nState.langs.includes(lang)) i18nApply(lang).then(ok => { if (ok) i18nChanged(); });
     });
-    i18nInit();
+    const i18nReady = i18nInit();
   </script>
 
   <script>
@@ -2642,7 +2648,8 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     document.getElementById('cfgClient').addEventListener('change', () => generateClientConfig());
     document.getElementById('cfgModel').addEventListener('change', () => generateClientConfig(true));
     renderFeatures();
-    loadPage();
+    // The first load waits for the language catalog, so the texts it builds are translated.
+    i18nReady.then(loadPage, loadPage);
     if (kioskMode) {
       document.addEventListener('visibilitychange', () => { kioskTick(); scheduleKioskRefresh(); });
       scheduleKioskRefresh();

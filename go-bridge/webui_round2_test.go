@@ -95,3 +95,29 @@ func TestWebUIKioskViewWaitsForItsToken(t *testing.T) {
 		t.Error("the page still loads protected panels unconditionally at start")
 	}
 }
+
+// Status lines that scripts build keep the language they were built in. A
+// successful language switch therefore runs the refresh, and the first load
+// waits for the language catalog.
+func TestWebUILanguageSwitchRebuildsScriptTexts(t *testing.T) {
+	page := servedWebUI(t)
+	if !strings.Contains(webuiFunction(t, page, "i18nChanged"), "refreshAll();") {
+		t.Error("i18nChanged() does not run the refresh")
+	}
+	start := strings.Index(page, "langSel.addEventListener('change', ")
+	end := strings.Index(page, "const i18nReady = i18nInit();")
+	if start < 0 || end < start {
+		t.Fatal("language change handler or i18nReady not found")
+	}
+	handlers := page[start:end]
+	applied := strings.Index(handlers, "if (!(await i18nApply(lang))) return;")
+	if changed := strings.Index(handlers, "i18nChanged();"); applied < 0 || changed < applied {
+		t.Errorf("the selector does not rebuild script texts after a successful switch:\n%s", handlers)
+	}
+	if !strings.Contains(handlers, "i18nApply(lang).then(ok => { if (ok) i18nChanged(); });") {
+		t.Error("a language change made in another tab does not rebuild script texts")
+	}
+	if !strings.Contains(page, "i18nReady.then(loadPage, loadPage);") {
+		t.Error("the first load does not wait for the language catalog")
+	}
+}
