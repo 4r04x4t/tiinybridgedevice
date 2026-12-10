@@ -171,6 +171,34 @@ func relayUDPDiscoveryPacket(upstreamUDPAddr string, payload []byte, timeout tim
 	return buf[:n], nil
 }
 
+// tiinyOSUDPRelayLimit caps how many discovery packets are relayed at the
+// same time. Each relay holds a goroutine and a UDP socket for up to its
+// timeout, and discovery packets arrive unauthenticated from the LAN, so an
+// unbounded relay could exhaust the router's memory and file descriptors.
+const tiinyOSUDPRelayLimit = 8
+
+type udpRelaySlots chan struct{}
+
+func newUDPRelaySlots() udpRelaySlots {
+	return make(udpRelaySlots, tiinyOSUDPRelayLimit)
+}
+
+// relayUDPDiscoveryInBackground runs relay in its own goroutine when a slot
+// is free. When all slots are busy the packet is dropped (it returns false):
+// discovery clients repeat their broadcast anyway.
+func (b *Bridge) relayUDPDiscoveryInBackground(slots udpRelaySlots, relay func()) bool {
+	select {
+	case slots <- struct{}{}:
+	default:
+		return false
+	}
+	b.goSafe("tiinyos-udp-packet", func() {
+		defer func() { <-slots }()
+		relay()
+	})
+	return true
+}
+
 func (b *Bridge) startTiinyOSUDPRelay(ctx context.Context) {
 	if b.cfg.TiinyOSUDPAddr == "" {
 		return
@@ -186,6 +214,7 @@ func (b *Bridge) startTiinyOSUDPRelay(ctx context.Context) {
 	})
 	log.Printf("[tiinyos] UDP discovery relay listening on %s", b.cfg.TiinyOSUDPAddr)
 
+	slots := newUDPRelaySlots()
 	buf := make([]byte, 2048)
 	for {
 		n, clientAddr, err := pc.ReadFrom(buf)
@@ -208,7 +237,7 @@ func (b *Bridge) startTiinyOSUDPRelay(ctx context.Context) {
 		addr := clientAddr
 		reqData := append([]byte(nil), buf[:n]...)
 		dst := net.JoinHostPort(active.Hostname(), "39217")
-		b.goSafe("tiinyos-udp-packet", func() {
+		b.relayUDPDiscoveryInBackground(slots, func() {
 			reply, err := relayUDPDiscoveryPacket(dst, reqData, 1500*time.Millisecond)
 			if err == nil && len(reply) > 0 {
 				_, _ = pc.WriteTo(reply, addr)
