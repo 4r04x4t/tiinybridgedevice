@@ -18,6 +18,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -ldflags="-s -w" 
 Measured on 2026-12-10 with Go 1.22 (`GOARCH=mips GOMIPS=softfloat`, `-ldflags="-s -w"`): the stripped binary is `9,633,975` bytes (`9.19 MiB`), and in the XZ SquashFS of an Option A image (section 4) it takes `2,398,646` bytes (`2.29 MiB`). The size grows with the code; measure your own build with `ls -l`.
 
 - **Do not pack it with UPX:** a UPX-packed binary unpacks itself into anonymous RAM at every start, wherever it is stored: about 9.8 MB for this build (its writable segment has a `MemSiz` of `9,824,012` bytes), more than the about 7.9 MB the router has free.
+- **Never build 32-bit targets with `-gcflags=all=-l`:** turning off inlining in every package gave binaries that panicked with nil-pointer dereferences inside `net/http` on `GOARCH=386`; `-gcflags=-l` (the main package only) is safe and saves about 87 KB of SquashFS.
 
 ---
 
