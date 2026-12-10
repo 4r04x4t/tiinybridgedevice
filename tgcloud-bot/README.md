@@ -21,6 +21,8 @@ This folder implements an optional **Telegram Serverless (`tgcloud`)** frontend 
 
 Long inference requests are deduplicated by Telegram update ID and queued through the `bridge_reply` task. The task retries after 30 seconds, 2 minutes, 10 minutes, and 1 hour, keeps only pending/failed request state in SQLite, and uses the bridge's asynchronous `X-Tiiny-Telegram-Chat-ID` delivery so the serverless handler returns immediately.
 
+`DEFAULT_MODEL` in [tgcloud/lib/bridge.js](tgcloud/lib/bridge.js) is the model of plain chat, inline queries and Mini App asks without a saved model, for every user. Leave it empty (the bridge picks its own default) or set an ordinary model. An agent model (`tiiny-agent`, `tiiny-agent:<name>`) there is ignored with an error in the log, because it would run an agent with admin rights for every user.
+
 The no-build Mini App is in `dist/index.html`. It uses Telegram-verified endpoint calls for Dashboard, Chat, Models, and pending approvals; no bridge token is embedded in static files. Run `node --test tgcloud/tests/*.test.mjs` before `npx tgcloud push`.
 
 Serverless callbacks now forward the bridge menu/approval actions and hold two-minute 2FA confirmations in `kv` for dangerous bot commands. Inline queries are default-deny, use the same bridge runtime, and cache only personalized results.

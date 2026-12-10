@@ -1,8 +1,10 @@
 import { db, fetch, kv } from 'sdk';
 import { eq } from 'sdk/db';
 import { allowedUsers } from '../schema.js';
-import { bridgeErrorMessage, userRole } from './utils.js';
+import { bridgeErrorMessage, isAgentModel, userRole } from './utils.js';
 import { getBridgeConfig } from './kv_secrets.js';
+// DEFAULT_MODEL is the model of every user's plain chat, inline query and Mini
+// App ask without a saved model. Read it through chatDefaultModel only.
 export const DEFAULT_MODEL = '';
 
 // Default-deny whitelist: add your numeric Telegram user ID(s) here (or insert rows into `allowed_users`).
@@ -28,6 +30,16 @@ export async function isUserWhitelisted(userId) {
 
 export async function isUserAdmin(userId) {
   return (await getUserRole(userId)) === 'admin';
+}
+
+// chatDefaultModel returns the configured default model, or '' (the bridge's
+// own default) when it is an agent model. Every request goes with the admin
+// bridge token, so an agent model as the default would run an agent with admin
+// rights for every user; it is dropped with a clear log line instead.
+export function chatDefaultModel(configured = DEFAULT_MODEL) {
+  if (!isAgentModel(configured)) return configured;
+  console.error(`DEFAULT_MODEL "${configured}" is an agent model, which would run as admin for every user; using no default model. Set DEFAULT_MODEL in tgcloud/lib/bridge.js to an ordinary model.`);
+  return '';
 }
 
 const MAX_ERROR_BODY_BYTES = 64 * 1024;

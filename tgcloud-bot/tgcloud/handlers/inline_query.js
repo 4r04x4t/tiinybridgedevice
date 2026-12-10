@@ -1,6 +1,5 @@
 import { api } from 'sdk';
-import { callBridge, isDuplicateUpdate, isUserWhitelisted } from '../lib/bridge.js';
-import { DEFAULT_MODEL } from '../lib/bridge.js';
+import { callBridge, chatDefaultModel, isDuplicateUpdate, isUserWhitelisted } from '../lib/bridge.js';
 import { splitMessage } from '../lib/utils.js';
 
 export default async function (query, ctx) {
@@ -17,7 +16,7 @@ export default async function (query, ctx) {
   }
   try {
     const response = await callBridge('/v1/chat/completions', 'POST', {
-      model: DEFAULT_MODEL,
+      model: chatDefaultModel(),
       messages: [{ role: 'user', content: prompt }],
       stream: false,
     });

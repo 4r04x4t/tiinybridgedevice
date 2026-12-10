@@ -1,5 +1,5 @@
 import { EndpointError } from 'sdk';
-import { DEFAULT_MODEL, callBridge, getUserRole } from '../lib/bridge.js';
+import { callBridge, chatDefaultModel, getUserRole } from '../lib/bridge.js';
 import { chatDefaults, recordChatExchange } from '../lib/history.js';
 import { isAgentModel } from '../lib/utils.js';
 
@@ -14,7 +14,7 @@ export default async function (params, ctx) {
   }
   const userId = ctx.user.id;
   const settings = await chatDefaults(userId);
-  const model = params?.model || settings?.model || DEFAULT_MODEL;
+  const model = params?.model || settings?.model || chatDefaultModel();
   // The bridge sees the admin token, so an agent model would run as admin.
   if (isAgentModel(model) && role !== 'admin') {
     throw new EndpointError('Access denied: agent models (tiiny-agent:...) are for bot admins only');

@@ -1,7 +1,7 @@
 import { api, db, tasks } from 'sdk';
 import { eq } from 'sdk/db';
 import { pendingRequests } from '../schema.js';
-import { DEFAULT_MODEL, callBridge } from '../lib/bridge.js';
+import { callBridge, chatDefaultModel } from '../lib/bridge.js';
 
 const RETRY_DELAYS = [30, 120, 600, 3600];
 
@@ -13,7 +13,7 @@ export default async function ({ requestId }) {
   }
   try {
     await callBridge('/v1/chat/completions', 'POST', {
-      model: DEFAULT_MODEL,
+      model: chatDefaultModel(),
       messages: [{ role: 'user', content: pending.prompt }],
       stream: false,
     }, {
