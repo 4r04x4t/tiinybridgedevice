@@ -36,7 +36,7 @@ func (b *Bridge) handleUnifiedModels(w http.ResponseWriter, r *http.Request) {
 	}
 	modelsCacheMu.Unlock()
 
-	var merged []map[string]any
+	merged := []map[string]any{}
 	if b.openaiURL != nil {
 		base := b.activeDeviceURL()
 		if base == nil {
@@ -58,6 +58,9 @@ func (b *Bridge) handleUnifiedModels(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if len(merged) == 0 && b.openaiURL != nil {
+		merged = append(merged, b.installedChatModels(r)...)
+	}
 	ollamaModels, owuiErr := b.ollamaListedModels(r)
 	merged = append(merged, ollamaModels...)
 
@@ -434,3 +437,28 @@ func applySecurityHeaders(w http.ResponseWriter, isHTML bool) {
 }
 
 var _ = bytes.Buffer{}
+
+// installedChatModels lists the chat models installed on the device. The
+// device's /v1/models lists only running models, so with nothing running a
+// client would see an empty list; a request for an installed model starts it.
+func (b *Bridge) installedChatModels(r *http.Request) []map[string]any {
+	base := b.activeDeviceURL()
+	if base == nil {
+		base = b.openaiURL
+	}
+	code, raw, err := b.callDevice(r.Context(), base, http.MethodGet, "/api/v1/models", base.Host, nil)
+	entries, ok := decodeDeviceModelList(raw)
+	if err != nil || code >= http.StatusBadRequest || !ok {
+		return nil
+	}
+	var out []map[string]any
+	for _, m := range entries {
+		id, _ := m["id"].(string)
+		kind, _ := m["type"].(string)
+		if id == "" || (kind != "Text Generation" && kind != "Image-Text-to-Text") {
+			continue
+		}
+		out = append(out, map[string]any{"id": id, "object": "model", "owned_by": "tiiny-npu", "status": "installed"})
+	}
+	return out
+}

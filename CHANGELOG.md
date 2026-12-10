@@ -164,6 +164,7 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - **Agents and MCP:** The unwired in-memory external MCP registry stubs (`registerExternalMCP`, `listExternalMCP`); the external MCP gateway and `tiiny-bridge cli runner` (see Added) replace them.
 
 ### Fixed
+- **Models:** `GET /v1/models` (and `tiiny_list_models`) lists the installed chat models when no model is running, since the device lists only running ones; it answers an empty array instead of `null`.
 - **Router admin:** At start the bridge also sets a sane but drifted system clock from the Tiiny Date header when it is more than two minutes off. A router without a battery clock or working NTP restarted from the time of its last saved file and stayed up to hours behind.
 - **Local models:** A request for a device alias such as `default` starts the model the alias stands for, also for the pinned-model watchdog. A model the device does not know gets a quick `404 model_not_found` and no longer unloads every running model; a start that still fails answers `503 model_start_failed` instead of hanging. Requests on `/ollama/*` are not checked against the Tiiny model lists.
 - **Health:** The memory component and `free_ram_kb` use MemAvailable instead of MemFree (unhealthy below 3 MB), each component's probe and repair has 20 s, the repair started by `/health` never sends `unload_all`, and the clock component shows the synced time after a clock sync.
