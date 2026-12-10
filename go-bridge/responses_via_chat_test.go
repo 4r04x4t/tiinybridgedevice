@@ -497,10 +497,9 @@ func rvcInputCases() []rvcCase {
 			usage:    rvcUsageHi,
 		},
 		{
-			// Current behaviour: a prior function_call item is forwarded as a user
-			// turn with null content; only its function_call_output becomes a
-			// "tool" message.
-			name: "function call output item",
+			// A function_call item becomes an assistant turn with tool_calls;
+			// its function_call_output becomes the matching "tool" message.
+			name: "function call and its output",
 			body: `{"model":"test-model","input":[
 				{"role":"user","content":"Weather?"},
 				{"type":"function_call","call_id":"call_abc","name":"get_weather","arguments":"{\"city\":\"Paris\"}"},
@@ -508,8 +507,42 @@ func rvcInputCases() []rvcCase {
 			replies: []rvcReply{{body: rvcReplyHi}},
 			upstream: rvcWantUpstream{bodies: []string{`{"model":"test-model","stream":false,"messages":[
 				{"role":"user","content":"Weather?"},
-				{"role":"user","content":null},
+				{"role":"assistant","content":null,"tool_calls":[
+					{"id":"call_abc","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Paris\"}"}}]},
 				{"role":"tool","tool_call_id":"call_abc","content":"{\"temp_c\":21}"}]}`}},
+			want:  rvcWantHi("local:test-model"),
+			usage: rvcUsageHi,
+		},
+		{
+			// Consecutive function_call items share one assistant turn, joining
+			// the assistant text right before them. Arguments always go out as a
+			// string. Items with no chat equivalent (reasoning) are skipped.
+			name: "consecutive function calls share one assistant message",
+			body: `{"model":"test-model","input":[
+				{"role":"user","content":"Weather and time?"},
+				{"type":"reasoning","id":"rs_1","summary":[]},
+				{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Checking both."}]},
+				{"type":"function_call","id":"fc_1","call_id":"call_a","name":"get_weather","arguments":"{\"city\":\"Paris\"}"},
+				{"type":"function_call","call_id":"call_b","name":"get_time","arguments":{"zone":"CET"}},
+				{"type":"function_call","id":"call_c","name":"ping"},
+				{"type":"function_call_output","call_id":"call_a","output":"sunny"},
+				{"type":"function_call_output","call_id":"call_b","output":"noon"},
+				{"type":"function_call_output","call_id":"call_c","output":"pong"},
+				{"type":"function_call","call_id":"call_d","name":"get_time","arguments":"{}"},
+				{"type":"function_call_output","call_id":"call_d","output":"one"}]}`,
+			replies: []rvcReply{{body: rvcReplyHi}},
+			upstream: rvcWantUpstream{bodies: []string{`{"model":"test-model","stream":false,"messages":[
+				{"role":"user","content":"Weather and time?"},
+				{"role":"assistant","content":"Checking both.","tool_calls":[
+					{"id":"call_a","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Paris\"}"}},
+					{"id":"call_b","type":"function","function":{"name":"get_time","arguments":"{\"zone\":\"CET\"}"}},
+					{"id":"call_c","type":"function","function":{"name":"ping","arguments":"{}"}}]},
+				{"role":"tool","tool_call_id":"call_a","content":"sunny"},
+				{"role":"tool","tool_call_id":"call_b","content":"noon"},
+				{"role":"tool","tool_call_id":"call_c","content":"pong"},
+				{"role":"assistant","content":null,"tool_calls":[
+					{"id":"call_d","type":"function","function":{"name":"get_time","arguments":"{}"}}]},
+				{"role":"tool","tool_call_id":"call_d","content":"one"}]}`}},
 			want:  rvcWantHi("local:test-model"),
 			usage: rvcUsageHi,
 		},

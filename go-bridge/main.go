@@ -1126,52 +1126,7 @@ func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, 
 }
 
 func responsesToChatRequest(req map[string]any) map[string]any {
-	var messages []map[string]any
-	if inst, ok := req["instructions"].(string); ok && strings.TrimSpace(inst) != "" {
-		messages = append(messages, map[string]any{"role": "system", "content": inst})
-	}
-
-	switch inp := req["input"].(type) {
-	case string:
-		messages = append(messages, map[string]any{"role": "user", "content": inp})
-	case []any:
-		for _, item := range inp {
-			switch it := item.(type) {
-			case string:
-				messages = append(messages, map[string]any{"role": "user", "content": it})
-			case map[string]any:
-				if it["type"] == "function_call_output" {
-					messages = append(messages, map[string]any{
-						"role":         "tool",
-						"tool_call_id": it["call_id"],
-						"content":      it["output"],
-					})
-					continue
-				}
-				role, _ := it["role"].(string)
-				if role == "" {
-					role = "user"
-				} else if role == "developer" {
-					role = "system"
-				}
-				content := it["content"]
-				if parts, ok := content.([]any); ok {
-					var texts []string
-					for _, p := range parts {
-						if pm, ok := p.(map[string]any); ok {
-							if t, ok := pm["text"].(string); ok {
-								texts = append(texts, t)
-							}
-						} else if ps, ok := p.(string); ok {
-							texts = append(texts, ps)
-						}
-					}
-					content = strings.Join(texts, "\n")
-				}
-				messages = append(messages, map[string]any{"role": role, "content": content})
-			}
-		}
-	}
+	messages := responsesInputMessages(req)
 
 	stream, _ := req["stream"].(bool)
 	out := map[string]any{

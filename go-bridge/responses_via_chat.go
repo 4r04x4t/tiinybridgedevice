@@ -438,3 +438,120 @@ func (s *responsesStream) sendToolCallDone(st *responsesStreamToolCall) map[stri
 	})
 	return fcItem
 }
+
+// --- Responses input -> chat messages ---------------------------------------
+
+func responsesInputMessages(req map[string]any) []map[string]any {
+	var messages []map[string]any
+	if inst, ok := req["instructions"].(string); ok && strings.TrimSpace(inst) != "" {
+		messages = append(messages, map[string]any{"role": "system", "content": inst})
+	}
+	switch input := req["input"].(type) {
+	case string:
+		messages = append(messages, map[string]any{"role": "user", "content": input})
+	case []any:
+		for _, item := range input {
+			messages = appendResponsesInputItem(messages, item)
+		}
+	}
+	return messages
+}
+
+func appendResponsesInputItem(messages []map[string]any, item any) []map[string]any {
+	switch it := item.(type) {
+	case string:
+		return append(messages, map[string]any{"role": "user", "content": it})
+	case map[string]any:
+		return appendResponsesInputObject(messages, it)
+	}
+	return messages
+}
+
+func appendResponsesInputObject(messages []map[string]any, item map[string]any) []map[string]any {
+	itemType, _ := item["type"].(string)
+	_, hasRole := item["role"].(string)
+	switch {
+	case itemType == "function_call_output":
+		return append(messages, map[string]any{
+			"role":         "tool",
+			"tool_call_id": item["call_id"],
+			"content":      item["output"],
+		})
+	case itemType == "function_call":
+		return appendResponsesFunctionCall(messages, item)
+	case itemType == "" || itemType == "message" || hasRole:
+		return append(messages, responsesMessageItem(item))
+	}
+	// Reasoning, item references and hosted tool calls have no chat equivalent.
+	return messages
+}
+
+func responsesMessageItem(item map[string]any) map[string]any {
+	role, _ := item["role"].(string)
+	if role == "" {
+		role = "user"
+	} else if role == "developer" {
+		role = "system"
+	}
+	content := item["content"]
+	if parts, ok := content.([]any); ok {
+		content = joinResponsesTextParts(parts)
+	}
+	return map[string]any{"role": role, "content": content}
+}
+
+func joinResponsesTextParts(parts []any) string {
+	var texts []string
+	for _, part := range parts {
+		switch p := part.(type) {
+		case string:
+			texts = append(texts, p)
+		case map[string]any:
+			if text, ok := p["text"].(string); ok {
+				texts = append(texts, text)
+			}
+		}
+	}
+	return strings.Join(texts, "\n")
+}
+
+// appendResponsesFunctionCall records a prior tool call as an assistant turn.
+// Chat completions keeps all calls of one turn, and the text said with them,
+// in a single assistant message, so the call joins an assistant message that
+// directly precedes it.
+func appendResponsesFunctionCall(messages []map[string]any, item map[string]any) []map[string]any {
+	callID, _ := item["call_id"].(string)
+	if callID == "" {
+		callID, _ = item["id"].(string)
+	}
+	toolCall := map[string]any{
+		"id":   callID,
+		"type": "function",
+		"function": map[string]any{
+			"name":      item["name"],
+			"arguments": responsesArgumentsString(item["arguments"]),
+		},
+	}
+	if last := len(messages) - 1; last >= 0 && messages[last]["role"] == "assistant" {
+		calls, _ := messages[last]["tool_calls"].([]any)
+		messages[last]["tool_calls"] = append(calls, toolCall)
+		return messages
+	}
+	return append(messages, map[string]any{"role": "assistant", "content": nil, "tool_calls": []any{toolCall}})
+}
+
+// responsesArgumentsString returns tool call arguments as the JSON string the
+// chat API requires, whatever shape the client sent.
+func responsesArgumentsString(arguments any) string {
+	switch args := arguments.(type) {
+	case string:
+		return args
+	case nil:
+		return "{}"
+	}
+	encoded, err := json.Marshal(arguments)
+	if err != nil {
+		return "{}"
+	}
+	return string(encoded)
+}
