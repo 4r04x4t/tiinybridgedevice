@@ -325,7 +325,14 @@ func runCLICodexSetup(do cliRequestFunc, args []string) (cliResult, int) {
 	}
 	// -1 means "not a usage error": the caller then prints the message or the
 	// error. Any other value makes it print the usage text and nothing else.
-	if err := mergeCodexConfigFile(configPath, string(result.raw)); err != nil {
+	err := mergeCodexConfigFile(configPath, string(result.raw))
+	if errors.Is(err, errCodexConfigUpToDate) {
+		return cliResult{
+			code: http.StatusOK,
+			raw:  []byte(fmt.Sprintf("Codex config %s already has the tiiny profile: already up to date, nothing changed\n", configPath)),
+		}, -1
+	}
+	if err != nil {
 		return cliResult{code: http.StatusInternalServerError, err: fmt.Errorf("write Codex config %s: %w", configPath, err)}, -1
 	}
 	return cliResult{
