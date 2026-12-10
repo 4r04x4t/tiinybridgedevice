@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -146,9 +147,43 @@ func adoptAgentJobFiles() {
 	}
 }
 
+// toolNeedsApproval: a tool listed in def.Approvals, or an external tool that
+// an admin did not pin with no_approval.
 func toolNeedsApproval(def AgentDefinition, tool string) bool {
 	for _, a := range def.Approvals {
 		if a == tool {
+			return true
+		}
+	}
+	return extToolIsGated(tool)
+}
+
+// extToolIsGated reports whether an external tool needs an approved job.
+func extToolIsGated(tool string) bool {
+	if !isExtMCPToolName(tool) {
+		return false
+	}
+	def, _ := extMCP.Lookup(tool)
+	return !def.NoApproval
+}
+
+// jobApprovalTools are the tools an admin approves for one job: the agent's
+// approvals and its gated external tools, each once.
+func jobApprovalTools(def AgentDefinition) []string {
+	out := append([]string{}, def.Approvals...)
+	for _, tool := range def.Tools {
+		if extToolIsGated(tool) && !slices.Contains(out, tool) {
+			out = append(out, tool)
+		}
+	}
+	return out
+}
+
+// defHasGatedExtTools reports whether def uses an external tool that needs an
+// approved job, so a durable job pauses even when def.Approvals is empty.
+func defHasGatedExtTools(def AgentDefinition) bool {
+	for _, tool := range def.Tools {
+		if extToolIsGated(tool) {
 			return true
 		}
 	}
@@ -213,9 +248,9 @@ func (b *Bridge) executeDurableAgentJob(j *AgentJob, approvedPending bool) {
 	if !ok {
 		def = AgentDefinition{Name: j.Agent, MaxSteps: defaultAgentSteps, Egress: "local"}
 	}
-	if !approvedPending && len(def.Approvals) > 0 && pendingTool == "" {
+	if !approvedPending && (len(def.Approvals) > 0 || defHasGatedExtTools(def)) && pendingTool == "" {
 		// Pause before the run: the approval covers the gated tools of this job.
-		j.pauseForApproval(def.Approvals)
+		j.pauseForApproval(jobApprovalTools(def))
 		saveAgentJobCheckpoint(j)
 		b.noteScheduledJobState(j)
 		return

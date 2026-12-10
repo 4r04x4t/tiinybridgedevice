@@ -115,7 +115,10 @@ func callExtMCPTool(ctx context.Context, name string, args map[string]any) (stri
 	if err != nil {
 		return "error: " + err.Error(), true
 	}
-	return res.Text, res.IsError
+	if res.IsError {
+		return "error: " + res.Text, true
+	}
+	return res.Text, false
 }
 
 func extAuditOutcome(failed bool) string {
@@ -160,4 +163,60 @@ func auditExtMCPCall(ctx context.Context, exported, result string) {
 		actor = "agent"
 	}
 	recordAuditAs(actor, "", "ext_mcp_call", result, extAuditTarget(exported))
+}
+
+// auditExtAgentCall records an external call or refusal of an agent run.
+func auditExtAgentCall(ctx context.Context, exported, result string) {
+	auditExtMCPCall(withExtAgentCaller(ctx), exported, result)
+}
+
+// agentExtToolSchemas offers the pinned external tools that def names
+// exactly, as OpenAI functions.
+func (b *Bridge) agentExtToolSchemas(def AgentDefinition) []map[string]any {
+	var out []map[string]any
+	for _, ext := range extMCP.ToolDefs() {
+		if !isExtMCPToolName(ext.Exported) || !b.agentToolAllowed(def, ext.Exported) {
+			continue
+		}
+		out = append(out, map[string]any{
+			"type": "function",
+			"function": map[string]any{
+				"name":        ext.Exported,
+				"description": ext.Description,
+				"parameters":  ext.InputSchema,
+			},
+		})
+	}
+	return out
+}
+
+// executeAgentExtTool calls an external tool for an agent run that passed
+// every gate. The caller wraps the text once; it is never sent through
+// executeMCPTool, which would wrap it a second time.
+func executeAgentExtTool(ctx context.Context, name string, args map[string]any) string {
+	if _, state := extMCP.Lookup(name); state != extToolReady {
+		auditExtAgentCall(ctx, name, "error")
+		return "error: " + extToolStateReasons[state]
+	}
+	text, failed := callExtMCPTool(ctx, name, args)
+	auditExtAgentCall(ctx, name, extAuditOutcome(failed))
+	return text
+}
+
+// extToolUnavailableReason explains why an agent run cannot use an external
+// tool, in the order of the checks in executeAgentTool after the egress one.
+func extToolUnavailableReason(def AgentDefinition, tool string, privilege agentPrivilege) string {
+	if extMCP.Mode() == extMCPOff {
+		return extToolStateReasons[extToolOff]
+	}
+	if _, state := extMCP.Lookup(tool); state != extToolReady {
+		return extToolStateReasons[state]
+	}
+	if toolNeedsApproval(def, tool) && !privilege.approved {
+		return toolReasonNeedsApproval
+	}
+	if !privilege.admin {
+		return toolReasonNeedsAdmin
+	}
+	return ""
 }

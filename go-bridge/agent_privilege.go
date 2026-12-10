@@ -105,6 +105,19 @@ func (b *Bridge) requestWantsLocalEgress(r *http.Request) bool {
 // agentEgressTools are the agent tools that reach the network.
 var agentEgressTools = map[string]bool{"web_search": true, "web_fetch": true, "http_request": true}
 
+// agentToolIsEgress: the web tools, and every external tool that is not on
+// the LAN (a public MCP server, or a name the provider does not know).
+func agentToolIsEgress(name string) bool {
+	if agentEgressTools[name] {
+		return true
+	}
+	if !isExtMCPToolName(name) {
+		return false
+	}
+	def, _ := extMCP.Lookup(name)
+	return !def.LAN
+}
+
 // effectiveEgress is the strictest of the global --offline mode, the policy
 // of the request or parent run carried in ctx, and the agent's own setting.
 func (b *Bridge) effectiveEgress(ctx context.Context, def AgentDefinition) string {

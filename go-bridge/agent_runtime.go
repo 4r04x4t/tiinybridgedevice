@@ -447,7 +447,7 @@ func (b *Bridge) agentToolAllowed(def AgentDefinition, toolName string) bool {
 	if len(def.Tools) == 0 {
 		return false // default-deny (U10)
 	}
-	if agentEgressTools[toolName] && (b.cfg.OfflineMode || strings.EqualFold(def.Egress, "local")) {
+	if agentToolIsEgress(toolName) && (b.cfg.OfflineMode || strings.EqualFold(def.Egress, "local")) {
 		return false
 	}
 	for _, allowed := range def.Tools {
@@ -481,6 +481,7 @@ func (b *Bridge) buildAgentToolSchemas(def AgentDefinition) []map[string]any {
 			},
 		})
 	}
+	out = append(out, b.agentExtToolSchemas(def)...)
 	if b.agentToolAllowed(def, "http_request") {
 		out = append(out, map[string]any{
 			"type": "function",
@@ -507,9 +508,11 @@ func (b *Bridge) executeAgentTool(ctx context.Context, def AgentDefinition, name
 	// inherited egress policy is applied here and not only when the run starts.
 	def.Egress = b.effectiveEgress(ctx, def)
 	if !b.agentToolAllowed(def, name) {
+		auditExtAgentCall(ctx, name, "denied")
 		return wrapToolOutputAsData(name, "error: tool not permitted by agent allowlist or egress policy")
 	}
 	if toolNeedsApproval(def, name) && !agentPrivilegeFrom(ctx).approved {
+		auditExtAgentCall(ctx, name, "approval_required")
 		return wrapToolOutputAsData(name, "error: approval_required: this tool only runs inside a durable job that an admin approved")
 	}
 	if name == "web_search" || name == "web_fetch" {
@@ -521,7 +524,11 @@ func (b *Bridge) executeAgentTool(ctx context.Context, def AgentDefinition, name
 	var args map[string]any
 	_ = json.Unmarshal([]byte(argsJSON), &args)
 	if denial := agentToolDenial(ctx, def, name, args); denial != "" {
+		auditExtAgentCall(ctx, name, "denied")
 		return wrapToolOutputAsData(name, "error: "+denial)
+	}
+	if isExtMCPToolName(name) {
+		return wrapToolOutputAsData(name, executeAgentExtTool(ctx, name, args))
 	}
 	res := b.executeMCPTool(ctx, name, args)
 	if content, ok := res["content"].([]map[string]any); ok && len(content) > 0 {

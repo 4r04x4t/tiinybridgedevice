@@ -54,8 +54,10 @@ func (b *Bridge) agentToolsUnavailable(ctx context.Context, def AgentDefinition)
 func (b *Bridge) agentToolUnavailableReason(ctx context.Context, def AgentDefinition, tool string) string {
 	privilege := agentPrivilegeFrom(ctx)
 	switch {
-	case agentEgressTools[tool] && b.effectiveEgress(ctx, def) == "local":
+	case agentToolIsEgress(tool) && b.effectiveEgress(ctx, def) == "local":
 		return b.egressBlockReason(ctx)
+	case isExtMCPToolName(tool):
+		return extToolUnavailableReason(def, tool, privilege)
 	case toolNeedsApproval(def, tool) && !privilege.approved:
 		return toolReasonNeedsApproval
 	case agentEgressTools[tool] || tool == "tiiny_webapp_control":
