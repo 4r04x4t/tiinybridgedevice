@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check before upgrading a running bridge.
 
 ### Added
+- **WebUI:** The OpenWebUI account for `hf.co/` models can be set in the WebUI (System → OpenWebUI account) or with `POST /router/openwebui-account`; it is saved in secrets.env, used at once without a restart, and the sign-in is tested right away. The password is never shown or returned.
 - **Agents and MCP:** Agent runs report `tools_unavailable` (tool and reason) when the egress or privilege rule took tools away, in the trace, the chat and Anthropic-format replies, the A2A reply and the job record.
 - **Agents and MCP:** `"client"` on the admin job routes names the client that may poll the job with `job_status` / `job_result`.
 - **Agents and MCP:** MCP `resources/read` and `prompts/get` for the listed agent entries (admin token over HTTP).

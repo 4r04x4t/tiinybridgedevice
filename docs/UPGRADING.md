@@ -152,6 +152,10 @@ The serverless bot no longer reads the bridge address and token from placeholder
 - **Vault subdomain:** requests to `vault.*` / `kb.*` are exempt from `--max-body-bytes` like `/manage/vault/*`, so an oversized request without a token now gets `401` instead of an early `413`. Bridge routes under that Host keep the cap.
 - **GC tuning:** the shipped init script sets `GOMEMLIMIT=14MiB` and `GOGC=400` (it was `GOGC=50`). On this router every GC cycle re-reads megabytes of the 10 MB binary from compressed flash, so a frequent GC kept the single core in the kernel and requests took seconds to minutes. **Do this:** a kept `/etc/init.d/tiiny-bridge` from an older build still says `GOGC=50` (or `GOMEMLIMIT=8MiB` from a build of 2026-12-10): set `GOMEMLIMIT=14MiB` and `GOGC=400` there and restart the bridge.
 
+## OpenWebUI account
+
+Instead of adding `OPENWEBUI_EMAIL` / `OPENWEBUI_PASSWORD` to `/etc/tiiny-bridge/secrets.env` over ssh, use WebUI → System → OpenWebUI account. Accounts already in secrets.env keep working and show up there; the init script does not need replacing.
+
 ## Router build
 
 `tiiny-bridge --cli ...` and the local-mode hook commands are not in the router binary any more; run them from a PC build. A router binary built by hand needs `-gcflags=-l` (main package only, never `all=-l`). HuggingFace search, files and resolve answer `503 router_offline` when the router has no internet (was `502 hf_unreachable`); pulls by exact name still work then, because the Tiiny downloads them.
