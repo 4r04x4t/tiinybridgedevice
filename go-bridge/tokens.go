@@ -134,6 +134,22 @@ func (s *TokenStats) SnapshotWithClients() map[string]any {
 	return out
 }
 
+// ClientTotal returns the cumulative token count recorded for one client (0 for
+// an unknown one). The per-request quota check uses it instead of building the
+// whole snapshot, which formats dates and does float maths in software on the
+// router.
+func (s *TokenStats) ClientTotal(name string) int64 {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if usage, ok := s.clients[name]; ok {
+		return usage.TotalTokens
+	}
+	return 0
+}
+
 func (s *TokenStats) RecordTrim() {
 	s.mu.Lock()
 	defer s.mu.Unlock()

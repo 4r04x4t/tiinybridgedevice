@@ -153,7 +153,7 @@ func (b *Bridge) checkClientQuota(r *http.Request) (bool, string) {
 		return true, ""
 	}
 	now := quotaNow()
-	used := b.clientTotalTokens(name)
+	used := b.tokens.ClientTotal(name)
 	quotaMu.Lock()
 	defer quotaMu.Unlock()
 	bk, exists := quotaBuckets[name]
@@ -180,12 +180,6 @@ func (b *Bridge) checkClientQuota(r *http.Request) (bool, string) {
 	}
 	bk.minCount++
 	return true, ""
-}
-
-// clientTotalTokens returns the cumulative token count recorded for a client.
-func (b *Bridge) clientTotalTokens(name string) int64 {
-	clients, _ := b.tokens.SnapshotWithClients()["clients"].(map[string]ClientUsage)
-	return clients[name].TotalTokens
 }
 
 // --- P13: POST /v1/rerank ---
