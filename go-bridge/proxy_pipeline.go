@@ -297,7 +297,27 @@ func (b *Bridge) refreshProxyAuthentication(
 	}
 	_ = pipeline.response.Body.Close()
 	pipeline.authRefreshed = true
+	if pipeline.streamsRequestBody(r) {
+		writeProxyUploadRetryRequired(w)
+		return false, true
+	}
 	return true, false
+}
+
+// streamsRequestBody reports whether the client's body went straight to the
+// upstream. Such a body is consumed by the first attempt and cannot be sent
+// a second time (uploads are never buffered in RAM).
+func (pipeline *proxyPipeline) streamsRequestBody(r *http.Request) bool {
+	return pipeline.isLargeUpload && r.Body != nil && r.Body != http.NoBody && r.ContentLength != 0
+}
+
+// writeProxyUploadRetryRequired tells the client to repeat a streamed upload
+// whose first attempt was rejected with a stale device token. The token has
+// been refreshed, so the repeated upload will be accepted.
+func writeProxyUploadRetryRequired(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "1")
+	writeOpenAIError(w, http.StatusServiceUnavailable, "server_error", "upload_retry_required",
+		"The device session was renewed while this upload was in flight; the upload was not stored. Send the upload again.")
 }
 
 func waitForProxyRetry(r *http.Request, wait time.Duration) bool {
