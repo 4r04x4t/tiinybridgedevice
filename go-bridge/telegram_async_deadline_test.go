@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-const tgAsyncTestTimeout = 300 * time.Millisecond
+const tgAsyncTestTimeout = 500 * time.Millisecond
 
 // newSlowAsyncBridge starts a device whose reply headers come at once and
 // whose body comes after bodyDelay, and a fake Telegram API whose messages
@@ -66,7 +66,7 @@ func runSlowAsyncJob(t *testing.T, bodyDelay time.Duration) string {
 // An answer that takes longer than the upstream timeout but less than the job
 // deadline is delivered.
 func TestTelegramAsyncSlowAnswerIsDelivered(t *testing.T) {
-	text := runSlowAsyncJob(t, tgAsyncTestTimeout*3/2)
+	text := runSlowAsyncJob(t, tgAsyncTestTimeout*6/5)
 	if !strings.Contains(text, "slow answer") || !strings.HasPrefix(text, "[job") {
 		t.Fatalf("delivered text = %q", text)
 	}

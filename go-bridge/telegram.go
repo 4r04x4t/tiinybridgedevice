@@ -11,7 +11,6 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -221,7 +220,7 @@ func (b *Bridge) sendBridgeAlert(name, message string) {
 	if b.cfg.TGToken == "" {
 		return
 	}
-	recipients := b.tgAlertRecipients()
+	recipients := b.tgAdminChats()
 	if len(recipients) == 0 {
 		return
 	}
@@ -232,19 +231,6 @@ func (b *Bridge) sendBridgeAlert(name, message string) {
 			b.tgSendMessage(ctx, b.httpClient, chatID, message)
 		}
 	})
-}
-
-// tgAlertRecipients lists the admin users in a stable order. A user's private
-// chat with the bot has the user's id as its chat id.
-func (b *Bridge) tgAlertRecipients() []int64 {
-	var recipients []int64
-	for userID := range parseAllowedUsers(b.cfg.TGAllowedUsers) {
-		if b.tgIsAdminUser(userID) {
-			recipients = append(recipients, userID)
-		}
-	}
-	sort.Slice(recipients, func(i, j int) bool { return recipients[i] < recipients[j] })
-	return recipients
 }
 
 // tgHandleAttachment handles a message that is not a text message of its own:
