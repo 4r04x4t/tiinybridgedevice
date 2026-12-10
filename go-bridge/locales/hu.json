@@ -142,6 +142,7 @@
   "webui.action.send_prompt": "Prompt küldése",
   "webui.action.start_model": "Modell indítása",
   "webui.action.upload": "Feltöltés",
+  "webui.agents.tools_unavailable": "Ebben a futásban nem elérhető eszközök: {tools}",
   "webui.confirm.clear_logs": "Törlöd az összes pufferelt bridge-naplósort? Ez nem vonható vissza.",
   "webui.confirm.clear_logs_title": "Bridge-naplók törlése",
   "webui.confirm.ollama_delete": "Törlöd a(z) \"{model}\" tartalék modellt a Tiinyről? Használat előtt újra le kell tölteni.",

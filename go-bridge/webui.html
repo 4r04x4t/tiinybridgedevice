@@ -594,6 +594,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
           <button data-i18n="webui.action.refresh_agents_traces" data-action="loadAgentsTab">Refresh Agents &amp; Traces</button>
         </div>
         <div id="agentsList"></div>
+        <p id="agentRunNote" class="route-status" role="status" aria-live="polite"></p>
       </div>
       <div class="card">
         <h2 data-i18n="webui.heading.recent_agent_runs">Recent Agent Runs (/router/agents/runs)</h2>
@@ -914,13 +915,22 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const runs = (rRes && rRes.data && rRes.data.runs) || [];
       rEl.innerHTML = runs.map(r => `<div class="row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)"><span><b>${esc(r.agent)}</b> [${esc(r.status)}] ${esc(r.id)} (${esc(String(r.total_tokens||0))} tok)</span><button class="sec" data-run-replay="${esc(r.id)}">Replay</button></div>`).join('') || '<p>No runs yet.</p>';
     }
+    // A run reply may list the tools the bridge could not give this run, each with a reason
+    // (for example the web tools of an agent whose definition says "egress: web").
+    function agentToolsNote(data) {
+      const list = Array.isArray(data && data.tools_unavailable) ? data.tools_unavailable : [];
+      if (!list.length) return '';
+      const tools = list.map(item => `${item.tool} (${item.reason})`).join(', ');
+      return t('webui.agents.tools_unavailable', { tools }, 'Tools not available in this run: {tools}');
+    }
     document.addEventListener('click', async (ev) => {
       const runBtn = ev.target.closest('[data-agent-run]');
       if (runBtn) {
         const name = runBtn.getAttribute('data-agent-run');
         const task = prompt('Task for agent ' + name + ':');
         if (task) {
-          await api('/router/agents/' + encodeURIComponent(name) + '/run', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({task})});
+          const res = await api('/router/agents/' + encodeURIComponent(name) + '/run', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({task})});
+          document.getElementById('agentRunNote').textContent = res.ok ? agentToolsNote(res.data) : failureText(res);
           loadAgentsTab();
         }
       }

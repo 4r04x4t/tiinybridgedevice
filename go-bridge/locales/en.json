@@ -178,6 +178,7 @@
   "webui.action.upload_flash_openwrt": "Upload & Flash OpenWrt",
   "webui.action.upload_flash_tp_link_stock": "Upload & Flash TP-Link Stock",
   "webui.action.wi_fi_status": "Wi-Fi Status",
+  "webui.agents.tools_unavailable": "Tools not available in this run: {tools}",
   "webui.confirm.clear_logs": "Delete all buffered bridge log lines? This cannot be undone.",
   "webui.confirm.clear_logs_title": "Clear bridge logs",
   "webui.confirm.ollama_delete": "Delete the fallback model \"{model}\" from the Tiiny? It has to be downloaded again before it can be used.",

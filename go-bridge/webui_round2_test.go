@@ -150,3 +150,26 @@ func TestWebUIRawDownloadsReportNetworkFailures(t *testing.T) {
 		}
 	}
 }
+
+// An agent run started from the page may lack tools its definition names
+// (for example the web tools). The run reply lists them with a reason, and
+// the Agents tab shows that list; without the list it shows nothing.
+func TestWebUIAgentRunShowsUnavailableTools(t *testing.T) {
+	page := servedWebUI(t)
+	note := webuiFunction(t, page, "agentToolsNote")
+	for _, marker := range []string{
+		"Array.isArray(data && data.tools_unavailable) ? data.tools_unavailable : []",
+		"if (!list.length) return '';",
+		"t('webui.agents.tools_unavailable', { tools }, ",
+	} {
+		if !strings.Contains(note, marker) {
+			t.Errorf("agentToolsNote lacks %q", marker)
+		}
+	}
+	if !regexp.MustCompile(`<p id="agentRunNote"[^>]*role="status"[^>]*></p>`).MatchString(page) {
+		t.Error("the Agents tab has no status line for a run")
+	}
+	if !strings.Contains(page, "document.getElementById('agentRunNote').textContent = res.ok ? agentToolsNote(res.data) : failureText(res);") {
+		t.Error("the run reply is not rendered as text into the status line")
+	}
+}
