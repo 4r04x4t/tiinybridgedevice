@@ -13,14 +13,21 @@ import (
 )
 
 const (
-	maxLocalSessions        = 20
+	maxLocalSessions        = 8
 	maxLocalSessionMessages = 24
 	maxLocalSessionBytes    = 128 * 1024
-	maxLocalToolResultBytes = 32 * 1024
+	// maxLocalSessionStoreBytes bounds the whole store (about 0.6 MiB of live
+	// heap on the router); the least recently used sessions are evicted first.
+	maxLocalSessionStoreBytes = 512 * 1024
+	maxLocalToolResultBytes   = 32 * 1024
 	// maxLocalSessionPromptBytes bounds one prompt: the first prompt of a session
 	// is never trimmed away, so it must not be able to fill the session alone.
 	maxLocalSessionPromptBytes = 64 * 1024
 )
+
+// localSessionTTL is how long an idle session keeps its context between
+// prompts. Memory is bounded by maxLocalSessionStoreBytes, not by this.
+const localSessionTTL = 2 * time.Hour
 
 type LocalToolCall struct {
 	ID        string         `json:"id"`
@@ -40,6 +47,7 @@ type LocalSession struct {
 	Preset    string
 	Messages  []map[string]any
 	UpdatedAt time.Time
+	Bytes     int // approximate JSON size of Messages
 }
 
 type LocalSessionStore struct {
@@ -104,21 +112,14 @@ func (s *LocalSessionStore) update(id, model, preset string, messages []map[stri
 	defer s.mu.Unlock()
 	now := s.now()
 	for key, session := range s.sessions {
-		if now.Sub(session.UpdatedAt) > 2*time.Hour {
+		if now.Sub(session.UpdatedAt) > localSessionTTL {
 			delete(s.sessions, key)
 		}
 	}
 	session := s.sessions[id]
 	if session == nil {
 		if len(s.sessions) >= maxLocalSessions {
-			var oldestID string
-			var oldest time.Time
-			for key, existing := range s.sessions {
-				if oldest.IsZero() || existing.UpdatedAt.Before(oldest) {
-					oldestID, oldest = key, existing.UpdatedAt
-				}
-			}
-			delete(s.sessions, oldestID)
+			s.evictOldestLocked(id)
 		}
 		session = &LocalSession{ID: id, Model: model}
 		s.sessions[id] = session
@@ -127,9 +128,46 @@ func (s *LocalSessionStore) update(id, model, preset string, messages []map[stri
 	if preset != "" {
 		session.Preset = preset
 	}
-	session.Messages = trimLocalSessionMessages(messages)
+	// The turn is over, so the stored copy may drop an oversized newest group.
+	session.Messages, session.Bytes = trimLocalSessionMessagesSized(messages, false)
 	session.UpdatedAt = now
+	s.enforceBudgetLocked(id)
 	return copyLocalSession(session)
+}
+
+// evictOldestLocked removes the least recently used session other than keep
+// and returns its size.
+func (s *LocalSessionStore) evictOldestLocked(keep string) (int, bool) {
+	oldestID := ""
+	var oldest time.Time
+	for key, existing := range s.sessions {
+		if key != keep && (oldestID == "" || existing.UpdatedAt.Before(oldest)) {
+			oldestID, oldest = key, existing.UpdatedAt
+		}
+	}
+	if oldestID == "" {
+		return 0, false
+	}
+	freed := s.sessions[oldestID].Bytes
+	delete(s.sessions, oldestID)
+	return freed, true
+}
+
+// enforceBudgetLocked evicts the least recently used other sessions until
+// the whole store fits maxLocalSessionStoreBytes. The session keep is never
+// evicted, even when it alone is over the budget.
+func (s *LocalSessionStore) enforceBudgetLocked(keep string) {
+	total := 0
+	for _, session := range s.sessions {
+		total += session.Bytes
+	}
+	for total > maxLocalSessionStoreBytes {
+		freed, ok := s.evictOldestLocked(keep)
+		if !ok {
+			return
+		}
+		total -= freed
+	}
 }
 
 func (s *LocalSessionStore) get(id string) (*LocalSession, bool) {
@@ -139,7 +177,7 @@ func (s *LocalSessionStore) get(id string) (*LocalSession, bool) {
 	if !ok {
 		return nil, false
 	}
-	if s.now().Sub(session.UpdatedAt) > 2*time.Hour {
+	if s.now().Sub(session.UpdatedAt) > localSessionTTL {
 		delete(s.sessions, id)
 		return nil, false
 	}
@@ -160,6 +198,15 @@ func copyLocalSession(session *LocalSession) *LocalSession {
 // left without the assistant tool call it belongs to. The newest group stays
 // even when it alone is over the limit: it is the turn being answered.
 func trimLocalSessionMessages(messages []map[string]any) []map[string]any {
+	trimmed, _ := trimLocalSessionMessagesSized(messages, true)
+	return trimmed
+}
+
+// trimLocalSessionMessagesSized trims like trimLocalSessionMessages and also
+// returns the kept size. With keepNewest false the newest group is dropped
+// too when it alone is over the limit, as the stored copy needs once the turn
+// is over; the head always stays.
+func trimLocalSessionMessagesSized(messages []map[string]any, keepNewest bool) ([]map[string]any, int) {
 	head := localSessionHeadLen(messages)
 	sizes := make([]int, len(messages))
 	total := 0
@@ -169,9 +216,9 @@ func trimLocalSessionMessages(messages []map[string]any) []map[string]any {
 		total += sizes[i]
 	}
 	start, count := head, len(messages)
-	for count > maxLocalSessionMessages || total > maxLocalSessionBytes {
+	for start < len(messages) && (count > maxLocalSessionMessages || total > maxLocalSessionBytes) {
 		end := localSessionGroupEnd(messages, start)
-		if end >= len(messages) {
+		if end >= len(messages) && keepNewest {
 			break
 		}
 		for i := start; i < end; i++ {
@@ -182,7 +229,7 @@ func trimLocalSessionMessages(messages []map[string]any) []map[string]any {
 	}
 	result := make([]map[string]any, 0, count)
 	result = append(result, messages[:head]...)
-	return append(result, messages[start:]...)
+	return append(result, messages[start:]...), total
 }
 
 // localSessionHeadLen counts the leading system messages and the first user
@@ -226,6 +273,10 @@ func (b *Bridge) handleRouterLocalSession(w http.ResponseWriter, r *http.Request
 	decoder := json.NewDecoder(io.LimitReader(r.Body, 4*1024*1024))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&request); err != nil {
+		if limit, tooLarge := bodyTooLarge(err); tooLarge {
+			writeBodyTooLarge(w, r, limit)
+			return
+		}
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_json", "invalid local session JSON")
 		return
 	}
@@ -234,7 +285,14 @@ func (b *Bridge) handleRouterLocalSession(w http.ResponseWriter, r *http.Request
 			fmt.Sprintf("a local session prompt may be at most %d bytes", maxLocalSessionPromptBytes))
 		return
 	}
-	messages, model, preset := b.localSessionMessages(id, request.Prompt, request.Model, request.Preset, request.ToolResults)
+	messages, model, preset, found := b.localSessionMessages(id, request.Prompt, request.Model, request.Preset, request.ToolResults)
+	if !found && len(request.ToolResults) > 0 && strings.TrimSpace(request.Prompt) == "" {
+		// The session expired or was evicted in the middle of a tool loop: the
+		// model would get tool results without the task, so refuse instead.
+		writeOpenAIError(w, http.StatusConflict, "invalid_request_error", "local_session_expired",
+			"local session expired on the bridge; send the prompt again")
+		return
+	}
 	payload, status, err := b.runLocalSessionTurn(r.Context(), model, messages)
 	if err != nil {
 		writeOpenAIError(w, status, "server_error", "local_session_error", err.Error())
@@ -244,7 +302,7 @@ func (b *Bridge) handleRouterLocalSession(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, payload)
 }
 
-func (b *Bridge) localSessionMessages(id, prompt, model, preset string, results []LocalToolResult) ([]map[string]any, string, string) {
+func (b *Bridge) localSessionMessages(id, prompt, model, preset string, results []LocalToolResult) ([]map[string]any, string, string, bool) {
 	session, ok := b.localSessions.get(id)
 	messages := []map[string]any{{"role": "system", "content": localSessionSystemPrompt()}}
 	if ok {
@@ -277,7 +335,7 @@ func (b *Bridge) localSessionMessages(id, prompt, model, preset string, results 
 	if strings.TrimSpace(prompt) != "" {
 		messages = append(messages, map[string]any{"role": "user", "content": strings.TrimSpace(prompt)})
 	}
-	return trimLocalSessionMessages(messages), model, preset
+	return trimLocalSessionMessages(messages), model, preset, ok
 }
 
 func (b *Bridge) runLocalSessionTurn(ctx context.Context, model string, messages []map[string]any) (map[string]any, int, error) {

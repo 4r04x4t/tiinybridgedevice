@@ -84,7 +84,7 @@ Authentication classes (decided in `go-bridge/main.go` and `go-bridge/http_dispa
 | `/router/models/library`, `/router/modeltest*` | admin | `/router/models/library` | Model library; model test runs, events and reports |
 | `/router/presets`, `/router/webhooks`, `/router/pipelines`, `/router/research*` | admin | no | Prompt presets and outgoing webhooks (both saved across restarts, see docs/CONFIGURATION.md), pipelines, research jobs (web search only for a caller in `auto` or `cloud` route mode without `X-EGRESS: local` and not in `--offline` mode; otherwise it names `web_search` in `tools_unavailable` and asks only the local model, and a `cloud` caller that sends `X-EGRESS: local` gets a failed job instead of a cloud call; the model call follows the caller's route mode; Telegram `/research`, also through `POST /router/telegram/command`, uses the `telegram` client's route mode and keeps an `X-EGRESS: local` that request sent) |
 | `/router/agents*` | admin | no | Agent definitions, `<name>/run`, `jobs`, `runs`, `pattern`, `tiiny-native` |
-| `/router/local-session/<id>` | admin | no | Bounded sessions of the local-mode hook |
+| `/router/local-session/<id>` | admin | no | Bounded sessions of the local-mode hook: at most 8 sessions and 512 KiB for the whole store (least recently used evicted first), 2 h idle expiry; tool results for a session that is gone answer `409 local_session_expired`, a body over the cap `413` |
 
 ---
 
