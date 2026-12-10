@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"log"
+	"net/url"
 	"regexp"
 	"strings"
 )
@@ -22,13 +23,34 @@ func (b *Bridge) startExtMCP() {
 	if err != nil {
 		mode = extMCPOff
 	}
-	tiinyHost := ""
-	if b.deviceURL != nil {
-		tiinyHost = b.deviceURL.Hostname()
-	}
-	if err := extMCPConfigure(mode, tiinyHost); err != nil {
+	extDeviceHosts = b.extMCPDeviceHosts
+	if err := extMCPConfigure(mode, strings.Join(b.extMCPDeviceHosts(), ",")); err != nil {
 		log.Printf("[ext-mcp] external MCP servers stay off: %v", err)
 	}
+}
+
+// extMCPDeviceHosts lists every current address of the Tiiny: the USB and
+// Wi-Fi addresses (also in a Wi-Fi-only setup) and the active device URL.
+// None of them may be registered or dialled as an external MCP server.
+func (b *Bridge) extMCPDeviceHosts() []string {
+	b.state.mu.RLock()
+	hosts := []string{b.cfg.DeviceIP, b.cfg.WifiIP}
+	for _, u := range []*url.URL{b.deviceURL, b.wifiURL} {
+		if u != nil {
+			hosts = append(hosts, u.Hostname())
+		}
+	}
+	b.state.mu.RUnlock()
+	if active := b.activeDeviceURL(); active != nil {
+		hosts = append(hosts, active.Hostname())
+	}
+	out := hosts[:0]
+	for _, host := range hosts {
+		if host = strings.TrimSpace(host); host != "" {
+			out = append(out, host)
+		}
+	}
+	return out
 }
 
 // maxExtToolOutputBytes is how much of one external tool result a /mcp

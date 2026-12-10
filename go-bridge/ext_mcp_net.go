@@ -129,10 +129,26 @@ func extLANAddrRefusal(addr netip.Addr, tiinyHost string) string {
 
 var extCGNAT = netip.MustParsePrefix("100.64.0.0/10")
 
-// extIsTiinyHost compares addr with the configured device host, which may be
+// extDeviceHosts returns the current addresses of the Tiiny device (USB,
+// Wi-Fi and the active one). startExtMCP sets it; the device can move at
+// run time, so the LAN dialer asks again on every dial.
+var extDeviceHosts = func() []string { return nil }
+
+// extIsTiinyHost compares addr with every device host: the comma-separated
+// tiinyHost list given at start and the current extDeviceHosts. Each may be
 // a bare IP, host:port or a URL.
 func extIsTiinyHost(addr netip.Addr, tiinyHost string) bool {
-	host := strings.TrimSpace(tiinyHost)
+	hosts := append(strings.Split(tiinyHost, ","), extDeviceHosts()...)
+	for _, host := range hosts {
+		if extSameHost(addr, host) {
+			return true
+		}
+	}
+	return false
+}
+
+func extSameHost(addr netip.Addr, raw string) bool {
+	host := strings.TrimSpace(raw)
 	if u, err := url.Parse(host); err == nil && u.Host != "" {
 		host = u.Host
 	}
@@ -159,6 +175,9 @@ func newLANPinnedHTTPClient(timeout time.Duration, target netip.AddrPort) *http.
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			if isOpenWebUIBackendPort(strconv.Itoa(int(target.Port()))) {
 				return nil, errors.New("port 9891 is forbidden")
+			}
+			if extIsTiinyHost(target.Addr(), "") {
+				return nil, errors.New("the Tiiny device is not an external MCP server")
 			}
 			return dialOutbound(ctx, dialer, "tcp", target.String())
 		},
