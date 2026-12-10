@@ -9,6 +9,7 @@ import (
 )
 
 func TestTGExtendedCommandMatrix(t *testing.T) {
+	stubTelegramLocalAPI(t)
 	bridge := newRouteTestBridge(t, Config{})
 	bridge.httpClient = telegramTestClient()
 	chatID := int64(900001)
@@ -54,6 +55,7 @@ func TestTGExtendedCommandMatrix(t *testing.T) {
 }
 
 func TestTGAdminCommandMatrix(t *testing.T) {
+	stubTelegramLocalAPI(t)
 	bridge := newRouteTestBridge(t, Config{})
 	bridge.httpClient = telegramTestClient()
 	commands := []string{
@@ -111,6 +113,7 @@ func TestTGAdminCommandMatrix(t *testing.T) {
 }
 
 func TestTGMessageDispatchMatrix(t *testing.T) {
+	stubTelegramLocalAPI(t)
 	bridge := newRouteTestBridge(t, Config{})
 	client := telegramTestClient()
 	bridge.httpClient = client

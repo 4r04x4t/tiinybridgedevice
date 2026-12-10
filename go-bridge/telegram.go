@@ -705,31 +705,6 @@ func (b *Bridge) tgTiinyPost(ctx context.Context, path, host string, payload any
 	return fmt.Sprintf("HTTP %d\n%s", c, strings.TrimSpace(string(raw)))
 }
 
-func (b *Bridge) tgLocalJSON(ctx context.Context, method, path string, payload any) string {
-	var body io.Reader
-	if payload != nil {
-		raw, _ := json.Marshal(payload)
-		body = bytes.NewReader(raw)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, "http://127.0.0.1:11435"+path, body)
-	if err != nil {
-		return trCtx(ctx, "telegram.error", "error", err.Error())
-	}
-	if b.cfg.BridgeToken != "" {
-		req.Header.Set("Authorization", "Bearer "+b.cfg.BridgeToken)
-	}
-	if payload != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := b.httpClient.Do(req)
-	if err != nil {
-		return trCtx(ctx, "telegram.error", "error", err.Error())
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
-	return strings.TrimSpace(string(raw))
-}
-
 func (b *Bridge) tgApplySetting(ctx context.Context, text string) string {
 	f := strings.Fields(strings.TrimPrefix(text, "/set "))
 	if len(f) < 2 {
