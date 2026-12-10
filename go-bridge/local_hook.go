@@ -51,10 +51,11 @@ func runLocalHookCommand(baseURL string, input io.Reader, output io.Writer) int 
 		writeLocalHookFailure(output, "invalid hook JSON: "+err.Error())
 		return 0
 	}
-	root := hook.CWD
-	if root == "" {
-		root, _ = os.Getwd()
+	start := hook.CWD
+	if start == "" {
+		start, _ = os.Getwd()
 	}
+	root := localProjectRoot(start)
 	enabled, _, err := localModeEnabled(root)
 	if err != nil {
 		// The state file exists but cannot be read or parsed, so the user may
@@ -250,7 +251,7 @@ func extractUnifiedDiff(answer string) string {
 }
 
 func runLocalControl(args []string) int {
-	root, _ := os.Getwd()
+	root := localProjectRoot(workingDir())
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "usage: local on [--for duration] | local off | local-install | local-status | local-session-start | local-hook")
 		return 2
@@ -271,8 +272,7 @@ func runLocalControl(args []string) int {
 		ensureTiinyGitignore(root)
 		return 0
 	case "off":
-		_ = os.Remove(filepath.Join(root, ".tiiny", "local-mode"))
-		return 0
+		return disableLocalMode(workingDir())
 	default:
 		fmt.Fprintln(os.Stderr, "unknown local action")
 		return 2
@@ -312,7 +312,7 @@ func ensureTiinyGitignore(root string) {
 }
 
 func runLocalStatus() int {
-	root, _ := os.Getwd()
+	root := localProjectRoot(workingDir())
 	enabled, _, err := localModeEnabled(root)
 	switch {
 	case err != nil:
@@ -324,7 +324,7 @@ func runLocalStatus() int {
 }
 
 func runLocalSessionStart(output io.Writer) int {
-	root, _ := os.Getwd()
+	root := localProjectRoot(workingDir())
 	enabled, _, _ := localModeEnabled(root)
 	if !enabled {
 		return 0
@@ -436,5 +436,76 @@ func runLocalInstall() int {
 		return 1
 	}
 	ensureTiinyGitignore(root)
+	return 0
+}
+
+func workingDir() string {
+	dir, _ := os.Getwd()
+	return dir
+}
+
+// localModeStatePath is the state file that `local on` writes.
+func localModeStatePath(root string) string {
+	return filepath.Join(root, ".tiiny", "local-mode")
+}
+
+// findLocalModeDir walks up from start to the nearest directory that holds
+// .tiiny/local-mode. A state path that exists but cannot be checked counts
+// as found, so localModeEnabled then fails closed on it.
+func findLocalModeDir(start string) (string, bool) {
+	if start == "" {
+		return "", false
+	}
+	dir, err := filepath.Abs(start)
+	if err != nil {
+		return "", false
+	}
+	for {
+		if _, err := os.Lstat(localModeStatePath(dir)); err == nil || !os.IsNotExist(err) {
+			return dir, true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", false
+		}
+		dir = parent
+	}
+}
+
+// localProjectRoot returns the project root for local mode. The session's
+// cwd can be a subdirectory (or outside the tree after a cd), so the state
+// file is looked up from start upwards, then from CLAUDE_PROJECT_DIR, which
+// Claude Code sets to the project it was started in. Without a state file
+// the root is CLAUDE_PROJECT_DIR when set, else start.
+func localProjectRoot(start string) string {
+	if dir, ok := findLocalModeDir(start); ok {
+		return dir
+	}
+	project := strings.TrimSpace(os.Getenv("CLAUDE_PROJECT_DIR"))
+	if dir, ok := findLocalModeDir(project); ok {
+		return dir
+	}
+	if project != "" {
+		return project
+	}
+	return start
+}
+
+// disableLocalMode removes every local-mode state file the hook could find
+// from start or CLAUDE_PROJECT_DIR upwards, so no parent directory keeps
+// prompts local after `local off`.
+func disableLocalMode(start string) int {
+	for _, from := range []string{start, strings.TrimSpace(os.Getenv("CLAUDE_PROJECT_DIR"))} {
+		for {
+			dir, ok := findLocalModeDir(from)
+			if !ok {
+				break
+			}
+			if err := os.Remove(localModeStatePath(dir)); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 1
+			}
+		}
+	}
 	return 0
 }

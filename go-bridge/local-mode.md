@@ -23,6 +23,8 @@ tiiny-bridge --cli local-status
 
 `TIINY_LOCAL_MODE=1` temporarily enables the hook without a state file. Expiry is stored in `.tiiny/local-mode`.
 
+The hook and these commands look for `.tiiny/local-mode` in the current directory and then in each parent directory, and then from `CLAUDE_PROJECT_DIR` upwards. The directory that holds it is the project root, also for the read-only tools. So local mode stays on after the session changes into a subdirectory, and `local off` run in a subdirectory removes every state file found that way.
+
 ## Hook behavior
 
 - `local-hook` reads the Claude hook JSON from stdin and posts the prompt to `/router/local-session/<session_id>`.
