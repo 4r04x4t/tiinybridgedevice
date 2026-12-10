@@ -2447,7 +2447,7 @@ func TestTokenSavingsAndCodingAgentSuite(t *testing.T) {
 	}
 	b.tokens.RecordUsageFromBytes([]byte(`{"usage":{"prompt_tokens":400,"completion_tokens":100,"total_tokens":500}}`))
 	b.tokens.RecordSavedTokens(1500)
-	b.tokens.RecordCloudUsage(100, 50)
+	b.tokens.RecordClientCloudUsage("", 100, 50)
 
 	rec := httptest.NewRecorder()
 	b.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stats", nil))

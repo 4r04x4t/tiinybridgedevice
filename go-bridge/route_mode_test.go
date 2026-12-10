@@ -199,7 +199,7 @@ func TestCloudRouteDeniedOverBudget(t *testing.T) {
 		CloudOpenAIUpstream: cloud.URL,
 		CloudOpenAIAPIKey:   "cloud-key",
 	})
-	bridge.tokens.RecordCloudUsage(10, 0)
+	bridge.tokens.RecordClientCloudUsage("", 10, 0)
 	setTestRouteMode(t, bridge, "codex", routeModeCloud)
 
 	rec := routeTestRequest(bridge, http.MethodPost, "/v1/responses", `{}`, "cloud-token")

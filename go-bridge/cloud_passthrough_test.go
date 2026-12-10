@@ -58,7 +58,7 @@ func TestCloudRouteNonCloudPathsStayLocal(t *testing.T) {
 				CloudOpenAIAPIKey:   "cloud-key",
 			})
 			if tc.used > 0 {
-				bridge.tokens.RecordCloudUsage(tc.used, 0)
+				bridge.tokens.RecordClientCloudUsage("", tc.used, 0)
 			}
 			setTestRouteMode(t, bridge, "codex", routeModeCloud)
 

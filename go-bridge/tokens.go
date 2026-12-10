@@ -44,16 +44,6 @@ type TokenStats struct {
 	cloudAlert100             bool
 }
 
-func (s *TokenStats) RecordCloudUsage(inTok, outTok int64) {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	s.resetCloudDayLocked(s.clock())
-	s.addCloudUsageLocked("", inTok, outTok)
-	s.mu.Unlock()
-}
-
 func (s *TokenStats) RecordClientCloudUsage(client string, inTok, outTok int64) {
 	if s == nil {
 		return
