@@ -14,6 +14,11 @@ import (
 
 const componentRepairLimit = 3
 
+// memoryLowWaterKB is the MemAvailable below which the memory component is
+// unhealthy. The 32 MB router has about 25 MB for Linux; 3 MB available
+// (about an eighth) leaves room for a request burst before the OOM killer.
+const memoryLowWaterKB = 3072
+
 type componentHealth struct {
 	Name          string `json:"name"`
 	Healthy       bool   `json:"healthy"`
@@ -144,8 +149,8 @@ func (h *HealthRegistry) definitions() []componentDefinition {
 		{
 			name: "memory",
 			probe: func(context.Context) (bool, string, error) {
-				freeKB := readFreeRAMKB()
-				return freeKB == 0 || freeKB > 2048, fmt.Sprintf("free_kb=%d", freeKB), nil
+				availableKB := readFreeRAMKB()
+				return availableKB == 0 || availableKB >= memoryLowWaterKB, fmt.Sprintf("available_kb=%d", availableKB), nil
 			},
 			repair: func(context.Context) error {
 				debug.FreeOSMemory()

@@ -20,6 +20,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -716,22 +717,36 @@ func detectTailscaleIP() string {
 	return ""
 }
 
+// procMeminfoPath is read for the memory figures; a variable so tests can
+// point it at a fake file.
+var procMeminfoPath = "/proc/meminfo"
+
+// readFreeRAMKB returns the RAM that can still be had, in kB: MemAvailable,
+// or MemFree+Buffers+Cached on a kernel that has no MemAvailable. MemFree
+// alone is not it: the kernel keeps free RAM as page cache, which it gives
+// back on demand. 0 means the figures could not be read.
 func readFreeRAMKB() int64 {
-	raw, err := os.ReadFile("/proc/meminfo")
+	raw, err := os.ReadFile(procMeminfoPath)
 	if err != nil {
 		return 0
 	}
+	fields := map[string]int64{}
 	for _, ln := range strings.Split(string(raw), "\n") {
-		if strings.HasPrefix(ln, "MemAvailable:") || strings.HasPrefix(ln, "MemFree:") {
-			var kb int64
-			for _, f := range strings.Fields(ln) {
-				if _, err := fmt.Sscanf(f, "%d", &kb); err == nil && kb > 0 {
-					return kb
-				}
+		parts := strings.Fields(ln)
+		if len(parts) < 2 {
+			continue
+		}
+		switch name := strings.TrimSuffix(parts[0], ":"); name {
+		case "MemAvailable", "MemFree", "Buffers", "Cached":
+			if kb, err := strconv.ParseInt(parts[1], 10, 64); err == nil && kb >= 0 {
+				fields[name] = kb
 			}
 		}
 	}
-	return 0
+	if available, ok := fields["MemAvailable"]; ok {
+		return available
+	}
+	return fields["MemFree"] + fields["Buffers"] + fields["Cached"]
 }
 
 func lastErrorLogLine() string {
