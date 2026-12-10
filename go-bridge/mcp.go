@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -270,14 +269,6 @@ func mcpToolNeedsAdmin(name string, args map[string]any) bool {
 	return name != "tiiny_webapp_control" && !mcpClientAllowedTools[name]
 }
 
-func (b *Bridge) mcpAdminAuthorized(r *http.Request) bool {
-	if b.cfg.BridgeToken == "" {
-		return false
-	}
-	token := extractClientBearerOrKey(r)
-	return token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(b.cfg.BridgeToken)) == 1
-}
-
 func mcpPermissionDenied(name string) map[string]any {
 	return mcpTextResult("permission_error: admin bridge token is required for MCP tool "+name, true)
 }
@@ -473,7 +464,7 @@ func (b *Bridge) handleMCPHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted) // a notification never gets a reply
 		return
 	}
-	if req.Method == "tools/call" && !b.mcpAdminAuthorized(r) {
+	if req.Method == "tools/call" && !b.callerIsAdmin(r) {
 		name, _ := req.Params["name"].(string)
 		args, _ := req.Params["arguments"].(map[string]any)
 		if mcpToolNeedsAdmin(name, args) {

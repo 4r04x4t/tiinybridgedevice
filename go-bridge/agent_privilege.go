@@ -40,14 +40,12 @@ func withAgentAdmin(ctx context.Context) context.Context {
 }
 
 // markAgentPrivilege records on the request context whether the caller is an
-// admin. With no credentials configured at all the bridge is in open mode,
-// where every route is already unrestricted.
+// admin (see callerIsAdmin) and whether it is pinned to the local route.
 func (b *Bridge) markAgentPrivilege(r *http.Request) {
 	if b.requestWantsLocalEgress(r) {
 		*r = *r.WithContext(withLocalEgress(r.Context()))
 	}
-	openMode := b.cfg.BridgeToken == "" && b.cfg.ClientTokens == "" && b.cfg.KioskToken == ""
-	if !openMode && !b.isAdminRequest(r) {
+	if !b.callerIsAdmin(r) {
 		return
 	}
 	*r = *r.WithContext(withAgentAdmin(r.Context()))

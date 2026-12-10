@@ -330,6 +330,14 @@ func (b *Bridge) isAdminRequest(r *http.Request) bool {
 		subtle.ConstantTimeCompare([]byte(tok), []byte(b.cfg.BridgeToken)) == 1
 }
 
+// callerIsAdmin reports whether the request may use admin-only features, such
+// as admin-only MCP tools and agent tools: it carries the admin bridge token,
+// or the bridge runs in open mode, where every route is already unrestricted.
+// Every such decision goes through here, so that they cannot drift apart.
+func (b *Bridge) callerIsAdmin(r *http.Request) bool {
+	return !b.bridgeAuthConfigured() || b.isAdminRequest(r)
+}
+
 type requestClientNameKey struct{}
 
 func rememberRequestClientName(r *http.Request, name string) {
