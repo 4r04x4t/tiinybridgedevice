@@ -37,7 +37,7 @@ The WebUI does not save every setting: the kiosk token (`BRIDGE_KIOSK_TOKEN`) an
 | `--kiosk-token` | `BRIDGE_KIOSK_TOKEN` | unset | Read-only kiosk credential. |
 | `--responses-mode` | `TIINY_RESPONSES_MODE` | `translate` | Responses API mode: `translate` or `passthrough`. |
 | `--pinned-model` | `TIINY_PINNED_MODEL` | unset | Model retained by the watchdog. |
-| `--pin-interval` | — | `20` | Watchdog interval in seconds. |
+| `--pin-interval` | — | `30` | Watchdog interval in seconds (device probe, discovery and the agent scheduler tick). |
 | `--pin-force-reload` | `TIINY_PIN_FORCE_RELOAD` | `false` | Force `unload_all` then `start` after a failed pinned start. |
 | `--web-tools` | `TIINY_WEB_TOOLS` | `false` | Inject bridge-owned `web_search` and `web_fetch` tools. |
 | `--agent-scheduler` | `TIINY_AGENT_SCHEDULER` | `false` | Run the `schedule:*` and `event:*` triggers of agents. Off by default because every scheduled run takes the single inference slot. `POST /router/settings` with `agent_scheduler` switches it at run time and saves it; the WebUI has no field for it yet. An init script from before this setting does not forward it, so the save answers `persisted: false` until `/etc/init.d/tiiny-bridge` is replaced. |

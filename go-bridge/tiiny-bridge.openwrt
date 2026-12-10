@@ -68,7 +68,7 @@ start_service() {
     procd_set_param command "$PROG" \
         --listen "$LISTEN_ADDR" \
         --device-ip "$TIINY_DEVICE_IP" \
-        --pin-interval 20 \
+        --pin-interval 30 \
         --max-output-tokens "${TIINY_MAX_OUTPUT_TOKENS:-0}" \
         --max-context-chars "${TIINY_MAX_CONTEXT_CHARS:-0}" \
         --debug
