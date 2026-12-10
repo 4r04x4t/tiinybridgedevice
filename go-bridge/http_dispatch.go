@@ -51,7 +51,11 @@ func (b *Bridge) handleBridgeMetadataRoute(w http.ResponseWriter, r *http.Reques
 
 // isLargeUploadPath lists the only routes exempt from the request body cap
 // (--max-body-bytes, 4 MiB by default). It must stay in step with the routes
-// that really stream their body: everything else is read into memory.
+// that really stream their body: everything else is read into memory. The
+// one Host-based exception, the Vault subdomain, is not listed here: its cap
+// is lifted only once the request reaches the Vault dispatch (domains.go,
+// uncapStreamedUpload), so the cap stays on every bridge route whatever the
+// Host says.
 func isLargeUploadPath(path string) bool {
 	return proxyLargeUploadPath(path) ||
 		path == "/router/upload-sysupgrade" ||
@@ -64,7 +68,7 @@ func (b *Bridge) handleBridgePreAuthPolicy(w http.ResponseWriter, r *http.Reques
 		return true
 	}
 	if r.Body != nil && !isLargeUploadPath(r.URL.Path) {
-		r.Body = http.MaxBytesReader(w, r.Body, b.requestBodyCap(r))
+		capRequestBody(w, r, b.requestBodyCap(r))
 	}
 	if isAdminRoute(r.URL.Path) && !isLANOrLoopback(r.RemoteAddr) {
 		recordAudit(r, "admin_wan_block", "denied", r.RemoteAddr)

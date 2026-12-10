@@ -91,7 +91,7 @@ func newProxyPipeline(r *http.Request, targetURL, hostHeader string, isModels bo
 		baseHostHeader: hostHeader,
 		authKind:       "tiiny",
 		isModels:       isModels,
-		isLargeUpload:  proxyLargeUploadPath(r.URL.Path),
+		isLargeUpload:  proxyLargeUploadPath(r.URL.Path) || streamsUploadByContext(r),
 		maxAttempts:    3,
 	}
 	if pipeline.isLargeUpload {

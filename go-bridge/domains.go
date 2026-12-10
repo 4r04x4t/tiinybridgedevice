@@ -62,7 +62,9 @@ func (b *Bridge) tryDispatchByHost(w http.ResponseWriter, r *http.Request, start
 		b.proxyDevice(w, r, "wifi.api.tiiny", r.URL.Path, start)
 		return true
 	case "vault":
-		b.proxyDevice(w, r, "kb.tiiny.local", r.URL.Path, start)
+		// Vault uploads stream like /manage/vault/*: past the body cap and
+		// never read into memory.
+		b.proxyDevice(w, uncapStreamedUpload(r), "kb.tiiny.local", r.URL.Path, start)
 		return true
 	case "connector":
 		b.proxyDevice(w, r, "connector.api.tiiny", r.URL.Path, start)

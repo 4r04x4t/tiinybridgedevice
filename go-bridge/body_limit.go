@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -65,11 +66,54 @@ func bodyTooLargeMessage(limit int64) string {
 	return fmt.Sprintf("request body is larger than the bridge accepts (%d bytes)", limit)
 }
 
+// cappedRequestBody is a client body behind the body cap. It keeps the
+// uncapped body and notes whether anything has read from it yet, so that the
+// one Host-based streamed upload (the Vault subdomain, uncapStreamedUpload)
+// can lift the cap before the first read.
+type cappedRequestBody struct {
+	io.ReadCloser // the http.MaxBytesReader; its Close closes orig
+	orig          io.ReadCloser
+	read          bool
+}
+
+func (body *cappedRequestBody) Read(p []byte) (int, error) {
+	body.read = true
+	return body.ReadCloser.Read(p)
+}
+
+// capRequestBody puts r's body behind the cap. The cap stays in force on
+// every bridge route; only uncapStreamedUpload lifts it.
+func capRequestBody(w http.ResponseWriter, r *http.Request, limit int64) {
+	r.Body = &cappedRequestBody{ReadCloser: http.MaxBytesReader(w, r.Body, limit), orig: r.Body}
+}
+
+type streamedUploadKey struct{}
+
+// uncapStreamedUpload lifts the body cap for a request that has reached the
+// Vault Host dispatch, which streams the body to the device unread like
+// /manage/vault/*. A body that something has already read from keeps its cap.
+// The returned request is marked so that the proxy pipeline streams it.
+func uncapStreamedUpload(r *http.Request) *http.Request {
+	if capped, ok := r.Body.(*cappedRequestBody); ok && !capped.read {
+		r.Body = capped.orig
+	}
+	return r.WithContext(context.WithValue(r.Context(), streamedUploadKey{}, true))
+}
+
+// streamsUploadByContext reports whether uncapStreamedUpload marked r.
+func streamsUploadByContext(r *http.Request) bool {
+	marked, _ := r.Context().Value(streamedUploadKey{}).(bool)
+	return marked
+}
+
 // refuseDeclaredOversizedBody answers 413 at once when the declared body size
 // is already over the cap, so the request does not first wait for the body
-// budget or the inference slot only to be refused afterwards.
+// budget or the inference slot only to be refused afterwards. A request to
+// the Vault Host subdomain is let through: this early check cannot know yet
+// whether a bridge route claims it (then the cap still refuses the body as it
+// is read) or the Vault dispatch streams it.
 func (b *Bridge) refuseDeclaredOversizedBody(w http.ResponseWriter, r *http.Request) bool {
-	if r.Body == nil || isLargeUploadPath(r.URL.Path) {
+	if r.Body == nil || isLargeUploadPath(r.URL.Path) || classifyHostProtocol(r.Host) == "vault" {
 		return false
 	}
 	limit := b.requestBodyCap(r)

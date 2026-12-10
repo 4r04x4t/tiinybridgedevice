@@ -112,7 +112,7 @@ Authentication classes (decided in `go-bridge/main.go` and `go-bridge/http_dispa
   `requests` and `local_tokens` count replies whose `usage` the bridge parsed (the same source as `requests_total` and `total_tokens` in `/stats`, so a cloud reply the Anthropic adapter parses is counted there too); `cloud_input_tokens` / `cloud_output_tokens` are the cloud counters behind `/stats.cloud`; `errors` counts upstream error replies of the proxy and JSON error replies without usage. The remote CLI prints the last N daily buckets as a table with `tiiny-bridge --cli stats --days N` (N = 1..35); `stats` alone still prints `/stats`.
 - **Output Cap (`--max-output-tokens`)**: caps `max_tokens` / `max_output_tokens` on incoming requests when unset or above the configured limit.
 - **Context Trim (`--max-context-chars`)**: when enabled (`> 0`), preserves system/developer instructions and trims oldest conversation turns to stay within the character budget and prevent Tiiny over-context `HTTP 500` errors.
-- **Zero-Buffer Streaming Uploads**: `/v1/files` and `/manage/vault/*` stream request bodies directly to Tiiny without buffering in router RAM.
+- **Zero-Buffer Streaming Uploads**: `/v1/files`, `/manage/vault/*` and the Vault Host subdomain (`vault.*` / `kb.*`) stream request bodies directly to Tiiny without buffering in router RAM. The Vault subdomain lifts the body cap only once a request reaches its Host dispatch; every bridge route keeps the cap whatever the `Host:` header says.
 - **Resource Budget**: [docs/tasks/BUDGET.md](docs/tasks/BUDGET.md) records stripped MIPS size, fake-stream RSS, goroutine recovery, and state bounds; uploads and SSE remain streaming with bounded per-line parsing.
 
 ---
