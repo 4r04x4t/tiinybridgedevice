@@ -571,7 +571,9 @@ func writeOpenWebUIResponse(w http.ResponseWriter, resp *http.Response) {
 		w.Header().Set("Content-Type", contentType)
 	}
 	w.WriteHeader(resp.StatusCode)
-	_, _ = io.Copy(w, resp.Body)
+	// Pull and chat answer with NDJSON progress streams; flush each chunk so
+	// the client sees the headers and every line while Ollama still works.
+	_, _ = copyAndFlush(w, resp.Body)
 }
 
 func (b *Bridge) handleOllamaAPIError(w http.ResponseWriter, r *http.Request, method, path string, body []byte) {
