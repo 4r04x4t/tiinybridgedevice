@@ -3,12 +3,16 @@ import { callBridge, getUserRole, isDuplicateUpdate, setupBridge } from '../lib/
 import { enqueueInference } from '../lib/queue.js';
 import {
   ADMIN_ONLY_TEXT,
+  AGENT_MODEL_ADMIN_ONLY_TEXT,
   adminAllowed,
   commandWord,
   confirmationCommand,
   isAdminRequest,
+  isAgentModel,
   isDangerousCommand,
+  modelCommandArgument,
   normalizeCommand,
+  presetUseName,
   splitMessage,
 } from '../lib/utils.js';
 import { requestServerlessApproval } from '../lib/approval.js';
@@ -73,6 +77,38 @@ async function handleSetup(message, text) {
   await sendReply(chatId, `Bridge URL and token saved.\n${note}`);
 }
 
+// agentCommandRefusal returns the reply for a command that would run an agent
+// with admin privilege, or ''. The Go bot lets such a command run for a user
+// but withholds admin from the agent; tgcloud cannot ask the bridge to do
+// that (POST /router/telegram/command is an admin context), so outside an
+// admin's private chat the command is refused here instead.
+async function agentCommandRefusal(command) {
+  if (commandWord(command) === '/research') return ADMIN_ONLY_TEXT;
+  const model = modelCommandArgument(command);
+  if (model !== null) return isAgentModel(model) ? AGENT_MODEL_ADMIN_ONLY_TEXT : '';
+  const preset = presetUseName(command);
+  if (preset === null) return '';
+  const data = await callBridge('/router/presets');
+  const found = (data?.presets || []).find((p) => p?.name === preset);
+  return found && isAgentModel(found.model) ? AGENT_MODEL_ADMIN_ONLY_TEXT : '';
+}
+
+// forwardCommand runs a bot command on the bridge, after a confirmation for a
+// dangerous one.
+async function forwardCommand(chatId, command, isPrivateAdmin) {
+  const refusal = isPrivateAdmin ? '' : await agentCommandRefusal(command);
+  if (refusal) {
+    await sendReply(chatId, refusal);
+    return;
+  }
+  if (isDangerousCommand(command)) {
+    await requestServerlessApproval(chatId, confirmationCommand(command));
+    return;
+  }
+  const data = await callBridge('/router/telegram/command', 'POST', { chat_id: chatId, text: command });
+  await sendReply(chatId, data.reply || JSON.stringify(data));
+}
+
 export default async function (message, ctx) {
   const userId = message.from?.id;
   const role = await getUserRole(userId);
@@ -135,12 +171,7 @@ export default async function (message, ctx) {
 
     const prompt = text.startsWith('/ask ') ? normalizeCommand(text.slice(5)) : text;
     if (prompt.startsWith('/')) {
-      if (isDangerousCommand(prompt)) {
-        await requestServerlessApproval(chatId, confirmationCommand(prompt));
-        return;
-      }
-      const data = await callBridge('/router/telegram/command', 'POST', { chat_id: chatId, text: prompt });
-      await sendReply(chatId, data.reply || JSON.stringify(data));
+      await forwardCommand(chatId, prompt, adminAllowed(role, userId, chatId));
       return;
     }
 

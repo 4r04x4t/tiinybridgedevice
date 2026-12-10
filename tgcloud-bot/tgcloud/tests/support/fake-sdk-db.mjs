@@ -19,3 +19,5 @@ export function table(name, columns) {
 
 export const eq = (col, value) => ({ key: col.key, value });
 export const desc = (col) => col;
+export const and = (...conditions) => ({ and: conditions });
+export const lte = (col, value) => ({ key: col.key, lte: value });

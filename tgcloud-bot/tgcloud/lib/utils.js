@@ -181,3 +181,27 @@ export function parseBridgeApprovalCallback(raw) {
   if (!match) return null;
   return { action: match[1] === 'cfm' ? 'approve' : 'reject', id: match[2] };
 }
+
+export const AGENT_MODEL_ADMIN_ONLY_TEXT =
+  'Agent models (tiiny-agent:...) can only be selected by a bot admin, in a private chat with the bot.';
+
+// isAgentModel mirrors Go parseTiinyAgentModel: "tiiny-agent" or a model that
+// starts with "tiiny-agent:", trimmed and in any letter case. Such a model runs
+// an agent, and with the admin bridge token tgcloud sends, as an admin.
+export function isAgentModel(model) {
+  const name = goLower(goTrim(model));
+  return name === 'tiiny-agent' || name.startsWith('tiiny-agent:');
+}
+
+// modelCommandArgument returns the model of a normalised "/model <id>"
+// command, or null for any other text.
+export function modelCommandArgument(command) {
+  if (commandWord(command) !== '/model') return null;
+  return goTrim(command.slice('/model'.length));
+}
+
+// presetUseName returns the preset of a normalised "/preset use <name>"
+// command, matched like the Go dispatcher, or null for any other text.
+export function presetUseName(command) {
+  return command.startsWith('/preset use ') ? goTrim(command.slice('/preset use '.length)) : null;
+}
