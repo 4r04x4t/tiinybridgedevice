@@ -73,7 +73,8 @@ func (b *Bridge) newResponsesChatCall(w http.ResponseWriter, r *http.Request, re
 			"model is required: the request names no model and the bridge has no default model")
 		return nil, false
 	}
-	b.setResponsesServedBy(w, r, model)
+	// Smart routing may already have set this same value; Set keeps it single.
+	w.Header().Set("X-Tiiny-Served-By", "local:"+model)
 	targetURL, hostHeader := b.effectiveTarget(b.openaiURL, "/v1/chat/completions", "")
 	call := &responsesChatCall{
 		chatReq:        chatReq,
@@ -88,17 +89,6 @@ func (b *Bridge) newResponsesChatCall(w http.ResponseWriter, r *http.Request, re
 	}
 	call.chatBytes, _ = json.Marshal(chatReq)
 	return call, true
-}
-
-// setResponsesServedBy keeps a served-by header already set by smart routing
-// unless the request names its client explicitly (scoped token or admin
-// X-Tiiny-Client).
-func (b *Bridge) setResponsesServedBy(w http.ResponseWriter, r *http.Request, model string) {
-	_, scopedClient := b.bClientTokenFromReq(r)
-	explicitClientRoute := (b.isAdminRequest(r) && strings.TrimSpace(r.Header.Get("X-Tiiny-Client")) != "") || scopedClient
-	if model != "" && (w.Header().Get("X-Tiiny-Served-By") == "" || explicitClientRoute) {
-		w.Header().Set("X-Tiiny-Served-By", "local:"+model)
-	}
 }
 
 // sendResponsesChatCall returns the final upstream reply (any status). It

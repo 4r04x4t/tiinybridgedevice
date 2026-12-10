@@ -265,6 +265,9 @@ func assertRVCResponse(t *testing.T, rec *httptest.ResponseRecorder, up *rvcUpst
 		if got := rec.Header().Get(name); got != value {
 			t.Errorf("header %s = %q, want %q", name, got, value)
 		}
+		if values := rec.Header().Values(name); len(values) > 1 {
+			t.Errorf("header %s set %d times: %q", name, len(values), values)
+		}
 	}
 	body := rvcNormalise(rec.Body.String(), up.addr())
 	switch {
@@ -805,6 +808,18 @@ func rvcClientCases() []rvcCase {
 				bodies: rvcChatFor("local-coder").bodies},
 			want:  rvcWantHi("local:local-coder"),
 			usage: rvcUsageHi,
+		},
+		{
+			// Smart routing and the handler agree on one served-by value, for a
+			// named client as for an anonymous one.
+			name:     "tiiny-auto with a scoped client token",
+			cfg:      Config{ClientTokens: "codex=client-token", DefaultModel: "big-model", HelperModel: "fast-helper"},
+			header:   map[string]string{"Authorization": "Bearer client-token"},
+			body:     `{"model":"tiiny-auto","input":"Hello"}`,
+			replies:  []rvcReply{{body: rvcReplyHi}},
+			upstream: rvcChatFor("fast-helper"),
+			want:     rvcWantHi("local:fast-helper"),
+			usage:    rvcUsageHi,
 		},
 		{
 			name:     "admin X-Tiiny-Client alias",
