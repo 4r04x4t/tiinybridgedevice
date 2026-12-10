@@ -226,11 +226,10 @@ func (b *Bridge) injectVaultRAGIfRequested(r *http.Request, reqMap map[string]an
 	if strings.TrimSpace(query) == "" {
 		return hasRagKey
 	}
-	ctxText := b.vaultRAGContext(r.Context(), query)
+	ctxText := b.fitVaultRAGContext(r.URL.Path, msgs, b.vaultRAGContext(r.Context(), query))
 	if strings.TrimSpace(ctxText) == "" {
 		return hasRagKey
 	}
-	sysMsg := map[string]any{"role": "system", "content": "Vault KB Context:\n" + ctxText}
-	reqMap["messages"] = append([]any{sysMsg}, msgs...)
+	reqMap["messages"] = append([]any{vaultRAGMessage(ctxText)}, msgs...)
 	return true
 }

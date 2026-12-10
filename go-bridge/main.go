@@ -990,6 +990,11 @@ func (b *Bridge) prepareInferenceMapWithWriter(w http.ResponseWriter, r *http.Re
 	if rewriteModelInMap(reqMap, b.cfg.ModelMap, b.cfg.DefaultModel) {
 		changed = true
 	}
+	// The Vault context goes in before the context guardrail, so that the
+	// trim counts it (fitVaultRAGContext leaves it room).
+	if b.injectVaultRAGIfRequested(r, reqMap) {
+		changed = true
+	}
 	if (b.cfg.MaxOutputTokens > 0 || b.cfg.MaxContextChars > 0) && isGuardrailPath(r.URL.Path) {
 		if b.applyRequestGuardrails(reqMap) {
 			changed = true
@@ -1000,9 +1005,6 @@ func (b *Bridge) prepareInferenceMapWithWriter(w http.ResponseWriter, r *http.Re
 	}
 	if sm := b.resolveSmartModel(w, r, reqMap); sm != "" && sm != reqMap["model"] {
 		reqMap["model"] = sm
-		changed = true
-	}
-	if b.injectVaultRAGIfRequested(r, reqMap) {
 		changed = true
 	}
 	if m, _ := reqMap["model"].(string); strings.TrimSpace(m) != "" {
