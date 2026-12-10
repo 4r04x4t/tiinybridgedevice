@@ -1079,12 +1079,23 @@ func TestResponsesViaChatBodyReadError(t *testing.T) {
 		`{"error":{"code":"http_400","message":"simulated body read failure","type":"invalid_request_error"}}`))
 }
 
+// rvcQemuRefusedErrno matches a refused connect as Go prints it under qemu-user
+// on an x86 or arm host: the host ECONNREFUSED (111), untranslated.
+var rvcQemuRefusedErrno = regexp.MustCompile(`connect: errno 111"`)
+
 func TestResponsesViaChatUpstreamUnreachable(t *testing.T) {
 	up := newRVCUpstream(t)
 	bridge := newRVCBridge(t, up, Config{TiinyAPIKey: rvcDeviceToken})
 	up.server.Close()
 
 	rec := rvcServe(bridge, rvcRequest(`{"model":"test-model","input":"Hello"}`, nil))
+	// qemu-user passes the host errno of a refused connect through untranslated
+	// (111 on x86 where MIPS uses 146), so Go under qemu-mips prints "errno 111"
+	// instead of "connection refused". Treat only that spelling as the same
+	// refusal; any other dial error still fails the exact body check below.
+	body := rvcQemuRefusedErrno.ReplaceAllString(rec.Body.String(), `connect: connection refused"`)
+	rec.Body.Reset()
+	rec.Body.WriteString(body)
 
 	assertRVCResponse(t, rec, up, rvcErrorWant(http.StatusBadGateway,
 		`{"error":{"code":"http_502","message":"Post \"http://UPSTREAM/v1/chat/completions\": dial tcp UPSTREAM: connect: connection refused","type":"server_error"}}`))
