@@ -495,11 +495,19 @@ func rvcInputCases() []rvcCase {
 			usage: rvcUsageHi,
 		},
 		{
-			// Current behaviour: with no input the upstream gets "messages": null.
-			name:     "blank instructions and missing input",
-			body:     `{"model":"test-model","instructions":"   "}`,
+			name:     "blank instructions are ignored",
+			body:     `{"model":"test-model","instructions":"   ","input":"Hello"}`,
 			replies:  []rvcReply{{body: rvcReplyHi}},
-			upstream: rvcWantUpstream{bodies: []string{`{"model":"test-model","messages":null,"stream":false}`}},
+			upstream: rvcWantUpstream{bodies: []string{rvcHelloChat}},
+			want:     rvcWantHi("local:test-model"),
+			usage:    rvcUsageHi,
+		},
+		{
+			// An empty input list is forwarded as an empty list, never as null.
+			name:     "empty input array",
+			body:     `{"model":"test-model","instructions":"You are terse.","input":[]}`,
+			replies:  []rvcReply{{body: rvcReplyHi}},
+			upstream: rvcWantUpstream{bodies: []string{`{"model":"test-model","messages":[{"role":"system","content":"You are terse."}],"stream":false}`}},
 			want:     rvcWantHi("local:test-model"),
 			usage:    rvcUsageHi,
 		},
@@ -600,14 +608,14 @@ func rvcParameterCases() []rvcCase {
 			// max_output_tokens is renamed to max_tokens; a non-boolean stream
 			// counts as false; with no function tools left, tools, tool_choice
 			// and parallel_tool_calls are all omitted (chat rejects them without
-			// tools). Empty choices give a null output list.
+			// tools). Empty choices give an empty output list.
 			name:     "temperature and max_output_tokens passthrough",
 			body:     `{"model":"test-model","input":"Hi","temperature":0.2,"max_output_tokens":256,"stream":"true","tools":[{"type":"web_search"}],"tool_choice":"required","parallel_tool_calls":true}`,
 			replies:  []rvcReply{{body: `{"choices":[]}`}},
 			upstream: rvcWantUpstream{bodies: []string{`{"model":"test-model","messages":[{"role":"user","content":"Hi"}],"stream":false,"temperature":0.2,"max_tokens":256}`}},
 			want: rvcWant{status: http.StatusOK, header: rvcJSONHeader, json: `{
 				"id":"resp_GEN1","object":"response","created_at":0,"status":"completed","model":"test-model",
-				"output":null,"output_text":"",
+				"output":[],"output_text":"",
 				"usage":{"input_tokens":null,"output_tokens":null,"total_tokens":null}}`},
 		},
 		{
@@ -720,16 +728,6 @@ func rvcModelCases() []rvcCase {
 			upstream: rvcChatFor("default-model"),
 			want:     rvcWantHi("local:default-model"),
 			usage:    rvcUsageHi,
-		},
-		{
-			// Current behaviour: the upstream gets "model": null, no served-by
-			// header is set and the reply model falls back to "".
-			name:     "missing model without a default",
-			body:     `{"input":"Hello"}`,
-			replies:  []rvcReply{{body: rvcReplyOK}},
-			upstream: rvcWantUpstream{bodies: []string{`{"model":null,"messages":[{"role":"user","content":"Hello"}],"stream":false}`}},
-			want: rvcWant{status: http.StatusOK, json: fmt.Sprintf(rvcResponseOKFmt, ""),
-				header: map[string]string{"Content-Type": "application/json", "X-Tiiny-Served-By": ""}},
 		},
 		{
 			name:     "helper keyword selects the helper model",
@@ -935,6 +933,32 @@ func rvcErrorCases() []rvcCase {
 			body: `{"model":`,
 			want: rvcErrorWant(http.StatusBadRequest, "",
 				`{"error":{"code":"http_400","message":"Invalid JSON: unexpected end of JSON input","type":"invalid_request_error"}}`),
+		},
+		{
+			// Requests the bridge cannot translate are rejected before anything
+			// is sent upstream.
+			name: "missing input",
+			body: `{"model":"test-model","instructions":"You are terse."}`,
+			want: rvcErrorWant(http.StatusBadRequest, "",
+				`{"error":{"code":"missing_input","message":"input is required","type":"invalid_request_error"}}`+"\n"),
+		},
+		{
+			name: "null input",
+			body: `{"model":"test-model","input":null}`,
+			want: rvcErrorWant(http.StatusBadRequest, "",
+				`{"error":{"code":"missing_input","message":"input is required","type":"invalid_request_error"}}`+"\n"),
+		},
+		{
+			name: "input of the wrong type",
+			body: `{"model":"test-model","input":42}`,
+			want: rvcErrorWant(http.StatusBadRequest, "",
+				`{"error":{"code":"invalid_input","message":"input must be a string or an array of input items","type":"invalid_request_error"}}`+"\n"),
+		},
+		{
+			name: "missing model without a default model",
+			body: `{"input":"Hello"}`,
+			want: rvcErrorWant(http.StatusBadRequest, "",
+				`{"error":{"code":"missing_model","message":"model is required: the request names no model and the bridge has no default model","type":"invalid_request_error"}}`+"\n"),
 		},
 		{
 			// An upstream error already in OpenAI shape is relayed byte for byte.

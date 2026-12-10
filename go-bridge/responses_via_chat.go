@@ -42,13 +42,37 @@ func readResponsesRequest(w http.ResponseWriter, r *http.Request) (map[string]an
 		writeProxyNormalizedError(w, http.StatusBadRequest, "Invalid JSON: "+err.Error())
 		return nil, false
 	}
+	if !validateResponsesInput(w, reqMap) {
+		return nil, false
+	}
 	return reqMap, true
 }
 
-func (b *Bridge) newResponsesChatCall(w http.ResponseWriter, r *http.Request, reqMap map[string]any) *responsesChatCall {
+// validateResponsesInput rejects requests whose input cannot become chat
+// messages; forwarding them would only produce an opaque upstream error.
+func validateResponsesInput(w http.ResponseWriter, reqMap map[string]any) bool {
+	switch reqMap["input"].(type) {
+	case string, []any:
+		return true
+	case nil:
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "missing_input", "input is required")
+	default:
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_input", "input must be a string or an array of input items")
+	}
+	return false
+}
+
+// newResponsesChatCall translates the request and resolves its model and
+// upstream. It returns false, with a 400 written, when no model results.
+func (b *Bridge) newResponsesChatCall(w http.ResponseWriter, r *http.Request, reqMap map[string]any) (*responsesChatCall, bool) {
 	chatReq := responsesToChatRequest(reqMap)
 	b.prepareInferenceMapWithWriter(w, r, chatReq)
 	model, _ := chatReq["model"].(string)
+	if model == "" {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "missing_model",
+			"model is required: the request names no model and the bridge has no default model")
+		return nil, false
+	}
 	b.setResponsesServedBy(w, r, model)
 	targetURL, hostHeader := b.effectiveTarget(b.openaiURL, "/v1/chat/completions", "")
 	call := &responsesChatCall{
@@ -59,13 +83,11 @@ func (b *Bridge) newResponsesChatCall(w http.ResponseWriter, r *http.Request, re
 		baseHostHeader: hostHeader,
 		authKind:       "tiiny",
 	}
-	if model != "" {
-		if routedURL, routedHost, routedAuth := b.resolveInferenceTarget(model, "/v1/responses"); routedURL != "" {
-			call.targetURL, call.hostHeader, call.authKind = routedURL, routedHost, routedAuth
-		}
+	if routedURL, routedHost, routedAuth := b.resolveInferenceTarget(model, "/v1/responses"); routedURL != "" {
+		call.targetURL, call.hostHeader, call.authKind = routedURL, routedHost, routedAuth
 	}
 	call.chatBytes, _ = json.Marshal(chatReq)
-	return call
+	return call, true
 }
 
 // setResponsesServedBy keeps a served-by header already set by smart routing
@@ -445,7 +467,7 @@ func (s *responsesStream) sendToolCallDone(st *responsesStreamToolCall) map[stri
 // shared request helpers (smart routing, context trimming, vault RAG) expect
 // from a decoded chat request.
 func responsesInputMessages(req map[string]any) []any {
-	var messages []any
+	messages := []any{} // never nil: a nil slice would be sent as JSON null
 	if inst, ok := req["instructions"].(string); ok && strings.TrimSpace(inst) != "" {
 		messages = append(messages, map[string]any{"role": "system", "content": inst})
 	}

@@ -1104,7 +1104,10 @@ func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, 
 	defer release()
 	b.ensureAuthFromRequest(r.Context(), r)
 
-	call := b.newResponsesChatCall(w, r, reqMap)
+	call, ok := b.newResponsesChatCall(w, r, reqMap)
+	if !ok {
+		return
+	}
 	resp, ok := b.sendResponsesChatCall(w, r, call, start)
 	if !ok {
 		return
@@ -1153,7 +1156,7 @@ func chatToResponsesResponse(chatResp map[string]any, fallbackModel string) map[
 	respID := randID("resp")
 	msgID := randID("msg")
 
-	var output []any
+	output := []any{} // never nil: clients iterate over it
 	if text != "" {
 		output = append(output, map[string]any{
 			"id":     msgID,
