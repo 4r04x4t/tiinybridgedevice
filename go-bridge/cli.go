@@ -305,7 +305,7 @@ func tomlBasicStringEnd(s string) int {
 func printCLIHelp() {
 	fmt.Println(`tiiny-bridge --cli --url http://192.168.1.1:11435 [--token <tok>] <command> [args]
 Commands:
-  health | doctor | about | donate | status | npu | stats | logs [filter]
+  health | doctor | about | donate | status | npu | stats [--days N] | logs [filter]
   models | load <id> | unload <id> | unload-all
   hf-models | hf-pull [--skip-preflight] <hf.co/owner/repo[:quant]> | hf-del <id>
   ask <model> <prompt...> | modeltest <suite> <m1,m2>

@@ -39,7 +39,7 @@ func cliInspectionCommands(baseURL, token string) map[string]cliCommand {
 		"donate":    cliStaticCommand(http.MethodGet, "/router/about", nil),
 		"status":    cliStaticCommand(http.MethodGet, "/api/v1/sys/status", nil),
 		"npu":       cliStaticCommand(http.MethodGet, "/api/v1/npu/status", nil),
-		"stats":     cliStaticCommand(http.MethodGet, "/stats", nil),
+		"stats":     {usage: cliStatsUsage, run: runCLIStats},
 		"models":    cliStaticCommand(http.MethodGet, "/api/v1/models", nil),
 		"modeltest": cliRequiredCommand("modeltest <smoke|multilingual|coding|reasoning> <model1,model2,...>", 2, runCLIModelTest),
 		"logs": {
