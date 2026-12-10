@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -302,9 +303,15 @@ func (b *Bridge) SetPinnedModel(model string) {
 	}
 }
 
+// Pauses used while swapping models; variables so tests can shorten them.
+var (
+	modelSwapPause    = 2 * time.Second
+	modelPollInterval = 1500 * time.Millisecond
+)
+
 func (b *Bridge) ensureModelRunning(ctx context.Context, model string) {
 	model = strings.TrimSpace(model)
-	if model == "" {
+	if model == "" || !isSafeDeviceModelName(model) {
 		return
 	}
 	b.state.modelMu.Lock()
@@ -322,10 +329,16 @@ func (b *Bridge) ensureModelRunning(ctx context.Context, model string) {
 	log.Printf("[autoload] model %q not running; starting on Tiiny...", model)
 	startPath := fmt.Sprintf("/api/v1/models/%s/start", model)
 	sCode, _, sErr := b.callDevice(ctx, base, http.MethodPost, startPath, base.Host, []byte("{}"))
+	if (sErr != nil || sCode >= 400) && !b.deviceHasModel(ctx, base, model) {
+		// Not installed (a typo, or a model that only exists elsewhere): leave
+		// the running models alone and let the request fail on its own.
+		log.Printf("[autoload] model %q is not installed on the device; not unloading other models", model)
+		return
+	}
 	if sErr != nil || sCode >= 400 {
 		log.Printf("[autoload] start failed (http=%d err=%v); swapping via unload_all -> start...", sCode, sErr)
 		_, _, _ = b.callDevice(ctx, base, http.MethodPost, "/api/v1/models/unload_all", base.Host, []byte("{}"))
-		time.Sleep(2 * time.Second)
+		time.Sleep(modelSwapPause)
 		_, _, _ = b.callDevice(ctx, base, http.MethodPost, startPath, base.Host, []byte("{}"))
 	}
 
@@ -334,7 +347,7 @@ func (b *Bridge) ensureModelRunning(ctx context.Context, model string) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(1500 * time.Millisecond):
+		case <-time.After(modelPollInterval):
 		}
 		c, r, e := b.callDevice(ctx, base, http.MethodGet, "/api/v1/models/running", base.Host, nil)
 		if e == nil && c < 400 && isModelRunning(r, model) {
@@ -515,4 +528,55 @@ func (b *Bridge) pickInstalledModelByType(ctx context.Context, typeKeywords ...s
 		}
 	}
 	return fallback
+}
+
+// isSafeDeviceModelName rejects names that would change the device URL they
+// are placed in ("/api/v1/models/<name>/start").
+func isSafeDeviceModelName(model string) bool {
+	if strings.ContainsAny(model, "?#%\\ \t\r\n") {
+		return false
+	}
+	for _, segment := range strings.Split(model, "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+// deviceHasModel reports whether the device lists the model as installed. If
+// the list cannot be read the answer is false, so nothing gets unloaded on a
+// guess.
+func (b *Bridge) deviceHasModel(ctx context.Context, base *url.URL, model string) bool {
+	code, raw, err := b.callDevice(ctx, base, http.MethodGet, "/api/v1/models", base.Host, nil)
+	if err != nil || code >= 400 {
+		return false
+	}
+	var parsed any
+	if json.Unmarshal(raw, &parsed) != nil {
+		return bytes.Contains(raw, []byte(model))
+	}
+	return jsonHasString(parsed, model)
+}
+
+// jsonHasString reports whether any string value in a decoded JSON document
+// equals target (decoding also undoes escapes such as "\/").
+func jsonHasString(value any, target string) bool {
+	switch typed := value.(type) {
+	case string:
+		return typed == target
+	case []any:
+		for _, item := range typed {
+			if jsonHasString(item, target) {
+				return true
+			}
+		}
+	case map[string]any:
+		for _, item := range typed {
+			if jsonHasString(item, target) {
+				return true
+			}
+		}
+	}
+	return false
 }

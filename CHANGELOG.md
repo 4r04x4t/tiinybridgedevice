@@ -70,6 +70,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added read-only router firewall check [preflight.sh](scripts/preflight.sh) (`G-BLOCK 7`) and removed Python from all scripts (`G-BLOCK 8`).
 
 ### Fixed
+- A request for a model that is not installed on the device (for example a typo) no longer unloads every running model and waits two minutes; models are only swapped for a model the device lists. Model names that would alter the device URL are never used to start a model.
 - Calls to the device control plane read at most 4 MiB and time out after 5 minutes when the caller has no deadline; a device that stalled after sending its headers could block the monitor loop (failover, pinned model, idle unload) forever.
 - The proxy no longer reads whole upstream replies into memory: audio, image and file replies are streamed to the client, JSON replies above 4 MiB are passed through unchanged instead of being buffered for normalisation, and upstream error bodies are read up to 256 KiB.
 - Firmware uploads are streamed straight to the flash image file: the old code spooled the whole upload into extra temp files in `/tmp` (RAM on the router) before checking its size and never removed them. A partial or rejected image is removed, the image is removed if the flash command fails, and a second upload while a flash is running is refused with `flash_in_progress`.
