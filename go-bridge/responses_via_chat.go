@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -341,8 +342,8 @@ func (b *Bridge) pumpResponsesStream(r *http.Request, stream *responsesStream, b
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		b.tokens.RecordStreamLineUsage(clientName, []byte(line))
+		line := bytes.TrimSpace(scanner.Bytes()) // valid until the next Scan
+		b.tokens.RecordStreamLineUsage(clientName, line)
 		if !stream.handleLine(line) {
 			return "", nil
 		}
@@ -473,7 +474,8 @@ type responsesStream struct {
 	toolCalls map[int]*responsesStreamToolCall // by upstream tool call index
 	items     []responsesStreamItem            // by output_index
 	usage     map[string]any
-	finished  bool // the upstream sent a finish reason or [DONE]
+	finished  bool   // the upstream sent a finish reason or [DONE]
+	out       []byte // reused event buffer
 }
 
 // newResponsesStream commits the 200 SSE response; errors can no longer be
@@ -499,7 +501,43 @@ func (s *responsesStream) send(event string, data map[string]any) {
 	data["sequence_number"] = s.sequence
 	s.sequence++
 	payload, _ := json.Marshal(data)
-	_, _ = fmt.Fprintf(s.w, "event: %s\ndata: %s\n\n", event, payload)
+	s.writeEvent(event, payload)
+}
+
+// responsesTextDelta and responsesArgumentsDelta are the per-token events.
+// Their fields are in the sorted key order json.Marshal gives a map, so they
+// encode to the same bytes as send did, without a map per token.
+type responsesTextDelta struct {
+	ContentIndex   int    `json:"content_index"`
+	Delta          string `json:"delta"`
+	ItemID         string `json:"item_id"`
+	OutputIndex    int    `json:"output_index"`
+	SequenceNumber int    `json:"sequence_number"`
+	Type           string `json:"type"`
+}
+
+type responsesArgumentsDelta struct {
+	Delta          string `json:"delta"`
+	ItemID         string `json:"item_id"`
+	OutputIndex    int    `json:"output_index"`
+	SequenceNumber int    `json:"sequence_number"`
+	Type           string `json:"type"`
+}
+
+// nextSequence returns the sequence_number of the next event.
+func (s *responsesStream) nextSequence() int {
+	s.sequence++
+	return s.sequence - 1
+}
+
+// writeEvent writes "event: X\ndata: payload\n\n" in one Write and flushes.
+func (s *responsesStream) writeEvent(event string, payload []byte) {
+	s.out = append(s.out[:0], "event: "...)
+	s.out = append(s.out, event...)
+	s.out = append(s.out, "\ndata: "...)
+	s.out = append(s.out, payload...)
+	s.out = append(s.out, "\n\n"...)
+	_, _ = s.w.Write(s.out)
 	if s.flusher != nil {
 		s.flusher.Flush()
 	}
@@ -521,34 +559,88 @@ func (s *responsesStream) sendOpening() {
 	s.send("response.in_progress", map[string]any{"response": s.response("in_progress", []any{})})
 }
 
+// chatStreamChunk is the part of a chat-completions stream chunk the adapter
+// reads. The loosely typed fields stay raw and are used only when they hold
+// the expected JSON type, so an odd upstream shape is ignored field by field
+// as with a generic map, without decoding the whole chunk into one.
+type chatStreamChunk struct {
+	Usage   json.RawMessage    `json:"usage"`
+	Choices []chatStreamChoice `json:"choices"`
+}
+
+type chatStreamChoice struct {
+	FinishReason json.RawMessage `json:"finish_reason"`
+	Delta        chatStreamDelta `json:"delta"`
+}
+
+type chatStreamDelta struct {
+	Content   json.RawMessage   `json:"content"`
+	ToolCalls []json.RawMessage `json:"tool_calls"` // decoded one by one: rare
+}
+
+type chatStreamToolCall struct {
+	Index    json.RawMessage `json:"index"`
+	ID       json.RawMessage `json:"id"`
+	Function struct {
+		Name      json.RawMessage `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	} `json:"function"`
+}
+
+// rawJSONString returns raw as a string when it is a JSON string, else "".
+func rawJSONString(raw json.RawMessage) string {
+	if len(raw) == 0 || raw[0] != '"' {
+		return ""
+	}
+	var s string
+	_ = json.Unmarshal(raw, &s)
+	return s
+}
+
+// decodeChatStreamChunk decodes one data payload. A field of an unexpected
+// type is left empty and the rest is still used; only a payload that is not
+// JSON at all is skipped.
+func decodeChatStreamChunk(data []byte) (chatStreamChunk, bool) {
+	var chunk chatStreamChunk
+	if err := json.Unmarshal(data, &chunk); err != nil {
+		var typeErr *json.UnmarshalTypeError
+		if !errors.As(err, &typeErr) {
+			return chunk, false
+		}
+	}
+	return chunk, true
+}
+
 // handleLine consumes one upstream SSE line. It returns false at [DONE];
 // lines that are not a usable data chunk are skipped. A finish reason or
 // [DONE] marks the reply as complete.
-func (s *responsesStream) handleLine(line string) bool {
-	if !strings.HasPrefix(line, "data:") {
+func (s *responsesStream) handleLine(line []byte) bool {
+	if !bytes.HasPrefix(line, []byte("data:")) {
 		return true
 	}
-	dataStr := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-	if dataStr == "[DONE]" {
+	data := bytes.TrimSpace(line[len("data:"):])
+	if string(data) == "[DONE]" {
 		s.finished = true
 		return false
 	}
-	var chunk map[string]any
-	if err := json.Unmarshal([]byte(dataStr), &chunk); err != nil {
+	chunk, ok := decodeChatStreamChunk(data)
+	if !ok {
 		return true
 	}
-	if usage := responsesStreamUsage(mapFromAny(chunk["usage"])); usage != nil {
-		s.usage = usage
+	if len(chunk.Usage) > 0 && chunk.Usage[0] == '{' {
+		var usage map[string]any // once per stream
+		_ = json.Unmarshal(chunk.Usage, &usage)
+		if converted := responsesStreamUsage(usage); converted != nil {
+			s.usage = converted
+		}
 	}
-	choices, _ := chunk["choices"].([]any)
-	if len(choices) == 0 {
+	if len(chunk.Choices) == 0 {
 		return true
 	}
-	c0, _ := choices[0].(map[string]any)
-	if reason, _ := c0["finish_reason"].(string); reason != "" {
+	if rawJSONString(chunk.Choices[0].FinishReason) != "" {
 		s.finished = true
 	}
-	s.handleDelta(mapFromAny(c0["delta"]))
+	s.handleDelta(chunk.Choices[0].Delta)
 	return true
 }
 
@@ -557,15 +649,17 @@ func mapFromAny(value any) map[string]any {
 	return m
 }
 
-func (s *responsesStream) handleDelta(delta map[string]any) {
-	if textDelta, ok := delta["content"].(string); ok && textDelta != "" {
+func (s *responsesStream) handleDelta(delta chatStreamDelta) {
+	if textDelta := rawJSONString(delta.Content); textDelta != "" {
 		s.handleTextDelta(textDelta)
 	}
-	toolCalls, _ := delta["tool_calls"].([]any)
-	for _, rawToolCall := range toolCalls {
-		if toolCall, ok := rawToolCall.(map[string]any); ok {
-			s.handleToolCallDelta(toolCall)
+	for _, raw := range delta.ToolCalls {
+		if len(raw) == 0 || raw[0] != '{' {
+			continue
 		}
+		var toolCall chatStreamToolCall
+		_ = json.Unmarshal(raw, &toolCall)
+		s.handleToolCallDelta(toolCall)
 	}
 }
 
@@ -574,12 +668,10 @@ func (s *responsesStream) handleTextDelta(textDelta string) {
 		s.openMessage()
 	}
 	s.message.text.WriteString(textDelta)
-	s.send("response.output_text.delta", map[string]any{
-		"item_id":       s.message.itemID,
-		"output_index":  s.message.outIdx,
-		"content_index": 0,
-		"delta":         textDelta,
-	})
+	const event = "response.output_text.delta"
+	payload, _ := json.Marshal(responsesTextDelta{Delta: textDelta, ItemID: s.message.itemID,
+		OutputIndex: s.message.outIdx, SequenceNumber: s.nextSequence(), Type: event})
+	s.writeEvent(event, payload)
 }
 
 func (s *responsesStream) openMessage() {
@@ -617,32 +709,33 @@ func (msg *responsesStreamMessage) close(s *responsesStream) map[string]any {
 	return item
 }
 
-func (s *responsesStream) handleToolCallDelta(toolCall map[string]any) {
-	idx := intFromAnyClamped(toolCall["index"])
+func (s *responsesStream) handleToolCallDelta(toolCall chatStreamToolCall) {
+	var index any // decoded as a generic value to keep intFromAnyClamped's rules
+	if len(toolCall.Index) > 0 {
+		_ = json.Unmarshal(toolCall.Index, &index)
+	}
+	idx := intFromAnyClamped(index)
 	st, exists := s.toolCalls[idx]
 	if !exists {
 		st = s.openToolCall(idx, toolCall)
 	}
-	fn, _ := toolCall["function"].(map[string]any)
-	argDelta, _ := fn["arguments"].(string)
+	argDelta := rawJSONString(toolCall.Function.Arguments)
 	if argDelta == "" {
 		return
 	}
 	st.args.WriteString(argDelta)
-	s.send("response.function_call_arguments.delta", map[string]any{
-		"item_id":      st.itemID,
-		"output_index": st.outIdx,
-		"delta":        argDelta,
-	})
+	const event = "response.function_call_arguments.delta"
+	payload, _ := json.Marshal(responsesArgumentsDelta{Delta: argDelta, ItemID: st.itemID,
+		OutputIndex: st.outIdx, SequenceNumber: s.nextSequence(), Type: event})
+	s.writeEvent(event, payload)
 }
 
-func (s *responsesStream) openToolCall(idx int, toolCall map[string]any) *responsesStreamToolCall {
-	callID, _ := toolCall["id"].(string)
+func (s *responsesStream) openToolCall(idx int, toolCall chatStreamToolCall) *responsesStreamToolCall {
+	callID := rawJSONString(toolCall.ID)
 	if callID == "" {
 		callID = randID("call")
 	}
-	fn, _ := toolCall["function"].(map[string]any)
-	fnName, _ := fn["name"].(string)
+	fnName := rawJSONString(toolCall.Function.Name)
 	st := &responsesStreamToolCall{outIdx: len(s.items), itemID: randID("fc"), callID: callID, name: fnName}
 	s.toolCalls[idx] = st
 	s.items = append(s.items, st)
@@ -682,7 +775,11 @@ func (s *responsesStream) handleChatMessage(msg map[string]any) {
 			"function": map[string]any{"name": fn["name"], "arguments": chatToolCallArguments(fn["arguments"])},
 		})
 	}
-	s.handleDelta(map[string]any{"content": msg["content"], "tool_calls": deltas})
+	// Once per reply: re-encode the delta so it takes the streamed path.
+	raw, _ := json.Marshal(map[string]any{"content": msg["content"], "tool_calls": deltas})
+	var delta chatStreamDelta
+	_ = json.Unmarshal(raw, &delta)
+	s.handleDelta(delta)
 }
 
 // sendFailed ends a stream whose upstream was cut short. Open items are not

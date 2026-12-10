@@ -248,9 +248,13 @@ func (r *cloudUsageLineRecorder) Write(p []byte) (int, error) {
 }
 
 func (r *cloudUsageLineRecorder) consumeLine() {
-	inTok, outTok, ok := parseCloudUsage(r.line)
-	if r.truncated {
+	var inTok, outTok int64
+	ok := false
+	switch {
+	case r.truncated: // a cut line is not JSON; only its tail can hold the usage
 		inTok, outTok, ok = parseCloudUsageTail(r.line)
+	case bytes.Contains(r.line, []byte("usage")): // most stream lines carry none
+		inTok, outTok, ok = parseCloudUsage(r.line)
 	}
 	if ok {
 		r.found = true

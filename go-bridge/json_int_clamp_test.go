@@ -94,7 +94,7 @@ func TestAgentChatMaxTokensBeyondInt32Clamps(t *testing.T) {
 // A tool-call index of 2^32 must not wrap to 0 and merge into tool call 0.
 func TestResponsesStreamToolCallIndexBeyondInt32StaysSeparate(t *testing.T) {
 	s := newResponsesStream(httptest.NewRecorder(), "m")
-	var first, second map[string]any
+	var first, second chatStreamToolCall
 	_ = json.Unmarshal([]byte(`{"index":0,"id":"call_a","function":{"name":"a","arguments":"A"}}`), &first)
 	_ = json.Unmarshal([]byte(`{"index":4294967296,"id":"call_b","function":{"name":"b","arguments":"B"}}`), &second)
 	s.handleToolCallDelta(first)
