@@ -25,6 +25,7 @@ type AgentJob struct {
 	Result      string             `json:"result,omitempty"`
 	Error       string             `json:"error,omitempty"`
 	UpdatedAt   string             `json:"updated_at"`
+	Egress      string             `json:"egress,omitempty"` // "local" when the creator was local-only
 	Steps       []AgentStep        `json:"steps,omitempty"`
 	mu          sync.Mutex         `json:"-"`
 	cancel      context.CancelFunc `json:"-"`
@@ -87,7 +88,7 @@ func toolNeedsApproval(def AgentDefinition, tool string) bool {
 	return false
 }
 
-func (b *Bridge) startDurableAgentJob(agentName, task, model string) *AgentJob {
+func (b *Bridge) startDurableAgentJob(ctx context.Context, agentName, task, model string) *AgentJob {
 	if b.agents == nil {
 		b.agents = newAgentStore()
 	}
@@ -97,6 +98,9 @@ func (b *Bridge) startDurableAgentJob(agentName, task, model string) *AgentJob {
 		Task:   task,
 		Model:  model,
 		Status: "queued",
+	}
+	if hasLocalEgress(ctx) {
+		j.Egress = "local"
 	}
 	agentJobsMu.Lock()
 	agentJobsMap[j.ID] = j
@@ -122,6 +126,9 @@ func (b *Bridge) executeDurableAgentJob(j *AgentJob, approvedPending bool) {
 	// Jobs are created through the admin-only job route. Tools listed in the
 	// agent's approvals stay blocked until an admin approves the job.
 	ctx = withAgentPrivilege(ctx, agentPrivilege{admin: true, approved: approvedPending})
+	if j.Egress == "local" {
+		ctx = withLocalEgress(ctx) // the creating request was local-only
+	}
 	def, ok := b.agents.Get(j.Agent)
 	if !ok {
 		def = AgentDefinition{Name: j.Agent, MaxSteps: defaultAgentSteps, Egress: "local"}
@@ -193,7 +200,7 @@ func (b *Bridge) handleRouterAgentJobs(w http.ResponseWriter, r *http.Request, r
 			if req.Agent == "" {
 				req.Agent = "web"
 			}
-			j := b.startDurableAgentJob(req.Agent, req.Task, req.Model)
+			j := b.startDurableAgentJob(r.Context(), req.Agent, req.Task, req.Model)
 			writeJSON(w, http.StatusAccepted, j)
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)

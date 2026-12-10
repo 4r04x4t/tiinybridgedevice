@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/http"
+	"strings"
 )
 
 // agentPrivilege travels in the context of an agent run and is checked at
@@ -42,6 +43,9 @@ func withAgentAdmin(ctx context.Context) context.Context {
 // admin. With no credentials configured at all the bridge is in open mode,
 // where every route is already unrestricted.
 func (b *Bridge) markAgentPrivilege(r *http.Request) {
+	if b.requestWantsLocalEgress(r) {
+		*r = *r.WithContext(withLocalEgress(r.Context()))
+	}
 	openMode := b.cfg.BridgeToken == "" && b.cfg.ClientTokens == "" && b.cfg.KioskToken == ""
 	if !openMode && !b.isAdminRequest(r) {
 		return
@@ -60,4 +64,40 @@ func agentToolDenial(ctx context.Context, def AgentDefinition, name string, args
 		return "approval_required: this tool only runs inside a durable job that an admin approved"
 	}
 	return ""
+}
+
+type agentEgressKey struct{}
+
+// withLocalEgress marks a run, and every run nested in it, as local-only: no
+// tool may reach the network, whatever the nested agent's own policy says.
+func withLocalEgress(ctx context.Context) context.Context {
+	return context.WithValue(ctx, agentEgressKey{}, true)
+}
+
+func hasLocalEgress(ctx context.Context) bool {
+	local, _ := ctx.Value(agentEgressKey{}).(bool)
+	return local
+}
+
+// requestWantsLocalEgress reports whether the request is pinned to the local
+// route: by its own X-EGRESS header or by the client's route mode. It is read
+// at authentication time because the agent routes (/mcp, /a2a, /router/agents)
+// are dispatched before enforceLocalEgress sets that header.
+func (b *Bridge) requestWantsLocalEgress(r *http.Request) bool {
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-EGRESS")), "local") {
+		return true
+	}
+	return b.routes != nil && b.routes.Get(b.clientTokenName(r)).Mode == routeModeLocal
+}
+
+// agentEgressTools are the agent tools that reach the network.
+var agentEgressTools = map[string]bool{"web_search": true, "web_fetch": true, "http_request": true}
+
+// effectiveEgress is the strictest of the global --offline mode, the policy
+// of the request or parent run carried in ctx, and the agent's own setting.
+func (b *Bridge) effectiveEgress(ctx context.Context, def AgentDefinition) string {
+	if b.cfg.OfflineMode || hasLocalEgress(ctx) || strings.EqualFold(def.Egress, "local") {
+		return "local"
+	}
+	return def.Egress
 }

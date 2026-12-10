@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -29,7 +30,7 @@ func (b *Bridge) handleRouterAgentTriggerRun(w http.ResponseWriter, r *http.Requ
 		req.Task = "Run triggered task"
 	}
 	if req.Async {
-		j := b.startDurableAgentJob(name, req.Task, req.Model)
+		j := b.startDurableAgentJob(r.Context(), name, req.Task, req.Model)
 		writeJSON(w, http.StatusAccepted, j)
 		return
 	}
@@ -45,7 +46,7 @@ func (b *Bridge) emitBridgeEvent(event, detail string) []*AgentJob {
 	for _, def := range b.agents.List() {
 		for _, trig := range def.Triggers {
 			if strings.EqualFold(strings.TrimSpace(trig), needle) {
-				j := b.startDurableAgentJob(def.Name, "Event "+event+": "+detail, "")
+				j := b.startDurableAgentJob(context.Background(), def.Name, "Event "+event+": "+detail, "")
 				started = append(started, j)
 				break
 			}
@@ -63,9 +64,9 @@ func (b *Bridge) runScheduledAgentTick(now time.Time) []*AgentJob {
 		for _, trig := range def.Triggers {
 			t := strings.TrimSpace(trig)
 			if t == "schedule:hourly" && now.Minute() == 0 {
-				started = append(started, b.startDurableAgentJob(def.Name, "Scheduled hourly run", ""))
+				started = append(started, b.startDurableAgentJob(context.Background(), def.Name, "Scheduled hourly run", ""))
 			} else if t == "schedule:daily:"+hhmm {
-				started = append(started, b.startDurableAgentJob(def.Name, "Scheduled daily run", ""))
+				started = append(started, b.startDurableAgentJob(context.Background(), def.Name, "Scheduled daily run", ""))
 			}
 		}
 	}

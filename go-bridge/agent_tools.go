@@ -48,7 +48,7 @@ func listExternalMCP() []ExternalMCPServer {
 }
 
 func executeAgentHTTPTool(ctx context.Context, def AgentDefinition, argsJSON string) string {
-	if strings.EqualFold(def.Egress, "local") {
+	if hasLocalEgress(ctx) || strings.EqualFold(def.Egress, "local") {
 		return "error: http_request blocked by egress=local policy"
 	}
 	var args struct {
@@ -70,18 +70,11 @@ func executeAgentHTTPTool(ctx context.Context, def AgentDefinition, argsJSON str
 	if err != nil {
 		return "error: " + err.Error()
 	}
-	allowedHost := false
 	host := strings.ToLower(u.Hostname())
-	for _, h := range def.HTTPHosts {
-		if strings.EqualFold(strings.TrimSpace(h), host) {
-			allowedHost = true
-			break
-		}
-	}
-	if !allowedHost {
+	if !agentHTTPHostAllowed(def, host) {
 		return fmt.Sprintf("error: host %q is not in agent http_hosts allowlist", host)
 	}
-	client := newSafePublicHTTPClient(20*time.Second, false)
+	client := agentHTTPClientFor(host)
 	var bodyReader io.Reader
 	if method == http.MethodPost && args.Body != "" {
 		bodyReader = bytes.NewBufferString(args.Body)
@@ -127,4 +120,21 @@ func executePCRunnerCommand(ctx context.Context, allowDir string, allowCmds []st
 		out = out[:16*1024]
 	}
 	return string(out), err
+}
+
+func agentHTTPHostAllowed(def AgentDefinition, host string) bool {
+	for _, allowed := range def.HTTPHosts {
+		if strings.EqualFold(strings.TrimSpace(allowed), host) {
+			return true
+		}
+	}
+	return false
+}
+
+// agentHTTPClientFor builds the client of one http_request call. It is pinned
+// to the allowlisted host of the first URL, so a redirect cannot carry the
+// request to a host outside the agent's http_hosts. Tests replace it to avoid
+// the public network.
+var agentHTTPClientFor = func(host string) *http.Client {
+	return newPinnedHostHTTPClient(20*time.Second, host, false)
 }

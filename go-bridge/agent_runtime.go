@@ -362,7 +362,7 @@ func (b *Bridge) agentToolAllowed(def AgentDefinition, toolName string) bool {
 	if len(def.Tools) == 0 {
 		return false // default-deny (U10)
 	}
-	if strings.EqualFold(def.Egress, "local") && (toolName == "web_search" || toolName == "web_fetch" || toolName == "http_request") {
+	if agentEgressTools[toolName] && (b.cfg.OfflineMode || strings.EqualFold(def.Egress, "local")) {
 		return false
 	}
 	for _, allowed := range def.Tools {
@@ -418,6 +418,9 @@ func (b *Bridge) buildAgentToolSchemas(def AgentDefinition) []map[string]any {
 }
 
 func (b *Bridge) executeAgentTool(ctx context.Context, def AgentDefinition, name, argsJSON string) string {
+	// A tool call can arrive from a nested run or a direct caller, so the
+	// inherited egress policy is applied here and not only when the run starts.
+	def.Egress = b.effectiveEgress(ctx, def)
 	if !b.agentToolAllowed(def, name) {
 		return wrapToolOutputAsData(name, "error: tool not permitted by agent allowlist or egress policy")
 	}
@@ -468,6 +471,10 @@ func (b *Bridge) runAgentLoop(ctx context.Context, agentName, task, modelOverrid
 			MaxSteps:     defaultAgentSteps,
 			Egress:       "local",
 		}
+	}
+	def.Egress = b.effectiveEgress(ctx, def)
+	if def.Egress == "local" {
+		ctx = withLocalEgress(ctx) // nested agent_run calls inherit it
 	}
 	model := strings.TrimSpace(modelOverride)
 	if model == "" || strings.EqualFold(model, "tiiny-auto") {
