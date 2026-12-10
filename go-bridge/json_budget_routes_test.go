@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -99,13 +100,30 @@ func TestAnthropicMessagesRefuseTooManyJSONValuesInTheAnthropicShape(t *testing.
 	}
 }
 
+// The web-tools handler decides between the agent and the proxy by decoding
+// the body, so the value check must come first: a body over the limit is
+// refused without that decode, which costs many times the body size. Route
+// mode auto, because a client in mode local gets no web tools.
 func TestWebToolsChatRefusesTooManyJSONValues(t *testing.T) {
 	upstream, server := newBodyLimitUpstream(t)
 	bridge := jsonValuesTestBridge(t, server.URL, Config{WebTools: true})
+	client := bridge.clientTokenName(httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil))
+	setTestRouteMode(t, bridge, client, routeModeAuto)
+	body := `{"model":"test-model","messages":[` + strings.Repeat(`{},`, 512*1024/3) + `{}]}`
 
-	assertTooManyJSONValues(t, postJSONValuesRoute(bridge, "/v1/chat/completions", manyValuesChat()), "web tools chat")
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	rec := postJSONValuesRoute(bridge, "/v1/chat/completions", body)
+	runtime.ReadMemStats(&after)
+	assertTooManyJSONValues(t, rec, "web tools chat")
 	if n := upstream.count(); n != 0 {
 		t.Fatalf("the upstream received %d requests, want 0", n)
+	}
+	// Reading the body takes about 2.5 MiB; decoding its 174,000 empty objects
+	// takes more than 6 MiB on 32-bit and more than 10 MiB on 64-bit.
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 4<<20 {
+		t.Fatalf("the refusal allocated %d bytes for a %d-byte body, want at most 4 MiB", allocated, len(body))
 	}
 }
 
