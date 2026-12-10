@@ -2890,14 +2890,6 @@ func TestAgentExternalToolsAndRunner(t *testing.T) {
 		t.Fatalf("expected allowlist error for evil.org, got %s", res2)
 	}
 
-	// 2. External MCP registration
-	if err := registerExternalMCP(ExternalMCPServer{Name: "ext1", URL: "https://mcp.example.com/mcp", Enabled: true}); err != nil {
-		t.Fatalf("registerExternalMCP failed: %v", err)
-	}
-	if len(listExternalMCP()) != 1 {
-		t.Fatalf("expected 1 external MCP server")
-	}
-
 	// 3. PC runner allows only allowlisted commands
 	// "echo" is a stub script: tests never start a real host program.
 	stubs := t.TempDir()

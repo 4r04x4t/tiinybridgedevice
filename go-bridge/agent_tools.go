@@ -7,45 +7,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 )
-
-type ExternalMCPServer struct {
-	Name    string `json:"name"`
-	URL     string `json:"url"`
-	Enabled bool   `json:"enabled"`
-}
-
-var (
-	extMCPMu      sync.RWMutex
-	extMCPServers = make(map[string]ExternalMCPServer)
-)
-
-func registerExternalMCP(s ExternalMCPServer) error {
-	u, err := url.Parse(strings.TrimSpace(s.URL))
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return fmt.Errorf("invalid external MCP URL")
-	}
-	extMCPMu.Lock()
-	extMCPServers[strings.ToLower(strings.TrimSpace(s.Name))] = s
-	extMCPMu.Unlock()
-	return nil
-}
-
-func listExternalMCP() []ExternalMCPServer {
-	extMCPMu.RLock()
-	defer extMCPMu.RUnlock()
-	out := make([]ExternalMCPServer, 0, len(extMCPServers))
-	for _, s := range extMCPServers {
-		out = append(out, s)
-	}
-	return out
-}
 
 func executeAgentHTTPTool(ctx context.Context, def AgentDefinition, argsJSON string) string {
 	if hasLocalEgress(ctx) || strings.EqualFold(def.Egress, "local") {
