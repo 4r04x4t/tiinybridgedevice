@@ -113,6 +113,13 @@ func (b *Bridge) recoverHTTPPanic(w http.ResponseWriter, r *http.Request) {
 	if recovered == nil {
 		return
 	}
+	// http.ErrAbortHandler is how net/http (and httputil.ReverseProxy on a
+	// broken client connection) abort a response on purpose. It is not a bug:
+	// hand it back to the server instead of logging a crash and appending an
+	// error body to a half-sent response.
+	if recovered == http.ErrAbortHandler {
+		panic(recovered)
+	}
 	recordSupervisorPanic("http:"+r.URL.Path, recovered, debug.Stack())
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusInternalServerError)

@@ -71,3 +71,27 @@ func TestHTTPPanicReturnsNormalizedError(t *testing.T) {
 		t.Fatalf("panic body = %s", recorder.Body.String())
 	}
 }
+
+func TestHTTPAbortIsNotRecordedAsPanic(t *testing.T) {
+	bridge := &Bridge{}
+	const path = "/abort-probe"
+	before := supervisorPanicSnapshot()["http:"+path]
+	recorder := httptest.NewRecorder()
+	func() {
+		defer func() {
+			if got := recover(); got != http.ErrAbortHandler {
+				t.Errorf("abort was not passed on to the HTTP server: %v", got)
+			}
+		}()
+		func() {
+			defer bridge.recoverHTTPPanic(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+			panic(http.ErrAbortHandler)
+		}()
+	}()
+	if after := supervisorPanicSnapshot()["http:"+path]; after != before {
+		t.Fatalf("client abort was counted as a panic (%d -> %d)", before, after)
+	}
+	if recorder.Body.Len() != 0 {
+		t.Fatalf("an error body was appended to an aborted response: %s", recorder.Body.String())
+	}
+}
