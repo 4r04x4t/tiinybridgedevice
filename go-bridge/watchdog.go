@@ -98,6 +98,21 @@ func (b *Bridge) probeDeviceURL(ctx context.Context, u *url.URL) bool {
 	return resp.StatusCode < 500
 }
 
+// autoSelectUSBDevice adopts a trusted USB Tiiny found by discovery and reports
+// whether one was found. Finding the device already in use again (its /v1/models
+// probe failed, its metadata answered) is not logged: on a busy router that
+// happened on every monitor tick.
+func (b *Bridge) autoSelectUSBDevice(ctx context.Context, current *url.URL) bool {
+	dev, ok := pickAutoSelectableDevice(b.discoverTiinyDevices(ctx))
+	if !ok || b.applyDiscoveredDevice(dev.IP, dev.Transport) != nil {
+		return false
+	}
+	if current == nil || current.Host != dev.IP {
+		log.Printf("[discover] auto-selected Tiiny %s (%s) at %s", dev.DeviceName, dev.DeviceID, dev.IP)
+	}
+	return true
+}
+
 func (b *Bridge) refreshTransport(ctx context.Context) {
 	b.state.mu.RLock()
 	devURL, wifiURL := b.deviceURL, b.wifiURL
@@ -112,12 +127,7 @@ func (b *Bridge) refreshTransport(ctx context.Context) {
 	// so a host that merely answered the LAN broadcast must never be chosen
 	// without the admin selecting it.
 	if !usbOK {
-		if dev, ok := pickAutoSelectableDevice(b.discoverTiinyDevices(ctx)); ok {
-			if err := b.applyDiscoveredDevice(dev.IP, dev.Transport); err == nil {
-				log.Printf("[discover] auto-selected Tiiny %s (%s) at %s", dev.DeviceName, dev.DeviceID, dev.IP)
-				usbOK = true
-			}
-		}
+		usbOK = b.autoSelectUSBDevice(ctx, devURL)
 	}
 
 	event, detail, incident := b.applyTransportProbe(usbOK, wifiOK)
