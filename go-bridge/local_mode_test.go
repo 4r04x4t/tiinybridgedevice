@@ -114,24 +114,62 @@ func TestLocalHookAbsentAndFailurePolicies(t *testing.T) {
 
 func TestLocalPCToolsRejectSecretsAndPathEscape(t *testing.T) {
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n"), 0600); err != nil {
+	outside := t.TempDir()
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(root, "main.go"), "package main\n")
+	write(filepath.Join(root, ".env"), "TOKEN=never-read")
+	write(filepath.Join(outside, "outside.txt"), "outside-content")
+	// Links inside the project that point out of it: one to a file, one to
+	// the directory that holds it.
+	for link, target := range map[string]string{"link.txt": filepath.Join(outside, "outside.txt"), "linkdir": outside} {
+		if err := os.Symlink(target, filepath.Join(root, link)); err != nil {
+			t.Skipf("symlinks are not available: %v", err)
+		}
+	}
+	outsideRel, err := filepath.Rel(root, filepath.Join(outside, "outside.txt"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	secret := filepath.Join(root, ".env")
-	_ = os.WriteFile(secret, []byte("TOKEN=never-read"), 0600)
-	for _, call := range []LocalToolCall{
-		{Name: "read_file", Arguments: map[string]any{"path": "../outside"}},
-		{Name: "read_file", Arguments: map[string]any{"path": ".env"}},
-		{Name: "list_dir", Arguments: map[string]any{"path": "../outside"}},
-	} {
-		if _, err := executeLocalPCTool(root, call); err == nil {
-			t.Fatalf("unsafe tool call succeeded: %#v", call)
-		}
+
+	const escapes, denied = "path escapes project root", "access to secret or VCS path denied"
+	cases := []struct {
+		name    string
+		call    LocalToolCall
+		wantErr string
+	}{
+		{"read through a parent path", LocalToolCall{Name: "read_file", Arguments: map[string]any{"path": outsideRel}}, escapes},
+		{"read an absolute outside path", LocalToolCall{Name: "read_file", Arguments: map[string]any{"path": filepath.Join(outside, "outside.txt")}}, escapes},
+		{"read through a file symlink", LocalToolCall{Name: "read_file", Arguments: map[string]any{"path": "link.txt"}}, escapes},
+		{"read through a directory symlink", LocalToolCall{Name: "read_file", Arguments: map[string]any{"path": "linkdir/outside.txt"}}, escapes},
+		{"list a directory symlink", LocalToolCall{Name: "list_dir", Arguments: map[string]any{"path": "linkdir"}}, escapes},
+		{"list the parent", LocalToolCall{Name: "list_dir", Arguments: map[string]any{"path": ".."}}, escapes},
+		{"grep through a directory symlink", LocalToolCall{Name: "grep", Arguments: map[string]any{"path": "linkdir", "pattern": "outside"}}, escapes},
+		{"read a secret file", LocalToolCall{Name: "read_file", Arguments: map[string]any{"path": ".env"}}, denied},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := executeLocalPCTool(root, tc.call)
+			if err == nil || err.Error() != tc.wantErr {
+				t.Fatalf("error = %v, want %q (output %q)", err, tc.wantErr, out)
+			}
+			if strings.Contains(out, "outside-content") || strings.Contains(out, "never-read") {
+				t.Fatalf("refused call still returned content: %q", out)
+			}
+		})
 	}
 
 	content, err := executeLocalPCTool(root, LocalToolCall{Name: "read_file", Arguments: map[string]any{"path": "main.go"}})
-	if err != nil || !strings.Contains(content, "package main") {
+	if err != nil || content != "package main\n" {
 		t.Fatalf("safe read = %q %v", content, err)
+	}
+	listing, err := executeLocalPCTool(root, LocalToolCall{Name: "list_dir", Arguments: map[string]any{"path": "."}})
+	if err != nil || !strings.Contains(listing, "main.go") || strings.Contains(listing, ".env") {
+		t.Fatalf("project listing = %q %v, want main.go and no secret file", listing, err)
 	}
 }
 
