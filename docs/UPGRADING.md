@@ -1,0 +1,56 @@
+# Upgrade Notes
+
+Behaviour that changed on purpose in the unreleased version. Read this before replacing a running bridge; each entry says what you may have to do.
+
+## Routing
+
+### `claude-*` models need `auto` or `cloud` route mode
+Every client starts in `local` route mode, and in that mode nothing is sent to a cloud API. A request for a `claude-*` model on `/anthropic/v1/messages` is therefore refused with `403` (`permission_error`) instead of being forwarded to the Anthropic API.
+
+- **If you used the hybrid router before:** set the route of each client that should reach the cloud to `auto` or `cloud`. Use the WebUI Routing panel, `tiiny-bridge --cli route <client> auto`, the Telegram `/route <client> auto` command, or `POST /router/route` with `{"client":"<name>","mode":"auto"}`. The token still needs `cloud=true` and the daily cloud budget still applies.
+- **If a tool insists on `claude-*` model names but must stay local:** add a per-client alias, for example `POST /router/route/aliases` with `{"client":"<name>","aliases":{"claude-*":"<local model>"}}`. Aliases now apply on the Anthropic path as well.
+- An exact alias wins over a wildcard alias (`gpt-4` is no longer resolved through `gpt-4*`).
+
+### Cloud budget counts more
+Streamed cloud responses, Anthropic prompt-cache tokens and streamed OpenAI calls now count against `TIINY_CLOUD_DAILY_TOKEN_BUDGET`. The budget is reached sooner than before for the same traffic.
+
+## Access control
+
+### Admin routes need the admin bridge token
+With client tokens configured but no `BRIDGE_AUTH_TOKEN`, client tokens used to be accepted on `/router/*`. They are now refused with `401`.
+
+- **Do this:** set `BRIDGE_AUTH_TOKEN` and use it in the WebUI and the CLI.
+
+### No open bridge on the network
+The bridge refuses to start on a non-loopback listen address without `BRIDGE_AUTH_TOKEN`. The shipped systemd unit listens on `127.0.0.1` by default.
+
+- **Do this:** set `BRIDGE_AUTH_TOKEN` before using `BRIDGE_LISTEN=0.0.0.0:11435`. `TIINY_INSECURE_NO_AUTH=true` is the explicit opt-out for an isolated test network.
+
+### Client tokens are limited in MCP and agents
+Over HTTP, a client or ephemeral token may only call the read-only MCP tools. The `local_*` file tools and every unknown tool need the admin token. An agent started with a client token cannot use admin-only tools, and tools listed in an agent's `approvals` only run inside a durable job that an admin approved.
+
+### Device system paths are admin-only on every spelling
+`/manage/auth/sys/...` and `/manage/wifi/sys/...` are treated like `/api/v1/sys/...`, and control-plane paths with empty or dot segments are rejected with `400`.
+
+## Device discovery
+
+The bridge no longer switches to a device just because a host answered the LAN discovery broadcast. Only the configured address or the peer of a directly connected USB link is selected automatically.
+
+- **If your Tiiny is reached over the LAN or Wi-Fi:** set `TIINY_DEVICE_IP` or `TIINY_WIFI_IP`, or choose the device once with the WebUI "Scan" list ("Use") or the Telegram `/use_device` command.
+- `/health` reports the state recorded by the monitor loop (up to about 20 seconds old) and no longer probes the device itself.
+
+## Telegram bot
+
+- **Language:** replies that were hard-coded in Hungarian are English by default. The bot answers in the sender's Telegram language when a translation exists; set `--lang hu` / `TIINY_LANG=hu` to make Hungarian the default for everyone.
+- **Admin commands:** they are accepted only in the admin's private chat with the bot, not in groups. Set `TELEGRAM_ADMIN_USERS` (or the "Admin User IDs" field in the WebUI) to limit admin commands to named users; without it every allowed user remains an admin.
+- **Confirmations:** `/hf_del` now asks for confirmation, and a Confirm button only works for the user who requested the action.
+
+## Credentials sent upstream
+
+Once the bridge has any bridge, client or kiosk token configured, a caller's own `Authorization` / `x-api-key` is never forwarded to the device. If the bridge has no device token or password yet, upstream requests then carry no credential.
+
+- **Do this:** log the bridge in to the device (`TIINY_PASSWORD` or the WebUI login) so it holds its own device token.
+
+## Settings saved from the WebUI
+
+Saved settings now survive a restart, and a setting the init script cannot carry is reported as not saved. If you run an older copy of `/etc/init.d/tiiny-bridge`, replace it with the shipped `go-bridge/tiiny-bridge.openwrt` so the new settings (`TELEGRAM_ADMIN_USERS`, kiosk token, cloud keys, OpenWebUI credentials) are forwarded to the service.

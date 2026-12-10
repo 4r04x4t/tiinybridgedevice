@@ -51,7 +51,7 @@ Canonical flag and environment-variable names are maintained in one table: [docs
 | `/device.json` | `<active-ip>:39218` | Device discovery metadata |
 | `/health` | local + probe | Active transport (`usb`/`wifi`), Tailscale IP, and Watchdog status |
 | `/stats` | local | Cumulative token usage (`prompt_tokens`, `completion_tokens`, `total_tokens`) and request counts |
-| `/router/route` & `/router/route/aliases` | local admin | Per-client route modes, TTLs, and longest-prefix aliases |
+| `/router/route` & `/router/route/aliases` | local admin | Per-client route modes (default `local`: nothing leaves the bridge, `claude-*` models are refused unless aliased to a local model), TTLs, and aliases (exact match first, then longest prefix) |
 
 ---
 

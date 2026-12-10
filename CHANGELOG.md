@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check before upgrading a running bridge.
+
 ### Added
 - WebUI: the Telegram settings have an "Admin User IDs" field; `POST /router/telegram` accepts `admin_users`, validates it, reports admins that are missing from the allow-list, and leaves the saved list alone when the field is not sent.
 - Telegram admin list: `--tg-admin-users` / `TELEGRAM_ADMIN_USERS` names the allowed users who may run admin commands. Admin commands (everything except chat and the user-level commands such as `/help`, `/status`, `/models`, `/ask`, `/web`, `/img`, `/tts`, `/vault`) are accepted only in the admin's private chat with the bot, so logs, settings and keys are never posted to a group. Without the list every allowed user stays an admin, as before.

@@ -4,7 +4,7 @@ Lightweight, zero-dependency **Go** local adapter & router gateway for **Tiiny A
 
 Unifies OpenAI (`/v1/models`, `/v1/chat/completions`, `/v1/responses` adapter), Anthropic (`/anthropic/*`), Ollama (`/ollama/*`), and Tiiny device control-plane (`/api/v1/*`, `/manage/auth/*`, `/manage/wifi/*`, `/manage/vault/*`, `/manage/connector/*`) on a single port, designed for **stripped-down OpenWrt routers** (no DHCP, USB + Wi-Fi failover) with optional **WireGuard split-tunnel**, **built-in Telegram Bot**, **Model Pinning Watchdog**, and **router-side Web Tools** (`--web-tools`).
 
-Per-client `local`, `cloud`, and `auto` modes are controlled through `POST /router/route`, `tiiny-bridge --cli route`, MCP `route_set`, or Telegram `/route`. Cloud API keys come only from bridge secrets; client-supplied OAuth credentials are never forwarded.
+Per-client `local`, `cloud`, and `auto` modes are controlled through `POST /router/route`, `tiiny-bridge --cli route`, MCP `route_set`, or Telegram `/route`. Every client starts in `local` mode, where nothing is sent to a cloud API: a `claude-*` model is refused there unless a per-client alias maps it to a local model, so set a client to `auto` or `cloud` before it uses the cloud. Cloud API keys come only from bridge secrets; client-supplied OAuth credentials are never forwarded.
 
 **Repository:** [github.com/4r04x4t/tiinybridgedevice](https://github.com/4r04x4t/tiinybridgedevice)
 
@@ -14,6 +14,8 @@ Per-client `local`, `cloud`, and `auto` modes are controlled through `POST /rout
 - **[SPEC.md](SPEC.md)** — Full technical specification & architecture
 - **[CHANGELOG.md](CHANGELOG.md)** — Keep a Changelog 1.1.0 history
 - **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)** — Single flag/environment reference
+- **[docs/UPGRADING.md](docs/UPGRADING.md)** — Behaviour changes to check before upgrading a running bridge
+- **[docs/TRANSLATING.md](docs/TRANSLATING.md)** — How to add an interface language
 - **[docs/tasks/BUDGET.md](docs/tasks/BUDGET.md)** — Reproducible MIPS/RSS/stream/goroutine budget
 - **[go-bridge/dumb-ap-router-setup.md](go-bridge/dumb-ap-router-setup.md)** — Secondary no-DHCP OpenWrt router setup
 - **[go-bridge/direct-pc-lan-and-domains.md](go-bridge/direct-pc-lan-and-domains.md)** — Direct PC-to-Router offline LAN & local domain setup
