@@ -2382,10 +2382,16 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     }
     let pendingAction = null;
     function confirmAction(title, msg, fn) {
+      const dialog = document.getElementById('confirmDlg');
+      // A browser without <dialog> still has to ask: use the built-in prompt there.
+      if (typeof dialog.showModal !== 'function') {
+        if (window.confirm(title + '\n\n' + msg)) fn();
+        return;
+      }
       document.getElementById('dlgTitle').textContent = title;
       document.getElementById('dlgMsg').textContent = msg;
       pendingAction = fn;
-      document.getElementById('confirmDlg').showModal();
+      dialog.showModal();
     }
     document.getElementById('dlgOk').onclick = () => { document.getElementById('confirmDlg').close(); if (pendingAction) pendingAction(); };
     // Destructive actions ask first. Each entry returns [title, message] for one kind of action.

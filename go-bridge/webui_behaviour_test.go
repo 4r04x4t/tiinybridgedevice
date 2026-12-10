@@ -289,3 +289,15 @@ func TestWebUIKioskViewNeverUsesTheAdminToken(t *testing.T) {
 		}
 	}
 }
+
+// Finding 8: without <dialog> support the confirmation falls back to
+// window.confirm instead of throwing.
+func TestWebUIConfirmDialogHasAFallback(t *testing.T) {
+	confirm := webuiFunction(t, servedWebUI(t), "confirmAction")
+	guard := strings.Index(confirm, "if (typeof dialog.showModal !== 'function') {")
+	ask := strings.Index(confirm, "if (window.confirm(")
+	show := strings.Index(confirm, "dialog.showModal();")
+	if guard < 0 || ask < guard || show < ask {
+		t.Errorf("confirmAction must check for showModal and fall back to window.confirm first:\n%s", confirm)
+	}
+}
