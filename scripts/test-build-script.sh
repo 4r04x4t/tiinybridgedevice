@@ -91,8 +91,93 @@ test_dry_run_shows_first_boot_script() {
     if [ -e "$TMP/dry/work/files" ]; then fail "dry-run wrote into WORK_DIR"; else pass "dry-run writes nothing"; fi
 }
 
+# first_boot_root <name>: a fake router root for running the first-boot
+# script, with a uci stub that logs its calls and answers
+# "get wireless.radio0.disabled" from $root/radio0-disabled.
+first_boot_root() {
+    root="$TMP/$1"
+    mkdir -p "$root/bin" "$root/etc/init.d"
+    : > "$root/etc/sysupgrade.conf"
+    : > "$root/calls.log"
+    cat > "$root/bin/uci" <<'EOF'
+#!/bin/sh
+echo "uci $*" >> "$FAKE_ROOT/calls.log"
+if [ "$*" = "-q get wireless.radio0.disabled" ]; then
+    [ -f "$FAKE_ROOT/radio0-disabled" ] && { cat "$FAKE_ROOT/radio0-disabled"; exit 0; }
+    exit 1
+fi
+exit 0
+EOF
+    printf '#!/bin/sh\necho "wpad $*" >> "$FAKE_ROOT/calls.log"\n' > "$root/etc/init.d/wpad"
+    chmod 0755 "$root/bin/uci" "$root/etc/init.d/wpad"
+}
+
+# run_first_boot <root>: runs the generated first-boot script with every
+# /etc/ path moved under <root>.
+run_first_boot() {
+    sed "s|/etc/|$1/etc/|g" "$TMP/full/work/files/etc/uci-defaults/99-tiiny-bridge-hostname" > "$1/first-boot.sh"
+    : > "$1/calls.log"
+    env PATH="$1/bin:$PATH" FAKE_ROOT="$1" sh "$1/first-boot.sh" || fail "first-boot script exited $?"
+}
+
+# expect_kept_lines <description> <root>: each path is in sysupgrade.conf exactly once.
+expect_kept_lines() {
+    for p in /etc/init.d/tiiny-bridge /etc/wireguard /etc/tiiny-bridge; do
+        n="$(grep -cxF "$2$p" "$2/etc/sysupgrade.conf" || true)"
+        [ "$n" = 1 ] && pass "$1: $p kept once" || fail "$1: $p is in sysupgrade.conf $n times"
+    done
+}
+
+test_first_boot_first_install() {
+    root="$TMP/fb-new"
+    first_boot_root fb-new
+    run_first_boot "$root"
+    expect_grep "first install disables radio0" "wireless.radio0.disabled=1" "$root/calls.log"
+    expect_grep "first install turns off LAN DHCP" "dhcp.lan.ignore=1" "$root/calls.log"
+    expect_grep "first install sets the hostname" "system.@system[0].hostname=tiiny-bridge" "$root/calls.log"
+    expect_grep "first install disables wpad" "wpad disable" "$root/calls.log"
+    expect_kept_lines "first install" "$root"
+    [ -f "$root/etc/tiiny-bridge/first-install-done" ] && pass "first install writes the marker" \
+        || fail "first install wrote no marker under /etc/tiiny-bridge"
+}
+
+test_first_boot_upgrade_keeps_settings() {
+    root="$TMP/fb-new" # the router of the previous test, now upgraded with its settings kept
+    run_first_boot "$root"
+    expect_no_grep "upgrade leaves radio0 alone" "radio0.disabled=1" "$root/calls.log"
+    expect_no_grep "upgrade leaves LAN DHCP alone" "dhcp.lan.ignore" "$root/calls.log"
+    expect_no_grep "upgrade leaves the hostname alone" "hostname" "$root/calls.log"
+    expect_no_grep "upgrade with Wi-Fi on leaves wpad enabled" "wpad disable" "$root/calls.log"
+    expect_kept_lines "upgrade" "$root"
+    echo 1 > "$root/radio0-disabled"
+    run_first_boot "$root"
+    expect_grep "upgrade with Wi-Fi off keeps wpad disabled" "wpad disable" "$root/calls.log"
+}
+
+test_first_boot_upgrade_from_older_build() {
+    root="$TMP/fb-old" # an older build ran the bridge, but wrote no marker
+    first_boot_root fb-old
+    mkdir -p "$root/etc/tiiny-bridge/state"
+    run_first_boot "$root"
+    expect_no_grep "older build: radio0 left alone" "radio0.disabled=1" "$root/calls.log"
+    expect_no_grep "older build: LAN DHCP left alone" "dhcp.lan.ignore" "$root/calls.log"
+    expect_kept_lines "older build" "$root"
+}
+
+test_hostname_is_checked() {
+    rc=0
+    UCI_HOSTNAME="bad'name" bash "$BUILD" --dry-run > "$TMP/hostname.out" 2>&1 || rc=$?
+    [ "$rc" != 0 ] && pass "a hostname with a quote is refused" || fail "a hostname with a quote was accepted"
+}
+
 make_stubs
 test_dry_run_shows_first_boot_script
+run_build full
+[ "$(status_of full)" = 0 ] && pass "stubbed build exits 0" || { fail "stubbed build exit status $(status_of full)"; cat "$TMP/full/out" >&2; }
+test_first_boot_first_install
+test_first_boot_upgrade_keeps_settings
+test_first_boot_upgrade_from_older_build
+test_hostname_is_checked
 
 if [ "$FAILS" -ne 0 ]; then
     echo "test-build-script: $FAILS check(s) failed" >&2

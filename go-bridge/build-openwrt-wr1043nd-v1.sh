@@ -16,6 +16,13 @@ WITH_MDNS="${WITH_MDNS:-1}"
 WITH_WIREGUARD="${WITH_WIREGUARD:-1}"
 UCI_HOSTNAME="${UCI_HOSTNAME:-tiiny-bridge}"
 
+# The hostname is written into a shell script on the image, so only plain
+# host name characters are accepted.
+if [[ ! "${UCI_HOSTNAME}" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,62}$ ]]; then
+  echo "Error: UCI_HOSTNAME must be letters, digits and hyphens (got '${UCI_HOSTNAME}')." >&2
+  exit 1
+fi
+
 DRY_RUN=0
 if [[ "${1:-}" == "--dry-run" ]]; then
   DRY_RUN=1
@@ -38,20 +45,37 @@ PACKAGES="$(echo "${PACKAGES}" | xargs)"
 FIRST_BOOT_SCRIPT="/etc/uci-defaults/99-tiiny-bridge-hostname"
 
 # first_boot_script prints the uci-defaults script that OpenWrt runs on the
-# first boot after a flash.
+# first boot after a flash. OpenWrt runs it again after every sysupgrade,
+# because the scripts are not marked done in the kept configuration, so the
+# owner-visible settings (hostname, LAN DHCP, Wi-Fi) are applied only on a
+# first install. A first install leaves a marker under /etc/tiiny-bridge,
+# which sysupgrade keeps; an older build that wrote no marker is recognised
+# by /etc/tiiny-bridge itself. The sysupgrade.conf lines are ensured on
+# every boot.
 first_boot_script() {
-  cat <<EOF
-#!/bin/sh
-uci set system.@system[0].hostname='${UCI_HOSTNAME}'
+  printf '#!/bin/sh\n'
+  printf "TIINY_HOSTNAME='%s'\n" "${UCI_HOSTNAME}"
+  cat <<'EOF'
+MARKER=/etc/tiiny-bridge/first-install-done
+for keep in /etc/init.d/tiiny-bridge /etc/wireguard /etc/tiiny-bridge; do
+  grep -qxF "$keep" /etc/sysupgrade.conf 2>/dev/null || echo "$keep" >> /etc/sysupgrade.conf
+done
+if [ -e "$MARKER" ] || [ -d /etc/tiiny-bridge ]; then
+  # Upgrade with kept settings: wpad follows the radio state the owner kept.
+  if [ "$(uci -q get wireless.radio0.disabled)" = 1 ] && [ -x /etc/init.d/wpad ]; then
+    /etc/init.d/wpad disable
+  fi
+  exit 0
+fi
+uci set system.@system[0].hostname="$TIINY_HOSTNAME"
 uci set dhcp.lan.ignore='1'
 uci -q set wireless.radio0.disabled='1'
 uci commit system
 uci commit dhcp
 uci -q commit wireless
 [ -x /etc/init.d/wpad ] && /etc/init.d/wpad disable
-grep -qxF '/etc/init.d/tiiny-bridge' /etc/sysupgrade.conf || echo '/etc/init.d/tiiny-bridge' >> /etc/sysupgrade.conf
-grep -qxF '/etc/wireguard' /etc/sysupgrade.conf || echo '/etc/wireguard' >> /etc/sysupgrade.conf
-grep -qxF '/etc/tiiny-bridge' /etc/sysupgrade.conf || echo '/etc/tiiny-bridge' >> /etc/sysupgrade.conf
+mkdir -p /etc/tiiny-bridge && chmod 0700 /etc/tiiny-bridge
+: > "$MARKER"
 exit 0
 EOF
 }
