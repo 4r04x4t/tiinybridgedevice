@@ -33,6 +33,13 @@ echo "=== 4. Go fmt, vet, test, coverage, and MIPS build ==="
 podman run --rm --no-hosts -v "$ROOT:/repo:Z" -w /repo/go-bridge docker.io/library/golang:1.22-alpine \
   sh -c 'unformatted="$(gofmt -l .)"; if [ -n "$unformatted" ]; then echo "FAIL: gofmt needed for:" >&2; echo "$unformatted" >&2; exit 1; fi; go vet ./... && go test -count=1 -cover ./... && CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -ldflags="-s -w" -o /tmp/tb . && ls -lh /tmp/tb'
 
+# The router is 32-bit MIPS, where int has 32 bits; on the amd64 host a
+# narrowing int(...) conversion never truncates, so stage 4 cannot catch it.
+# GOARCH=386 also has a 32-bit int and runs natively on amd64 without qemu.
+echo "=== 4b. Go vet and test on 32-bit int (GOARCH=386) ==="
+podman run --rm --no-hosts -v "$ROOT:/repo:Z" -w /repo/go-bridge -e GOARCH=386 docker.io/library/golang:1.22-alpine \
+  sh -c 'go vet . && go test -count=1 .'
+
 # Optional: the race detector needs cgo and a C compiler, and it is several
 # times slower than the normal test run, so it only runs on demand:
 #   VERIFY_RACE=1 sh scripts/verify.sh

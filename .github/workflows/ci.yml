@@ -47,6 +47,16 @@ jobs:
           go vet ./...
           go test -count=1 -cover ./...
 
+      # The router is 32-bit MIPS (32-bit int); 386 has a 32-bit int too and runs
+      # natively here, so int truncation bugs fail this step.
+      - name: Run Go vet and unit tests on 32-bit int (GOARCH=386)
+        working-directory: go-bridge
+        env:
+          GOARCH: "386"
+        run: |
+          go vet .
+          go test -count=1 .
+
       - name: Build multi-arch release binaries & UPX MIPS variants
         working-directory: go-bridge
         run: |
