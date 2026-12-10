@@ -170,10 +170,42 @@ const maxSchemaValidationSteps = 50_000
 // request context.
 const schemaContextCheckEvery = 256
 
+// compileSchemaPattern compiles a schema "pattern"; tests replace it to count
+// compilations.
+var compileSchemaPattern = regexp.Compile
+
+// maxCachedSchemaPatterns bounds how many compiled patterns one validation run
+// keeps. A schema with more distinct patterns still validates; the extra ones
+// are compiled on each use.
+const maxCachedSchemaPatterns = 32
+
 type schemaValidator struct {
 	root  map[string]any
 	ctx   context.Context // optional; a cancelled request ends the run
 	steps int             // schema-node visits so far in this run
+	// patterns holds the compiled "pattern" keywords of this run, so a pattern
+	// shared by many values (array items) is compiled once, not per value.
+	patterns map[string]*regexp.Regexp
+}
+
+// pattern returns the compiled form of a schema pattern. Each distinct pattern
+// is compiled once per run and reused; an invalid one returns the compile error
+// every time, as before.
+func (v *schemaValidator) pattern(pattern string) (*regexp.Regexp, error) {
+	if compiled, ok := v.patterns[pattern]; ok {
+		return compiled, nil
+	}
+	compiled, err := compileSchemaPattern(pattern)
+	if err != nil {
+		return nil, err
+	}
+	if v.patterns == nil {
+		v.patterns = make(map[string]*regexp.Regexp)
+	}
+	if len(v.patterns) < maxCachedSchemaPatterns {
+		v.patterns[pattern] = compiled
+	}
+	return compiled, nil
 }
 
 // spend counts one schema-node visit. It returns false when the run has to
@@ -239,7 +271,7 @@ func (v *schemaValidator) supportsKeyword(key string, raw any, depth int) bool {
 		return ok
 	case "pattern":
 		pattern, ok := raw.(string)
-		_, err := regexp.Compile(pattern)
+		_, err := v.pattern(pattern)
 		return ok && err == nil
 	case "$ref":
 		ref, _ := raw.(string)
@@ -299,7 +331,7 @@ func (v *schemaValidator) validate(schema map[string]any, value any, path string
 	case []any:
 		return v.validateArray(schema, typed, path, depth+1)
 	case string:
-		return validateJSONString(schema, typed, path)
+		return v.validateJSONString(schema, typed, path)
 	case json.Number:
 		return validateJSONNumber(schema, typed, path)
 	}
@@ -403,7 +435,7 @@ func (v *schemaValidator) validateArray(schema map[string]any, values []any, pat
 	return nil
 }
 
-func validateJSONString(schema map[string]any, value, path string) error {
+func (v *schemaValidator) validateJSONString(schema map[string]any, value, path string) error {
 	if min, ok := schemaNumber(schema, "minLength"); ok && float64(len([]rune(value))) < min {
 		return fmt.Errorf("%s is too short", path)
 	}
@@ -411,7 +443,7 @@ func validateJSONString(schema map[string]any, value, path string) error {
 		return fmt.Errorf("%s is too long", path)
 	}
 	if pattern, ok := schema["pattern"].(string); ok {
-		compiled, err := regexp.Compile(pattern)
+		compiled, err := v.pattern(pattern)
 		if err != nil {
 			return errSchemaNotValidatable
 		}
