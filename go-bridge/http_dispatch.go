@@ -169,13 +169,12 @@ func (b *Bridge) handleImmediateBridgeRoute(w http.ResponseWriter, r *http.Reque
 
 func (b *Bridge) acquireBridgeRouteSlot(w http.ResponseWriter, r *http.Request) (func(), bool) {
 	if isLongRunningAdminRoute(r.URL.Path) {
-		if !b.acquirePullSlot(r.Context()) {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": map[string]any{
-				"message": "pull already in progress", "type": "server_error", "code": "pull_busy",
-			}})
+		release := b.acquireLongRunningSlot(r.Context(), r.URL.Path)
+		if release == nil {
+			writeLongRunningBusy(w, r.URL.Path)
 			return nil, false
 		}
-		return b.releasePullSlot, true
+		return release, true
 	}
 	if strings.HasPrefix(r.URL.Path, "/router/") {
 		if !b.acquireAdminSlot(r.Context()) {
@@ -546,4 +545,13 @@ func (b *Bridge) dispatchModelProtocolRoute(w http.ResponseWriter, r *http.Reque
 	default:
 		b.proxyOpenAI(w, r, start)
 	}
+}
+
+func writeLongRunningBusy(w http.ResponseWriter, path string) {
+	w.Header().Set("Retry-After", "10")
+	if path == "/router/hf/ollama/pull" {
+		writeOpenAIError(w, http.StatusServiceUnavailable, "server_error", "pull_busy", "pull already in progress")
+		return
+	}
+	writeOpenAIError(w, http.StatusServiceUnavailable, "server_error", "stream_limit", "too many open streams of this kind; close one and retry")
 }

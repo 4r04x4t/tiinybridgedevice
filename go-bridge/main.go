@@ -105,7 +105,7 @@ type Bridge struct {
 	state            *TransportState
 	npuSem           chan struct{}
 	adminSem         chan struct{}
-	pullSem          chan struct{}
+	longSlots        map[string]chan struct{} // per-path limits of the long-running admin routes
 	owuiMu           sync.Mutex
 	owuiSignInMu     sync.Mutex // serializes credential load, first-use rotation and sign-in
 	owuiKnownUp      time.Time
@@ -197,7 +197,7 @@ func newBridge(cfg Config) (*Bridge, error) {
 		authFailures: NewAuthFailureLimiter(),
 		npuSem:       make(chan struct{}, 1),
 		adminSem:     make(chan struct{}, 2),
-		pullSem:      make(chan struct{}, 1),
+		longSlots:    newLongRunningSlots(),
 		auth:         newAuthStore(cfg.TiinyAPIKey),
 		agents:       newAgentStore(),
 		httpClient:   &http.Client{Transport: transport},
@@ -993,31 +993,44 @@ func isBaseTTSModel(model string) bool {
 	return lower == "qwen3-tts-base" || strings.HasSuffix(lower, "-base") || strings.HasSuffix(lower, "_base")
 }
 
+// longRunningRouteLimits lists the admin routes whose requests stay open for
+// minutes, with how many of each may run at once. They are kept out of the
+// short admin queue, and each has its own limit: sharing one slot let an
+// open log viewer refuse every model pull. Only exact /router/ paths belong
+// here, so no other request can ever take one of these slots.
+var longRunningRouteLimits = map[string]int{
+	"/router/hf/ollama/pull":   1,
+	"/router/logs/stream":      3,
+	"/router/hf/import/events": 2,
+}
+
+func newLongRunningSlots() map[string]chan struct{} {
+	slots := make(map[string]chan struct{}, len(longRunningRouteLimits))
+	for path, limit := range longRunningRouteLimits {
+		slots[path] = make(chan struct{}, limit)
+	}
+	return slots
+}
+
 func isLongRunningAdminRoute(path string) bool {
-	return path == "/router/hf/ollama/pull" || path == "/router/logs/stream" || strings.HasSuffix(path, "/events")
+	_, ok := longRunningRouteLimits[path]
+	return ok
 }
 
-func (b *Bridge) acquirePullSlot(ctx context.Context) bool {
-	if b.pullSem == nil {
-		return true
+// acquireLongRunningSlot waits briefly for a free slot of path. The returned
+// function gives the slot back; it is nil when none became free.
+func (b *Bridge) acquireLongRunningSlot(ctx context.Context, path string) func() {
+	slot := b.longSlots[path]
+	if slot == nil {
+		return func() {}
 	}
 	select {
-	case b.pullSem <- struct{}{}:
-		return true
+	case slot <- struct{}{}:
+		return func() { <-slot }
 	case <-ctx.Done():
-		return false
+		return nil
 	case <-time.After(10 * time.Second):
-		return false
-	}
-}
-
-func (b *Bridge) releasePullSlot() {
-	if b.pullSem == nil {
-		return
-	}
-	select {
-	case <-b.pullSem:
-	default:
+		return nil
 	}
 }
 
