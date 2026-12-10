@@ -163,18 +163,15 @@ Uploads continue to stream directly instead of being fully buffered. The stream 
 
 ## Go memory limit on the router
 
-The OpenWrt init script starts the bridge with `GOMEMLIMIT=8MiB` and `GOGC=50`. It used `GOMEMLIMIT=14MiB` before.
+The OpenWrt init script starts the bridge with `GOMEMLIMIT=14MiB` and `GOGC=50`.
 
-Why 8 MiB:
+An `8MiB` limit was tried on 2026-12-10 and reverted the same day after a live measurement on the TL-WR1043ND v1:
 
-- The TL-WR1043ND v1 has about 7.9 MB `MemAvailable` for the bridge and no swap. Go-managed memory can therefore grow by at most about 7.9 MB over its idle size (about 2.45 MB) before the kernel's OOM killer acts, so about 10.3 MB in total, and less in practice, because `MemAvailable` also counts the bridge's own squashfs text pages. A soft limit of 14 MiB (14.7 MB) can never be reached there, so it never made the GC push back.
-- Normal use needs far less. Measured on a stripped 32-bit (386) build with `GOMAXPROCS=1`: Go heap 150-200 kB idle and about 0.5 MB with five streams; Go-managed memory (`Sys - HeapReleased`, what the limit counts) about 2.45 MB idle and about 2.8 MB with five streams; `RssAnon` 0.84 MB idle, 1.1 MB after loading the WebUI and 1.7-1.9 MB with five streams (3.4 MB in one run). The estimate for the router is 1-3.5 MB of anonymous memory, so 8 MiB leaves more than twice the working set and adds no GC work in normal use.
-- Between those two, the limit helps. In a `GOARCH=mips GOMIPS=softfloat` experiment under qemu with `GOGC=50`, peak Go-managed memory was about 1.5 x live heap + 1.5 MiB: with a 14 MiB limit, 4 / 5 / 6 MiB of live heap peaked at 7.5 / 9.1 / 10.5 MiB, at or above what the router has. With a 7 MiB limit the same cases peaked at 6.0 / 6.6 / 7.6 MiB, at 9 / 29 / 27 % GC CPU (qemu-relative). 8 MiB keeps those spikes inside the available memory with less GC work than 7 MiB.
+- With `GOMEMLIMIT=8MiB` the bridge process used 64% of the single 400 MHz core with 98.5% of its CPU time in the kernel (`/proc/<pid>/stat`: stime 69902 ticks against utime 1012), the system showed 93% sys / 0% idle and a load of 3.2, and the bridge's anonymous memory still grew to 3.2 MB. The Go runtime kept scavenging pages back to the kernel and refaulting them. `GET /v1/models` took 1 m 44 s to 3 m, the WebUI's polls 45 s to 3 m, and a chat request did not complete in 5 minutes. The Tiiny itself answered pings in 25 ms, so the device was not the bottleneck.
+- With `GOMEMLIMIT=14MiB` on the same router, measured 75 s after a restart: 0% sys / 90% idle, stime 903 against utime 32 ticks (start-up included), anonymous memory 1.1 MB, `GET /v1/models` 7.8 s (7.6 s of which is the device's own `/api/v1/models`).
+- The 2026-12-10 32-bit (386) and qemu-mips experiments that argued for 8 MiB ran against fake devices with little live heap and could not show this: they measured GC CPU, not the kernel time of page scavenging on a real 400 MHz MIPS core with real request traffic.
 
-What it does not do:
-
-- A soft limit cannot free live data. When the live heap is above the limit the GC runs almost continuously (measured with 15 MB live under the old 14 MiB limit: 17,000-18,500 GCs at 41-42 % CPU) and the heap does not shrink. The project notes record the same for `GOMEMLIMIT=10MiB` with `GOGC=15`, which is why `GOGC` stays at 50. The hard bounds are the request body cap (1 MiB on the router; a 1 MB body added about 5 MB in the measurements) and the reply limits above.
-- The numbers come from 386 and qemu builds, not from the device. Owner check after installing: `grep -E 'VmRSS|VmHWM|RssAnon' /proc/$(pidof tiiny-bridge)/status` and the GC share (`top`) while idle, during five streams and during a 1 MiB request.
+Rule: do not lower `GOMEMLIMIT` below 14 MiB on this router. A change needs a live measurement of `stime` and `%sys` under traffic (see docs/tasks/LIVE-CHECKS.md). The hard bound against the OOM killer stays the request caps (`--max-body-bytes` 1 MiB and `--max-json-values` on the router), not the soft limit.
 
 ## Limitations and owner checks
 

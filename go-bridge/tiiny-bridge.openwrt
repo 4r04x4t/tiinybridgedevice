@@ -121,9 +121,11 @@ start_service() {
     [ -n "$DYNDNS_PROVIDER" ] && procd_append_param env "DYNDNS_PROVIDER=$DYNDNS_PROVIDER"
     [ -n "$DYNDNS_DOMAIN" ] && procd_append_param env "DYNDNS_DOMAIN=$DYNDNS_DOMAIN"
     [ -n "$DYNDNS_TOKEN" ] && procd_append_param env "DYNDNS_TOKEN=$DYNDNS_TOKEN"
-    # Soft Go memory limit below the ~7.9 MB the router has free (no swap);
-    # the reasoning and measurements are in docs/tasks/BUDGET.md.
-    procd_append_param env "GOMEMLIMIT=8MiB" "GOGC=50"
+    # Soft Go memory limit. 14 MiB is the measured safe value on the router:
+    # 8 MiB (tried on 2026-12-10) made the runtime return and refault pages
+    # all the time and kept the single core 90% in the kernel, so every
+    # request took minutes. See docs/tasks/BUDGET.md.
+    procd_append_param env "GOMEMLIMIT=14MiB" "GOGC=50"
     procd_set_param respawn 3600 5 0
     procd_set_param stdout 1
     procd_set_param stderr 1

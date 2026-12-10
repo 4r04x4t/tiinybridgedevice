@@ -113,7 +113,7 @@ bytes, so the test passes on both hosts.
 
 ## 5. Memory
 
-- Runtime: `GOMEMLIMIT=8MiB GOGC=50` from `go-bridge/tiiny-bridge.openwrt`.
+- Runtime: `GOMEMLIMIT=14MiB GOGC=50` from `go-bridge/tiiny-bridge.openwrt`.
   GOMEMLIMIT is a soft limit; live data above it makes the GC run
   constantly instead of failing.
 - `/tmp` on the router is tmpfs in RAM (`go-bridge/tiiny-discovery.md`):

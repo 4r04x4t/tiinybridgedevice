@@ -14,7 +14,7 @@ func TestShippedInitScriptKeepsTheGoMemoryLimitBelowFreeRAM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), `procd_append_param env "GOMEMLIMIT=8MiB" "GOGC=50"`) {
-		t.Fatal(`init script does not set GOMEMLIMIT=8MiB with GOGC=50`)
+	if !strings.Contains(string(raw), `procd_append_param env "GOMEMLIMIT=14MiB" "GOGC=50"`) {
+		t.Fatal(`init script does not set GOMEMLIMIT=14MiB with GOGC=50`)
 	}
 }

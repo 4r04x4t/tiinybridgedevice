@@ -150,7 +150,7 @@ The serverless bot no longer reads the bridge address and token from placeholder
 - **JSON value limit:** a body with more than `--max-json-values` / `TIINY_MAX_JSON_VALUES` JSON values (default: body cap / 16, 65,536 on the router; an object counts as 4) is refused with `413 request_too_large`. Ordinary chats stay far below it (4,000 turns count about 24,000). It also applies to `/v1/embeddings`, where input sent as token ids counts one value per token. **Do this:** split embeddings batches of more than about 65,000 token ids on the router, or set `TIINY_MAX_JSON_VALUES` in the init script.
 - **count_tokens:** `/anthropic/v1/messages/count_tokens` shares the body budget with `/anthropic/v1/messages`, so many parallel `count_tokens` calls can make a `/v1/messages` request wait (`503 overloaded_error` if its client gives up).
 - **Vault subdomain:** requests to `vault.*` / `kb.*` are exempt from `--max-body-bytes` like `/manage/vault/*`, so an oversized request without a token now gets `401` instead of an early `413`. Bridge routes under that Host keep the cap.
-- **Memory limit:** the shipped init script sets `GOMEMLIMIT=8MiB`. A kept `/etc/init.d/tiiny-bridge` from an older build still says `14MiB`; compare it with `/rom/etc/init.d/tiiny-bridge` after an upgrade.
+- **Memory limit:** the shipped init script keeps `GOMEMLIMIT=14MiB`. An `8MiB` limit was tried on 2026-12-10 and made the router's single core spend 90% of its time in the kernel (the Go runtime kept returning and refaulting pages), so every request took minutes. **Do this:** if your kept `/etc/init.d/tiiny-bridge` says `GOMEMLIMIT=8MiB`, change it back to `14MiB` and restart the bridge.
 
 ## Large numbers
 
