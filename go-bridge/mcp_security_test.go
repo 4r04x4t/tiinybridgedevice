@@ -51,6 +51,16 @@ func TestMCPSideEffectPermissionsCoverAllTools(t *testing.T) {
 			t.Fatalf("side-effect tool %s has no permission test", name)
 		}
 	}
+	// Every external tool changes something somewhere and needs the admin token;
+	// no static tool may take the ext_ namespace.
+	if !mcpToolSideEffect("ext_pc__cmd_git_status", nil) || !mcpToolNeedsAdmin("ext_pc__cmd_git_status", nil) {
+		t.Fatal("ext_ tools are not side-effecting and admin-only")
+	}
+	for _, tool := range mcpToolList() {
+		if name, _ := tool["name"].(string); isExtMCPToolName(name) {
+			t.Fatalf("static MCP tool %s uses the ext_ namespace", name)
+		}
+	}
 	for _, action := range []string{"list", "running"} {
 		if mcpToolSideEffect("tiiny_webapp_control", map[string]any{"action": action}) {
 			t.Fatalf("read-only webapp action %s requires admin", action)

@@ -236,8 +236,8 @@ var staticMCPSideEffectTools = map[string]bool{
 }
 
 func mcpToolSideEffect(name string, args map[string]any) bool {
-	if staticMCPSideEffectTools[name] {
-		return true
+	if staticMCPSideEffectTools[name] || isExtMCPToolName(name) {
+		return true // an external tool may do anything on its server
 	}
 	if name != "tiiny_webapp_control" {
 		return false
@@ -317,7 +317,7 @@ func (b *Bridge) dispatchMCP(ctx context.Context, req mcpRequest) *mcpResponse {
 		return &mcpResponse{
 			JSONRPC: "2.0",
 			ID:      req.ID,
-			Result:  map[string]any{"tools": mcpToolList()},
+			Result:  map[string]any{"tools": append(mcpToolList(), mcpExtToolDefs(ctx)...)},
 		}
 	case "tools/call":
 		name, _ := req.Params["name"].(string)
@@ -339,6 +339,9 @@ func (b *Bridge) dispatchMCP(ctx context.Context, req mcpRequest) *mcpResponse {
 func (b *Bridge) executeMCPTool(ctx context.Context, name string, args map[string]any) map[string]any {
 	kind, ok := mcpToolKinds[name]
 	if !ok {
+		if isExtMCPToolName(name) {
+			return executeExtMCPToolMCP(ctx, name, args)
+		}
 		if isLocalTokenTool(name) {
 			return executeLocalMCPTool(ctx, localToolRootFor(ctx), name, args, b.runBridgeChatForLocalMCP, b.tokens)
 		}
@@ -481,11 +484,12 @@ func (b *Bridge) handleMCPHTTP(w http.ResponseWriter, r *http.Request) {
 		name, _ := req.Params["name"].(string)
 		args, _ := req.Params["arguments"].(map[string]any)
 		if mcpToolNeedsAdmin(name, args) {
+			auditExtMCPCall(r.Context(), name, "denied")
 			writeJSON(w, http.StatusOK, mcpResponse{JSONRPC: "2.0", ID: req.ID, Result: mcpPermissionDenied(name)})
 			return
 		}
 	}
-	resp := b.dispatchMCP(r.Context(), req)
+	resp := b.dispatchMCP(withMCPCallerAdmin(r.Context(), b.callerIsAdmin(r)), req)
 	if resp == nil {
 		w.WriteHeader(http.StatusAccepted)
 		return

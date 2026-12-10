@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"log"
+	"regexp"
+	"strings"
 )
 
 // registerExtMCPFlag adds --ext-mcp, whose default comes from TIINY_EXT_MCP.
@@ -26,4 +29,135 @@ func (b *Bridge) startExtMCP() {
 	if err := extMCPConfigure(mode, tiinyHost); err != nil {
 		log.Printf("[ext-mcp] external MCP servers stay off: %v", err)
 	}
+}
+
+// maxExtToolOutputBytes is how much of one external tool result a /mcp
+// caller gets; the agent path uses the smaller agent cap.
+const maxExtToolOutputBytes = 32 << 10
+
+// extToolStateReasons say why a known external tool cannot run now. The same
+// texts appear in an agent run's tools_unavailable list.
+var extToolStateReasons = map[extToolState]string{
+	extToolUnknown:    "ext: tool is not registered or not pinned",
+	extToolOff:        "ext: external MCP is off",
+	extToolServerDown: "ext: server disabled or unreachable",
+	extToolDrifted:    "ext: tool definition changed, an admin must pin it again",
+}
+
+type mcpCallerAdminKey struct{}
+
+// withMCPCallerAdmin records on the context of one /mcp request whether its
+// caller holds admin rights (see callerIsAdmin).
+func withMCPCallerAdmin(ctx context.Context, admin bool) context.Context {
+	return context.WithValue(ctx, mcpCallerAdminKey{}, admin)
+}
+
+// mcpCallerIsAdmin is the mark of the /mcp request, or else the agent
+// privilege of channels that are admin-only already (local stdio MCP).
+func mcpCallerIsAdmin(ctx context.Context) bool {
+	if admin, ok := ctx.Value(mcpCallerAdminKey{}).(bool); ok {
+		return admin
+	}
+	return agentPrivilegeFrom(ctx).admin
+}
+
+// extToolAnnotations are the same for every external tool: the bridge cannot
+// know what a remote tool does, so it is never presented as read-only.
+func extToolAnnotations() map[string]any {
+	return map[string]any{"readOnlyHint": false, "destructiveHint": true, "openWorldHint": true}
+}
+
+// mcpExtToolDefs lists the pinned external tools for an admin caller. It
+// reads only the provider's cache and never dials.
+func mcpExtToolDefs(ctx context.Context) []map[string]any {
+	if !mcpCallerIsAdmin(ctx) {
+		return nil
+	}
+	defs := extMCP.ToolDefs()
+	out := make([]map[string]any, 0, len(defs))
+	for _, def := range defs {
+		if !isExtMCPToolName(def.Exported) {
+			continue
+		}
+		out = append(out, map[string]any{
+			"name":        def.Exported,
+			"description": def.Description,
+			"inputSchema": def.InputSchema,
+			"annotations": extToolAnnotations(),
+		})
+	}
+	return out
+}
+
+// executeExtMCPToolMCP runs one external tool for a /mcp caller. The result
+// is wrapped once as untrusted data.
+func executeExtMCPToolMCP(ctx context.Context, name string, args map[string]any) map[string]any {
+	_, state := extMCP.Lookup(name)
+	if state == extToolUnknown {
+		return mcpTextResult("Unknown tool: "+name, true)
+	}
+	if !mcpCallerIsAdmin(ctx) {
+		auditExtMCPCall(ctx, name, "denied")
+		return mcpPermissionDenied(name)
+	}
+	if state != extToolReady {
+		auditExtMCPCall(ctx, name, "error")
+		return mcpTextResult(name+": "+extToolStateReasons[state], true)
+	}
+	text, failed := callExtMCPTool(ctx, name, args)
+	auditExtMCPCall(ctx, name, extAuditOutcome(failed))
+	return mcpTextResult(wrapUntrustedData(name, text, maxExtToolOutputBytes), failed)
+}
+
+// callExtMCPTool returns the text of one call and whether it failed.
+func callExtMCPTool(ctx context.Context, name string, args map[string]any) (string, bool) {
+	res, err := extMCP.Call(ctx, name, args)
+	if err != nil {
+		return "error: " + err.Error(), true
+	}
+	return res.Text, res.IsError
+}
+
+func extAuditOutcome(failed bool) string {
+	if failed {
+		return "error"
+	}
+	return "ok"
+}
+
+type extAgentCallerKey struct{}
+
+// withExtAgentCaller marks a call made by an agent run, for the audit actor.
+func withExtAgentCaller(ctx context.Context) context.Context {
+	return context.WithValue(ctx, extAgentCallerKey{}, true)
+}
+
+var (
+	extAuditServerRE = regexp.MustCompile(`^[a-z][a-z0-9]{0,11}$`)
+	extAuditToolRE   = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
+)
+
+// extAuditTarget is "<server>:<tool>" of an exported name, or "invalid" for
+// a name that does not follow ext_<server>__<tool>: a caller's free text
+// never reaches the record.
+func extAuditTarget(exported string) string {
+	rest := strings.TrimPrefix(exported, extToolPrefix)
+	server, tool, ok := strings.Cut(rest, "__")
+	if !ok || !extAuditServerRE.MatchString(server) || !extAuditToolRE.MatchString(tool) {
+		return "invalid"
+	}
+	return server + ":" + tool
+}
+
+// auditExtMCPCall records one external call or refusal: the server and tool
+// names and the outcome, never arguments or output.
+func auditExtMCPCall(ctx context.Context, exported, result string) {
+	if !isExtMCPToolName(exported) {
+		return
+	}
+	actor := "mcp"
+	if marked, _ := ctx.Value(extAgentCallerKey{}).(bool); marked {
+		actor = "agent"
+	}
+	recordAuditAs(actor, "", "ext_mcp_call", result, extAuditTarget(exported))
 }
