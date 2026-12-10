@@ -10,85 +10,139 @@
     document.documentElement.dataset.kiosk = new URLSearchParams(location.search).get('kiosk') === '1' ? 'true' : 'false';
   </script>
   <style>
-    :root { color-scheme:dark; --bg:#0f172a; --card:#1e293b; --muted:#94a3b8; --text:#f1f5f9; --accent:#38bdf8; --accent-gradient:#38bdf8; --on-accent:#082f49; --ok:#22c55e; --warn:#f59e0b; --err:#ef4444; --border:#334155; }
-    [data-theme="pastel-night"] { --bg:#000000; --card:#0d0d10; --border:#24242b; --text:#f5f5f7; --muted:#a1a1aa; --baby-blue:#89cff0; --pastel-pink:#f8c8dc; --accent:#b9c8ee; --accent-gradient:linear-gradient(135deg, var(--baby-blue), var(--pastel-pink)); --on-accent:#0a0a0c; --ok:#86efac; --warn:#fcd34d; --err:#fca5a5; }
+    /* Tokens: one spacing scale (--s1..--s5), one type scale (--fs-s..--fs-xl), one control height (--tap). */
+    :root { color-scheme:dark; --bg:#0f172a; --card:#1e293b; --sunk:#0b1220; --muted:#94a3b8; --text:#f1f5f9; --accent:#38bdf8; --accent-gradient:#38bdf8; --on-accent:#082f49; --ok:#22c55e; --warn:#f59e0b; --err:#f87171; --border:#334155; --line:#64748b; --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --fs-s:.8125rem; --fs:.9375rem; --fs-l:1.0625rem; --fs-xl:1.25rem; --r:8px; --tap:36px; }
+    [data-theme="pastel-night"] { --bg:#000000; --card:#0d0d10; --sunk:#050507; --border:#24242b; --line:#71717a; --text:#f5f5f7; --muted:#a1a1aa; --baby-blue:#89cff0; --pastel-pink:#f8c8dc; --accent:#b9c8ee; --accent-gradient:linear-gradient(135deg, var(--baby-blue), var(--pastel-pink)); --on-accent:#0a0a0c; --ok:#86efac; --warn:#fcd34d; --err:#fca5a5; }
+    @media (pointer:coarse) { :root { --tap:44px; --fs:1rem; } }
+    @media (prefers-reduced-motion:reduce) { * { transition:none !important; animation:none !important; scroll-behavior:auto !important; } }
     * { box-sizing:border-box; }
     [hidden] { display:none !important; }
-    body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); line-height:1.45; }
-    header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; padding:14px 20px; border-bottom:1px solid var(--border); background:var(--card); }
+    body { margin:0; font:var(--fs)/1.45 system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); }
+    header, .tabs, footer { display:flex; align-items:center; gap:var(--s2) var(--s3); padding:var(--s3) var(--s4); }
+    header { flex-wrap:wrap; border-bottom:1px solid var(--border); background:var(--card); }
     [data-theme="pastel-night"] header { border-top:2px solid transparent; border-image:var(--accent-gradient) 1; }
-    header h1 { margin:0; font-size:18px; }
+    footer { flex-wrap:wrap; justify-content:space-between; border-top:1px solid var(--border); color:var(--muted); font-size:var(--fs-s); }
+    h1 { margin:0; margin-inline-end:auto; font-size:var(--fs-xl); }
+    h2, .card > summary { margin:0; font-size:var(--fs-l); font-weight:700; color:var(--accent); }
+    h2, .card[open] > summary { margin-bottom:var(--s3); }
+    h3 { margin:var(--s4) 0 var(--s2); font-size:var(--fs); }
+    a { color:var(--accent); }
+    :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
     /* Tab bar: one row that scrolls sideways on a narrow screen; the selected tab is underlined. */
-    .tabs { display:flex; gap:8px; padding:0 20px; overflow-x:auto; border-bottom:1px solid var(--border); background:var(--bg); }
-    .tab { flex:none; position:relative; margin:0; padding:12px 8px; border:0; border-radius:0; background:none; color:var(--muted); font-size:14px; outline-offset:-2px; }
+    .tabs { padding-block:0; overflow-x:auto; border-bottom:1px solid var(--border); }
+    .tab { flex:none; position:relative; padding:var(--s3) var(--s2); border:0; border-radius:0; background:none; color:var(--muted); outline-offset:-2px; }
     .tab[aria-selected="true"] { color:var(--text); }
     .tab[aria-selected="true"]::after { content:""; position:absolute; inset:auto 0 0; border-bottom:3px solid var(--accent); }
-    .banner { margin:0; padding:10px 20px; font-size:13px; background:#7f1d1d; color:#fecaca; border-bottom:1px solid var(--err); }
+    .banner { margin:0; padding:var(--s3) var(--s4); background:#7f1d1d; color:#fecaca; border-bottom:1px solid var(--err); }
     .banner a { color:#fff; }
-    main { max-width:1100px; margin:18px auto; padding:0 16px 40px; }
-    .panel { display:grid; gap:16px; grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr)); }
-    .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:16px; }
-    .card h2 { margin:0 0 10px; font-size:15px; color:var(--accent); }
-    label, .group-label { display:block; font-size:12px; color:var(--muted); margin:8px 0 4px; }
-    label.inline { display:inline; margin:0; }
-    input, select, textarea { width:100%; padding:8px 10px; border-radius:6px; border:1px solid var(--border); background:var(--bg); color:var(--text); font-size:13px; }
-    :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-    button { background:var(--accent-gradient); color:var(--on-accent); border:none; border-radius:6px; padding:8px 13px; font-weight:600; cursor:pointer; font-size:13px; margin-top:8px; }
-    button.sec { background:var(--card); color:var(--text); border:1px solid var(--border); }
-    button.warn { background:var(--warn); color:#1c1917; }
-    button.danger { background:var(--err); color:#0a0a0c; }
-    @media (prefers-reduced-motion:reduce) { * { transition:none !important; animation:none !important; } }
-    .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
-    pre { background:#0b1220; border:1px solid var(--border); border-radius:6px; padding:10px; overflow:auto; max-height:280px; font-size:12px; white-space:pre-wrap; word-break:break-word; }
-    .table-wrapper { overflow:auto; max-width:100%; margin:10px 0; border:1px solid var(--border); border-radius:6px; }
-    table { width:100%; min-width:680px; border-collapse:collapse; font-size:12px; }
-    caption { padding:9px 10px; text-align:start; font-weight:600; }
-    th, td { padding:8px 10px; border-bottom:1px solid var(--border); text-align:start; }
+    main { max-width:1100px; margin:var(--s4) auto; padding:0 var(--s4) var(--s5); }
+    .panel { display:grid; gap:var(--s4); grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr)); align-items:start; }
+    .card { min-width:0; padding:var(--s4); background:var(--card); border:1px solid var(--border); border-radius:var(--r); }
+    .wide, .bar { grid-column:1 / -1; flex-basis:100%; }
+    .zone { border-color:var(--err); }
+    .zone h2, .err { color:var(--err); }
+    summary { padding:calc((var(--tap) - 1.45em) / 2) 0; color:var(--muted); font-weight:600; cursor:pointer; }
+    .card > summary { padding:0; }
+    .card details { margin-top:var(--s3); border-top:1px solid var(--border); }
+    /* Forms: label above the control, help text (.hint) below. */
+    label, .group-label { display:block; margin:var(--s3) 0 var(--s1); font-size:var(--fs-s); color:var(--muted); }
+    .check { display:flex; align-items:center; gap:var(--s2); min-height:var(--tap); margin-bottom:0; font-size:var(--fs); color:var(--text); }
+    input, select, textarea { width:100%; min-height:var(--tap); padding:var(--s1) var(--s3); border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--text); font:inherit; }
+    input[type="checkbox"] { flex:none; width:1.15em; height:1.15em; min-height:0; accent-color:var(--accent); }
+    .fields { display:grid; gap:0 var(--s3); grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr)); align-items:end; }
+    .hint, .muted { margin:var(--s1) 0 var(--s2); font-size:var(--fs-s); color:var(--muted); }
+    /* Buttons: quiet by default, one .pri per card, .warn and .danger for actions that ask first. */
+    button, .btn { min-height:var(--tap); padding:var(--s1) var(--s3); border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--text); font:inherit; font-weight:600; cursor:pointer; }
+    .btn { display:inline-flex; align-items:center; text-decoration:none; }
+    button.pri { background:var(--accent-gradient); color:var(--on-accent); border-color:transparent; }
+    button.warn { background:var(--warn); color:#1c1917; border-color:transparent; }
+    button.danger { background:var(--err); color:#0a0a0c; border-color:transparent; }
+    .sm { min-height:calc(var(--tap) - 8px); padding:2px var(--s2); font-size:var(--fs-s); }
+    .row { display:flex; flex-wrap:wrap; gap:var(--s2); align-items:center; margin-top:var(--s3); }
+    label + .row, .item .row { margin-top:0; }
+    .row > input { flex:1 1 12rem; width:auto; min-width:0; }
+    .end { margin-inline-start:auto; }
+    .sep { margin-top:var(--s4); padding-top:var(--s3); border-top:1px dashed var(--line); }
+    pre { margin:var(--s3) 0 0; padding:var(--s3); max-height:280px; overflow:auto; background:var(--sunk); border:1px solid var(--border); border-radius:6px; font-size:var(--fs-s); white-space:pre-wrap; word-break:break-word; }
+    pre:empty, .list:empty { display:none; }
+    img, audio { display:block; width:100%; margin-top:var(--s3); border-radius:var(--r); }
+    .list, .tiles, .stats { display:grid; gap:var(--s2); margin:var(--s3) 0 0; }
+    .tiles { grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr)); }
+    .stats { grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr)); margin:0; }
+    .item, .stat { min-width:0; padding:var(--s2) var(--s3); background:var(--bg); border:1px solid var(--border); border-radius:6px; overflow-wrap:anywhere; }
+    .item, .split { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:var(--s2); font-size:var(--fs-s); }
+    .item b { color:var(--accent); }
+    dt { font-size:var(--fs-s); color:var(--muted); }
+    dd { margin:0; font-size:var(--fs-l); font-weight:600; }
+    dd + dd, .long dd { font-size:var(--fs-s); font-weight:400; }
+    dd + dd { color:var(--muted); }
+    .ok { color:var(--ok); }
+    dd.warn { color:var(--warn); }
+    .gauge { height:8px; margin-top:3px; overflow:hidden; background:var(--sunk); border:1px solid var(--border); border-radius:99px; }
+    .gauge i { display:block; height:100%; }
+    .table-wrapper { overflow:auto; max-width:100%; margin:var(--s3) 0; border:1px solid var(--border); border-radius:6px; }
+    table { width:100%; min-width:680px; border-collapse:collapse; font-size:var(--fs-s); }
+    caption { padding:var(--s2) var(--s3); text-align:start; font-weight:600; }
+    th, td { padding:var(--s2) var(--s3); border-bottom:1px solid var(--border); text-align:start; }
     th { background:var(--bg); white-space:nowrap; }
-    th button { margin:0; padding:0; border:0; background:none; color:inherit; cursor:pointer; font:inherit; font-weight:700; }
+    th button { min-height:24px; padding:0; border:0; background:none; font-weight:700; }
     tr:last-child td { border-bottom:0; }
     td.best { color:var(--ok); font-weight:700; }
-    [data-kiosk="true"] button:not(.tab):not(.mt-sort):not(.kiosk-keep), [data-kiosk="true"] input:not(.kiosk-keep), [data-kiosk="true"] select:not(#langSel), [data-kiosk="true"] textarea, [data-kiosk="true"] dialog, [data-kiosk="true"] a.sec { display:none !important; }
-    .badge { display:inline-block; padding:2px 8px; border-radius:99px; font-size:11px; font-weight:600; background:#334155; }
+    [data-kiosk="true"] button:not(.tab):not(.mt-sort):not(.kiosk-keep), [data-kiosk="true"] input:not(.kiosk-keep), [data-kiosk="true"] select:not(#langSel), [data-kiosk="true"] textarea, [data-kiosk="true"] dialog, [data-kiosk="true"] label:not(.kiosk-keep), [data-kiosk="true"] .no-kiosk { display:none !important; }
+    .badge { display:inline-block; padding:2px var(--s2); border-radius:99px; font-size:var(--fs-s); font-weight:600; background:#334155; }
     .badge.ok { background:#14532d; color:#86efac; }
     .badge.warn { background:#78350f; color:#fde68a; }
     .badge.err { background:#7f1d1d; color:#fecaca; }
-    .route-list { display:grid; gap:8px; }
-    .route-row { display:grid; grid-template-columns:minmax(110px,1fr) auto minmax(130px,180px); gap:10px; align-items:center; padding:9px 0; border-top:1px solid var(--border); }
+    .route-list { display:grid; gap:var(--s2); }
+    .route-row { display:grid; grid-template-columns:minmax(110px,1fr) auto minmax(130px,180px); gap:var(--s3); align-items:center; padding:var(--s2) 0; border-top:1px solid var(--border); }
     .route-row:first-child { border-top:0; }
-    .route-client { font-size:13px; font-weight:700; overflow-wrap:anywhere; }
-    .route-expiry { color:var(--muted); font-size:11px; margin-top:2px; }
-    .route-toolbar { display:inline-flex; border:1px solid var(--border); border-radius:8px; overflow:hidden; background:var(--bg); }
-    .route-toolbar button.route-mode { min-width:56px; min-height:28px; margin:0; padding:5px 8px; border-radius:0; background:var(--card); color:var(--text); border:0; border-inline-end:1px solid var(--border); }
+    .route-client { font-weight:700; overflow-wrap:anywhere; }
+    .route-expiry { color:var(--muted); font-size:var(--fs-s); }
+    .route-toolbar { display:inline-flex; border:1px solid var(--line); border-radius:var(--r); overflow:hidden; background:var(--bg); }
+    .route-toolbar button.route-mode { min-width:56px; min-height:calc(var(--tap) - 8px); border:0; border-inline-end:1px solid var(--line); border-radius:0; outline-offset:-2px; }
     .route-toolbar button.route-mode:last-child { border-inline-end:0; }
     .route-toolbar button.route-mode[aria-pressed="true"] { background:var(--accent-gradient); color:var(--on-accent); box-shadow:inset 0 0 0 2px var(--accent); }
-    .route-duration { width:100%; margin:0; }
-    .route-status { min-height:20px; margin-top:8px; font-size:12px; color:var(--muted); }
-    .route-status.err { color:var(--err); }
-    .panel-status { margin:0; font-size:12px; color:var(--err); }
-    .panel-status:not(:empty) { margin:0 0 8px; }
-    @media (max-width:560px) { .route-row { grid-template-columns:1fr; } .route-duration { max-width:220px; } }
-    dialog { background:var(--card); color:var(--text); border:1px solid var(--err); border-radius:10px; max-width:440px; padding:18px; }
+    .route-status { min-height:1.45em; margin:var(--s2) 0 0; font-size:var(--fs-s); color:var(--muted); }
+    .route-status.err, .panel-status { color:var(--err); }
+    .panel-status { margin:0; font-size:var(--fs-s); }
+    .panel-status:not(:empty) { margin:0 0 var(--s2); }
+    @media (max-width:560px) { .route-row { grid-template-columns:1fr; } h1 { font-size:var(--fs-l); } }
+    dialog { max-width:min(440px,92vw); padding:var(--s4); background:var(--card); color:var(--text); border:1px solid var(--err); border-radius:var(--r); }
     dialog::backdrop { background:rgba(0,0,0,.7); }
+    dialog h3 { margin-top:0; }
+    #supportDlg { max-width:min(560px,92vw); }
+    .t-warn { color:var(--warn); }
   </style>
 </head>
 <body>
   <header>
     <h1 data-i18n="webui.header.title">Tiiny Bridge Console</h1>
     <span id="kioskBadge" class="badge ok" role="status" data-i18n="webui.header.kiosk_badge" hidden>Read-only kiosk</span>
-    <div class="row">
-      <label for="langSel" class="inline" data-i18n="webui.header.language">Language</label>
-      <select id="langSel" style="width:auto" autocomplete="off">
-        <option value="en" lang="en">English</option>
-      </select>
-      <select id="themeSel" aria-label="Color theme" data-i18n-attr="aria-label:webui.header.theme" style="width:auto">
-        <option value="classic">Classic</option>
-        <option value="pastel-night">Pastel Night</option>
-      </select>
-      <input id="bridgeToken" class="kiosk-keep" type="password" placeholder="Optional Bridge Token" aria-label="Bridge token" data-i18n-attr="placeholder:webui.header.token_placeholder;aria-label:webui.header.token_label" style="width:180px" />
-      <button class="sec kiosk-keep" data-i18n="webui.header.save_token" style="margin-top:0" data-action="saveToken">Save Token</button>
-      <button data-i18n="webui.header.refresh" style="margin-top:0" data-action="refreshAll">Refresh</button>
-      <button type="button" class="sec" id="supportBtn" data-i18n="webui.header.support" commandfor="supportDlg" command="show-modal" style="margin-top:0">❤️ Support</button>
+    <button class="pri" data-i18n="webui.header.refresh" data-action="refreshAll">Refresh</button>
+    <div id="settingsBar" class="fields bar">
+      <div>
+        <label for="langSel" class="kiosk-keep" data-i18n="webui.header.language">Language</label>
+        <select id="langSel" autocomplete="off">
+          <option value="en" lang="en">English</option>
+        </select>
+      </div>
+      <div>
+        <label for="themeSel" data-i18n="webui.header.theme">Color theme</label>
+        <select id="themeSel">
+          <option value="classic">Classic</option>
+          <option value="pastel-night">Pastel Night</option>
+        </select>
+      </div>
+      <div>
+        <label for="bridgeToken" id="tokenLabel" class="kiosk-keep" data-i18n="webui.header.token_label">Bridge token</label>
+        <div class="row">
+          <input id="bridgeToken" class="kiosk-keep" type="password" autocomplete="off" placeholder="Optional Bridge Token" data-i18n-attr="placeholder:webui.header.token_placeholder" />
+          <button class="kiosk-keep" data-i18n="webui.header.save_token" data-action="saveToken">Save Token</button>
+        </div>
+      </div>
+      <div>
+        <button type="button" id="supportBtn" data-i18n="webui.header.support" commandfor="supportDlg" command="show-modal">❤️ Support</button>
+      </div>
     </div>
   </header>
 
@@ -101,7 +155,7 @@
     <button type="button" class="tab" role="tab" id="tab-network" aria-selected="false" tabindex="-1" data-i18n="webui.tab.network" data-action="showTab" data-arg="network">Network</button>
     <button type="button" class="tab" role="tab" id="tab-system" aria-selected="false" tabindex="-1" data-i18n="webui.tab.system" data-action="showTab" data-arg="system">System</button>
   </div>
-  <p id="kioskPrompt" role="status" hidden data-i18n="webui.kiosk.enter_token" style="margin:18px 20px;font-size:14px">Enter the kiosk token above and press Save Token to load this view.</p>
+  <p id="kioskPrompt" class="banner" role="status" hidden data-i18n="webui.kiosk.enter_token">Enter the kiosk token above and press Save Token to load this view.</p>
   <p id="authBanner" class="banner" role="status" hidden>
     <span data-i18n="webui.banner.token_missing">The Tiiny token is missing, so models, files and chat answer with an error.</span>
     <a href="#" data-i18n="webui.banner.login_link" data-action="openAuthTab">Log in on the System tab</a>
@@ -109,55 +163,71 @@
 
   <main>
     <section id="overview" class="panel" role="tabpanel" aria-labelledby="tab-overview">
-      <div class="card">
-        <h2 data-i18n="webui.heading.bridge_health_system_check">Bridge Health &amp; System Check</h2>
-        <div id="healthBadges" class="row" style="margin-bottom:8px"></div>
-        <button class="sec" data-action="runSelfTest" style="margin-bottom:8px">Run System Self-Test (/router/selftest)</button>
-        <pre id="healthOut">Loading...</pre>
+      <div class="card wide">
+        <h2 data-i18n="webui.heading.status">Status</h2>
+        <div class="row">
+          <button data-i18n="webui.action.selftest" data-action="runSelfTest">Run self-test</button>
+        </div>
+        <pre id="selftestOut"></pre>
+        <details id="statusRaw">
+          <summary data-i18n="webui.summary.status_raw">Details and raw data</summary>
+          <div id="healthBadges" class="row"></div>
+          <h3 data-i18n="webui.heading.bridge_health_system_check">Bridge health</h3>
+          <pre id="healthOut"></pre>
+          <h3 data-i18n="webui.heading.token_usage">Token usage</h3>
+          <pre id="statsOut"></pre>
+          <h3 data-i18n="webui.heading.tiiny_device">Tiiny device</h3>
+          <pre id="deviceOut"></pre>
+        </details>
       </div>
       <div class="card" id="routePanel">
-        <h2 data-i18n="webui.heading.routing">Routing (Local / Cloud / Auto)</h2>
-        <p style="font-size:12px;color:var(--muted);margin:0 0 8px">Cloud mode uses the bridge-managed paid API key. The optional duration expires the route back to local.</p>
-        <p style="font-size:12px;color:var(--muted);margin:0 0 8px" data-i18n="webui.route.webui_hint">Agents and claude-* models started from this page follow the "webui" row.</p>
-        <button type="button" class="sec" data-action="loadRoutes">Refresh Routes</button>
+        <h2 data-i18n="webui.heading.routing">Routing</h2>
+        <p class="hint" data-i18n="webui.route.hint">Choose for each client where its requests go: local (the Tiiny), cloud (the paid API key of the bridge) or auto. A duration, if you give one, ends with the client going back to local.</p>
+        <p class="hint" data-i18n="webui.route.webui_hint">Agents and claude-* models started from this page follow the "webui" row.</p>
         <div id="routeList" class="route-list" aria-label="Client route modes"></div>
-        <p id="routeStatus" class="route-status" role="status" aria-live="polite">Loading route modes...</p>
-      </div>
-      <div class="card">
-        <h2 data-i18n="webui.heading.token_usage">Token Usage (/stats)</h2>
-        <pre id="statsOut">Loading...</pre>
-      </div>
-      <div class="card">
-        <h2 data-i18n="webui.heading.tiiny_device">Tiiny Device (/device.json)</h2>
-        <pre id="deviceOut">Loading...</pre>
-      </div>
-      <div class="card">
-        <h2 data-i18n="webui.heading.npu_cpu_ram_telemetry">NPU, CPU &amp; RAM Telemetry</h2>
-        <div id="metersBox" style="display:grid;gap:8px;margin-bottom:8px;font-size:12px">Loading...</div>
-        <button class="sec" data-action="coolDownTiiny" style="margin-bottom:8px">Cool Down Tiiny (Unload All Models)</button>
-        <details><summary style="font-size:12px;color:var(--muted);cursor:pointer">Raw NPU JSON (/api/v1/npu/status)</summary><pre id="npuOut">Loading...</pre></details>
-      </div>
-      <div class="card">
-        <h2 data-i18n="webui.heading.discovered_tiiny_devices">Discovered Tiiny Devices (/router/devices)</h2>
-        <button data-i18n="webui.action.scan_available_tiiny_devices" data-action="scanDevices">Scan Available Tiiny Devices</button>
-        <div id="devicesList" style="margin-top:8px;display:grid;gap:6px">Click "Scan Available Tiiny Devices" or Refresh.</div>
-      </div>
-      <div class="card" style="grid-column:1 / -1">
-        <h2 data-i18n="webui.heading.live_bridge_logs">Live Bridge Logs (/router/logs)</h2>
+        <p id="routeStatus" class="route-status" role="status" aria-live="polite"></p>
         <div class="row">
-          <input id="logFilter" aria-label="Log filter text" data-i18n-attr="aria-label:webui.label.log_filter" placeholder="Filter logs (e.g. error, codex, disconnect)..." style="max-width:220px" />
-          <select id="logLevelFilter" aria-label="Log level" data-i18n-attr="aria-label:webui.label.log_level" style="max-width:120px">
-            <option value="">All Levels</option>
-            <option value="error">error</option>
-            <option value="warn">warn</option>
-            <option value="info">info</option>
-            <option value="debug">debug</option>
-          </select>
-          <button type="button" class="sec" data-action="loadLogs">Refresh Logs</button>
-          <button type="button" class="sec" id="logSseBtn" data-action="toggleLogStream">Live SSE</button>
-          <button type="button" class="sec" data-action="showDisconnects">Disconnects</button>
-          <a href="/router/logs/report" data-auth-download="tiiny-bridge-log-report.txt" style="color:var(--accent);font-size:12px">Download Report</a>
-          <button type="button" class="sec" data-action="clearLogs">Clear Logs</button>
+          <button type="button" data-i18n="webui.action.refresh" data-action="loadRoutes">Refresh</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2 data-i18n="webui.heading.npu_cpu_ram_telemetry">Load</h2>
+        <div id="metersBox" class="list">Loading...</div>
+        <details>
+          <summary data-i18n="webui.summary.raw">Show raw</summary>
+          <pre id="npuOut"></pre>
+        </details>
+        <div class="row sep">
+          <button class="danger" data-i18n="webui.action.cool_down" data-action="coolDownTiiny">Cool down (unload all models)</button>
+        </div>
+      </div>
+      <details class="card">
+        <summary data-i18n="webui.heading.discovered_tiiny_devices">Find Tiiny devices</summary>
+        <div class="row">
+          <button class="pri" data-i18n="webui.action.scan_available_tiiny_devices" data-action="scanDevices">Scan</button>
+        </div>
+        <div id="devicesList" class="list"></div>
+      </details>
+      <div class="card wide">
+        <h2 data-i18n="webui.heading.live_bridge_logs">Bridge log</h2>
+        <div class="fields">
+          <div><label for="logFilter" data-i18n="webui.label.log_filter">Filter</label><input id="logFilter" placeholder="error, codex, disconnect" /></div>
+          <div><label for="logLevelFilter" data-i18n="webui.label.log_level">Level</label>
+            <select id="logLevelFilter">
+              <option value="" data-i18n="webui.option.all_levels">All levels</option>
+              <option value="error">error</option>
+              <option value="warn">warn</option>
+              <option value="info">info</option>
+              <option value="debug">debug</option>
+            </select>
+          </div>
+        </div>
+        <div class="row">
+          <button type="button" class="pri" data-i18n="webui.action.refresh" data-action="loadLogs">Refresh</button>
+          <button type="button" id="logSseBtn" data-i18n="webui.action.log_follow" data-action="toggleLogStream">Follow live</button>
+          <button type="button" data-i18n="webui.action.disconnects" data-action="showDisconnects">Disconnects</button>
+          <a href="/router/logs/report" data-auth-download="tiiny-bridge-log-report.txt" class="btn" data-i18n="webui.action.download_report">Download report</a>
+          <button type="button" class="danger end" data-i18n="webui.action.clear_logs" data-action="clearLogs">Clear log</button>
         </div>
         <pre id="logsOut">Loading...</pre>
       </div>
@@ -165,336 +235,381 @@
 
     <section id="models" class="panel" role="tabpanel" aria-labelledby="tab-models" hidden>
       <div class="card">
-        <h2 data-i18n="webui.heading.models_npu_control">Models & NPU Control</h2>
-        <div class="row">
-          <button data-i18n="webui.action.refresh_models" data-action="loadModels">Refresh Models</button>
-          <button data-i18n="webui.action.interrupt_all" class="warn" data-action="controlModel" data-arg="interrupt_all">Interrupt All</button>
-          <button data-i18n="webui.action.unload_all" class="danger" data-action="controlModel" data-arg="unload_all">Unload All</button>
-        </div>
-        <label for="modelId">Model ID</label>
+        <h2 data-i18n="webui.heading.models_npu_control">Run a model</h2>
+        <label for="modelId" data-i18n="webui.label.model">Model</label>
         <select id="modelId"></select>
         <div class="row">
-          <button data-i18n="webui.action.start_model" data-action="controlModel" data-arg="start">Start Model</button>
-          <button class="sec" data-action="controlModel" data-arg="stop">Stop Model</button>
-          <button class="sec" data-action="benchmarkModel">Benchmark (tok/s)</button>
+          <button class="pri" data-i18n="webui.action.start_model" data-action="controlModel" data-arg="start">Start</button>
+          <button data-i18n="webui.action.stop_model" data-action="controlModel" data-arg="stop">Stop</button>
+          <button data-i18n="webui.action.benchmark" data-action="benchmarkModel">Measure speed</button>
+          <button data-i18n="webui.action.refresh" data-action="loadModels">Refresh</button>
         </div>
         <pre id="modelsOut"></pre>
-      </div>
-      <div class="card">
-        <h2 data-i18n="webui.heading.auto_start_watchdog">Auto-Start / Watchdog (--pinned-model)</h2>
-        <p style="font-size:12px;color:var(--muted);margin:0 0 8px">Automatically loads and keeps the selected model running on Tiiny.</p>
-        <label for="pinModelId">Pinned Model ID</label>
-        <select id="pinModelId"></select>
-        <label for="pinPersist" style="display:flex;align-items:center;gap:6px;margin-top:8px"><input id="pinPersist" type="checkbox" checked style="width:auto" /> Save to router boot (/etc/init.d/tiiny-bridge)</label>
-        <div class="row">
-          <button data-i18n="webui.action.enable_auto_start" data-action="enableAutoStart">Enable Auto-Start</button>
-          <button class="sec" data-action="disableAutoStart">Disable Auto-Start</button>
+        <div class="row sep">
+          <button class="warn" data-i18n="webui.action.interrupt_all" data-action="controlModel" data-arg="interrupt_all">Interrupt all</button>
+          <button class="danger" data-i18n="webui.action.unload_all" data-action="controlModel" data-arg="unload_all">Unload all</button>
         </div>
-        <pre id="autostartOut">Loading...</pre>
       </div>
       <div class="card">
-        <h2 data-i18n="webui.heading.running_models">Running Models</h2>
+        <h2 data-i18n="webui.heading.auto_start_watchdog">Keep a model loaded</h2>
+        <label for="pinModelId" data-i18n="webui.label.pinned_model">Model to keep loaded</label>
+        <select id="pinModelId"></select>
+        <p class="hint" data-i18n="webui.hint.autostart">The bridge loads this model and loads it again when it stops.</p>
+        <label for="pinPersist" class="check"><input id="pinPersist" type="checkbox" checked /><span data-i18n="webui.label.persist_boot">Also after a router restart</span></label>
+        <div class="row">
+          <button class="pri" data-i18n="webui.action.enable_auto_start" data-action="enableAutoStart">Turn on</button>
+          <button data-i18n="webui.action.disable_auto_start" data-action="disableAutoStart">Turn off</button>
+        </div>
+        <details>
+          <summary data-i18n="webui.summary.raw">Show raw</summary>
+          <pre id="autostartOut">Loading...</pre>
+        </details>
+      </div>
+      <div class="card">
+        <h2 data-i18n="webui.heading.running_models">Running models</h2>
         <pre id="runningOut"></pre>
       </div>
-      <div class="card" style="grid-column:1 / -1">
-        <h2 data-i18n="webui.heading.downloaded_models">Downloaded Models (/api/v1/models)</h2>
-        <div id="downloadedList" style="display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(290px,1fr))">Loading...</div>
+      <div class="card wide">
+        <h2 data-i18n="webui.heading.downloaded_models">Models on the Tiiny</h2>
+        <div id="downloadedList" class="tiles">Loading...</div>
       </div>
-      <div class="card" style="grid-column:1 / -1">
-        <h2 data-i18n="webui.heading.downloadable_online_models">Downloadable / Online Models (/api/v1/models/online_models)</h2>
+      <details class="card wide">
+        <summary data-i18n="webui.heading.downloadable_online_models">Model store</summary>
+        <p class="hint" data-i18n="webui.hint.store">The Tiiny needs an internet connection to reach the store.</p>
         <div class="row">
-          <button data-i18n="webui.action.fetch_online_model_store" data-action="loadOnlineModels">Fetch Online Model Store</button>
-          <input id="dlModelId" aria-label="Model ID to download" data-i18n-attr="aria-label:webui.label.download_model" placeholder="Model ID to download (e.g. zai-org/GLM-4.7-Flash)" style="flex:1" />
-          <button class="sec" data-action="downloadStoreModel">Download Model</button>
+          <button data-i18n="webui.action.fetch_online_model_store" data-action="loadOnlineModels">Show store models</button>
         </div>
-        <pre id="onlineModelsOut">Click "Fetch Online Model Store" (requires Tiiny internet / Wi-Fi).</pre>
-      </div>
-      <div class="card" style="grid-column:1 / -1">
-        <h2 data-i18n="webui.heading.huggingface_hub_search_download">HuggingFace Hub Search &amp; Download (/router/hf/*)</h2>
-        <p style="font-size:12px;color:var(--muted);margin-top:0">Find a HuggingFace model, inspect it through Tiiny's importer, install a required store base, then install the custom model. Store download remains useful for already-compatible models.</p>
+        <label for="dlModelId" data-i18n="webui.label.download_model">Model ID to download</label>
         <div class="row">
-          <input id="hfSearchInput" aria-label="HuggingFace search" data-i18n-attr="aria-label:webui.label.hf_search" placeholder="Search HuggingFace (e.g. tiiny, Qwen, gguf)" style="flex:1" />
-          <button data-i18n="webui.action.search_huggingface" data-action="searchHF">Search HuggingFace</button>
-          <button class="sec" data-action="searchHFTiiny">Search &quot;tiiny&quot;</button>
+          <input id="dlModelId" placeholder="zai-org/GLM-4.7-Flash" />
+          <button class="pri" data-i18n="webui.action.download_model" data-action="downloadStoreModel">Download</button>
         </div>
-        <div id="hfResults" style="margin-top:8px;display:grid;gap:6px"></div>
-        <pre id="hfOut">Enter a search query and click Search HuggingFace.</pre>
-        <h3 data-i18n="webui.heading.native_hf_import" style="font-size:16px;margin:16px 0 8px">Native HF Import</h3>
+        <pre id="onlineModelsOut"></pre>
+      </details>
+      <details class="card wide">
+        <summary data-i18n="webui.heading.huggingface_hub_search_download">Get a model from HuggingFace</summary>
+        <p class="hint" data-i18n="webui.hint.hf">Search for a model, check it with Inspect, then install it. If the Tiiny cannot import a model, try the GGUF fallback below.</p>
+        <label for="hfSearchInput" data-i18n="webui.label.hf_search">Search words</label>
         <div class="row">
-          <input id="hfImportURL" aria-label="HuggingFace repository URL" data-i18n-attr="aria-label:webui.label.hf_import_url" placeholder="https://huggingface.co/owner/repository" style="flex:2" />
-          <input id="hfImportToolkit" aria-label="Toolkit ID (optional)" data-i18n-attr="aria-label:webui.label.hf_import_toolkit" placeholder="Toolkit ID (optional)" style="flex:1" />
-          <input id="hfImportModelID" aria-label="Requested model ID (optional)" data-i18n-attr="aria-label:webui.label.hf_import_model" placeholder="Requested model ID (optional)" style="flex:1" />
-          <input id="hfImportToken" aria-label="HuggingFace token (optional)" data-i18n-attr="aria-label:webui.label.hf_import_token" type="password" placeholder="HF token (optional)" style="flex:1" />
+          <input id="hfSearchInput" placeholder="tiiny, Qwen, gguf" />
+          <button class="pri" data-i18n="webui.action.search_huggingface" data-action="searchHF">Search</button>
+          <button data-i18n="webui.action.search_tiiny" data-action="searchHFTiiny">Search "tiiny"</button>
         </div>
-        <div class="row" style="margin-top:8px">
-          <label for="hfImportForce" style="display:flex;align-items:center;gap:6px"><input id="hfImportForce" type="checkbox" style="width:auto" /> Force</label>
-          <button data-i18n="webui.action.inspect" data-action="hfImport" data-arg="inspect">Inspect</button>
-          <button data-i18n="webui.action.import" data-action="hfImport" data-arg="import">Import</button>
-          <button class="sec" data-action="loadHFImportToolkits">Load Toolkit Catalog</button>
-          <button class="sec" data-action="loadHFImportJobs">Jobs</button>
-          <button class="sec" data-action="loadHFImportEvents">Events</button>
-          <button class="sec" data-action="loadHFImportResiduals">Residuals</button>
-          <button class="sec" data-action="loadHFImportConfig">Config</button>
+        <div id="hfResults" class="list"></div>
+        <pre id="hfOut"></pre>
+        <details>
+          <summary data-i18n="webui.heading.native_hf_import">Import by address</summary>
+          <label for="hfImportURL" data-i18n="webui.label.hf_import_url">HuggingFace repository URL</label>
+          <input id="hfImportURL" placeholder="https://huggingface.co/owner/repository" />
+          <div class="fields">
+            <div><label for="hfImportToolkit" data-i18n="webui.label.hf_import_toolkit">Toolkit ID (optional)</label><input id="hfImportToolkit" /></div>
+            <div><label for="hfImportModelID" data-i18n="webui.label.hf_import_model">Requested model ID (optional)</label><input id="hfImportModelID" /></div>
+            <div><label for="hfImportToken" data-i18n="webui.label.hf_import_token">HuggingFace token (optional)</label><input id="hfImportToken" type="password" autocomplete="off" /></div>
+          </div>
+          <label for="hfImportForce" class="check"><input id="hfImportForce" type="checkbox" /><span data-i18n="webui.label.force">Import again even if it is already there</span></label>
+          <div class="row">
+            <button class="pri" data-i18n="webui.action.import" data-action="hfImport" data-arg="import">Import</button>
+            <button data-i18n="webui.action.inspect" data-action="hfImport" data-arg="inspect">Inspect</button>
+            <button data-i18n="webui.action.hf_toolkits" data-action="loadHFImportToolkits">Toolkits</button>
+            <button data-i18n="webui.action.hf_jobs" data-action="loadHFImportJobs">Jobs</button>
+            <button data-i18n="webui.action.hf_events" data-action="loadHFImportEvents">Events</button>
+            <button data-i18n="webui.action.hf_residuals" data-action="loadHFImportResiduals">Leftovers</button>
+            <button data-i18n="webui.action.hf_config" data-action="loadHFImportConfig">Importer settings</button>
+          </div>
+          <pre id="hfImportOut"></pre>
+        </details>
+        <details>
+          <summary data-i18n="webui.heading.gguf_ollama_runtime_fallback">GGUF fallback (Ollama)</summary>
+          <p class="hint" data-i18n="webui.hint.fallback">For models the Tiiny cannot import, such as Llama, Mistral, Phi or Gemma in GGUF form. Write hf.co/owner/repository:Q4_K_M, or leave the field empty to use the address from "Import by address".</p>
+          <div class="fields">
+            <div><label for="hfOllamaModel" data-i18n="webui.label.fallback_model">Fallback model reference</label><input id="hfOllamaModel" placeholder="hf.co/bartowski/Llama-3.2-1B-Instruct-GGUF:Q4_K_M" /></div>
+            <div><label for="hfOllamaQuant" data-i18n="webui.label.fallback_quant">Quantization (optional)</label><input id="hfOllamaQuant" placeholder="Q4_K_M" /></div>
+          </div>
+          <div class="row">
+            <button class="pri" data-i18n="webui.action.install_via_fallback" data-action="pullHFOllama">Install</button>
+            <button data-i18n="webui.action.refresh" data-action="loadHFOllamaModels">Refresh</button>
+          </div>
+          <div id="hfOllamaModels" class="list"></div>
+          <label for="hfOllamaPrompt" data-i18n="webui.label.fallback_prompt">Prompt for the fallback model</label>
+          <div class="row">
+            <input id="hfOllamaPrompt" />
+            <button data-i18n="webui.action.ask" data-action="askHFOllama">Ask</button>
+          </div>
+          <pre id="hfOllamaOut"></pre>
+        </details>
+      </details>
+      <details class="card wide">
+        <summary data-i18n="webui.heading.model_lab_sequential_benchmark">Compare models (benchmark)</summary>
+        <div class="fields">
+          <div><label for="mtSuite" data-i18n="webui.label.benchmark_suite">Benchmark suite</label>
+            <select id="mtSuite">
+              <option value="smoke">smoke</option>
+              <option value="multilingual">multilingual (HU)</option>
+              <option value="coding">coding</option>
+              <option value="reasoning">reasoning</option>
+            </select>
+          </div>
+          <div><label for="mtModels" data-i18n="webui.label.benchmark_models">Models to benchmark, comma-separated</label><input id="mtModels" placeholder="Qwen/Qwen3-Coder-Next, hf.co/..." /></div>
         </div>
-        <pre id="hfImportOut">Enter an HTTPS HuggingFace repository URL.</pre>
-        <h3 data-i18n="webui.heading.gguf_ollama_runtime_fallback" style="font-size:16px;margin:16px 0 8px">GGUF / Ollama Runtime Fallback</h3>
-        <p style="font-size:12px;color:var(--muted);margin-top:0">If Tiiny's native NPU importer rejects the architecture, install a GGUF-compatible model through the local Ollama endpoint. Use <code>hf.co/owner/repository:Q4_K_M</code> or paste an HF URL.</p>
         <div class="row">
-          <input id="hfOllamaModel" aria-label="Fallback model reference" data-i18n-attr="aria-label:webui.label.fallback_model" placeholder="hf.co/bartowski/Llama-3.2-1B-Instruct-GGUF:Q4_K_M" style="flex:2" />
-          <input id="hfOllamaQuant" aria-label="Quantization (optional)" data-i18n-attr="aria-label:webui.label.fallback_quant" placeholder="Q4_K_M (optional)" style="max-width:180px" />
-          <button data-i18n="webui.action.install_via_fallback" data-action="pullHFOllama">Install via Fallback</button>
-          <button class="sec" data-action="loadHFOllamaModels">Refresh Models</button>
-        </div>
-        <div class="row" style="margin-top:6px">
-          <input id="hfOllamaPrompt" aria-label="Prompt for the fallback model" data-i18n-attr="aria-label:webui.label.fallback_prompt" placeholder="Ask the installed fallback model..." style="flex:3" />
-          <button class="sec" data-action="askHFOllama">Ask Fallback</button>
-        </div>
-        <div id="hfOllamaModels" style="margin-top:8px;display:grid;gap:6px"></div>
-        <pre id="hfOllamaOut">The fallback runtime is useful for Llama, Mistral, Phi, Gemma, gpt-oss, and other GGUF repositories.</pre>
-      </div>
-      <div class="card" style="grid-column:1 / -1">
-        <h2 data-i18n="webui.heading.model_lab_sequential_benchmark">Model Lab — Sequential Benchmark (/router/modeltest)</h2>
-        <div class="row">
-          <select id="mtSuite" aria-label="Benchmark suite" data-i18n-attr="aria-label:webui.label.benchmark_suite" style="max-width:170px">
-            <option value="smoke">smoke</option>
-            <option value="multilingual">multilingual (HU)</option>
-            <option value="coding">coding</option>
-            <option value="reasoning">reasoning</option>
-          </select>
-          <input id="mtModels" aria-label="Models to benchmark, comma-separated" data-i18n-attr="aria-label:webui.label.benchmark_models" placeholder="Comma-separated models (e.g. Qwen/Qwen3-Coder-Next, hf.co/...)" style="flex:2;min-width:240px" />
-          <button data-i18n="webui.action.run_suite" type="button" data-action="startModelTest">Run Suite</button>
-          <button type="button" class="sec" data-action="refreshModelTest">Refresh</button>
-          <button type="button" class="sec" id="mtExportMd">Export Markdown</button>
-          <button type="button" class="sec" id="mtExportCsv">Export CSV</button>
-          <button type="button" class="sec" id="mtExportJson">Export JSON</button>
-          <button type="button" class="sec" id="mtRerun">Rerun</button>
-        </div>
-        <div class="row" style="margin-top:6px">
-          <input id="mtBaseline" aria-label="Baseline run ID" data-i18n-attr="aria-label:webui.label.benchmark_baseline" placeholder="Baseline run ID for regression" style="max-width:260px" />
-          <button type="button" class="sec" id="mtCompare">Compare</button>
-          <span id="mtStatus" role="status" aria-live="polite" style="font-size:12px;color:var(--muted)"></span>
+          <button type="button" class="pri" data-i18n="webui.action.run_suite" data-action="startModelTest">Run</button>
+          <button type="button" data-i18n="webui.action.refresh" data-action="refreshModelTest">Refresh</button>
+          <button type="button" id="mtRerun" data-i18n="webui.action.rerun">Run again</button>
+          <span id="mtStatus" class="muted" role="status" aria-live="polite"></span>
         </div>
         <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="mtLeaderboardCaption">
           <table id="mtLeaderboard">
-            <caption id="mtLeaderboardCaption">Model benchmark leaderboard</caption>
+            <caption id="mtLeaderboardCaption" data-i18n="webui.mt.caption">Model benchmark results</caption>
             <thead><tr>
-              <th scope="col" data-key="model"><button type="button" class="mt-sort">Model</button></th>
-              <th scope="col"><span>Prompts</span></th>
-              <th scope="col" data-key="pass" aria-sort="descending"><button type="button" class="mt-sort">Pass rate</button></th>
-              <th scope="col" data-key="latency"><button type="button" class="mt-sort">Avg latency</button></th>
-              <th scope="col" data-key="speed"><button type="button" class="mt-sort">Avg tok/s</button></th>
-              <th scope="col"><span>Errors</span></th>
+              <th scope="col" data-key="model"><button type="button" class="mt-sort" data-i18n="webui.mt.model">Model</button></th>
+              <th scope="col" data-i18n="webui.mt.prompts">Prompts</th>
+              <th scope="col" data-key="pass" aria-sort="descending"><button type="button" class="mt-sort" data-i18n="webui.mt.pass">Pass rate</button></th>
+              <th scope="col" data-key="latency"><button type="button" class="mt-sort" data-i18n="webui.mt.latency">Average time</button></th>
+              <th scope="col" data-key="speed"><button type="button" class="mt-sort" data-i18n="webui.mt.speed">Tokens per second</button></th>
+              <th scope="col" data-i18n="webui.mt.errors">Errors</th>
             </tr></thead>
             <tbody></tbody>
           </table>
         </div>
-        <pre id="mtOut">Select a suite and enter model IDs to benchmark sequentially.</pre>
-      </div>
+        <details>
+          <summary data-i18n="webui.summary.export_compare">Export and compare</summary>
+          <div class="row">
+            <button type="button" id="mtExportMd" data-i18n="webui.action.export_md">Export Markdown</button>
+            <button type="button" id="mtExportCsv" data-i18n="webui.action.export_csv">Export CSV</button>
+            <button type="button" id="mtExportJson" data-i18n="webui.action.export_json">Export JSON</button>
+          </div>
+          <label for="mtBaseline" data-i18n="webui.label.benchmark_baseline">Baseline run ID</label>
+          <div class="row">
+            <input id="mtBaseline" />
+            <button type="button" id="mtCompare" data-i18n="webui.action.compare">Compare</button>
+          </div>
+        </details>
+        <pre id="mtOut"></pre>
+      </details>
     </section>
 
     <section id="chat" class="panel" role="tabpanel" aria-labelledby="tab-chat" hidden>
-      <div class="card" style="grid-column:1/-1">
-        <h2 data-i18n="webui.heading.quick_chat">Quick Chat (/v1/chat/completions)</h2>
+      <div class="card wide">
+        <h2 data-i18n="webui.heading.quick_chat">Chat</h2>
+        <label for="chatModel" data-i18n="webui.label.model">Model</label>
+        <select id="chatModel"></select>
+        <label for="chatPrompt" data-i18n="webui.label.prompt">Prompt</label>
+        <textarea id="chatPrompt" rows="3"></textarea>
+        <details>
+          <summary data-i18n="webui.summary.options">Options</summary>
+          <div class="fields">
+            <div><label for="chatTemp" data-i18n="webui.label.temperature">Temperature</label><input id="chatTemp" type="number" step="0.1" min="0" max="2" value="0.6" /></div>
+            <div><label for="chatSystem" data-i18n="webui.label.system_prompt">System prompt (optional)</label><input id="chatSystem" placeholder="You are a concise coding assistant." /></div>
+          </div>
+          <label for="chatThink" class="check"><input id="chatThink" type="checkbox" checked /><span data-i18n="webui.label.thinking">Let reasoning models think first</span></label>
+        </details>
         <div class="row">
-          <div style="flex:2;min-width:220px"><label for="chatModel">Model</label><select id="chatModel"></select></div>
-          <div style="flex:1;min-width:110px"><label for="chatTemp">Temperature</label><input id="chatTemp" type="number" step="0.1" min="0" max="2" value="0.6" /></div>
-        </div>
-        <label for="chatSystem">System Prompt (optional)</label>
-        <input id="chatSystem" placeholder="e.g. You are a concise coding assistant." />
-        <label for="chatPrompt">Prompt</label>
-        <textarea id="chatPrompt" rows="3" placeholder="Ask Tiiny..."></textarea>
-        <label for="chatThink" style="display:flex;align-items:center;gap:6px;margin-top:6px"><input id="chatThink" type="checkbox" checked style="width:auto" /> Enable Thinking (for reasoning models)</label>
-        <div class="row">
-          <button data-i18n="webui.action.send_prompt" data-action="sendChat">Send Prompt</button>
-          <button class="sec" data-action="translateChat" data-arg="Hungarian">Translate -&gt; HU</button>
-          <button class="sec" data-action="translateChat" data-arg="English">Translate -&gt; EN</button>
+          <button class="pri" data-i18n="webui.action.send_prompt" data-action="sendChat">Send</button>
+          <button data-i18n="webui.action.translate_hu" data-action="translateChat" data-arg="Hungarian">Translate to Hungarian</button>
+          <button data-i18n="webui.action.translate_en" data-action="translateChat" data-arg="English">Translate to English</button>
         </div>
         <pre id="chatOut"></pre>
       </div>
-      <div class="card" style="grid-column:1 / -1">
-        <h2 data-i18n="webui.heading.vault_content_explorer_file_manager">Vault Content Explorer &amp; File Manager (/manage/vault/*)</h2>
-        <label for="vaultFile">Upload File to Tiiny Knowledge Base</label>
+      <div class="card wide">
+        <h2 data-i18n="webui.heading.vault_content_explorer_file_manager">Files (Vault)</h2>
+        <label for="vaultQuery" data-i18n="webui.label.vault_query">Ask a question about your files and memories</label>
         <div class="row">
-          <input id="vaultFile" type="file" style="flex:1" />
-          <button data-i18n="webui.action.upload" style="margin-top:0" data-action="uploadVaultFile">Upload</button>
-        </div>
-        <div class="row" style="margin-top:10px;justify-content:space-between">
-          <span style="font-size:12px;color:var(--muted)">Stored Files</span>
-          <button class="sec" style="margin-top:0;padding:4px 10px;font-size:11px" data-action="listVaultFiles">Refresh Files</button>
-        </div>
-        <div id="vaultFilesList" style="margin-top:6px;display:grid;gap:6px">Open this tab or click Refresh Files.</div>
-        <div class="group-label" id="vaultBrowseGroup" style="margin-top:12px">Browse Vault Content (Memories, Facts, Conversations, Profile)</div>
-        <div class="row" role="group" aria-labelledby="vaultBrowseGroup">
-          <button class="sec" data-action="viewVault" data-arg="/manage/vault/kb/memories">Memories</button>
-          <button class="sec" data-action="viewVault" data-arg="/manage/vault/kb/memory/facts">Facts</button>
-          <button class="sec" data-action="viewVault" data-arg="/manage/vault/kb/sources/conversations">Conversations</button>
-          <button class="sec" data-action="viewVault" data-arg="/manage/vault/kb/user-context">User Context</button>
-          <a href="/manage/vault/v1/backup" data-auth-download="tiiny-vault-backup" style="color:var(--accent);font-size:12px;margin-top:8px">Download Vault Backup</a>
-        </div>
-        <label for="vaultQuery" style="margin-top:12px">Ask Your Files / Vault (RAG Search)</label>
-        <div class="row">
-          <input id="vaultQuery" placeholder="Ask a question about your uploaded files &amp; memories..." style="flex:1" />
-          <button data-i18n="webui.action.ask" style="margin-top:0" data-action="queryVault">Ask</button>
+          <input id="vaultQuery" />
+          <button class="pri" data-i18n="webui.action.ask" data-action="queryVault">Ask</button>
         </div>
         <pre id="vaultOut"></pre>
-      </div>
-      <div class="card">
-        <h2 data-i18n="webui.heading.bridge_agents">Bridge Agents (/router/agents)</h2>
-        <div class="row" style="margin-bottom:8px">
-          <button data-i18n="webui.action.refresh_agents_traces" data-action="loadAgentsTab">Refresh Agents &amp; Traces</button>
+        <h3 data-i18n="webui.heading.stored_files">Stored files</h3>
+        <div id="vaultFilesList" class="list"></div>
+        <label for="vaultFile" data-i18n="webui.label.vault_upload">Add a file</label>
+        <div class="row">
+          <input id="vaultFile" type="file" />
+          <button data-i18n="webui.action.upload" data-action="uploadVaultFile">Upload</button>
+          <button data-i18n="webui.action.refresh" data-action="listVaultFiles">Refresh</button>
         </div>
-        <div id="agentsList"></div>
-        <p id="agentRunNote" class="route-status" role="status" aria-live="polite"></p>
+        <details>
+          <summary id="vaultBrowseGroup" data-i18n="webui.summary.vault_browse">Browse stored content and back up</summary>
+          <div class="row" role="group" aria-labelledby="vaultBrowseGroup">
+            <button data-i18n="webui.action.vault_memories" data-action="viewVault" data-arg="/manage/vault/kb/memories">Memories</button>
+            <button data-i18n="webui.action.vault_facts" data-action="viewVault" data-arg="/manage/vault/kb/memory/facts">Facts</button>
+            <button data-i18n="webui.action.vault_conversations" data-action="viewVault" data-arg="/manage/vault/kb/sources/conversations">Conversations</button>
+            <button data-i18n="webui.action.vault_profile" data-action="viewVault" data-arg="/manage/vault/kb/user-context">User profile</button>
+            <a href="/manage/vault/v1/backup" data-auth-download="tiiny-vault-backup" class="btn" data-i18n="webui.action.vault_backup">Download backup</a>
+          </div>
+        </details>
       </div>
       <div class="card">
-        <h2 data-i18n="webui.heading.recent_agent_runs">Recent Agent Runs (/router/agents/runs)</h2>
-        <div id="agentRunsList"></div>
+        <h2 data-i18n="webui.heading.bridge_agents">Agents</h2>
+        <div id="agentsList" class="list"></div>
+        <p id="agentRunNote" class="route-status" role="status" aria-live="polite"></p>
+        <div class="row">
+          <button data-i18n="webui.action.refresh" data-action="loadAgentsTab">Refresh</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2 data-i18n="webui.heading.recent_agent_runs">Recent agent runs</h2>
+        <div id="agentRunsList" class="list"></div>
       </div>
     </section>
 
     <section id="media" class="panel" role="tabpanel" aria-labelledby="tab-media" hidden>
       <div class="card">
-        <h2 data-i18n="webui.heading.ocr_document_digitizer">OCR / Document Digitizer</h2>
-        <label for="ocrModel">OCR / Vision Model</label>
-        <select id="ocrModel"></select>
-        <label for="ocrPrompt">Prompt (optional)</label>
-        <input id="ocrPrompt" value="Extract all text from this image accurately in clean Markdown." />
-        <label for="ocrFile">Image / Scanned Page (PNG / JPG / WebP)</label>
+        <h2 data-i18n="webui.heading.ocr_document_digitizer">Read text from an image (OCR)</h2>
+        <label for="ocrFile" data-i18n="webui.label.ocr_file">Image or scanned page</label>
         <input id="ocrFile" type="file" accept="image/*" />
+        <label for="ocrModel" data-i18n="webui.label.model">Model</label>
+        <select id="ocrModel"></select>
+        <details>
+          <summary data-i18n="webui.summary.options">Options</summary>
+          <label for="ocrPrompt" data-i18n="webui.label.instruction">Instruction for the model</label>
+          <input id="ocrPrompt" value="Extract all text from this image accurately in clean Markdown." />
+        </details>
         <div class="row">
-          <button data-i18n="webui.action.run_ocr" data-action="runOCR">Run OCR</button>
-          <button class="sec" data-action="startSpecificModel" data-arg="ocrModel" data-arg2="ocrOut">Start OCR Model</button>
+          <button class="pri" data-i18n="webui.action.run_ocr" data-action="runOCR">Read text</button>
+          <button data-i18n="webui.action.start_this_model" data-action="startSpecificModel" data-arg="ocrModel" data-arg2="ocrOut">Start model</button>
         </div>
+        <pre id="ocrOut"></pre>
         <div class="row">
-          <button class="sec" data-action="saveOcrText" data-arg=".ocr.txt">Save .txt</button>
-          <button class="sec" data-action="saveOcrText" data-arg=".ocr.md">Save .md</button>
-          <button class="sec" data-action="saveOCRToVault">Save OCR Doc to Vault</button>
+          <button data-i18n="webui.action.save_txt" data-action="saveOcrText" data-arg=".ocr.txt">Save .txt</button>
+          <button data-i18n="webui.action.save_md" data-action="saveOcrText" data-arg=".ocr.md">Save .md</button>
+          <button data-i18n="webui.action.save_to_vault" data-action="saveOCRToVault">Save to Files</button>
         </div>
-        <pre id="ocrOut">Select an image and click Run OCR.</pre>
       </div>
       <div class="card">
-        <h2 data-i18n="webui.heading.text_to_image">Text-to-Image (/v1/images/generations)</h2>
-        <label for="imgModel">Image Generation Model</label>
-        <select id="imgModel"></select>
-        <label for="imgSize">Size</label>
-        <select id="imgSize"><option value="512x512">512x512 (fastest)</option><option value="1024x1024">1024x1024</option><option value="2048x2048">2048x2048</option></select>
-        <label for="imgPrompt">Prompt</label>
-        <textarea id="imgPrompt" rows="2" placeholder="Describe the image to generate..."></textarea>
-        <div class="row">
-          <button data-i18n="webui.action.generate_image" data-action="generateImage">Generate Image</button>
-          <button class="sec" data-action="startSpecificModel" data-arg="imgModel" data-arg2="imgOut">Start Image Model</button>
-          <a id="imgDl" style="display:none;color:var(--accent);font-size:12px;margin-top:8px" download="tiiny-image.png">Download PNG</a>
+        <h2 data-i18n="webui.heading.text_to_image">Make an image</h2>
+        <label for="imgPrompt" data-i18n="webui.label.image_prompt">Describe the image</label>
+        <textarea id="imgPrompt" rows="2"></textarea>
+        <div class="fields">
+          <div><label for="imgModel" data-i18n="webui.label.model">Model</label><select id="imgModel"></select></div>
+          <div><label for="imgSize" data-i18n="webui.label.size">Size</label><select id="imgSize"><option value="512x512">512x512 (fastest)</option><option value="1024x1024">1024x1024</option><option value="2048x2048">2048x2048</option></select></div>
         </div>
-        <img id="imgPreview" alt="Generated image" style="display:none;max-width:100%;border-radius:8px;margin-top:10px;border:1px solid var(--border)" />
-        <pre id="imgOut">Enter a prompt and click Generate Image.</pre>
+        <div class="row">
+          <button class="pri" data-i18n="webui.action.generate_image" data-action="generateImage">Make image</button>
+          <button data-i18n="webui.action.start_this_model" data-action="startSpecificModel" data-arg="imgModel" data-arg2="imgOut">Start model</button>
+          <a id="imgDl" class="btn" download="tiiny-image.png" data-i18n="webui.action.download_png" hidden>Download PNG</a>
+        </div>
+        <img id="imgPreview" alt="Generated image" hidden />
+        <pre id="imgOut"></pre>
       </div>
       <div class="card">
-        <h2 data-i18n="webui.heading.speech_to_text_asr_subtitles">Speech-to-Text / ASR &amp; Subtitles (.srt / .vtt)</h2>
-        <label for="asrModel">ASR Model</label>
-        <select id="asrModel"></select>
-        <label for="asrFormat">Output Format</label>
-        <select id="asrFormat"><option value="text">Plain Text</option><option value="srt">SRT Subtitles (.srt)</option><option value="vtt">WebVTT Subtitles (.vtt)</option></select>
-        <label for="asrLang">Language (optional, e.g. hu, en)</label>
-        <input id="asrLang" placeholder="auto-detect if empty" />
-        <label for="asrFile">Audio / Video File (WAV / MP3 / M4A / OGG / WebM)</label>
+        <h2 data-i18n="webui.heading.speech_to_text_asr_subtitles">Speech to text and subtitles</h2>
+        <label for="asrFile" data-i18n="webui.label.asr_file">Audio or video file</label>
         <input id="asrFile" type="file" accept="audio/*,video/*" />
-        <div class="row">
-          <button data-i18n="webui.action.transcribe_generate_subtitles" data-action="runASR">Transcribe / Generate Subtitles</button>
-          <button class="sec" id="recBtn" data-action="toggleMic">Record Mic</button>
-          <button class="sec" data-action="startSpecificModel" data-arg="asrModel" data-arg2="asrOut">Start ASR Model</button>
+        <div class="fields">
+          <div><label for="asrModel" data-i18n="webui.label.model">Model</label><select id="asrModel"></select></div>
+          <div><label for="asrFormat" data-i18n="webui.label.output_format">Output format</label><select id="asrFormat"><option value="text" data-i18n="webui.option.plain_text">Plain text</option><option value="srt">SRT Subtitles (.srt)</option><option value="vtt">WebVTT Subtitles (.vtt)</option></select></div>
+          <div><label for="asrLang" data-i18n="webui.label.asr_lang">Spoken language (optional)</label><input id="asrLang" placeholder="hu, en" /></div>
         </div>
         <div class="row">
-          <button class="sec" data-action="downloadSubtitles">Download Subtitles / Text</button>
+          <button class="pri" data-i18n="webui.action.transcribe_generate_subtitles" data-action="runASR">Transcribe</button>
+          <button id="recBtn" data-i18n="webui.action.record_mic" data-action="toggleMic">Record with the microphone</button>
+          <button data-i18n="webui.action.start_this_model" data-action="startSpecificModel" data-arg="asrModel" data-arg2="asrOut">Start model</button>
         </div>
-        <pre id="asrOut">Select an audio/video file or record from microphone.</pre>
+        <pre id="asrOut"></pre>
+        <div class="row">
+          <button data-i18n="webui.action.download_text" data-action="downloadSubtitles">Download the result</button>
+        </div>
       </div>
       <div class="card">
-        <h2 data-i18n="webui.heading.text_to_speech_tts">Text-to-Speech / TTS (/v1/audio/speech)</h2>
-        <label for="ttsModel">TTS Model</label>
+        <h2 data-i18n="webui.heading.text_to_speech_tts">Text to speech</h2>
+        <label for="ttsText" data-i18n="webui.label.tts_text">Text to speak</label>
+        <textarea id="ttsText" rows="2"></textarea>
+        <label for="ttsModel" data-i18n="webui.label.model">Model</label>
         <select id="ttsModel"></select>
-        <label for="ttsText">Text to Speak</label>
-        <textarea id="ttsText" rows="2" placeholder="Enter text to synthesize..."></textarea>
         <div class="row">
-          <button data-i18n="webui.action.generate_speech" data-action="runTTS">Generate Speech</button>
-          <button class="sec" data-action="startSpecificModel" data-arg="ttsModel" data-arg2="ttsOut">Start TTS Model</button>
-          <a id="ttsDl" style="display:none;color:var(--accent);font-size:12px;margin-top:8px" download="speech.wav">Download Audio</a>
+          <button class="pri" data-i18n="webui.action.generate_speech" data-action="runTTS">Speak</button>
+          <button data-i18n="webui.action.start_this_model" data-action="startSpecificModel" data-arg="ttsModel" data-arg2="ttsOut">Start model</button>
+          <a id="ttsDl" class="btn" download="speech.wav" data-i18n="webui.action.download_audio" hidden>Download audio</a>
         </div>
-        <audio id="ttsAudio" aria-label="Generated speech" data-i18n-attr="aria-label:webui.label.tts_audio" controls style="display:none;width:100%;margin-top:10px"></audio>
-        <pre id="ttsOut">Enter text and click Generate Speech.</pre>
+        <audio id="ttsAudio" aria-label="Generated speech" data-i18n-attr="aria-label:webui.label.tts_audio" controls hidden></audio>
+        <pre id="ttsOut"></pre>
       </div>
-      <div class="card">
-        <h2 data-i18n="webui.heading.embeddings_video">Embeddings (/v1/embeddings) &amp; Video (/v1/videos/generations)</h2>
-        <label for="embModel">Embedding Model</label>
+      <details class="card">
+        <summary data-i18n="webui.heading.embeddings_video">Embeddings and video</summary>
+        <label for="embText" data-i18n="webui.label.emb_text">Text to embed</label>
+        <input id="embText" />
+        <label for="embModel" data-i18n="webui.label.emb_model">Embedding model</label>
         <select id="embModel"></select>
-        <label for="embText">Text to Embed</label>
-        <input id="embText" placeholder="Enter text for vector embedding..." />
         <div class="row">
-          <button class="sec" data-action="runEmbedding">Compute Embedding</button>
-          <button class="sec" data-action="startSpecificModel" data-arg="embModel" data-arg2="embOut">Start Embedding Model</button>
+          <button class="pri" data-i18n="webui.action.embed" data-action="runEmbedding">Compute embedding</button>
+          <button data-i18n="webui.action.start_this_model" data-action="startSpecificModel" data-arg="embModel" data-arg2="embOut">Start model</button>
         </div>
-        <label for="videoModel" style="margin-top:10px">Video Generation (/v1/videos/generations)</label>
+        <label for="vidPrompt" data-i18n="webui.label.video_prompt">Describe the video clip</label>
+        <input id="vidPrompt" />
+        <label for="videoModel" data-i18n="webui.label.video_model">Video model</label>
         <select id="videoModel"></select>
         <div class="row">
-          <input id="vidPrompt" aria-label="Video prompt" data-i18n-attr="aria-label:webui.label.video_prompt" placeholder="Describe short video clip..." style="flex:1" />
-          <button class="sec" style="margin-top:0" data-action="runVideo">Generate Video</button>
+          <button data-i18n="webui.action.generate_video" data-action="runVideo">Make video</button>
         </div>
-        <pre id="embOut">Run an embedding or video generation request.</pre>
-      </div>
+        <pre id="embOut"></pre>
+      </details>
     </section>
 
     <section id="connect" class="panel" role="tabpanel" aria-labelledby="tab-connect" hidden>
-      <div class="card" style="grid-column:1 / -1">
-        <h2 data-i18n="webui.heading.client_connect">Client Connect (OpenAI / Anthropic / Ollama / MCP)</h2>
+      <div class="card wide">
+        <h2 data-i18n="webui.heading.client_connect">Connect a client</h2>
         <pre id="clientConnectOut">Loading...</pre>
-        <h3 data-i18n="webui.heading.model_aware_client_config_generator" style="margin:12px 0 6px;font-size:14px">Model-Aware Client Config Generator</h3>
+        <h3 data-i18n="webui.heading.model_aware_client_config_generator">Make a client configuration</h3>
+        <div class="fields">
+          <div><label for="cfgClient" data-i18n="webui.label.cfg_client">Client</label>
+            <select id="cfgClient">
+              <option value="codex">Codex CLI (~/.codex/config.toml)</option>
+              <option value="claude">Claude Code (~/.claude/tiiny.json — unsupported by Anthropic)</option>
+              <option value="opencode">OpenCode (opencode.json)</option>
+              <option value="mcp">MCP (mcp_config.json)</option>
+              <option value="tiiny-desktop">Tiiny Desktop App (Remote Relay)</option>
+            </select>
+          </div>
+          <div><label for="cfgModel" data-i18n="webui.label.model">Model</label><select id="cfgModel"></select></div>
+        </div>
+        <details>
+          <summary data-i18n="webui.summary.options">Options</summary>
+          <div class="fields">
+            <div><label for="cfgCtx" data-i18n="webui.label.cfg_context">Context window</label><input id="cfgCtx" type="number" placeholder="auto" /></div>
+            <div><label for="cfgEffort" data-i18n="webui.label.cfg_effort">Reasoning effort</label><input id="cfgEffort" placeholder="auto" /></div>
+            <div><label for="cfgApproval" data-i18n="webui.label.cfg_approval">Approval policy</label><input id="cfgApproval" placeholder="never" /></div>
+            <div><label for="cfgSandbox" data-i18n="webui.label.cfg_sandbox">Sandbox mode</label><input id="cfgSandbox" placeholder="danger-full-access" /></div>
+            <div><label for="cfgProjects" data-i18n="webui.label.cfg_projects">Trusted project paths, comma-separated</label><input id="cfgProjects" /></div>
+          </div>
+        </details>
         <div class="row">
-          <select id="cfgClient" aria-label="Client to configure" data-i18n-attr="aria-label:webui.label.cfg_client" style="max-width:220px">
-            <option value="codex">Codex CLI (~/.codex/config.toml)</option>
-            <option value="claude">Claude Code (~/.claude/tiiny.json — unsupported by Anthropic)</option>
-            <option value="opencode">OpenCode (opencode.json)</option>
-            <option value="mcp">MCP (mcp_config.json)</option>
-            <option value="tiiny-desktop">Tiiny Desktop App (Remote Relay)</option>
-          </select>
-          <select id="cfgModel" aria-label="Model for the client configuration" data-i18n-attr="aria-label:webui.label.cfg_model" style="flex:1;min-width:220px"></select>
-          <button data-i18n="webui.action.generate" style="margin-top:0" data-action="generateClientConfig" data-arg="false">Generate</button>
-          <button class="sec" style="margin-top:0" data-action="copyPre" data-arg="clientCfgOut">Copy</button>
-          <a id="clientCfgDl" class="sec" style="display:none;padding:6px 10px;border:1px solid var(--border);border-radius:6px;color:var(--accent);text-decoration:none;font-size:12px">Download</a>
+          <button class="pri" data-i18n="webui.action.generate" data-action="generateClientConfig" data-arg="false">Generate</button>
+          <button data-i18n="webui.action.copy" data-action="copyPre" data-arg="clientCfgOut">Copy</button>
+          <a id="clientCfgDl" class="btn no-kiosk" data-i18n="webui.action.download" hidden>Download</a>
         </div>
-        <div class="row" style="margin-top:6px">
-          <input id="cfgCtx" aria-label="Context window" data-i18n-attr="aria-label:webui.label.cfg_context" type="number" placeholder="context_window (auto)" style="max-width:160px" />
-          <input id="cfgEffort" aria-label="Reasoning effort" data-i18n-attr="aria-label:webui.label.cfg_effort" placeholder="reasoning_effort (auto)" style="max-width:160px" />
-          <input id="cfgApproval" aria-label="Approval policy" data-i18n-attr="aria-label:webui.label.cfg_approval" placeholder="approval_policy (e.g. never)" style="max-width:170px" />
-          <input id="cfgSandbox" aria-label="Sandbox mode" data-i18n-attr="aria-label:webui.label.cfg_sandbox" placeholder="sandbox_mode (e.g. danger-full-access)" style="max-width:210px" />
-          <input id="cfgProjects" aria-label="Trusted project paths, comma-separated" data-i18n-attr="aria-label:webui.label.cfg_projects" placeholder="trusted projects (comma-sep paths)" style="flex:1;min-width:200px" />
-        </div>
-        <pre id="clientCfgOut">Select a client and model, then click Generate.</pre>
+        <pre id="clientCfgOut"></pre>
       </div>
       <div class="card">
-        <h2 data-i18n="webui.heading.telegram_bot_configuration">Telegram Bot Configuration (/router/telegram)</h2>
-        <p style="font-size:12px;color:var(--muted);margin:0 0 8px">Control your Tiiny remotely via Telegram. Leave Bot Token blank to keep existing token.</p>
-        <label for="tgToken">Bot Token (@BotFather)</label>
-        <input id="tgToken" type="password" placeholder="123456:ABC-DEF..." />
-        <label for="tgUsers">Allowed User IDs (@userinfobot, comma-separated)</label>
-        <input id="tgUsers" placeholder="e.g. 123456789" />
-        <label for="tgAdmins">Admin User IDs (optional, comma-separated)</label>
-        <input id="tgAdmins" inputmode="numeric" autocomplete="off" aria-describedby="tgAdminsHint" placeholder="e.g. 123456789" />
-        <p id="tgAdminsHint" style="font-size:12px;color:var(--muted);margin:2px 0 8px">Only these users may run admin commands, and only in their private chat with the bot. Leave empty to let every allowed user run them.</p>
-        <label for="tgModel">Default Model (optional)</label>
-        <input id="tgModel" placeholder="auto-detected if empty" />
-        <label for="tgMode">Update Mode</label>
-        <select id="tgMode"><option value="polling">polling (recommended)</option><option value="webhook">webhook</option></select>
-        <label for="tgSecret">Webhook Secret (webhook mode only)</label>
-        <input id="tgSecret" type="password" placeholder="Optional X-Telegram-Bot-Api-Secret-Token" />
-        <label for="tgOnline" style="display:flex;align-items:center;gap:6px;margin-top:8px"><input id="tgOnline" type="checkbox" style="width:auto" /> Disable Offline Mode (allow outbound Telegram polling)</label>
+        <h2 data-i18n="webui.heading.telegram_bot_configuration">Telegram bot</h2>
+        <p class="hint" data-i18n="webui.hint.telegram">Control the Tiiny from Telegram. Leave the bot token empty to keep the stored one.</p>
+        <label for="tgToken" data-i18n="webui.label.tg_token">Bot token (from @BotFather)</label>
+        <input id="tgToken" type="password" autocomplete="off" placeholder="123456:ABC-DEF..." />
+        <label for="tgUsers" data-i18n="webui.label.tg_users">Allowed user IDs, comma-separated (ask @userinfobot for yours)</label>
+        <input id="tgUsers" placeholder="123456789" />
+        <details>
+          <summary data-i18n="webui.summary.more_settings">More settings</summary>
+          <label for="tgAdmins"><span data-i18n="webui.label.tg_admins">Admin user IDs (optional, comma-separated)</span></label>
+          <input id="tgAdmins" inputmode="numeric" autocomplete="off" aria-describedby="tgAdminsHint" placeholder="e.g. 123456789" />
+          <p id="tgAdminsHint" class="hint" data-i18n="webui.hint.tg_admins">Only these users may run admin commands, and only in their private chat with the bot. Leave empty to let every allowed user run them.</p>
+          <label for="tgModel" data-i18n="webui.label.tg_model">Model (optional)</label>
+          <input id="tgModel" placeholder="auto" />
+          <label for="tgMode" data-i18n="webui.label.tg_mode">How updates arrive</label>
+          <select id="tgMode"><option value="polling">polling (recommended)</option><option value="webhook">webhook</option></select>
+          <label for="tgSecret" data-i18n="webui.label.tg_secret">Webhook secret (webhook mode only)</label>
+          <input id="tgSecret" type="password" autocomplete="off" />
+          <label for="tgOnline" class="check"><input id="tgOnline" type="checkbox" /><span data-i18n="webui.label.tg_online">Turn offline mode off, so the bridge may reach Telegram</span></label>
+        </details>
         <div class="row">
-          <button data-i18n="webui.action.save_restart_bridge" data-action="saveTelegram" data-arg="true">Save &amp; Restart Bridge</button>
-          <button class="sec" data-action="loadTelegram">Refresh Status</button>
+          <button class="pri" data-i18n="webui.action.save_restart_bridge" data-action="saveTelegram" data-arg="true">Save and restart</button>
+          <button data-i18n="webui.action.refresh" data-action="loadTelegram">Refresh</button>
         </div>
-        <pre id="tgOut">Loading...</pre>
+        <details>
+          <summary data-i18n="webui.summary.raw">Show raw</summary>
+          <pre id="tgOut">Loading...</pre>
+        </details>
       </div>
-      <div class="card">
-        <h2 data-i18n="webui.heading.available_telegram_commands_async">Available Telegram Commands &amp; Async</h2>
-        <pre style="white-space:pre-wrap">Status &amp; Diag : /status /health /selftest /logs /router /npu /sysstatus /sysinfo
+      <details class="card">
+        <summary data-i18n="webui.heading.available_telegram_commands_async">Telegram commands</summary>
+        <pre>Status &amp; Diag : /status /health /selftest /logs /router /npu /sysstatus /sysinfo
 Devices       : /devices /use_device &lt;ip&gt;
 Models        : /models /running /load &lt;id&gt; /unload &lt;id&gt; /unload_all /interrupt /autostart [id|off]
 AI &amp; Media    : /ask &lt;p&gt; /web &lt;q&gt; /img &lt;p&gt; /tts &lt;text&gt; /embed &lt;text&gt; (Photo=OCR, Voice=ASR)
@@ -506,29 +621,31 @@ Settings      : /settings /set &lt;key&gt; &lt;val&gt; /restart
 Async Delivery Header:
 POST /v1/chat/completions (or /v1/responses)
 Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
-      </div>
-      <div class="card" style="grid-column:1 / -1">
-        <h2 data-i18n="webui.heading.telegram_serverless">Telegram Serverless (tgcloud-bot)</h2>
-        <p style="font-size:12px;color:var(--muted);margin:0 0 8px">Run a 24/7 Telegram bot in Telegram's V8 isolate (<code>tgcloud-bot/</code>) connected to this bridge over an HTTPS tunnel (Cloudflare Tunnel / Tailscale Funnel) using <code>BRIDGE_AUTH_TOKEN</code>.</p>
-        <label for="tgBridgeToken">Bridge Auth Token (--bridge-token / BRIDGE_AUTH_TOKEN)</label>
+      </details>
+      <details class="card wide">
+        <summary data-i18n="webui.heading.telegram_serverless">Telegram bot in the cloud (tgcloud-bot)</summary>
+        <p class="hint" data-i18n="webui.hint.serverless">Runs the bot around the clock in Telegram's own cloud (tgcloud-bot/) and connects it to this bridge through an HTTPS tunnel. The tunnel clients send the bridge token (BRIDGE_AUTH_TOKEN).</p>
+        <label for="tgBridgeToken" data-i18n="webui.label.bridge_token_new">New bridge token</label>
         <div class="row">
-          <input id="tgBridgeToken" type="password" placeholder="Secret bearer token for tunnel clients" style="flex:1" />
-          <button data-i18n="webui.action.save_token_restart" style="margin-top:0" data-action="saveServerlessToken">Save Token &amp; Restart</button>
+          <input id="tgBridgeToken" type="password" autocomplete="off" />
+          <button class="warn" data-i18n="webui.action.save_token_restart" data-action="saveServerlessToken">Save token and restart</button>
         </div>
-        <pre id="serverlessOut" style="margin-top:8px">Loading...</pre>
-      </div>
-      <div class="card" style="grid-column:1 / -1">
-        <h2 data-i18n="webui.heading.interactive_api_mcp_tester">Interactive API &amp; MCP Tester</h2>
-        <p style="font-size:12px;color:var(--muted);margin:0 0 10px"><span data-i18n="webui.api.docs_pointer">The routes of the bridge are listed in the route table of the documentation; the MCP server lists its own tools (tools/list).</span> <a href="https://github.com/4r04x4t/tiinybridgedevice/blob/main/SPEC.md" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">SPEC.md</a></p>
-        <div class="row">
-          <select id="testMethod" aria-label="HTTP method" data-i18n-attr="aria-label:webui.label.test_method" style="width:100px"><option>GET</option><option>POST</option></select>
-          <input id="testPath" aria-label="Request path" data-i18n-attr="aria-label:webui.label.test_path" value="/mcp" style="flex:1;min-width:200px" />
-          <button data-i18n="webui.action.send_request" style="margin-top:0" data-action="runCustomApi">Send Request</button>
-          <button class="sec" style="margin-top:0" data-action="listMcpTools">MCP tools/list</button>
+        <pre id="serverlessOut">Loading...</pre>
+      </details>
+      <div class="card wide">
+        <h2 data-i18n="webui.heading.interactive_api_mcp_tester">Try a request</h2>
+        <p class="hint"><span data-i18n="webui.api.docs_pointer">The routes of the bridge are listed in the route table of the documentation; the MCP server lists its own tools (tools/list).</span> <a href="https://github.com/4r04x4t/tiinybridgedevice/blob/main/SPEC.md" target="_blank" rel="noopener noreferrer">SPEC.md</a></p>
+        <div class="fields">
+          <div><label for="testMethod" data-i18n="webui.label.test_method">HTTP method</label><select id="testMethod"><option>GET</option><option>POST</option></select></div>
+          <div><label for="testPath" data-i18n="webui.label.test_path">Request path</label><input id="testPath" value="/mcp" /></div>
         </div>
-        <label for="testBody">JSON Body (for POST)</label>
+        <label for="testBody" data-i18n="webui.label.test_body">JSON body (for POST)</label>
         <textarea id="testBody" rows="3">{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}</textarea>
-        <pre id="featureOut" data-i18n="webui.api.tester_hint">Enter a path and press Send Request, or press "MCP tools/list".</pre>
+        <div class="row">
+          <button class="pri" data-i18n="webui.action.send_request" data-action="runCustomApi">Send request</button>
+          <button data-i18n="webui.action.mcp_tools" data-action="listMcpTools">List MCP tools</button>
+        </div>
+        <pre id="featureOut"></pre>
       </div>
     </section>
 
@@ -536,193 +653,234 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       <div class="card">
         <h2 data-i18n="webui.heading.tiiny_wi_fi">Tiiny Wi-Fi</h2>
         <div class="row">
-          <button data-i18n="webui.action.wi_fi_status" data-action="wifiStatus">Wi-Fi Status</button>
-          <button class="sec" data-action="wifiScan">Scan Wi-Fi</button>
+          <button data-i18n="webui.action.wi_fi_status" data-action="wifiStatus">Status</button>
+          <button data-i18n="webui.action.wifi_scan" data-action="wifiScan">Scan</button>
         </div>
-        <div id="wifiList" style="margin-top:8px;display:grid;gap:4px"></div>
-        <label for="wifiSsid">SSID</label><input id="wifiSsid" placeholder="Click a scanned network or type SSID" />
-        <label for="wifiPass">Password</label><input id="wifiPass" type="password" />
-        <button data-i18n="webui.action.connect_wi_fi" data-action="wifiConnect">Connect Wi-Fi</button>
+        <div id="wifiList" class="list"></div>
+        <label for="wifiSsid" data-i18n="webui.label.wifi_ssid">Network name (SSID)</label>
+        <input id="wifiSsid" />
+        <label for="wifiPass" data-i18n="webui.label.wifi_pass">Password</label>
+        <input id="wifiPass" type="password" autocomplete="off" />
+        <div class="row">
+          <button class="pri" data-i18n="webui.action.connect_wi_fi" data-action="wifiConnect">Connect</button>
+        </div>
         <pre id="wifiOut"></pre>
       </div>
       <div class="card">
-        <h2 data-i18n="webui.heading.router_wi_fi_radio">Router Wi-Fi Radio (OFF by default)</h2>
-        <p style="font-size:12px;color:var(--muted);margin:0 0 8px">Wi-Fi is disabled by default on the router to save RAM. Enable only if needed (requires KEEP_WIFI=1 build).</p>
+        <h2 data-i18n="webui.heading.router_wi_fi_radio">Router Wi-Fi</h2>
+        <p class="hint" data-i18n="webui.hint.router_wifi">Off by default to save router memory. It can be turned on only in a build made with KEEP_WIFI=1.</p>
         <div class="row">
-          <button data-i18n="webui.action.enable_router_wi_fi" data-action="setRouterWifi" data-arg="true">Enable Router Wi-Fi</button>
-          <button class="sec" data-action="setRouterWifi" data-arg="false">Disable Router Wi-Fi</button>
+          <button data-i18n="webui.action.enable_router_wi_fi" data-action="setRouterWifi" data-arg="true">Turn on</button>
+          <button class="warn" data-i18n="webui.action.disable_router_wi_fi" data-action="setRouterWifi" data-arg="false">Turn off</button>
         </div>
-        <pre id="routerWifiOut">Checking...</pre>
+        <details>
+          <summary data-i18n="webui.summary.raw">Show raw</summary>
+          <pre id="routerWifiOut">Checking...</pre>
+        </details>
       </div>
       <div class="card">
-        <h2 data-i18n="webui.heading.wireguard_server_tailscale">WireGuard Server &amp; Tailscale (/router/vpn)</h2>
-        <div class="row">
-          <input id="wgServerAddr" aria-label="WireGuard server address (CIDR)" data-i18n-attr="aria-label:webui.label.wg_server_address" value="10.66.66.1/24" placeholder="wg0 CIDR" style="max-width:150px" />
-          <input id="wgServerPort" aria-label="WireGuard listen port" data-i18n-attr="aria-label:webui.label.wg_server_port" type="number" value="51820" placeholder="Port" style="max-width:95px" />
-          <button data-i18n="webui.action.setup_wg_server" style="margin-top:0" data-action="setupWGServer">Setup WG Server (wg0)</button>
-          <button class="sec" data-action="loadVPN">Refresh VPN</button>
+        <h2 data-i18n="webui.heading.wireguard_server_tailscale">VPN (WireGuard and Tailscale)</h2>
+        <div class="group-label" id="wgPeerGroup" data-i18n="webui.label.wg_peer_group">Add a device</div>
+        <div class="fields" role="group" aria-labelledby="wgPeerGroup">
+          <div><label for="wgPeerName" data-i18n="webui.label.wg_peer_name">Name</label><input id="wgPeerName" placeholder="phone" /></div>
+          <div><label for="wgAllowedIP" data-i18n="webui.label.wg_peer_allowed_ip">Allowed IP (CIDR)</label><input id="wgAllowedIP" value="10.66.66.2/32" /></div>
+          <div><label for="wgEndpoint" data-i18n="webui.label.wg_peer_endpoint">Public endpoint (IP or DynDNS domain)</label><input id="wgEndpoint" /></div>
+          <div><label for="wgPeerPub" data-i18n="webui.label.wg_peer_public_key">Client public key (optional)</label><input id="wgPeerPub" /></div>
         </div>
-        <div class="group-label" id="wgPeerGroup">Add WireGuard Client Peer (leave pubkey blank to auto-generate config)</div>
-        <div class="row" role="group" aria-labelledby="wgPeerGroup">
-          <input id="wgPeerName" aria-label="Peer name" data-i18n-attr="aria-label:webui.label.wg_peer_name" placeholder="Name (e.g. phone)" style="flex:1" />
-          <input id="wgAllowedIP" aria-label="Peer allowed IP (CIDR)" data-i18n-attr="aria-label:webui.label.wg_peer_allowed_ip" value="10.66.66.2/32" style="width:130px" />
-          <input id="wgEndpoint" aria-label="Public endpoint (IP or DynDNS domain)" data-i18n-attr="aria-label:webui.label.wg_peer_endpoint" placeholder="Public IP or DynDNS domain" style="flex:1" />
-        </div>
-        <input id="wgPeerPub" aria-label="Client public key (optional)" data-i18n-attr="aria-label:webui.label.wg_peer_public_key" placeholder="Optional client public key (auto-generated if empty)" style="margin-top:6px" />
+        <p class="hint" data-i18n="webui.hint.wg_peer">Leave the public key empty to get a ready configuration file and QR code.</p>
         <div class="row">
-          <button class="sec" data-action="addWGPeer">Add Peer &amp; Generate .conf</button>
-          <a id="wgConfDl" class="sec" style="display:none;padding:6px 10px;border:1px solid var(--border);border-radius:6px;color:var(--accent);text-decoration:none;font-size:12px">Download .conf</a>
-          <button class="sec" data-action="copyPre" data-arg="vpnOut">Copy .conf</button>
+          <button class="pri" data-i18n="webui.action.add_peer" data-action="addWGPeer">Add device</button>
+          <a id="wgConfDl" class="btn no-kiosk" data-i18n="webui.action.download_conf" hidden>Download .conf</a>
+          <button data-i18n="webui.action.copy" data-action="copyPre" data-arg="vpnOut">Copy</button>
+          <button data-i18n="webui.action.refresh" data-action="loadVPN">Refresh</button>
         </div>
         <pre id="vpnOut">Checking...</pre>
-        <div id="wgQR" style="margin-top:8px"></div>
+        <div id="wgQR" class="list"></div>
+        <details>
+          <summary data-i18n="webui.summary.wg_server">Set up the WireGuard server (once)</summary>
+          <div class="fields">
+            <div><label for="wgServerAddr" data-i18n="webui.label.wg_server_address">Server address (CIDR)</label><input id="wgServerAddr" value="10.66.66.1/24" /></div>
+            <div><label for="wgServerPort" data-i18n="webui.label.wg_server_port">Port</label><input id="wgServerPort" type="number" value="51820" /></div>
+          </div>
+          <div class="row">
+            <button data-i18n="webui.action.setup_wg_server" data-action="setupWGServer">Set up server (wg0)</button>
+          </div>
+        </details>
       </div>
       <div class="card">
-        <h2 data-i18n="webui.heading.https_proxy_dyndns">HTTPS Proxy &amp; DynDNS (DuckDNS / dynv6)</h2>
-        <label for="dynProv">DynDNS Provider</label>
-        <select id="dynProv"><option value="">Disabled</option><option value="duckdns">DuckDNS</option><option value="dynv6">dynv6</option></select>
-        <label for="dynDom">Domain / Hostname</label>
-        <input id="dynDom" placeholder="e.g. mybridge.duckdns.org or mybridge.dynv6.net" />
-        <label for="dynTok">DynDNS Token (leave blank to keep)</label>
-        <input id="dynTok" type="password" placeholder="Update token" />
-        <label for="tlsAuto" style="display:flex;align-items:center;gap:6px;margin-top:8px"><input id="tlsAuto" type="checkbox" style="width:auto" /> Enable HTTPS Proxy (auto self-signed TLS cert)</label>
+        <h2 data-i18n="webui.heading.https_proxy_dyndns">HTTPS and dynamic DNS</h2>
+        <label for="dynProv" data-i18n="webui.label.dyn_provider">DynDNS provider</label>
+        <select id="dynProv"><option value="" data-i18n="webui.option.disabled">Off</option><option value="duckdns">DuckDNS</option><option value="dynv6">dynv6</option></select>
+        <label for="dynDom" data-i18n="webui.label.dyn_domain">Host name</label>
+        <input id="dynDom" placeholder="mybridge.duckdns.org" />
+        <label for="dynTok" data-i18n="webui.label.dyn_token">DynDNS token (leave empty to keep)</label>
+        <input id="dynTok" type="password" autocomplete="off" />
+        <label for="tlsAuto" class="check"><input id="tlsAuto" type="checkbox" /><span data-i18n="webui.label.tls_auto">Serve HTTPS with a self-signed certificate</span></label>
+        <p class="hint" data-i18n="webui.hint.https_restart">A change of the HTTPS setting takes effect after a restart.</p>
         <div class="row">
-          <button data-i18n="webui.action.save_update_dyndns" data-action="saveDynDNS" data-arg="false">Save &amp; Update DynDNS</button>
-          <button class="sec" data-action="saveDynDNS" data-arg="true">Save &amp; Restart (apply HTTPS)</button>
+          <button class="pri" data-i18n="webui.action.save_update_dyndns" data-action="saveDynDNS" data-arg="false">Save</button>
+          <button data-i18n="webui.action.save_restart" data-action="saveDynDNS" data-arg="true">Save and restart</button>
         </div>
-        <pre id="dynOut">Loading...</pre>
+        <details>
+          <summary data-i18n="webui.summary.raw">Show raw</summary>
+          <pre id="dynOut">Loading...</pre>
+        </details>
       </div>
     </section>
 
     <section id="system" class="panel" role="tabpanel" aria-labelledby="tab-system" hidden>
       <div class="card">
-        <h2 data-i18n="webui.heading.login_capture_tiiny_token">Login & Capture Tiiny Token</h2>
-        <label for="tiinyPass">Tiiny Device Password</label>
-        <input id="tiinyPass" type="password" placeholder="Device password" />
-        <label for="authPersist" style="display:flex;align-items:center;gap:6px;margin-top:8px"><input id="authPersist" type="checkbox" checked style="width:auto" /> Save auto-login to router boot (/etc/init.d/tiiny-bridge)</label>
-        <button data-i18n="webui.action.login_fetch_token" data-action="loginTiiny">Login & Fetch Token</button>
+        <h2 data-i18n="webui.heading.login_capture_tiiny_token">Log in to the Tiiny</h2>
+        <label for="tiinyPass" data-i18n="webui.label.tiiny_pass">Tiiny device password</label>
+        <input id="tiinyPass" type="password" autocomplete="current-password" />
+        <p class="hint" data-i18n="webui.hint.login">The bridge needs the device token for models, files and chat. Logging in once fetches it.</p>
+        <label for="authPersist" class="check"><input id="authPersist" type="checkbox" checked /><span data-i18n="webui.label.auth_persist">Log in again by itself after a router restart</span></label>
+        <div class="row">
+          <button class="pri" data-i18n="webui.action.login_fetch_token" data-action="loginTiiny">Log in</button>
+        </div>
         <pre id="authOut"></pre>
       </div>
       <div class="card">
-        <h2 data-i18n="webui.heading.account_info_reveal_api_key">Account Info &amp; Reveal API Key</h2>
+        <h2 data-i18n="webui.heading.account_info_reveal_api_key">Tiiny account</h2>
         <div class="row">
-          <button data-i18n="webui.action.check_account" data-action="checkConnect">Check Account</button>
-          <button class="sec" data-action="revealToken">Reveal / Copy API Key</button>
+          <button data-i18n="webui.action.check_account" data-action="checkConnect">Check account</button>
+          <button data-i18n="webui.action.reveal_key" data-action="revealToken">Show and copy the API key</button>
         </div>
         <pre id="connectOut"></pre>
       </div>
       <div class="card">
-        <h2 data-i18n="webui.heading.bridge_settings_guardrails">Bridge Settings &amp; Guardrails (/router/settings)</h2>
+        <h2 data-i18n="webui.heading.bridge_settings_guardrails">Bridge settings</h2>
+        <div class="fields">
+          <div><label for="setIdle" data-i18n="webui.label.set_idle">Unload an idle model after (minutes, 0 = never)</label><input id="setIdle" type="number" value="15" /></div>
+          <div><label for="setMaxOut" data-i18n="webui.label.set_max_out">Longest answer (tokens)</label><input id="setMaxOut" type="number" value="4096" /></div>
+          <div><label for="setMaxCtx" data-i18n="webui.label.set_max_ctx">Longest request (characters)</label><input id="setMaxCtx" type="number" value="48000" /></div>
+        </div>
+        <details>
+          <summary data-i18n="webui.summary.more_settings">More settings</summary>
+          <label for="setDefModel" data-i18n="webui.label.set_default_model">Model to use when the requested one is not available</label>
+          <input id="setDefModel" />
+          <label for="setHelperModel" data-i18n="webui.label.set_helper_model">Fast helper model (header X-Tiiny-Helper: true, or model helper/fast)</label>
+          <input id="setHelperModel" placeholder="zai-org/GLM-4.7-Flash" />
+          <label for="setClientTokens" data-i18n="webui.label.set_client_tokens">Client tokens, for example codex=tok1,claude=tok2 (leave empty to keep)</label>
+          <input id="setClientTokens" type="password" autocomplete="off" />
+          <label for="setWebTools" class="check"><input id="setWebTools" type="checkbox" /><span data-i18n="webui.label.set_web_tools">Web tools (search and fetch)</span></label>
+          <label for="setTiinyOS" class="check"><input id="setTiinyOS" type="checkbox" /><span data-i18n="webui.label.set_tiinyos">TiinyOS app compatibility</span></label>
+          <label for="setLanPass" class="check"><input id="setLanPass" type="checkbox" /><span data-i18n="webui.label.set_lan_pass">LAN passthrough</span></label>
+          <label for="setOffline" class="check"><input id="setOffline" type="checkbox" /><span data-i18n="webui.label.set_offline">Offline mode</span></label>
+        </details>
         <div class="row">
-          <div style="flex:1"><label for="setIdle">Idle Unload (min, 0=off)</label><input id="setIdle" type="number" value="15" /></div>
-          <div style="flex:1"><label for="setMaxOut">Max Output Tokens</label><input id="setMaxOut" type="number" value="4096" /></div>
-          <div style="flex:1"><label for="setMaxCtx">Max Context Chars</label><input id="setMaxCtx" type="number" value="48000" /></div>
+          <button class="pri" data-i18n="webui.action.apply_live" data-action="saveSettings" data-arg="false">Apply now</button>
+          <button data-i18n="webui.action.save_restart" data-action="saveSettings" data-arg="true">Save and restart</button>
         </div>
-        <label for="setDefModel">Default Fallback Model</label>
-        <input id="setDefModel" placeholder="optional fallback model ID" />
-        <label for="setHelperModel">Helper Fast Model (X-Tiiny-Helper: true or model=helper/fast)</label>
-        <input id="setHelperModel" placeholder="optional fast helper model ID (e.g. zai-org/GLM-4.7-Flash)" />
-        <label for="setClientTokens">Scoped Client Tokens (optional, e.g. codex=tok1,claude=tok2)</label>
-        <input id="setClientTokens" type="password" placeholder="leave blank to keep current" />
-        <div class="row" style="margin-top:8px">
-          <label for="setWebTools" style="display:flex;align-items:center;gap:5px"><input id="setWebTools" type="checkbox" style="width:auto" /> WebTools</label>
-          <label for="setTiinyOS" style="display:flex;align-items:center;gap:5px"><input id="setTiinyOS" type="checkbox" style="width:auto" /> TiinyOS Compat</label>
-          <label for="setLanPass" style="display:flex;align-items:center;gap:5px"><input id="setLanPass" type="checkbox" style="width:auto" /> LAN Passthrough</label>
-          <label for="setOffline" style="display:flex;align-items:center;gap:5px"><input id="setOffline" type="checkbox" style="width:auto" /> Offline Mode</label>
-        </div>
-        <div class="row">
-          <button data-i18n="webui.action.apply_live" data-action="saveSettings" data-arg="false">Apply Live</button>
-          <button class="sec" data-action="saveSettings" data-arg="true">Save to Boot &amp; Restart</button>
-        </div>
-        <pre id="settingsOut">Loading...</pre>
+        <details>
+          <summary data-i18n="webui.summary.raw">Show raw</summary>
+          <pre id="settingsOut">Loading...</pre>
+        </details>
       </div>
-      <div class="card">
-        <h2 data-i18n="webui.heading.router_system_info">Router System Info (/router/info)</h2>
-        <button data-i18n="webui.action.refresh_router_info" data-action="loadRouterInfo">Refresh Router Info</button>
+      <details class="card">
+        <summary data-i18n="webui.heading.router_system_info">Router information</summary>
+        <div class="row">
+          <button data-i18n="webui.action.refresh" data-action="loadRouterInfo">Refresh</button>
+        </div>
         <pre id="routerOut">Loading...</pre>
-      </div>
-      <div class="card">
-        <h2 data-i18n="webui.heading.tiiny_hardware_storage_webapps">Tiiny Hardware, Storage &amp; WebApps</h2>
+      </details>
+      <details class="card wide">
+        <summary data-i18n="webui.heading.tiiny_hardware_storage_webapps">Tiiny device tools</summary>
         <div class="row">
-          <button class="sec" data-action="viewTiinySys" data-arg="/api/v1/sys/status">Sys Status (CPU/GPU/NPU)</button>
-          <button class="sec" data-action="viewTiinySys" data-arg="/api/v1/sys/ac_power/">AC Power</button>
-          <button class="sec" data-action="acPowerOn">AC Power ON</button>
-          <button class="sec" data-action="viewTiinySys" data-arg="/api/v1/sys/storage">Storage</button>
-          <button class="sec" data-action="viewTiinySys" data-arg="/api/v1/sys/storage/llm">LLM Disk</button>
-          <button class="sec" data-action="viewTiinySys" data-arg="/api/v1/sys/storage/agent">Agent Disk</button>
-          <button class="sec" data-action="viewTiinySys" data-arg="/api/v1/sys/performance">Performance</button>
-          <button class="sec" data-action="deviceInfo">Device Info</button>
-          <button class="sec" data-action="viewTiinySys" data-arg="/api/v1/apps">Installed Apps</button>
-          <button class="sec" data-action="viewTiinySys" data-arg="/api/v1/webapp/">All WebApps</button>
-          <button class="sec" data-action="viewTiinySys" data-arg="/api/v1/webapp/running">Running WebApps</button>
-          <button class="sec" data-action="viewTiinySys" data-arg="/api/v1/chat/history/">Chat History</button>
-          <button class="sec" data-action="viewTiinySys" data-arg="/api/v1/chat/history/sessions">Chat Sessions</button>
-          <button data-i18n="webui.action.reboot_tiiny" class="warn" data-action="rebootTiiny">Reboot Tiiny</button>
-          <button data-i18n="webui.action.power_off_tiiny" class="danger" data-action="powerOffTiiny">Power Off Tiiny</button>
+          <button data-i18n="webui.sys.status" data-action="viewTiinySys" data-arg="/api/v1/sys/status">System status</button>
+          <button data-i18n="webui.sys.performance" data-action="viewTiinySys" data-arg="/api/v1/sys/performance">Performance</button>
+          <button data-i18n="webui.sys.device_info" data-action="deviceInfo">Device info</button>
+          <button data-i18n="webui.sys.storage" data-action="viewTiinySys" data-arg="/api/v1/sys/storage">Storage</button>
+          <button data-i18n="webui.sys.llm_disk" data-action="viewTiinySys" data-arg="/api/v1/sys/storage/llm">Model disk</button>
+          <button data-i18n="webui.sys.agent_disk" data-action="viewTiinySys" data-arg="/api/v1/sys/storage/agent">Agent disk</button>
+          <button data-i18n="webui.sys.ac" data-action="viewTiinySys" data-arg="/api/v1/sys/ac_power/">Mains power</button>
+          <button data-i18n="webui.sys.ac_on" data-action="acPowerOn">Mains power on</button>
+          <button data-i18n="webui.sys.apps" data-action="viewTiinySys" data-arg="/api/v1/apps">Installed apps</button>
+          <button data-i18n="webui.sys.webapps" data-action="viewTiinySys" data-arg="/api/v1/webapp/">All web apps</button>
+          <button data-i18n="webui.sys.webapps_running" data-action="viewTiinySys" data-arg="/api/v1/webapp/running">Running web apps</button>
+          <button data-i18n="webui.sys.chat_history" data-action="viewTiinySys" data-arg="/api/v1/chat/history/">Chat history</button>
+          <button data-i18n="webui.sys.chat_sessions" data-action="viewTiinySys" data-arg="/api/v1/chat/history/sessions">Chat sessions</button>
         </div>
-        <div class="row" style="margin-top:6px">
-          <button class="sec" style="margin-top:0" data-action="loadWebApps">List &amp; Open WebApps</button>
-          <input id="webappName" aria-label="App or WebApp name" data-i18n-attr="aria-label:webui.label.webapp_name" placeholder="App/WebApp name (e.g. wa-openwebui)" style="flex:1" />
-          <button class="sec" style="margin-top:0" data-action="controlWebApp" data-arg="start">Start WebApp</button>
-          <button class="sec" style="margin-top:0" data-action="controlWebApp" data-arg="stop">Stop WebApp</button>
+        <label for="webappName" data-i18n="webui.label.webapp_name">Web app name</label>
+        <div class="row">
+          <input id="webappName" placeholder="wa-openwebui" />
+          <button data-i18n="webui.action.webapp_start" data-action="controlWebApp" data-arg="start">Start</button>
+          <button data-i18n="webui.action.webapp_stop" data-action="controlWebApp" data-arg="stop">Stop</button>
+          <button data-i18n="webui.action.webapp_list" data-action="loadWebApps">List web apps</button>
         </div>
-        <div id="webappCards" style="margin-top:8px;display:grid;gap:6px"></div>
-        <pre id="tiinySysOut">Select a Tiiny system action above.</pre>
-      </div>
-      <div class="card">
-        <h2 data-i18n="webui.heading.factory_reset">Factory Reset (OpenWrt Overlay Wipe)</h2>
-        <p style="font-size:12px;color:var(--muted)">Runs <code>firstboot -y &amp;&amp; reboot</code>. Wipes writable overlay and resets to the flashed image defaults.</p>
-        <button data-i18n="webui.action.factory_reset_router" class="warn" data-action="factoryReset">Factory Reset Router</button>
-        <pre id="resetOut"></pre>
-      </div>
-      <div class="card">
-        <h2 data-i18n="webui.heading.flash_openwrt_firmware">Flash OpenWrt Firmware (sysupgrade -n)</h2>
-        <p style="font-size:12px;color:var(--muted)">Upload an official <code>*-squashfs-sysupgrade.bin</code> (e.g. stock OpenWrt 22.03.5 with LuCI &amp; DHCP).</p>
-        <input id="sysupgradeFile" aria-label="OpenWrt sysupgrade image file" data-i18n-attr="aria-label:webui.label.sysupgrade_file" type="file" accept=".bin" />
-        <button data-i18n="webui.action.upload_flash_openwrt" class="warn" data-action="flashOpenwrt">Upload &amp; Flash OpenWrt</button>
-        <pre id="sysupgradeOut"></pre>
-      </div>
-      <div class="card">
-        <h2 data-i18n="webui.heading.flash_tp_link_stock_firmware">Flash TP-Link Stock Firmware (mtd -r write)</h2>
-        <p style="font-size:12px;color:var(--err)">HIGH RISK: Confirm router label is TL-WR1043ND Ver: 1.x. Images with "boot" in the filename will have the first 0x20200 bytes stripped automatically.</p>
-        <input id="tplinkFile" aria-label="TP-Link stock firmware file" data-i18n-attr="aria-label:webui.label.tplink_file" type="file" accept=".bin" />
-        <button data-i18n="webui.action.upload_flash_tp_link_stock" class="danger" data-action="flashTplink">Upload &amp; Flash TP-Link Stock</button>
-        <pre id="tplinkOut"></pre>
+        <div id="webappCards" class="list"></div>
+        <pre id="tiinySysOut"></pre>
+        <div class="row sep">
+          <button class="warn" data-i18n="webui.action.reboot_tiiny" data-action="rebootTiiny">Restart the Tiiny</button>
+          <button class="danger" data-i18n="webui.action.power_off_tiiny" data-action="powerOffTiiny">Power off the Tiiny</button>
+        </div>
+      </details>
+      <div class="card wide zone">
+        <h2 data-i18n="webui.heading.danger_zone">Danger zone: reset and firmware</h2>
+        <p class="hint" data-i18n="webui.hint.danger_zone">These actions erase the router settings or replace its firmware. Never cut the power while one of them runs.</p>
+        <details>
+          <summary data-i18n="webui.heading.factory_reset">Factory reset</summary>
+          <p class="hint" data-i18n="webui.hint.factory_reset">Erases every setting stored on the router and restarts it with the defaults of the installed firmware (firstboot -y, then reboot).</p>
+          <div class="row">
+            <button class="danger" data-i18n="webui.action.factory_reset_router" data-action="factoryReset">Reset the router</button>
+          </div>
+          <pre id="resetOut"></pre>
+        </details>
+        <details>
+          <summary data-i18n="webui.heading.flash_openwrt_firmware">Install OpenWrt firmware</summary>
+          <label for="sysupgradeFile" data-i18n="webui.label.sysupgrade_file">OpenWrt sysupgrade image file</label>
+          <input id="sysupgradeFile" type="file" accept=".bin" />
+          <p class="hint" data-i18n="webui.hint.flash_openwrt">An official *-squashfs-sysupgrade.bin image, for example stock OpenWrt 22.03.5. Settings are not kept (sysupgrade -n).</p>
+          <div class="row">
+            <button class="danger" data-i18n="webui.action.upload_flash_openwrt" data-action="flashOpenwrt">Upload and install OpenWrt</button>
+          </div>
+          <pre id="sysupgradeOut"></pre>
+        </details>
+        <details>
+          <summary data-i18n="webui.heading.flash_tp_link_stock_firmware">Go back to the TP-Link firmware</summary>
+          <label for="tplinkFile" data-i18n="webui.label.tplink_file">TP-Link stock firmware file</label>
+          <input id="tplinkFile" type="file" accept=".bin" />
+          <p class="hint err" data-i18n="webui.hint.flash_tplink">High risk: check that the label on the router says TL-WR1043ND Ver: 1.x. From an image with "boot" in its file name the first 0x20200 bytes are removed automatically.</p>
+          <div class="row">
+            <button class="danger" data-i18n="webui.action.upload_flash_tp_link_stock" data-action="flashTplink">Upload and install TP-Link firmware</button>
+          </div>
+          <pre id="tplinkOut"></pre>
+        </details>
       </div>
     </section>
   </main>
 
   <dialog id="confirmDlg" aria-labelledby="dlgTitle" aria-describedby="dlgMsg">
-    <h3 id="dlgTitle" style="margin-top:0;color:var(--warn)">Confirm</h3>
-    <p id="dlgMsg" style="font-size:13px"></p>
-    <div class="row" style="justify-content:flex-end">
-      <button type="button" class="sec" data-i18n="webui.dialog.cancel" autofocus data-action="closeConfirm">Cancel</button>
+    <h3 id="dlgTitle" class="t-warn">Confirm</h3>
+    <p id="dlgMsg"></p>
+    <div class="row end">
+      <button type="button" data-i18n="webui.dialog.cancel" autofocus data-action="closeConfirm">Cancel</button>
       <button id="dlgOk" class="danger" data-i18n="webui.dialog.proceed">Proceed</button>
     </div>
   </dialog>
 
   <dialog id="routeCloudDlg" aria-labelledby="routeCloudTitle" aria-describedby="routeCloudMsg">
-    <h3 id="routeCloudTitle" data-i18n="webui.dialog.cloud_title" style="margin-top:0;color:var(--warn)">Use the paid cloud API?</h3>
-    <p id="routeCloudMsg" style="font-size:13px"></p>
-    <form method="dialog" class="row" style="justify-content:flex-end">
-      <button type="submit" class="sec" value="cancel" data-i18n="webui.dialog.cloud_keep" autofocus>Keep current route</button>
+    <h3 id="routeCloudTitle" class="t-warn" data-i18n="webui.dialog.cloud_title">Use the paid cloud API?</h3>
+    <p id="routeCloudMsg"></p>
+    <form method="dialog" class="row end">
+      <button type="submit" value="cancel" data-i18n="webui.dialog.cloud_keep" autofocus>Keep current route</button>
       <button type="submit" class="warn" value="confirm" data-i18n="webui.dialog.cloud_switch">Switch to cloud</button>
     </form>
   </dialog>
 
-  <dialog id="supportDlg" style="max-width:560px">
-    <h3 data-i18n="webui.dialog.support_title" style="margin-top:0">Support tiiny-bridge</h3>
-    <p style="font-size:13px;color:var(--muted)">tiiny-bridge is developed in free time. Double-check the address after pasting, and send only the asset of that network.</p>
-    <div id="supportList" style="display:grid;gap:8px;margin:10px 0">Loading...</div>
-    <div class="row" style="justify-content:space-between;margin-top:12px">
-      <a href="https://github.com/4r04x4t/tiinybridgedevice" target="_blank" rel="noopener noreferrer" style="color:var(--accent);font-size:12px">GitHub Repository</a>
-      <button type="button" class="sec" id="supportCloseBtn" data-i18n="webui.dialog.close" commandfor="supportDlg" command="close">Close</button>
+  <dialog id="supportDlg">
+    <h3 data-i18n="webui.dialog.support_title">Support tiiny-bridge</h3>
+    <p class="hint" data-i18n="webui.dialog.support_note">tiiny-bridge is developed in free time. Check the address again after pasting it, and send only the asset of that network.</p>
+    <div id="supportList" class="list">Loading...</div>
+    <div class="split">
+      <a href="https://github.com/4r04x4t/tiinybridgedevice" target="_blank" rel="noopener noreferrer" data-i18n="webui.dialog.repo">GitHub repository</a>
+      <button type="button" id="supportCloseBtn" data-i18n="webui.dialog.close" commandfor="supportDlg" command="close">Close</button>
     </div>
   </dialog>
 
-  <footer style="padding:14px 20px;border-top:1px solid var(--border);color:var(--muted);font-size:12px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px">
+  <footer>
     <span data-i18n="webui.footer.tagline">tiiny-bridge local adapter</span>
-    <a href="https://github.com/4r04x4t/tiinybridgedevice" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">github.com/4r04x4t/tiinybridgedevice</a>
+    <a href="https://github.com/4r04x4t/tiinybridgedevice" target="_blank" rel="noopener noreferrer">github.com/4r04x4t/tiinybridgedevice</a>
   </footer>
 
   <script id="i18nLoader">
@@ -845,12 +1003,17 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     }
     let kioskToken = kioskMode ? readStoredToken() : '';
     tokenEl.value = readStoredToken();
+    // Gives an element whose text depends on a state the text of key; the language loader
+    // keeps translating it by that key afterwards.
+    function setLabel(el, key, text) {
+      el.setAttribute('data-i18n', key);
+      el.textContent = text;
+    }
     if (kioskMode) {
       // Same field, other meaning: from here on the language loader translates it by these keys.
-      tokenEl.setAttribute('data-i18n-attr', 'placeholder:webui.kiosk.token_placeholder;aria-label:webui.kiosk.token_label');
+      tokenEl.setAttribute('data-i18n-attr', 'placeholder:webui.kiosk.token_placeholder');
       tokenEl.placeholder = t('webui.kiosk.token_placeholder', null, 'Kiosk token (read-only)');
-      tokenEl.setAttribute('aria-label', t('webui.kiosk.token_label', null, 'Kiosk token'));
-      tokenEl.autocomplete = 'off';
+      setLabel(document.getElementById('tokenLabel'), 'webui.kiosk.token_label', t('webui.kiosk.token_label', null, 'Kiosk token'));
     }
     function saveToken() {
       const token = tokenEl.value.trim();
@@ -897,11 +1060,11 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const aRes = await api('/router/agents');
       reportPanel('agentsList', aRes);
       const list = (aRes && aRes.data && aRes.data.agents) || [];
-      aEl.innerHTML = list.map(a => `<div class="row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)"><span><b>${esc(a.name)}</b> (v${esc(String(a.version||1))}, egress: ${esc(a.egress||'local')}) — ${esc(a.description||'')}</span><button class="sec" data-agent-run="${esc(a.name)}">Run</button></div>`).join('') || '<p>No agents.</p>';
+      aEl.innerHTML = list.map(a => `<div class="item"><span><b>${esc(a.name)}</b> (v${esc(String(a.version||1))}, egress: ${esc(a.egress||'local')}) — ${esc(a.description||'')}</span><button class="sm pri" data-agent-run="${esc(a.name)}">Run</button></div>`).join('') || '<p class="muted">No agents.</p>';
       const rRes = await api('/router/agents/runs');
       reportPanel('agentRunsList', rRes);
       const runs = (rRes && rRes.data && rRes.data.runs) || [];
-      rEl.innerHTML = runs.map(r => `<div class="row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)"><span><b>${esc(r.agent)}</b> [${esc(r.status)}] ${esc(r.id)} (${esc(String(r.total_tokens||0))} tok)</span><button class="sec" data-run-replay="${esc(r.id)}">Replay</button></div>`).join('') || '<p>No runs yet.</p>';
+      rEl.innerHTML = runs.map(r => `<div class="item"><span><b>${esc(r.agent)}</b> [${esc(r.status)}] ${esc(r.id)} (${esc(String(r.total_tokens||0))} tok)</span><button class="sm" data-run-replay="${esc(r.id)}">Replay</button></div>`).join('') || '<p class="muted">No runs yet.</p>';
     }
     // A run reply may list the tools the bridge could not give this run, each with a reason
     // (for example the web tools of an agent whose definition says "egress: web").
@@ -955,6 +1118,13 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       if (kioskLocked()) return;
       (TAB_LOADERS[id] || []).forEach(load => load());
     }
+    // el('button', 'sm', 'Start') makes an element with a class and a text.
+    function el(tag, cls, text) {
+      const node = document.createElement(tag);
+      if (cls) node.className = cls;
+      if (text !== undefined) node.textContent = text;
+      return node;
+    }
     function esc(s) {
       return String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
     }
@@ -986,14 +1156,14 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         return { ok: false, status: 0, data: { error: { message: String((err && err.message) || err), type: 'network_error', code: 'network_error' } } };
       }
     }
-    // Every card (and the support dialog) gets one polite status line. It is empty and takes
-    // no room until a request of that card fails.
+    // Every card (and the support dialog) gets one polite status line under its heading. It
+    // is empty and takes no room until a request of that card fails.
     document.querySelectorAll('main .card, #supportDlg').forEach(card => {
       const status = document.createElement('p');
       status.className = 'panel-status';
       status.setAttribute('role', 'status');
       status.setAttribute('aria-live', 'polite');
-      card.querySelector('h2, h3').after(status);
+      card.querySelector('h2, summary, h3').after(status);
     });
     function failureText(res) {
       const detail = res.data && res.data.error && res.data.error.message ? res.data.error.message : (typeof res.data === 'string' ? res.data : '');
@@ -1008,9 +1178,26 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       setPanelStatus(outId, res.ok ? '' : failureText(res));
       return res.ok;
     }
+    // A card may hold several outputs. Each keeps its own message, so the success of one
+    // request does not wipe the failure of another; equal messages are shown once.
+    const panelMessages = new WeakMap();
     function setPanelStatus(outId, text) {
       const status = document.getElementById(outId)?.closest('.card, dialog')?.querySelector('.panel-status');
-      if (status && status.textContent !== text) status.textContent = text;
+      if (!status) return;
+      const messages = panelMessages.get(status) || {};
+      panelMessages.set(status, messages);
+      messages[outId] = text;
+      const shown = [...new Set(Object.values(messages).filter(Boolean))].join(' ');
+      if (status.textContent !== shown) status.textContent = shown;
+    }
+    // Opens the folded section around an output, for a result the user asked for.
+    function reveal(outId) {
+      const fold = document.getElementById(outId).closest('details');
+      if (fold) fold.open = true;
+    }
+    function showResult(outId, val) {
+      setPre(outId, val);
+      reveal(outId);
     }
     // A settings form may only be saved after the current values were read into it: the
     // server stores every posted field, so an unloaded form would overwrite real settings
@@ -1067,14 +1254,13 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       if (logES) {
         logES.abort();
         logES = null;
-        if (btn) btn.textContent = 'Live SSE';
         return;
       }
       const lvl = (document.getElementById('logLevelFilter')?.value || '').trim();
       const qs = lvl ? '?level=' + encodeURIComponent(lvl) : '';
       const control = new AbortController();
       logES = control;
-      if (btn) btn.textContent = 'Stop SSE';
+      setLabel(btn, 'webui.action.log_stop', t('webui.action.log_stop', null, 'Stop following'));
       try {
         const res = await fetch('/router/logs/stream' + qs, { headers: hdrs({ 'Accept': 'text/event-stream' }), signal: control.signal });
         if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
@@ -1093,10 +1279,8 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       } catch (err) {
         if (err.name !== 'AbortError') appendLiveLogLine(out, '[live log stopped: ' + (err.message || err) + ']');
       } finally {
-        if (logES === control) {
-          logES = null;
-          if (btn) btn.textContent = 'Live SSE';
-        }
+        if (logES === control) logES = null;
+        if (!logES) setLabel(btn, 'webui.action.log_follow', t('webui.action.log_follow', null, 'Follow live'));
       }
     }
     // Plain links cannot send the Authorization header either. Links marked
@@ -1129,7 +1313,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     function renderMeter(label, pct, sub) {
       const p = Math.max(0, Math.min(100, Number(pct) || 0));
       const col = p > 85 ? 'var(--err)' : (p > 65 ? 'var(--warn)' : 'var(--ok)');
-      return `<div><div style="display:flex;justify-content:space-between"><span>${label}</span><span>${sub || p.toFixed(1) + '%'}</span></div><div style="height:8px;background:#0f172a;border-radius:99px;overflow:hidden;border:1px solid var(--border);margin-top:3px"><div style="height:100%;width:${p}%;background:${col}"></div></div></div>`;
+      return `<div><div class="split"><span>${label}</span><span>${sub || p.toFixed(1) + '%'}</span></div><div class="gauge"><i style="width:${p}%;background:${col}"></i></div></div>`;
     }
     // The overview panels load independently: each one renders as soon as its own request
     // returns, so one slow or unreachable source does not hold back the others.
@@ -1148,7 +1332,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         : '';
       mb.innerHTML =
         `<div><b>Tiiny NPU:</b> ${esc(n.data?.npu?.status || 'unknown')} (${esc(n.data?.npu?.status_message || '')})</div>` +
-        (clientSummary ? `<div style="font-size:11px;color:var(--muted)"><b>Clients:</b> ${esc(clientSummary)}</div>` : '') +
+        (clientSummary ? `<div class="muted"><b>Clients:</b> ${esc(clientSummary)}</div>` : '') +
         renderMeter('Tiiny CPU', n.data?.cpu?.total_percent ?? 0) +
         renderMeter('Tiiny RAM', n.data?.memory?.usage_percent ?? 0) +
         renderMeter('Router RAM (WR1043ND)', rPct, rSub);
@@ -1309,13 +1493,10 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const routes = Array.isArray(result.data?.routes) ? result.data.routes : [];
       list.replaceChildren();
       if (!routes.length) {
-        const empty = document.createElement('p');
-        empty.style.cssText = 'margin:6px 0;color:var(--muted);font-size:12px';
-        empty.textContent = t('webui.route.none', null, 'The bridge lists no clients yet. Every client uses local.');
-        list.appendChild(empty);
+        list.appendChild(el('p', 'muted', t('webui.route.none', null, 'The bridge lists no clients yet. Every client uses local.')));
       }
       routes.forEach(route => list.appendChild(createRouteRow(route)));
-      setRouteStatus('Routes loaded.', false);
+      setRouteStatus('', false);
     }
     let pendingCloudRoute = null;
     async function applyClientRoute(client, mode, duration) {
@@ -1407,7 +1588,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       if (dl && cfg) {
         dl.href = URL.createObjectURL(new Blob([cfg], { type: 'text/plain' }));
         dl.download = res.data?.filename || 'config.txt';
-        dl.style.display = 'inline-block';
+        dl.hidden = false;
       }
     }
     async function loginTiiny() {
@@ -1430,20 +1611,19 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       if (!items.length) { box.textContent = JSON.stringify(data, null, 2); return; }
       box.replaceChildren();
       items.forEach(m => {
-        const card = document.createElement('div');
-        card.style.cssText = 'border:1px solid var(--border);border-radius:8px;padding:10px;background:#0f172a;font-size:12px';
+        const card = el('div', 'item');
         const gb = m.total_size ? (m.total_size / 1e9).toFixed(1) + ' GB' : '?';
-        card.innerHTML = `<div style="font-weight:700;color:var(--accent)">${esc(m.display_name || m.name || m.id)}</div>
-          <div style="color:var(--muted);font-size:11px;margin:2px 0"><code>${esc(m.id)}</code></div>
-          <div style="margin:4px 0">${esc(m.type || '')} · ${esc(m.params || '')} · ${esc(gb)} · NPU ${esc(m.npu_usage ?? '?')}% · <b>${esc(m.status || '')}</b></div>`;
-        const row = document.createElement('div'); row.className = 'row';
-        const bStart = document.createElement('button'); bStart.textContent = 'Start'; bStart.style.cssText = 'padding:4px 9px;font-size:11px';
+        card.innerHTML = `<div><b>${esc(m.display_name || m.name || m.id)}</b>
+          <div class="muted"><code>${esc(m.id)}</code></div>
+          <div>${esc(m.type || '')} · ${esc(m.params || '')} · ${esc(gb)} · NPU ${esc(m.npu_usage ?? '?')}% · ${esc(m.status || '')}</div></div>`;
+        const row = el('div', 'row');
+        const bStart = el('button', 'sm pri', 'Start');
         bStart.onclick = () => { document.getElementById('modelId').value = m.id; controlModel('start'); };
-        const bPin = document.createElement('button'); bPin.className = 'sec'; bPin.textContent = 'Auto-Start'; bPin.style.cssText = 'padding:4px 9px;font-size:11px';
+        const bPin = el('button', 'sm', 'Auto-Start');
         bPin.onclick = () => { document.getElementById('pinModelId').value = m.id; setAutoStart(m.id); };
-        const bChat = document.createElement('button'); bChat.className = 'sec'; bChat.textContent = 'Chat'; bChat.style.cssText = 'padding:4px 9px;font-size:11px';
+        const bChat = el('button', 'sm', 'Chat');
         bChat.onclick = () => { document.getElementById('chatModel').value = m.id; showTab('chat'); };
-        const bDel = document.createElement('button'); bDel.className = 'danger'; bDel.textContent = 'Delete'; bDel.style.cssText = 'padding:4px 9px;font-size:11px';
+        const bDel = el('button', 'sm danger', 'Delete');
         bDel.onclick = () => confirmAction('Delete Model', `Delete ${m.id} from Tiiny storage?`, async () => { setPre('modelsOut', (await api(`/api/v1/models/${encodeURIComponent(m.id)}`, {method:'DELETE'})).data); loadModels(); });
         row.append(bStart, bPin, bChat, bDel); card.appendChild(row); box.appendChild(card);
       });
@@ -1503,7 +1683,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     async function setAutoStart(model) {
       const persist = document.getElementById('pinPersist').checked;
       const res = await api('/router/autostart', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({pinned_model:model.trim(), persist}) });
-      setPre('autostartOut', res.data); refreshAll();
+      showResult('autostartOut', res.data); refreshAll();
     }
     async function loadOnlineModels() {
       setPre('onlineModelsOut', 'Fetching online model store from Tiiny...');
@@ -1540,8 +1720,8 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       sendChat(`Translate the following text accurately into ${lang} (only output the translation):\n\n${txt}`);
     }
     async function runSelfTest() {
-      setPre('healthOut', 'Running system self-test...');
-      setPre('healthOut', (await api('/router/selftest')).data);
+      setPre('selftestOut', 'Running system self-test...');
+      setPre('selftestOut', (await api('/router/selftest')).data);
     }
     async function downloadStoreModel(customId) {
       const id = (customId || document.getElementById('dlModelId').value).trim();
@@ -1561,27 +1741,16 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       if (!res.ok || !res.data?.models) { setPre('hfOut', res.data); return; }
       setPre('hfOut', `Found ${res.data.models.length} models for "${q}".`);
       res.data.models.forEach(m => {
-        const div = document.createElement('div');
-        div.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;flex-wrap:wrap';
-        const info = document.createElement('span');
-        const b = document.createElement('b');
-        b.textContent = m.id;
-        const sm = document.createElement('small');
-        sm.style.color = 'var(--muted)';
-        sm.textContent = ` (${m.pipeline_tag || 'model'} · ↓${m.downloads ?? 0})`;
-        info.append(b, sm);
-        const actions = document.createElement('span');
-        actions.className = 'row';
-        actions.style.gap = '6px';
-        [['files', 'Files', 'sec'], ['inspect', 'Inspect', 'sec'], ['import', 'Install via Import', ''], ['store', 'Try Store', '']].forEach(([act, label, cls]) => {
-          const btn = document.createElement('button');
-          if (cls) btn.className = cls;
+        const div = el('div', 'item');
+        const info = el('span');
+        info.append(el('b', '', m.id), el('small', 'muted', ` (${m.pipeline_tag || 'model'} · ↓${m.downloads ?? 0})`));
+        const actions = el('span', 'row');
+        [['files', 'Files', ''], ['inspect', 'Inspect', ''], ['import', 'Install via Import', ' pri'], ['store', 'Try Store', '']].forEach(([act, label, cls]) => {
+          const btn = el('button', 'sm' + cls, label);
           btn.type = 'button';
-          btn.style.cssText = 'margin-top:0;padding:4px 8px;font-size:11px';
           btn.dataset.hfAction = act;
           btn.dataset.model = m.id;
           btn.setAttribute('aria-label', `${label} for ${m.id}`);
-          btn.textContent = label;
           actions.appendChild(btn);
         });
         div.append(info, actions);
@@ -1610,8 +1779,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       return payload;
     }
     async function hfImport(mode) {
-      const out = document.getElementById('hfImportOut');
-      setPre('hfImportOut', mode === 'inspect' ? 'Inspecting HuggingFace model...' : 'Starting HuggingFace import...');
+      showResult('hfImportOut', mode === 'inspect' ? 'Inspecting HuggingFace model...' : 'Starting HuggingFace import...');
       const res = await api('/router/hf/import' + (mode === 'inspect' ? '/inspect' : ''), { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(hfImportPayload()) });
       setPre('hfImportOut', res.data);
       if (mode === 'import' && res.ok) refreshAll();
@@ -1661,41 +1829,24 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       box.innerHTML = '';
       const models = res.data?.models || [];
       models.forEach(model => {
-        const div = document.createElement('div');
-        div.className = 'row';
-        div.style.justifyContent = 'space-between';
+        const div = el('div', 'item');
         const size = model.size ? ` · ${(model.size / 1024 / 1024 / 1024).toFixed(2)} GB` : '';
         const name = model.name || model.model;
-        const info = document.createElement('span');
-        const b = document.createElement('b');
-        b.textContent = name;
-        const sm = document.createElement('small');
-        sm.style.color = 'var(--muted)';
-        sm.textContent = size;
-        info.append(b, sm);
-        const actions = document.createElement('span');
-        actions.className = 'row';
-        actions.style.cssText = 'margin-top:0;gap:6px';
-        [['test', 'Test'], ['delete', 'Delete']].forEach(([act, label]) => {
-          const btn = document.createElement('button');
-          btn.className = 'sec';
+        const info = el('span');
+        info.append(el('b', '', name), el('small', 'muted', size));
+        const actions = el('span', 'row');
+        [['test', 'Test', ''], ['delete', 'Delete', ' danger']].forEach(([act, label, cls]) => {
+          const btn = el('button', 'sm' + cls, label);
           btn.type = 'button';
-          btn.style.cssText = 'margin-top:0;padding:4px 8px;font-size:11px';
           btn.dataset.ollamaAction = act;
           btn.dataset.model = name;
           btn.setAttribute('aria-label', `${label} model ${name}`);
-          btn.textContent = label;
           actions.appendChild(btn);
         });
         div.append(info, actions);
         box.appendChild(div);
       });
-      if (!models.length) {
-        const empty = document.createElement('div');
-        empty.style.cssText = 'color:var(--muted);font-size:12px';
-        empty.textContent = 'No fallback models installed.';
-        box.appendChild(empty);
-      }
+      if (!models.length) box.appendChild(el('div', 'muted', 'No fallback models installed.'));
     }
     document.getElementById('hfOllamaModels').addEventListener('click', e => {
       const btn = e.target.closest('button[data-ollama-action]');
@@ -1730,20 +1881,14 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const res = await api('/router/hf/files?repo=' + encodeURIComponent(repo));
       if (!res.ok || !res.data?.files) { setPre('hfOut', res.data); return; }
       const box = document.getElementById('hfResults');
-      const wrap = document.createElement('div');
-      wrap.style.cssText = 'padding:8px;border:1px solid var(--accent);border-radius:6px;margin-bottom:6px';
-      const title = document.createElement('b');
-      title.textContent = repo;
-      wrap.append(title, document.createTextNode(` (${res.data.files.length} files, showing up to 25):`));
+      const wrap = el('div', 'stat');
+      wrap.append(el('b', '', repo), ` (${res.data.files.length} files, showing up to 25):`);
       res.data.files.slice(0, 25).forEach(f => {
-        const row = document.createElement('div');
-        row.style.fontSize = '12px';
-        const a = document.createElement('a');
+        const row = el('div');
+        const a = el('a', '', f.name);
         a.href = f.download_url;
         a.target = '_blank';
         a.rel = 'noopener noreferrer';
-        a.style.color = 'var(--accent)';
-        a.textContent = f.name;
         row.appendChild(a);
         wrap.appendChild(row);
       });
@@ -1837,7 +1982,11 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     let micRec = null, micChunks = [];
     async function toggleMic() {
       const btn = document.getElementById('recBtn');
-      if (micRec && micRec.state === 'recording') { micRec.stop(); btn.textContent = 'Record Mic'; return; }
+      if (micRec && micRec.state === 'recording') {
+        micRec.stop();
+        setLabel(btn, 'webui.action.record_mic', t('webui.action.record_mic', null, 'Record with the microphone'));
+        return;
+      }
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         micChunks = [];
@@ -1848,8 +1997,8 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
           transcribeBlob(new Blob(micChunks, { type: micRec.mimeType || 'audio/webm' }), 'recording.webm');
         };
         micRec.start();
-        btn.textContent = 'Stop & Transcribe';
-        setPre('asrOut', 'Recording... click "Stop & Transcribe" when done.');
+        setLabel(btn, 'webui.action.rec_stop', t('webui.action.rec_stop', null, 'Stop and transcribe'));
+        setPre('asrOut', 'Recording...');
       } catch (e) { setPre('asrOut', 'Microphone error: ' + e); }
     }
     async function benchmarkModel() {
@@ -1896,8 +2045,8 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const url = URL.createObjectURL(blob);
       const au = document.getElementById('ttsAudio');
       const dl = document.getElementById('ttsDl');
-      au.src = url; au.style.display = 'block';
-      dl.href = url; dl.style.display = 'inline-block';
+      au.src = url; au.hidden = false;
+      dl.href = url; dl.hidden = false;
       setPre('ttsOut', `Speech generated (${(blob.size / 1024).toFixed(1)} KB).`);
     }
     async function generateImage() {
@@ -1914,9 +2063,9 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const dl = document.getElementById('imgDl');
       if (b64 || url) {
         const src = b64 ? 'data:image/png;base64,' + b64 : url;
-        img.src = src; img.style.display = 'block';
+        img.src = src; img.hidden = false;
         img.alt = t('webui.label.generated_image', { prompt }, 'Generated image: {prompt}');
-        dl.href = src; dl.style.display = 'inline-block';
+        dl.href = src; dl.hidden = false;
         setPre('imgOut', 'Image generated successfully.');
       } else {
         setPre('imgOut', humanText(res.data));
@@ -1950,24 +2099,19 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       if (qrBox) {
         qrBox.innerHTML = '';
         if (res.data?.qr_svg) {
-          const btn = document.createElement('button');
+          const btn = el('button', '', 'Show WireGuard QR (contains PrivateKey)');
           btn.type = 'button';
-          btn.className = 'sec';
-          btn.textContent = 'Show WireGuard QR (contains PrivateKey)';
           btn.addEventListener('click', () => { qrBox.innerHTML = res.data.qr_svg; });
           qrBox.appendChild(btn);
         } else if (res.data?.qr_error) {
-          const msg = document.createElement('div');
-          msg.style.cssText = 'color:var(--warn);font-size:12px';
-          msg.textContent = res.data.qr_error;
-          qrBox.appendChild(msg);
+          qrBox.appendChild(el('div', 'hint err', res.data.qr_error));
         }
       }
       const dl = document.getElementById('wgConfDl');
       if (dl && conf) {
         dl.href = URL.createObjectURL(new Blob([conf], { type: 'text/plain' }));
         dl.download = (document.getElementById('wgPeerName').value.trim() || 'wg-peer') + '.conf';
-        dl.style.display = 'inline-block';
+        dl.hidden = false;
       }
     }
     async function loadSupportInfo() {
@@ -1978,47 +2122,28 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       box.innerHTML = '';
       const list = res.data?.donate || [];
       list.forEach(item => {
-        const row = document.createElement('div');
-        row.style.cssText = 'border:1px solid var(--border);border-radius:6px;padding:8px;display:grid;gap:6px';
-        const top = document.createElement('div');
-        top.className = 'row';
-        top.style.justifyContent = 'space-between';
-        const net = document.createElement('b');
-        net.style.fontSize = '12px';
-        net.textContent = item.network;
-        const btns = document.createElement('span');
-        btns.className = 'row';
-        btns.style.gap = '6px';
-        const copyBtn = document.createElement('button');
+        const row = el('div', 'stat');
+        const top = el('div', 'split');
+        const btns = el('span', 'row');
+        const copyBtn = el('button', 'sm', 'Copy');
         copyBtn.type = 'button';
-        copyBtn.className = 'sec';
-        copyBtn.style.cssText = 'margin-top:0;padding:3px 8px;font-size:11px';
-        copyBtn.textContent = 'Copy';
         copyBtn.setAttribute('aria-label', `Copy ${item.network} address`);
         copyBtn.addEventListener('click', () => copyTextWithFallback(item.address, copyBtn));
         btns.appendChild(copyBtn);
+        const qrWrap = el('div');
+        qrWrap.hidden = true;
         if (item.qr_svg) {
-          const qrBtn = document.createElement('button');
+          const qrBtn = el('button', 'sm', 'QR');
           qrBtn.type = 'button';
-          qrBtn.className = 'sec';
-          qrBtn.style.cssText = 'margin-top:0;padding:3px 8px;font-size:11px';
-          qrBtn.textContent = 'QR';
           qrBtn.setAttribute('aria-label', `Toggle QR for ${item.network}`);
-          const qrWrap = document.createElement('div');
-          qrWrap.hidden = true;
           qrBtn.addEventListener('click', () => {
             qrWrap.hidden = !qrWrap.hidden;
             if (!qrWrap.innerHTML) qrWrap.innerHTML = item.qr_svg;
           });
           btns.appendChild(qrBtn);
-          row.append(top, qrWrap);
         }
-        top.append(net, btns);
-        const addr = document.createElement('code');
-        addr.style.cssText = 'font-size:11px;word-break:break-all;color:var(--accent)';
-        addr.textContent = item.address;
-        row.insertBefore(top, row.firstChild);
-        row.insertBefore(addr, top.nextSibling);
+        top.append(el('b', '', item.network), btns);
+        row.append(top, el('code', '', item.address), qrWrap);
         box.appendChild(row);
       });
     }
@@ -2196,7 +2321,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
             restart
           })
         });
-        setPre('settingsOut', res.data);
+        showResult('settingsOut', res.data);
       });
     }
     async function loadDynDNS() {
@@ -2225,7 +2350,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
             restart
           })
         });
-        setPre('dynOut', res.data);
+        showResult('dynOut', res.data);
       });
     }
     async function loadRouterWifi() {
@@ -2237,7 +2362,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       // The server refuses to switch the radio off without this confirm word.
       const body = enabled ? { enabled: true } : { enabled: false, confirm: 'WIFI_OFF' };
       confirmIf(enabled ? '' : 'wifiOff', null, async () => {
-        setPre('routerWifiOut', (await api('/router/wifi', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) })).data);
+        showResult('routerWifiOut', (await api('/router/wifi', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) })).data);
       });
     }
     async function wifiStatus() { setPre('wifiOut', humanText((await api('/manage/wifi/sys/wifi/connection_status')).data)); }
@@ -2250,10 +2375,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       box.replaceChildren();
       nets.forEach(n => {
         const ssid = n.ssid || n.wifi_name || n.name || String(n);
-        const btn = document.createElement('button');
-        btn.className = 'sec';
-        btn.style.cssText = 'margin:0;text-align:start;padding:5px 8px;font-size:12px';
-        btn.textContent = ssid + (n.signal !== undefined ? ` (${n.signal})` : '');
+        const btn = el('button', 'sm', ssid + (n.signal !== undefined ? ` (${n.signal})` : ''));
         btn.onclick = () => { document.getElementById('wifiSsid').value = ssid; };
         box.appendChild(btn);
       });
@@ -2274,15 +2396,13 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       items.forEach(f => {
         const sid = f.source_id || f.id || '';
         const name = f.filename || f.name || f.title || sid;
-        const row = document.createElement('div');
-        row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:#0f172a;font-size:12px';
-        row.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis">${esc(name)}</span>`;
-        const btns = document.createElement('div'); btns.className = 'row';
-        const prevB = document.createElement('button'); prevB.className = 'sec'; prevB.style.cssText = 'margin:0;padding:3px 8px;font-size:11px'; prevB.textContent = 'Preview';
+        const row = el('div', 'item');
+        row.innerHTML = `<span>${esc(name)}</span>`;
+        const btns = el('div', 'row');
+        const prevB = el('button', 'sm', 'Preview');
         prevB.onclick = () => viewVault(`/manage/vault/kb/files/${encodeURIComponent(sid)}`);
-        const openA = document.createElement('a'); openA.href = `/manage/vault/kb/files/${encodeURIComponent(sid)}`; openA.dataset.authDownload = String(name || sid);
-        openA.style.cssText = 'color:var(--accent);font-size:11px;text-decoration:none'; openA.textContent = 'Open';
-        const delB = document.createElement('button'); delB.className = 'danger'; delB.style.cssText = 'margin:0;padding:3px 8px;font-size:11px'; delB.textContent = 'Delete';
+        const openA = el('a', '', 'Open'); openA.href = `/manage/vault/kb/files/${encodeURIComponent(sid)}`; openA.dataset.authDownload = String(name || sid);
+        const delB = el('button', 'sm danger', 'Delete');
         delB.addEventListener('click', () => deleteVaultFile(sid, name));
         btns.append(prevB, openA, delB); row.appendChild(btns); box.appendChild(row);
       });
@@ -2295,6 +2415,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     }
     async function viewVault(path) {
       setPre('vaultOut', 'Loading ' + path + '...');
+      document.getElementById('vaultOut').scrollIntoView({ block: 'nearest' });
       setPre('vaultOut', humanText((await api(path)).data));
     }
     async function viewTiinySys(path, method = 'GET', body = {}) {
@@ -2321,22 +2442,19 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       box.replaceChildren();
       keys.forEach(k => {
         const st = runMap[k];
-        const row = document.createElement('div');
-        row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:#0f172a;font-size:12px';
-        row.innerHTML = `<div><b>${esc(apps[k])}</b> <code>${esc(k)}</code> <span style="color:var(--muted)">${esc(st ? st.status + (st.port ? ' :' + st.port : '') : 'stopped')}</span></div>`;
-        const btns = document.createElement('div'); btns.className = 'row';
-        const bStart = document.createElement('button'); bStart.style.cssText = 'margin:0;padding:3px 8px;font-size:11px'; bStart.textContent = 'Start';
+        const row = el('div', 'item');
+        row.innerHTML = `<div><b>${esc(apps[k])}</b> <code>${esc(k)}</code> <span class="muted">${esc(st ? st.status + (st.port ? ' :' + st.port : '') : 'stopped')}</span></div>`;
+        const btns = el('div', 'row');
+        const bStart = el('button', 'sm pri', 'Start');
         bStart.onclick = () => { document.getElementById('webappName').value = k; controlWebApp('start'); };
-        const bStop = document.createElement('button'); bStop.className = 'sec'; bStop.style.cssText = 'margin:0;padding:3px 8px;font-size:11px'; bStop.textContent = 'Stop';
+        const bStop = el('button', 'sm', 'Stop');
         bStop.onclick = () => { document.getElementById('webappName').value = k; controlWebApp('stop'); };
         btns.append(bStart, bStop);
         if (st?.port && String(st.port) !== '9891' && !k.includes('openwebui')) {
-          const openA = document.createElement('a'); openA.href = `/webapp/${st.port}/`; openA.target = '_blank'; openA.rel = 'noopener noreferrer';
-          openA.style.cssText = 'color:var(--accent);font-size:11px;font-weight:700;text-decoration:none'; openA.textContent = 'Open :' + st.port;
+          const openA = el('a', '', 'Open :' + st.port); openA.href = `/webapp/${st.port}/`; openA.target = '_blank'; openA.rel = 'noopener noreferrer';
           btns.appendChild(openA);
         } else if (st?.port) {
-          const priv = document.createElement('span'); priv.className = 'badge'; priv.textContent = 'Private :' + st.port;
-          btns.appendChild(priv);
+          btns.appendChild(el('span', 'badge', 'Private :' + st.port));
         }
         row.appendChild(btns); box.appendChild(row);
       });
@@ -2416,7 +2534,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
             restart
           })
         });
-        setPre('tgOut', res.data);
+        showResult('tgOut', res.data);
       });
     }
     async function scanDevices() {
@@ -2427,11 +2545,9 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       if (!devs.length) { box.textContent = JSON.stringify(res.data, null, 2); return; }
       box.replaceChildren();
       devs.forEach(d => {
-        const row = document.createElement('div');
-        row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:#0f172a;font-size:12px';
-        row.innerHTML = `<div><b>${esc(d.device_name || 'Tiiny')}</b> <code>${esc(d.ip)}</code> (${esc(d.transport)})<div style="color:var(--muted);font-size:11px">${esc(d.device_id || '')} · ${d.reachable ? 'REACHABLE' : 'OFFLINE'} · ${esc(d.data_state || '')}${d.trusted ? '' : ' · not verified'}</div></div>`;
-        const b = document.createElement('button');
-        b.className = 'sec'; b.style.cssText = 'margin:0;padding:4px 8px;font-size:11px'; b.textContent = 'Use';
+        const row = el('div', 'item');
+        row.innerHTML = `<div><b>${esc(d.device_name || 'Tiiny')}</b> <code>${esc(d.ip)}</code> (${esc(d.transport)})<div class="muted">${esc(d.device_id || '')} · ${d.reachable ? 'REACHABLE' : 'OFFLINE'} · ${esc(d.data_state || '')}${d.trusted ? '' : ' · not verified'}</div></div>`;
+        const b = el('button', 'sm', 'Use');
         b.onclick = async () => { await api('/router/devices/select', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ip:d.ip, transport:d.transport})}); refreshAll(); };
         row.appendChild(b); box.appendChild(row);
       });

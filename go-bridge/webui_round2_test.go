@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
 	"testing"
@@ -255,6 +256,184 @@ func TestWebUITabsAreOneScrollingTablist(t *testing.T) {
 	for _, loader := range []string{"models: [loadModels]", "chat: [needModels, listVaultFiles, loadAgentsTab]", "system: [loadRouterInfo, loadSettings]"} {
 		if !strings.Contains(page, loader) {
 			t.Errorf("TAB_LOADERS lacks %q", loader)
+		}
+	}
+}
+
+// webuiMarkup returns the static markup of the page: the body without the
+// script blocks.
+func webuiMarkup(t *testing.T) string {
+	t.Helper()
+	page := servedWebUI(t)
+	start, end := strings.Index(page, "<body>"), strings.Index(page, `<script id="i18nLoader">`)
+	if start < 0 || end < start {
+		t.Fatal("page body not found")
+	}
+	return page[start:end]
+}
+
+// webuiFoldDepth reports how many <details> elements are open around the
+// first occurrence of marker in markup (-1 when the marker is missing).
+func webuiFoldDepth(markup, marker string) int {
+	at := strings.Index(markup, marker)
+	if at < 0 {
+		return -1
+	}
+	before := markup[:at]
+	return strings.Count(before, "<details") - strings.Count(before, "</details>")
+}
+
+// Repeated inline styles moved into classes of the one stylesheet; this is
+// also what keeps the embedded page small.
+func TestWebUIStylesLiveInTheStylesheet(t *testing.T) {
+	markup := webuiMarkup(t)
+	if found := regexp.MustCompile(` style="[^"]*"`).FindAllString(markup, -1); len(found) != 0 {
+		t.Errorf("%d inline style attributes in the markup, first: %s", len(found), found[0])
+	}
+	page := servedWebUI(t)
+	script := page[strings.Index(page, `<script id="i18nLoader">`):]
+	if strings.Contains(script, ".style.cssText") {
+		t.Error("a script still sets style.cssText instead of a class")
+	}
+	// The gauge width is data, not design: it is the one style a script writes.
+	if got := strings.Count(script, `style="`); got != 1 || !strings.Contains(script, `<i style="width:${p}%;background:${col}"></i>`) {
+		t.Errorf("scripts write %d inline style attributes, want only the gauge width", got)
+	}
+	style := page[strings.Index(page, "<style>"):strings.Index(page, "</style>")]
+	for _, rule := range []string{
+		"--s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px;", "--fs-s:", "--fs-l:", "--tap:36px;",
+		"@media (pointer:coarse) { :root { --tap:44px;", "@media (prefers-reduced-motion:reduce)",
+		":focus-visible { outline:2px solid var(--accent); outline-offset:2px; }",
+		"button.pri {", "button.warn {", "button.danger {", ".table-wrapper { overflow:auto;",
+		`[data-theme="pastel-night"] {`,
+	} {
+		if !strings.Contains(style, rule) {
+			t.Errorf("the stylesheet lacks %q", rule)
+		}
+	}
+	// Both themes define every colour token, so neither falls back to the other.
+	classic := style[strings.Index(style, ":root {"):]
+	classic = classic[:strings.Index(classic, "}")]
+	pastel := style[strings.Index(style, `[data-theme="pastel-night"] {`):]
+	pastel = pastel[:strings.Index(pastel, "}")]
+	for _, token := range []string{"--bg:", "--card:", "--sunk:", "--border:", "--line:", "--text:", "--muted:", "--accent:", "--accent-gradient:", "--on-accent:", "--ok:", "--warn:", "--err:"} {
+		if !strings.Contains(classic, token) || !strings.Contains(pastel, token) {
+			t.Errorf("colour token %s is not defined in both themes", token)
+		}
+	}
+}
+
+// Rare and advanced controls are folded into native <details> sections; the
+// common task of a card stays in the open.
+func TestWebUIFoldsAdvancedControls(t *testing.T) {
+	markup := webuiMarkup(t)
+	folded := []string{
+		`id="healthOut"`, `id="npuOut"`, `id="devicesList"`, `id="autostartOut"`, `id="dlModelId"`, `id="hfSearchInput"`,
+		`id="hfImportToolkit"`, `id="hfOllamaModel"`, `id="mtSuite"`, `id="mtBaseline"`, `id="chatTemp"`, `id="chatSystem"`,
+		`id="ocrPrompt"`, `id="embText"`, `id="cfgCtx"`, `id="tgAdmins"`, `id="tgSecret"`, `id="tgOut"`, `id="tgBridgeToken"`,
+		`id="routerWifiOut"`, `id="wgServerAddr"`, `id="dynOut"`, `id="setClientTokens"`, `id="settingsOut"`, `id="routerOut"`,
+		`id="webappName"`, `data-action="factoryReset"`, `id="sysupgradeFile"`, `id="tplinkFile"`, `data-arg="/manage/vault/kb/memories"`,
+	}
+	for _, marker := range folded {
+		if depth := webuiFoldDepth(markup, marker); depth < 1 {
+			t.Errorf("%s is not inside a <details> section (depth %d)", marker, depth)
+		}
+	}
+	open := []string{
+		`id="routeList"`, `id="metersBox"`, `id="logsOut"`, `id="modelId"`, `id="pinModelId"`, `id="downloadedList"`, `id="chatPrompt"`,
+		`data-action="sendChat"`, `id="vaultQuery"`, `id="agentsList"`, `id="ocrFile"`, `id="imgPrompt"`, `id="asrFile"`, `id="ttsText"`,
+		`id="clientConnectOut"`, `id="cfgClient"`, `id="tgToken"`, `id="testPath"`, `id="wifiSsid"`, `id="wgPeerName"`, `id="dynProv"`,
+		`id="tiinyPass"`, `id="setIdle"`,
+	}
+	for _, marker := range open {
+		if depth := webuiFoldDepth(markup, marker); depth != 0 {
+			t.Errorf("%s should be visible without opening a section (depth %d)", marker, depth)
+		}
+	}
+	if opens, closes, summaries := strings.Count(markup, "<details"), strings.Count(markup, "</details>"), strings.Count(markup, "<summary"); opens != closes || opens != summaries || opens < 25 {
+		t.Errorf("details: %d opened, %d closed, %d summaries", opens, closes, summaries)
+	}
+	if untranslated := regexp.MustCompile(`<summary>`).FindAllString(markup, -1); len(untranslated) != 0 {
+		t.Errorf("%d summaries have no data-i18n key", len(untranslated))
+	}
+}
+
+// One button hierarchy: quiet by default, at most one primary action in a
+// card or folded section, and destructive actions set apart and marked.
+func TestWebUIButtonHierarchy(t *testing.T) {
+	markup := webuiMarkup(t)
+	sections := regexp.MustCompile(`<summary|class="card`).Split(markup, -1)
+	if len(sections) < 50 {
+		t.Fatalf("only %d cards and sections found", len(sections))
+	}
+	for _, section := range sections[1:] {
+		if count := strings.Count(section, `class="pri"`) + strings.Count(section, ` pri"`); count > 1 {
+			heading, _, _ := strings.Cut(section, "\n")
+			t.Errorf("%d primary buttons in the section starting %q", count, heading)
+		}
+	}
+	if strings.Contains(markup, `class="sec"`) || strings.Contains(markup, `class="sec `) {
+		t.Error("the old .sec class is still used; a button is quiet by default")
+	}
+	zone := strings.Index(markup, `<div class="card wide zone">`)
+	if zone < 0 {
+		t.Fatal("no danger zone card")
+	}
+	for _, action := range []string{"factoryReset", "flashOpenwrt", "flashTplink"} {
+		button := regexp.MustCompile(`<button class="danger" data-i18n="[a-z_.]+" data-action="` + action + `">`).FindStringIndex(markup)
+		if button == nil || button[0] < zone {
+			t.Errorf("%s is not a marked danger button inside the danger zone", action)
+		}
+	}
+	for _, marker := range []string{
+		`<button class="danger" data-i18n="webui.action.unload_all" data-action="controlModel" data-arg="unload_all">`,
+		`<button class="danger" data-i18n="webui.action.power_off_tiiny" data-action="powerOffTiiny">`,
+		`<button type="button" class="danger end" data-i18n="webui.action.clear_logs" data-action="clearLogs">`,
+		`<div class="row sep">`,
+	} {
+		if !strings.Contains(markup, marker) {
+			t.Errorf("WebUI lacks %q", marker)
+		}
+	}
+}
+
+// Every static label, heading, summary and button of the page is in the
+// catalog, and the Hungarian catalog translates every WebUI text.
+func TestWebUIStaticTextsAreTranslated(t *testing.T) {
+	markup := webuiMarkup(t)
+	plain := regexp.MustCompile(`<(label|h2|h3|summary|button|dt|caption)\b([^>]*)>([^<]+)<`).FindAllStringSubmatch(markup, -1)
+	if len(plain) < 250 {
+		t.Fatalf("only %d labelled elements found", len(plain))
+	}
+	for _, match := range plain {
+		if strings.TrimSpace(match[3]) == "" || strings.Contains(match[2], "data-i18n=") {
+			continue
+		}
+		if match[1] == "h3" && strings.Contains(match[2], `id="dlgTitle"`) {
+			continue // filled by the script from the catalog
+		}
+		t.Errorf("<%s%s> shows %q without a data-i18n key", match[1], match[2], match[3])
+	}
+	english, _ := i18n.merged(i18nBaseLang)
+	// The file itself, not the merged catalog: a missing key must not hide behind its English text.
+	raw, err := embeddedLocales.ReadFile("locales/hu.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hungarian := map[string]string{}
+	if err := json.Unmarshal(raw, &hungarian); err != nil {
+		t.Fatal(err)
+	}
+	for key, text := range english {
+		if !strings.HasPrefix(key, "webui.") {
+			continue
+		}
+		if hungarian[key] == "" {
+			t.Errorf("hu.json lacks %s", key)
+		}
+		// Product names, units and symbols may be the same in both languages.
+		if hungarian[key] == text && len(text) > 24 {
+			t.Errorf("hu.json repeats the English text of %s", key)
 		}
 	}
 }

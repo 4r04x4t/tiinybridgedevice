@@ -259,7 +259,7 @@ func TestWebUIKioskViewNeverUsesTheAdminToken(t *testing.T) {
 	for _, marker := range []string{
 		"const TOKEN_KEY = kioskMode ? 'tiiny_kiosk_token' : 'tiiny_bridge_token';",
 		`<input id="bridgeToken" class="kiosk-keep" type="password"`,
-		`<button class="sec kiosk-keep" data-i18n="webui.header.save_token"`,
+		`<button class="kiosk-keep" data-i18n="webui.header.save_token"`,
 		`[data-kiosk="true"] button:not(.tab):not(.mt-sort):not(.kiosk-keep), [data-kiosk="true"] input:not(.kiosk-keep),`,
 		"t('webui.kiosk.token_placeholder', ",
 		"t('webui.kiosk.token_label', ",
@@ -340,7 +340,7 @@ func TestWebUIControlsHaveAccessibleNames(t *testing.T) {
 		}
 	}
 	for _, marker := range []string{
-		`<div class="row" role="group" aria-labelledby="wgPeerGroup">`,
+		`<div class="fields" role="group" aria-labelledby="wgPeerGroup">`,
 		`<div class="row" role="group" aria-labelledby="vaultBrowseGroup">`,
 		"img.alt = t('webui.label.generated_image', ",
 	} {
