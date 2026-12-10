@@ -29,6 +29,7 @@ The hook and these commands look for `.tiiny/local-mode` in the current director
 
 - `local-hook` reads the Claude hook JSON from stdin and posts the prompt to `/router/local-session/<session_id>`.
 - The PC client executes only `read_file`, `list_dir`, `grep`, `git_diff`, and `git_log`.
+- Each tool output is cut to 32 KiB (all the bridge keeps) and one turn sends at most 512 KiB of tool output; calls beyond that are not run and the model is told so.
 - Tools are project-root constrained and reject traversal, `.git`, `.env`, credentials, keys, and common secret files.
 - Responses over 9,000 characters are saved under `.tiiny/answers/`.
 - Unified diffs are saved under `.tiiny/patches/`; apply one only after review with `git apply <file>`.

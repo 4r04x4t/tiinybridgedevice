@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // localHookTimeoutSeconds is the timeout written into the installed Claude Code
@@ -30,6 +31,11 @@ var localModeNow = time.Now
 // timeout, so the hook still writes its block (or cloud) decision before
 // Claude Code kills it.
 var localHookDeadline = localHookTimeout - 30*time.Second
+
+// maxLocalHookResultsBytes caps the tool output the hook posts for one turn.
+// Each result is also cut to maxLocalToolResultBytes, which is all the bridge
+// keeps; even with JSON escaping the body stays under the bridge's 4 MiB cap.
+const maxLocalHookResultsBytes = 512 * 1024
 
 type localHookInput struct {
 	Prompt        string `json:"prompt"`
@@ -175,16 +181,9 @@ func runLocalAgentTask(ctx context.Context, baseURL, token, root, sessionID, pro
 		if response.Status != "tool_calls" || len(response.ToolCalls) == 0 {
 			return localAgentResult{}, fmt.Errorf("invalid local session response status %q", response.Status)
 		}
-		results := make([]LocalToolResult, 0, len(response.ToolCalls))
-		for _, call := range response.ToolCalls {
-			if err := ctx.Err(); err != nil {
-				return localAgentResult{}, err
-			}
-			content, toolErr := executeLocalPCToolContext(ctx, root, call)
-			if toolErr != nil {
-				content = "error: " + toolErr.Error()
-			}
-			results = append(results, LocalToolResult{ID: call.ID, Name: call.Name, Content: content})
+		results, err := runLocalPCTools(ctx, root, response.ToolCalls)
+		if err != nil {
+			return localAgentResult{}, err
 		}
 		request = map[string]any{"tool_results": results}
 	}
@@ -528,4 +527,45 @@ func disableLocalMode(start string) int {
 		}
 	}
 	return 0
+}
+
+// runLocalPCTools runs one turn's tool calls. Each output is cut to what the
+// bridge keeps, and once the turn has maxLocalHookResultsBytes the remaining
+// calls are not run, so the posted body always fits the bridge's cap.
+func runLocalPCTools(ctx context.Context, root string, calls []LocalToolCall) ([]LocalToolResult, error) {
+	results := make([]LocalToolResult, 0, len(calls))
+	budget := maxLocalHookResultsBytes
+	for _, call := range calls {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		content := fmt.Sprintf("[not run: this turn's tool results already reached %d bytes; ask for it again in the next turn]", maxLocalHookResultsBytes)
+		if budget > 0 {
+			output, err := executeLocalPCToolContext(ctx, root, call)
+			if err != nil {
+				output = "error: " + err.Error()
+			}
+			content = truncateLocalToolOutput(output, min(maxLocalToolResultBytes, budget))
+			budget -= len(content)
+		}
+		results = append(results, LocalToolResult{ID: call.ID, Name: call.Name, Content: content})
+	}
+	return results, nil
+}
+
+// truncateLocalToolOutput cuts output to at most limit bytes, marker included,
+// at a UTF-8 rune boundary, and says how much was dropped.
+func truncateLocalToolOutput(output string, limit int) string {
+	if len(output) <= limit {
+		return output
+	}
+	marker := fmt.Sprintf("\n[truncated: the tool output had %d bytes, only the first part is sent]", len(output))
+	keep := limit - len(marker)
+	if keep < 0 {
+		keep = 0
+	}
+	for keep > 0 && !utf8.RuneStart(output[keep]) {
+		keep--
+	}
+	return output[:keep] + marker
 }
