@@ -27,7 +27,9 @@ const (
 	maxExtTokenBytes  = 512
 	extTimeoutDefault = 30
 	extTimeoutMin     = 5
-	extTimeoutMax     = 240
+	// extTimeoutMax fits the PC runner: its longest command (600 s) plus the
+	// 60 s it waits for an approval on its terminal.
+	extTimeoutMax = 660
 )
 
 var extMCPFile = automationFile{name: extMCPStateFile, entryCap: maxExtEntryBytes, fileCap: maxExtFileBytes}

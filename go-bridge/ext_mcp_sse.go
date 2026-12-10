@@ -69,5 +69,5 @@ func extSSEEndError(readErr error, left int64) error {
 	if errors.Is(readErr, io.EOF) {
 		return extUpstream("event stream ended without a reply")
 	}
-	return extTransportError(readErr)
+	return extTransportError(readErr, true)
 }

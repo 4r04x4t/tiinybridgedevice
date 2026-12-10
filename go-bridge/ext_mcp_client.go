@@ -12,9 +12,11 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 )
@@ -40,8 +42,11 @@ const (
 )
 
 var (
-	errExtUnreachable    = fmt.Errorf("%w: server unreachable", errExtMCPUpstream)
-	errExtAuthFailed     = fmt.Errorf("%w: authentication failed", errExtMCPUpstream)
+	errExtUnreachable = fmt.Errorf("%w: server unreachable", errExtMCPUpstream)
+	errExtAuthFailed  = fmt.Errorf("%w: authentication failed", errExtMCPUpstream)
+	// errExtCallTimeout: the request reached the server and the reply did not
+	// come in time. It is a per-call error and does not back off the server.
+	errExtCallTimeout    = fmt.Errorf("%w: tool timed out", errExtMCPUpstream)
 	errExtSessionExpired = errors.New("session expired")
 )
 
@@ -242,24 +247,35 @@ func (c *extConn) send(ctx context.Context, method string, body []byte) (*http.R
 	if protocol == extProtoCurrent {
 		req.Header.Set("MCP-Protocol-Version", extProtoCurrent)
 	}
-	resp, err := c.client.Do(req)
+	// Whether the request was written decides the error class: a failure
+	// before that is a connect failure, a timeout after it is per call.
+	var sent atomic.Bool
+	trace := &httptrace.ClientTrace{WroteRequest: func(httptrace.WroteRequestInfo) { sent.Store(true) }}
+	resp, err := c.client.Do(req.WithContext(httptrace.WithClientTrace(ctx, trace)))
 	if err != nil {
-		return nil, extTransportError(err)
+		return nil, extTransportError(err, sent.Load())
 	}
 	return resp, nil
 }
 
 // extTransportError keeps the cause class only; the URL and the dial error
-// text stay out of the reply.
-func extTransportError(err error) error {
+// text stay out of the reply. Only a failure before the request was sent
+// (dial, connect, TLS) makes the server unreachable; once the server has the
+// request, a deadline is a per-call timeout and other errors are per call too.
+func extTransportError(err error, sent bool) error {
 	var netErr net.Error
-	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
-		return fmt.Errorf("%w (timed out)", errExtUnreachable)
-	}
-	if errors.Is(err, context.Canceled) {
+	timedOut := errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout())
+	switch {
+	case errors.Is(err, context.Canceled):
 		return extUpstream("request cancelled")
+	case !sent && timedOut:
+		return fmt.Errorf("%w (connect timed out)", errExtUnreachable)
+	case !sent:
+		return errExtUnreachable
+	case timedOut:
+		return errExtCallTimeout
 	}
-	return errExtUnreachable
+	return extUpstream("connection lost")
 }
 
 // extCheckStatus maps the HTTP status. A 404 with a session held is the
@@ -293,7 +309,7 @@ func (c *extConn) readReply(ctx context.Context, resp *http.Response, id int64) 
 	case "application/json":
 		raw, err := io.ReadAll(io.LimitReader(resp.Body, maxExtReplyBytes+1))
 		if err != nil {
-			return extRPCMessage{}, extTransportError(err)
+			return extRPCMessage{}, extTransportError(err, true)
 		}
 		if len(raw) > maxExtReplyBytes {
 			return extRPCMessage{}, extUpstream("reply larger than %d KiB", maxExtReplyBytes/1024)

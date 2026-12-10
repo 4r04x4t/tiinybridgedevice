@@ -137,6 +137,7 @@ var extMCPErrorStatus = []struct {
 	{errExtMCPInvalid, http.StatusBadRequest, "ext_mcp_invalid"},
 	{errAutomationStateTooLarge, http.StatusInsufficientStorage, "ext_mcp_state_too_large"},
 	{context.DeadlineExceeded, http.StatusGatewayTimeout, "ext_mcp_timeout"},
+	{errExtCallTimeout, http.StatusGatewayTimeout, "ext_mcp_timeout"},
 	{errExtMCPUpstream, http.StatusBadGateway, "ext_mcp_upstream"},
 }
 

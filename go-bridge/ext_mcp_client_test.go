@@ -456,8 +456,8 @@ func TestExtMCPClientTimesOut(t *testing.T) {
 	defer cancel()
 	started := time.Now()
 	_, err := conn.callTool(ctx, "echo", nil)
-	if !errors.Is(err, errExtUnreachable) || !strings.Contains(err.Error(), "timed out") {
-		t.Fatalf("err = %v, want a timeout", err)
+	if !errors.Is(err, errExtCallTimeout) || errors.Is(err, errExtUnreachable) {
+		t.Fatalf("err = %v, want a per-call timeout", err)
 	}
 	if elapsed := time.Since(started); elapsed > 3*time.Second {
 		t.Fatalf("call took %v", elapsed)

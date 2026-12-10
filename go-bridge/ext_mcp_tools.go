@@ -380,6 +380,9 @@ func (r *extRegistry) Call(ctx context.Context, exported string, args map[string
 	}
 	result, err := r.conn(entry, rt).callTool(ctx, def.Tool, args)
 	r.recordCall(rt, err)
+	if errors.Is(err, errExtCallTimeout) {
+		err = fmt.Errorf("%w after %d s", errExtCallTimeout, entry.TimeoutSec)
+	}
 	return result, err
 }
 
