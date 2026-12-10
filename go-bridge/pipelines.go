@@ -147,7 +147,7 @@ func (b *Bridge) executePipeline(ctx context.Context, steps []PipelineStep, inpu
 			}
 		case "image":
 			if model == "" {
-				model = b.pickInstalledModelByType(ctx, "text-to-image", "image")
+				model = b.pickImageGenerationModel(ctx)
 			}
 			body, _ := json.Marshal(map[string]any{"model": model, "prompt": prompt, "n": 1, "size": "512x512"})
 			code, size, _, callErr := b.tgDeviceReplySize(ctx, "/v1/images/generations", b.openaiURL.Host, body, tgMaxImageReplyBytes)

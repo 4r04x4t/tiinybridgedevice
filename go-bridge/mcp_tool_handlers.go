@@ -239,7 +239,7 @@ func (b *Bridge) executeMCPGenerateImage(ctx context.Context, args map[string]an
 		return mcpTextResult("Missing required argument: prompt", true)
 	}
 	if strings.TrimSpace(model) == "" {
-		model = b.pickInstalledModelByType(ctx, "text-to-image", "image")
+		model = b.pickImageGenerationModel(ctx)
 	}
 	if strings.TrimSpace(model) == "" {
 		return mcpTextResult("No image generation model installed on Tiiny (pass model explicitly)", true)

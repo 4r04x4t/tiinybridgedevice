@@ -526,8 +526,15 @@ func (b *Bridge) tgGenerateTTS(ctx context.Context, tgClient *http.Client, chatI
 	}
 }
 
+// pickImageGenerationModel picks an installed image generation model. The
+// device types those "text-to-image"; a looser keyword such as "image" would
+// also match the vision/OCR types "image-to-text" and "image-text-to-text".
+func (b *Bridge) pickImageGenerationModel(ctx context.Context) string {
+	return b.pickInstalledModelByType(ctx, "text-to-image")
+}
+
 func (b *Bridge) tgGenerateImage(ctx context.Context, tgClient *http.Client, chatID int64, prompt string) {
-	imgModel := b.pickInstalledModelByType(ctx, "text-to-image")
+	imgModel := b.pickImageGenerationModel(ctx)
 	if imgModel == "" {
 		b.tgReply(ctx, tgClient, chatID, trCtx(ctx, "telegram.no_image_model"))
 		return
