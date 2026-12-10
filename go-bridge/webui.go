@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/base64"
 	"net/http"
+	"strconv"
 	"strings"
 )
 
@@ -62,22 +63,35 @@ func scriptHashSource(text []byte) string {
 	return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
 }
 
+var (
+	pwaManifestBody      = []byte(`{"name":"Tiiny Bridge Console","short_name":"TiinyBridge","start_url":"/","display":"standalone","background_color":"#000000","theme_color":"#89cff0"}`)
+	pwaServiceWorkerBody = []byte("self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>self.clients.claim());\n")
+)
+
 func (b *Bridge) handleWebUI(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		w.WriteHeader(http.StatusMethodNotAllowed)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(webUIHTML)
+	serveStaticPage(w, r, "text/html; charset=utf-8", webUIHTML)
 }
 
 func (b *Bridge) handlePWAManifest(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/manifest+json")
-	_, _ = w.Write([]byte(`{"name":"Tiiny Bridge Console","short_name":"TiinyBridge","start_url":"/","display":"standalone","background_color":"#000000","theme_color":"#89cff0"}`))
+	serveStaticPage(w, r, "application/manifest+json", pwaManifestBody)
 }
 
 func (b *Bridge) handlePWAServiceWorker(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-	_, _ = w.Write([]byte("self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>self.clients.claim());\n"))
+	serveStaticPage(w, r, "application/javascript; charset=utf-8", pwaServiceWorkerBody)
+}
+
+// serveStaticPage answers GET with body and HEAD with the same headers and no
+// body (the kiosk view and uptime checks send HEAD). Any other method gets
+// 405 in the OpenAI error shape with an Allow header.
+func serveStaticPage(w http.ResponseWriter, r *http.Request, contentType string, body []byte) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		writeMethodNotAllowed(w, "GET, HEAD")
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodGet {
+		_, _ = w.Write(body)
+	}
 }
