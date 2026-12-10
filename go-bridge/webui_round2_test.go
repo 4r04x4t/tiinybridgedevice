@@ -84,7 +84,7 @@ func TestWebUIKioskViewWaitsForItsToken(t *testing.T) {
 		t.Errorf("the kiosk token prompt is missing, untranslated or shown by default: %q", prompt)
 	}
 	show := webuiFunction(t, page, "showKioskPrompt")
-	for _, marker := range []string{"document.getElementById('kioskPrompt').hidden = !locked;", "document.querySelector('main').hidden = locked;"} {
+	for _, marker := range []string{"byId('kioskPrompt').hidden = !locked;", "document.querySelector('main').hidden = locked;"} {
 		if !strings.Contains(show, marker) {
 			t.Errorf("showKioskPrompt lacks %q", marker)
 		}
@@ -170,7 +170,7 @@ func TestWebUIAgentRunShowsUnavailableTools(t *testing.T) {
 	if !regexp.MustCompile(`<p id="agentRunNote"[^>]*role="status"[^>]*></p>`).MatchString(page) {
 		t.Error("the Agents tab has no status line for a run")
 	}
-	if !strings.Contains(page, "document.getElementById('agentRunNote').textContent = res.ok ? agentToolsNote(res.data) : failureText(res);") {
+	if !strings.Contains(page, "byId('agentRunNote').textContent = res.ok ? agentToolsNote(res.data) : failureText(res);") {
 		t.Error("the run reply is not rendered as text into the status line")
 	}
 }
@@ -471,7 +471,7 @@ func TestWebUIOverviewShowsStatusTiles(t *testing.T) {
 		}
 	}
 	usage := webuiFunction(t, page, "renderUsageStats")
-	for _, marker := range []string{"s.total_tokens", "cloud.daily_budget", "cloud.remaining", "document.getElementById('stCloudBox').hidden = !budget;"} {
+	for _, marker := range []string{"s.total_tokens", "cloud.daily_budget", "cloud.remaining", "byId('stCloudBox').hidden = !budget;"} {
 		if !strings.Contains(usage, marker) {
 			t.Errorf("renderUsageStats lacks %q", marker)
 		}
@@ -484,5 +484,33 @@ func TestWebUIOverviewShowsStatusTiles(t *testing.T) {
 	// The tiles add no request: the overview still asks only what it asked before.
 	if strings.Contains(health+usage+set, "api(") || strings.Contains(health+usage+set, "fetch(") {
 		t.Error("the status tiles must not send requests of their own")
+	}
+}
+
+// The page is embedded in a binary for a router with 8 MB of flash. It was
+// 164448 bytes before this round and must stay below that.
+func TestWebUIPageDidNotGrow(t *testing.T) {
+	const before = 164448
+	if size := len(webUIHTML); size >= before {
+		t.Errorf("webui.html is %d bytes, it must stay below %d", size, before)
+	}
+	page := servedWebUI(t)
+	// Two helpers keep the script short; requests they build are unchanged.
+	if !strings.Contains(webuiFunction(t, page, "post"), "return { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) };") {
+		t.Error("post() does not build the JSON POST options")
+	}
+	if !strings.Contains(webuiFunction(t, page, "byId"), "return document.getElementById(id);") {
+		t.Error("byId() is not document.getElementById")
+	}
+	// The page neither registers a service worker nor refers to one: /sw.js is not used by it.
+	for _, unused := range []string{"serviceWorker", "sw.js"} {
+		if strings.Contains(page, unused) {
+			t.Errorf("the page refers to %q although it does not use a service worker", unused)
+		}
+	}
+	for _, external := range []string{"<link rel=\"stylesheet\"", "<script src=", "@import", "url(http", "fonts.googleapis"} {
+		if strings.Contains(page, external) {
+			t.Errorf("the page loads an external resource (%q)", external)
+		}
 	}
 }

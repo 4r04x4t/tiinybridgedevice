@@ -991,13 +991,13 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
   </script>
 
   <script>
-    const themeSel = document.getElementById('themeSel');
+    const themeSel = byId('themeSel');
     if (themeSel) themeSel.value = document.documentElement.dataset.theme || 'classic';
     function setTheme(t) {
       document.documentElement.dataset.theme = t;
       localStorage.setItem('tiiny-theme', t);
     }
-    const tokenEl = document.getElementById('bridgeToken');
+    const tokenEl = byId('bridgeToken');
     const kioskMode = document.documentElement.dataset.kiosk === 'true';
     if (kioskMode) document.getElementById('kioskBadge').hidden = false;
     // The kiosk view (?kiosk=1) never reads or sends the admin token kept in localStorage.
@@ -1021,7 +1021,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       // Same field, other meaning: from here on the language loader translates it by these keys.
       tokenEl.setAttribute('data-i18n-attr', 'placeholder:webui.kiosk.token_placeholder');
       tokenEl.placeholder = t('webui.kiosk.token_placeholder', null, 'Kiosk token (read-only)');
-      setLabel(document.getElementById('tokenLabel'), 'webui.kiosk.token_label', t('webui.kiosk.token_label', null, 'Kiosk token'));
+      setLabel(byId('tokenLabel'), 'webui.kiosk.token_label', t('webui.kiosk.token_label', null, 'Kiosk token'));
     }
     function saveToken() {
       const token = tokenEl.value.trim();
@@ -1036,7 +1036,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     }
     function showKioskPrompt() {
       const locked = kioskLocked();
-      document.getElementById('kioskPrompt').hidden = !locked;
+      byId('kioskPrompt').hidden = !locked;
       document.querySelector('.tabs').hidden = locked;
       document.querySelector('main').hidden = locked;
     }
@@ -1062,8 +1062,8 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       return { ok: false, status: 0, data: { error: { message: 'The kiosk view is read-only.', type: 'permission_error', code: 'kiosk_read_only' } } };
     }
     async function loadAgentsTab() {
-      const aEl = document.getElementById('agentsList');
-      const rEl = document.getElementById('agentRunsList');
+      const aEl = byId('agentsList');
+      const rEl = byId('agentRunsList');
       if (!aEl || !rEl) return;
       const aRes = await api('/router/agents');
       reportPanel('agentsList', aRes);
@@ -1088,15 +1088,15 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         const name = runBtn.getAttribute('data-agent-run');
         const task = prompt('Task for agent ' + name + ':');
         if (task) {
-          const res = await api('/router/agents/' + encodeURIComponent(name) + '/run', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({task})});
-          document.getElementById('agentRunNote').textContent = res.ok ? agentToolsNote(res.data) : failureText(res);
+          const res = await api('/router/agents/' + encodeURIComponent(name) + '/run', post({task}));
+          byId('agentRunNote').textContent = res.ok ? agentToolsNote(res.data) : failureText(res);
           loadAgentsTab();
         }
       }
       const repBtn = ev.target.closest('[data-run-replay]');
       if (repBtn) {
         const id = repBtn.getAttribute('data-run-replay');
-        await api('/router/agents/runs/' + encodeURIComponent(id) + '/replay', {method:'POST', headers:{'Content-Type':'application/json'}, body: '{}'});
+        await api('/router/agents/runs/' + encodeURIComponent(id) + '/replay', post({}));
         loadAgentsTab();
       }
     });
@@ -1190,7 +1190,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     // request does not wipe the failure of another; equal messages are shown once.
     const panelMessages = new WeakMap();
     function setPanelStatus(outId, text) {
-      const status = document.getElementById(outId)?.closest('.card, dialog')?.querySelector('.panel-status');
+      const status = byId(outId)?.closest('.card, dialog')?.querySelector('.panel-status');
       if (!status) return;
       const messages = panelMessages.get(status) || {};
       panelMessages.set(status, messages);
@@ -1200,7 +1200,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     }
     // Opens the folded section around an output, for a result the user asked for.
     function reveal(outId) {
-      const fold = document.getElementById(outId).closest('details');
+      const fold = byId(outId).closest('details');
       if (fold) fold.open = true;
     }
     function showResult(outId, val) {
@@ -1216,14 +1216,21 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     // Returns false, with a visible message in the card around messageOut, when it cannot.
     async function ensureFormLoaded(formOut, load, messageOut) {
       if (formLoaded[formOut]) return true;
-      const fields = [...document.getElementById(formOut).closest('.card').querySelectorAll('input, select, textarea')];
+      const fields = [...byId(formOut).closest('.card').querySelectorAll('input, select, textarea')];
       const typed = fields.filter(el => el.dataset.edited).map(el => [el, el.type === 'checkbox' ? el.checked : el.value]);
       await load();
       typed.forEach(([el, value]) => { if (el.type === 'checkbox') el.checked = value; else el.value = value; });
       if (!formLoaded[formOut]) setPanelStatus(messageOut, t('webui.status.form_not_loaded', null, 'Not saved. The current settings could not be loaded, and saving now would overwrite them with empty values. Check the connection and try again.'));
       return formLoaded[formOut];
     }
-    function setPre(id, val) { document.getElementById(id).textContent = typeof val === 'string' ? val : JSON.stringify(val, null, 2); }
+    function byId(id) {
+      return document.getElementById(id);
+    }
+    // The options of a JSON POST request.
+    function post(body) {
+      return { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) };
+    }
+    function setPre(id, val) { byId(id).textContent = typeof val === 'string' ? val : JSON.stringify(val, null, 2); }
     function addBadge(parent, label, ok) {
       const s = document.createElement('span');
       s.className = 'badge ' + (ok ? 'ok' : 'err');
@@ -1232,14 +1239,14 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     }
     function coolDownTiiny() {
       confirmDestructive('unloadAll', null, async () => {
-        await api('/api/v1/models/unload_all', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' });
+        await api('/api/v1/models/unload_all', post({}));
         refreshAll();
       });
     }
     let logES = null;
     async function loadLogs() {
-      const f = (document.getElementById('logFilter')?.value || '').trim();
-      const lvl = (document.getElementById('logLevelFilter')?.value || '').trim();
+      const f = (byId('logFilter')?.value || '').trim();
+      const lvl = (byId('logLevelFilter')?.value || '').trim();
       const params = new URLSearchParams({ format: 'text' });
       if (f) params.set('filter', f);
       if (lvl) params.set('level', lvl);
@@ -1257,14 +1264,14 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       out.scrollTop = out.scrollHeight;
     }
     async function toggleLogStream() {
-      const btn = document.getElementById('logSseBtn');
-      const out = document.getElementById('logsOut');
+      const btn = byId('logSseBtn');
+      const out = byId('logsOut');
       if (logES) {
         logES.abort();
         logES = null;
         return;
       }
-      const lvl = (document.getElementById('logLevelFilter')?.value || '').trim();
+      const lvl = (byId('logLevelFilter')?.value || '').trim();
       const qs = lvl ? '?level=' + encodeURIComponent(lvl) : '';
       const control = new AbortController();
       logES = control;
@@ -1327,7 +1334,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     // returns, so one slow or unreachable source does not hold back the others.
     const overview = { stats: null, npu: null, router: null };
     function renderMeters() {
-      const mb = document.getElementById('metersBox');
+      const mb = byId('metersBox');
       const n = overview.npu;
       if (!n) return;
       if (!n.ok) { mb.textContent = t('webui.status.no_telemetry', null, 'No telemetry available.'); return; }
@@ -1348,10 +1355,10 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     // The status tiles of the overview. tone is '', 'ok', 'warn' or 'err'; the text carries
     // the meaning and the colour only repeats it.
     function setStat(id, value, sub, tone) {
-      const el = document.getElementById(id);
+      const el = byId(id);
       el.textContent = value;
       el.className = tone || '';
-      const subEl = document.getElementById(id + 'Sub');
+      const subEl = byId(id + 'Sub');
       if (subEl) subEl.textContent = sub || '';
     }
     function renderHealthStats(d) {
@@ -1374,7 +1381,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       setStat('stTokens', num(s.total_tokens), t('webui.stat.requests', { count }, '{count} requests'));
       const cloud = s.cloud || {};
       const budget = Number(cloud.daily_budget) || 0;
-      document.getElementById('stCloudBox').hidden = !budget;
+      byId('stCloudBox').hidden = !budget;
       if (!budget) return;
       const left = Number(cloud.remaining) || 0;
       const used = num(budget - left), total = num(budget);
@@ -1383,10 +1390,10 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         time ? t('webui.stat.cloud_resets', { time }, 'Resets at {time}') : '', left ? (left < budget / 5 ? 'warn' : '') : 'err');
     }
     function renderHealth(h) {
-      const hb = document.getElementById('healthBadges'); hb.replaceChildren();
+      const hb = byId('healthBadges'); hb.replaceChildren();
       if (!h.ok || !h.data || typeof h.data !== 'object') { setPre('clientConnectOut', humanText(h.data)); return; }
       renderHealthStats(h.data);
-      document.getElementById('authBanner').hidden = !!h.data.tiiny_token_loaded;
+      byId('authBanner').hidden = !!h.data.tiiny_token_loaded;
       addBadge(hb, 'USB: ' + (h.data.usb_reachable ? 'UP' : 'DOWN'), !!h.data.usb_reachable);
       addBadge(hb, 'Wi-Fi: ' + (h.data.wifi_reachable ? 'UP' : 'DOWN'), !!h.data.wifi_reachable);
       addBadge(hb, 'Token: ' + (h.data.tiiny_token_loaded ? 'LOADED' : 'MISSING'), !!h.data.tiiny_token_loaded);
@@ -1437,7 +1444,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     }
     async function runRefresh() {
       if (kioskLocked()) return;
-      if (!kioskMode) api('/router/time', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({unix: Math.floor(Date.now()/1000)}) });
+      if (!kioskMode) api('/router/time', post({unix: Math.floor(Date.now()/1000)}));
       await Promise.allSettled([loadRoutes(), refreshHealth(), refreshStats(), refreshDevice(), refreshNpu(), refreshRouterMemory(), loadLogs()]);
     }
     // Only one refresh runs at a time. A call that arrives meanwhile is remembered and runs
@@ -1470,7 +1477,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       kioskTimer = window.setInterval(kioskTick, KIOSK_REFRESH_MS);
     }
     function setRouteStatus(message, isError) {
-      const status = document.getElementById('routeStatus');
+      const status = byId('routeStatus');
       status.classList.toggle('err', !!isError);
       status.innerHTML = esc(message);
     }
@@ -1532,7 +1539,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     }
     async function loadRoutes() {
       const result = await api('/router/route');
-      const list = document.getElementById('routeList');
+      const list = byId('routeList');
       if (!result.ok) {
         setRouteStatus(routeErrorMessage(result.data), true);
         return;
@@ -1549,11 +1556,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     async function applyClientRoute(client, mode, duration) {
       const payload = { client, mode };
       if (String(duration || '').trim()) payload.for = String(duration).trim();
-      const result = await api('/router/route', {
-        method:'POST',
-        headers:{'Content-Type':'application/json'},
-        body:JSON.stringify(payload)
-      });
+      const result = await api('/router/route', post(payload));
       if (!result.ok) {
         setRouteStatus(routeErrorMessage(result.data), true);
         return;
@@ -1568,16 +1571,16 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const duration = row.querySelector('.route-duration')?.value || '';
       if (mode === 'cloud' && row.dataset.currentMode !== 'cloud') {
         pendingCloudRoute = {client, duration};
-        document.getElementById('routeCloudMsg').innerHTML =
+        byId('routeCloudMsg').innerHTML =
           esc('Switch "' + client + '" to cloud? Inference for this client will use the paid cloud API key and may incur cost.');
-        const dialog = document.getElementById('routeCloudDlg');
+        const dialog = byId('routeCloudDlg');
         if (typeof dialog.showModal === 'function') dialog.showModal();
         else dialog.setAttribute('open', '');
         return;
       }
       applyClientRoute(client, mode, duration);
     }
-    document.getElementById('routeList').addEventListener('click', event => {
+    byId('routeList').addEventListener('click', event => {
       const button = event.target.closest('[data-route-mode]');
       if (button) requestClientRoute(button);
     });
@@ -1598,7 +1601,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       buttons.forEach((button, i) => { button.tabIndex = i === next ? 0 : -1; });
       buttons[next].focus();
     });
-    const routeCloudDialog = document.getElementById('routeCloudDlg');
+    const routeCloudDialog = byId('routeCloudDlg');
     routeCloudDialog.addEventListener('close', () => {
       const pending = pendingCloudRoute;
       const confirmed = routeCloudDialog.returnValue === 'confirm';
@@ -1609,29 +1612,29 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     async function generateClientConfig(resetAuto) {
       // The generator is a POST route; the kiosk view sends only GET and HEAD.
       if (kioskMode) return;
-      const client = document.getElementById('cfgClient')?.value || 'codex';
-      const model = document.getElementById('cfgModel')?.value || '';
+      const client = byId('cfgClient')?.value || 'codex';
+      const model = byId('cfgModel')?.value || '';
       const payload = { client, model };
       if (!resetAuto) {
-        const ctx = Number(document.getElementById('cfgCtx')?.value || 0);
-        const eff = (document.getElementById('cfgEffort')?.value || '').trim();
-        const app = (document.getElementById('cfgApproval')?.value || '').trim();
-        const sbx = (document.getElementById('cfgSandbox')?.value || '').trim();
-        const prj = (document.getElementById('cfgProjects')?.value || '').trim();
+        const ctx = Number(byId('cfgCtx')?.value || 0);
+        const eff = (byId('cfgEffort')?.value || '').trim();
+        const app = (byId('cfgApproval')?.value || '').trim();
+        const sbx = (byId('cfgSandbox')?.value || '').trim();
+        const prj = (byId('cfgProjects')?.value || '').trim();
         if (ctx > 0) payload.context_window = ctx;
         if (eff) payload.reasoning_effort = eff;
         if (app) payload.approval_policy = app;
         if (sbx) payload.sandbox_mode = sbx;
         if (prj) payload.trusted_projects = prj;
       }
-      const res = await api('/router/client-config', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
+      const res = await api('/router/client-config', post(payload));
       const cfg = res.data?.config;
       if (resetAuto && res.data?.profile) {
-        if (document.getElementById('cfgCtx')) document.getElementById('cfgCtx').value = res.data.profile.context_window || '';
-        if (document.getElementById('cfgEffort')) document.getElementById('cfgEffort').value = res.data.profile.reasoning_effort || '';
+        if (byId('cfgCtx')) byId('cfgCtx').value = res.data.profile.context_window || '';
+        if (byId('cfgEffort')) byId('cfgEffort').value = res.data.profile.reasoning_effort || '';
       }
       setPre('clientCfgOut', cfg || res.data);
-      const dl = document.getElementById('clientCfgDl');
+      const dl = byId('clientCfgDl');
       if (dl && cfg) {
         dl.href = URL.createObjectURL(new Blob([cfg], { type: 'text/plain' }));
         dl.download = res.data?.filename || 'config.txt';
@@ -1639,12 +1642,12 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       }
     }
     async function loginTiiny() {
-      const persist = document.getElementById('authPersist').checked;
-      const res = await api('/manage/auth/login', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({password:document.getElementById('tiinyPass').value, persist}) });
+      const persist = byId('authPersist').checked;
+      const res = await api('/manage/auth/login', post({password:byId('tiinyPass').value, persist}));
       setPre('authOut', res.data); refreshAll();
     }
     async function checkConnect() {
-      const res = await api('/manage/auth/connect', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' });
+      const res = await api('/manage/auth/connect', post({}));
       setPre('connectOut', res.data);
     }
     async function revealToken() {
@@ -1653,7 +1656,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       if (res.data?.token && navigator.clipboard) { try { await navigator.clipboard.writeText(res.data.token); } catch {} }
     }
     function renderDownloadedModels(data) {
-      const box = document.getElementById('downloadedList');
+      const box = byId('downloadedList');
       const items = data?.data || [];
       if (!items.length) { box.textContent = JSON.stringify(data, null, 2); return; }
       box.replaceChildren();
@@ -1665,18 +1668,18 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
           <div>${esc(m.type || '')} · ${esc(m.params || '')} · ${esc(gb)} · NPU ${esc(m.npu_usage ?? '?')}% · ${esc(m.status || '')}</div></div>`;
         const row = el('div', 'row');
         const bStart = el('button', 'sm pri', 'Start');
-        bStart.onclick = () => { document.getElementById('modelId').value = m.id; controlModel('start'); };
+        bStart.onclick = () => { byId('modelId').value = m.id; controlModel('start'); };
         const bPin = el('button', 'sm', 'Auto-Start');
-        bPin.onclick = () => { document.getElementById('pinModelId').value = m.id; setAutoStart(m.id); };
+        bPin.onclick = () => { byId('pinModelId').value = m.id; setAutoStart(m.id); };
         const bChat = el('button', 'sm', 'Chat');
-        bChat.onclick = () => { document.getElementById('chatModel').value = m.id; showTab('chat'); };
+        bChat.onclick = () => { byId('chatModel').value = m.id; showTab('chat'); };
         const bDel = el('button', 'sm danger', 'Delete');
         bDel.onclick = () => confirmAction('Delete Model', `Delete ${m.id} from Tiiny storage?`, async () => { setPre('modelsOut', (await api(`/api/v1/models/${encodeURIComponent(m.id)}`, {method:'DELETE'})).data); loadModels(); });
         row.append(bStart, bPin, bChat, bDel); card.appendChild(row); box.appendChild(card);
       });
     }
     function fillSelect(selId, items, prefer) {
-      const sel = document.getElementById(selId);
+      const sel = byId(selId);
       if (!sel || !items?.length) return;
       const prev = sel.value;
       sel.replaceChildren();
@@ -1725,11 +1728,11 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       setPre('runningOut', run.data);
       setPre('autostartOut', auto.data);
       reportPanel('downloadedList', all); reportPanel('runningOut', run); reportPanel('autostartOut', auto);
-      if (auto.data?.pinned_model) document.getElementById('pinModelId').value = auto.data.pinned_model;
+      if (auto.data?.pinned_model) byId('pinModelId').value = auto.data.pinned_model;
     }
     async function setAutoStart(model) {
-      const persist = document.getElementById('pinPersist').checked;
-      const res = await api('/router/autostart', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({pinned_model:model.trim(), persist}) });
+      const persist = byId('pinPersist').checked;
+      const res = await api('/router/autostart', post({pinned_model:model.trim(), persist}));
       showResult('autostartOut', res.data); refreshAll();
     }
     async function loadOnlineModels() {
@@ -1739,30 +1742,27 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     }
     function controlModel(action) {
       confirmIf(action === 'unload_all' ? 'unloadAll' : '', null, async () => {
-        const id = document.getElementById('modelId').value.trim();
+        const id = byId('modelId').value.trim();
         const path = (action === 'interrupt_all' || action === 'unload_all') ? `/api/v1/models/${action}` : `/api/v1/models/${encodeURIComponent(id)}/${action}`;
-        const res = await api(path, { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' });
+        const res = await api(path, post({}));
         setPre('modelsOut', res.data); loadModels();
       });
     }
     async function sendChat(overridePrompt) {
       setPre('chatOut', 'Waiting for Tiiny...');
-      const think = document.getElementById('chatThink').checked;
-      const sys = document.getElementById('chatSystem').value.trim();
+      const think = byId('chatThink').checked;
+      const sys = byId('chatSystem').value.trim();
       const msgs = [];
       if (sys) msgs.push({role:'system', content:sys});
-      msgs.push({role:'user', content: overridePrompt || document.getElementById('chatPrompt').value});
-      const temp = parseFloat(document.getElementById('chatTemp').value);
-      const body = { model:document.getElementById('chatModel').value.trim(), messages:msgs, enable_thinking:think, stream:false };
+      msgs.push({role:'user', content: overridePrompt || byId('chatPrompt').value});
+      const temp = parseFloat(byId('chatTemp').value);
+      const body = { model:byId('chatModel').value.trim(), messages:msgs, enable_thinking:think, stream:false };
       if (!Number.isNaN(temp)) body.temperature = temp;
-      const res = await api('/v1/chat/completions', {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify(body)
-      });
+      const res = await api('/v1/chat/completions', post(body));
       setPre('chatOut', humanText(res.data)); refreshAll();
     }
     function translateChat(lang) {
-      const txt = document.getElementById('chatPrompt').value.trim();
+      const txt = byId('chatPrompt').value.trim();
       if (!txt) { setPre('chatOut', 'Enter text in Prompt to translate.'); return; }
       sendChat(`Translate the following text accurately into ${lang} (only output the translation):\n\n${txt}`);
     }
@@ -1771,19 +1771,19 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       setPre('selftestOut', (await api('/router/selftest')).data);
     }
     async function downloadStoreModel(customId) {
-      const id = (customId || document.getElementById('dlModelId').value).trim();
+      const id = (customId || byId('dlModelId').value).trim();
       if (!id) { setPre('onlineModelsOut', 'Enter a Model ID first.'); return; }
       const pathId = id.split('/').map(encodeURIComponent).join('/');
       setPre('onlineModelsOut', `Requesting download for ${id}...`);
-      const res = await api(`/api/v1/models/${pathId}/download`, {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
+      const res = await api(`/api/v1/models/${pathId}/download`, post({}));
       setPre('onlineModelsOut', res.data);
       if (customId) setPre('hfOut', res.data);
     }
     async function searchHF() {
-      const q = document.getElementById('hfSearchInput').value.trim() || 'tiiny';
+      const q = byId('hfSearchInput').value.trim() || 'tiiny';
       setPre('hfOut', `Searching HuggingFace for "${q}"...`);
       const res = await api('/router/hf/search?q=' + encodeURIComponent(q));
-      const box = document.getElementById('hfResults');
+      const box = byId('hfResults');
       box.innerHTML = '';
       if (!res.ok || !res.data?.models) { setPre('hfOut', res.data); return; }
       setPre('hfOut', `Found ${res.data.models.length} models for "${q}".`);
@@ -1804,7 +1804,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         box.appendChild(div);
       });
     }
-    document.getElementById('hfResults').addEventListener('click', e => {
+    byId('hfResults').addEventListener('click', e => {
       const btn = e.target.closest('button[data-hf-action]');
       if (!btn) return;
       const id = btn.dataset.model;
@@ -1815,19 +1815,19 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       else if (act === 'store') downloadStoreModel(id);
     });
     function hfImportPayload() {
-      const payload = { hf_url: document.getElementById('hfImportURL').value.trim() };
-      const toolkit = document.getElementById('hfImportToolkit').value.trim();
-      const modelID = document.getElementById('hfImportModelID').value.trim();
-      const hfToken = document.getElementById('hfImportToken').value;
+      const payload = { hf_url: byId('hfImportURL').value.trim() };
+      const toolkit = byId('hfImportToolkit').value.trim();
+      const modelID = byId('hfImportModelID').value.trim();
+      const hfToken = byId('hfImportToken').value;
       if (toolkit) payload.toolkit_id = toolkit;
       if (modelID) payload.requested_model_id = modelID;
       if (hfToken) payload.hf_token = hfToken;
-      if (document.getElementById('hfImportForce').checked) payload.force = true;
+      if (byId('hfImportForce').checked) payload.force = true;
       return payload;
     }
     async function hfImport(mode) {
       showResult('hfImportOut', mode === 'inspect' ? 'Inspecting HuggingFace model...' : 'Starting HuggingFace import...');
-      const res = await api('/router/hf/import' + (mode === 'inspect' ? '/inspect' : ''), { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(hfImportPayload()) });
+      const res = await api('/router/hf/import' + (mode === 'inspect' ? '/inspect' : ''), post(hfImportPayload()));
       setPre('hfImportOut', res.data);
       if (mode === 'import' && res.ok) refreshAll();
     }
@@ -1836,17 +1836,17 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       setPre('hfImportOut', (await api('/router/hf/import/toolkits')).data);
     }
     function selectHFImport(repo) {
-      document.getElementById('hfImportURL').value = 'https://huggingface.co/' + repo;
+      byId('hfImportURL').value = 'https://huggingface.co/' + repo;
       hfImport('inspect');
     }
     async function installHFRepo(repo) {
-      document.getElementById('hfImportURL').value = 'https://huggingface.co/' + repo;
+      byId('hfImportURL').value = 'https://huggingface.co/' + repo;
       await hfImport('import');
       setTimeout(loadHFImportJobs, 1500);
     }
     async function loadHFImportJobs() { setPre('hfImportOut', (await api('/router/hf/import/jobs')).data); }
     async function loadHFImportEvents() {
-      const repo = document.getElementById('hfImportURL').value.trim().replace(/^https:\/\/(www\.)?huggingface\.co\//, '');
+      const repo = byId('hfImportURL').value.trim().replace(/^https:\/\/(www\.)?huggingface\.co\//, '');
       if (!repo) { setPre('hfImportOut', 'Enter a repository URL to load import events.'); return; }
       setPre('hfImportOut', 'Loading import event stream...');
       const res = await api('/router/hf/import/events?model_id=' + encodeURIComponent(repo));
@@ -1855,9 +1855,9 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     async function loadHFImportResiduals() { setPre('hfImportOut', (await api('/router/hf/import/residuals')).data); }
     async function loadHFImportConfig() { setPre('hfImportOut', (await api('/router/hf/import/config')).data); }
     function hfOllamaPayload() {
-      const payload = { hf_url: document.getElementById('hfImportURL').value.trim() };
-      const model = document.getElementById('hfOllamaModel').value.trim();
-      const quant = document.getElementById('hfOllamaQuant').value.trim();
+      const payload = { hf_url: byId('hfImportURL').value.trim() };
+      const model = byId('hfOllamaModel').value.trim();
+      const quant = byId('hfOllamaQuant').value.trim();
       if (model) payload.model = model;
       if (quant) payload.quantization = quant;
       payload.stream = true;
@@ -1865,14 +1865,14 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     }
     async function pullHFOllama() {
       setPre('hfOllamaOut', 'Installing through the GGUF fallback runtime...');
-      const res = await api('/router/hf/ollama/pull', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(hfOllamaPayload()) });
+      const res = await api('/router/hf/ollama/pull', post(hfOllamaPayload()));
       setPre('hfOllamaOut', res.data);
       await loadHFOllamaModels();
     }
     async function loadHFOllamaModels() {
       const res = await api('/router/hf/ollama/models');
       setPre('hfOllamaOut', res.data);
-      const box = document.getElementById('hfOllamaModels');
+      const box = byId('hfOllamaModels');
       box.innerHTML = '';
       const models = res.data?.models || [];
       models.forEach(model => {
@@ -1895,7 +1895,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       });
       if (!models.length) box.appendChild(el('div', 'muted', 'No fallback models installed.'));
     }
-    document.getElementById('hfOllamaModels').addEventListener('click', e => {
+    byId('hfOllamaModels').addEventListener('click', e => {
       const btn = e.target.closest('button[data-ollama-action]');
       if (!btn) return;
       const model = btn.dataset.model;
@@ -1904,30 +1904,30 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     });
     async function testHFOllama(model) {
       setPre('hfOllamaOut', `Testing ${model}...`);
-      const res = await api('/router/hf/ollama/chat', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ model, messages:[{role:'user', content:'Reply with just: OK'}], stream:false }) });
+      const res = await api('/router/hf/ollama/chat', post({ model, messages:[{role:'user', content:'Reply with just: OK'}], stream:false }));
       setPre('hfOllamaOut', res.data?.message?.content || res.data);
     }
     function deleteHFOllama(model) {
       confirmDestructive('ollamaDelete', { model }, async () => {
         setPre('hfOllamaOut', `Deleting ${model}...`);
-        const res = await api('/router/hf/ollama/delete', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ model }) });
+        const res = await api('/router/hf/ollama/delete', post({ model }));
         setPre('hfOllamaOut', res.data);
         await loadHFOllamaModels();
       });
     }
     async function askHFOllama() {
-      const model = document.getElementById('hfOllamaModel').value.trim() || document.getElementById('hfImportURL').value.trim();
-      const prompt = document.getElementById('hfOllamaPrompt').value.trim();
+      const model = byId('hfOllamaModel').value.trim() || byId('hfImportURL').value.trim();
+      const prompt = byId('hfOllamaPrompt').value.trim();
       if (!model || !prompt) { setPre('hfOllamaOut', 'Select a model and enter a prompt.'); return; }
       setPre('hfOllamaOut', 'Waiting for fallback model response...');
-      const res = await api('/router/hf/ollama/chat', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ model, messages:[{role:'user', content:prompt}], stream:false }) });
+      const res = await api('/router/hf/ollama/chat', post({ model, messages:[{role:'user', content:prompt}], stream:false }));
       setPre('hfOllamaOut', res.data?.message?.content || res.data);
     }
     async function listHFFiles(repo) {
       setPre('hfOut', `Fetching files for ${repo}...`);
       const res = await api('/router/hf/files?repo=' + encodeURIComponent(repo));
       if (!res.ok || !res.data?.files) { setPre('hfOut', res.data); return; }
-      const box = document.getElementById('hfResults');
+      const box = byId('hfResults');
       const wrap = el('div', 'stat');
       wrap.append(el('b', '', repo), ` (${res.data.files.length} files, showing up to 25):`);
       res.data.files.slice(0, 25).forEach(f => {
@@ -1943,41 +1943,38 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       setPre('hfOut', `Loaded ${res.data.files.length} files for ${repo}.`);
     }
     async function startSpecificModel(inputId, outId) {
-      const id = document.getElementById(inputId).value.trim();
+      const id = byId(inputId).value.trim();
       setPre(outId, 'Starting ' + id + '...');
-      setPre(outId, (await api(`/api/v1/models/${encodeURIComponent(id)}/start`, { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' })).data);
+      setPre(outId, (await api(`/api/v1/models/${encodeURIComponent(id)}/start`, post({}))).data);
     }
     function runOCR() {
-      const f = document.getElementById('ocrFile').files[0];
+      const f = byId('ocrFile').files[0];
       if (!f) { setPre('ocrOut', 'Select an image file first.'); return; }
       setPre('ocrOut', 'Encoding image & running OCR...');
       const rd = new FileReader();
       rd.onload = async () => {
-        const res = await api('/v1/chat/completions', {
-          method:'POST', headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({
-            model: document.getElementById('ocrModel').value.trim(),
+        const res = await api('/v1/chat/completions', post({
+            model: byId('ocrModel').value.trim(),
             messages: [{ role:'user', content:[
-              { type:'text', text:document.getElementById('ocrPrompt').value.trim() || 'Extract all text.' },
+              { type:'text', text:byId('ocrPrompt').value.trim() || 'Extract all text.' },
               { type:'image_url', image_url:{ url: rd.result } }
             ]}],
             stream: false
-          })
-        });
+          }));
         setPre('ocrOut', humanText(res.data));
       };
       rd.readAsDataURL(f);
     }
     function downloadText(preId, filename) {
-      const txt = document.getElementById(preId).textContent || '';
+      const txt = byId(preId).textContent || '';
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([txt], { type:'text/plain;charset=utf-8' }));
       a.download = filename; a.click(); URL.revokeObjectURL(a.href);
     }
     async function saveOCRToVault() {
-      const txt = document.getElementById('ocrOut').textContent || '';
+      const txt = byId('ocrOut').textContent || '';
       if (!txt.trim()) return;
-      const baseName = (document.getElementById('ocrFile').files[0]?.name || 'document') + '.ocr.txt';
+      const baseName = (byId('ocrFile').files[0]?.name || 'document') + '.ocr.txt';
       const fd = new FormData();
       fd.append('file', new Blob([txt], { type:'text/plain;charset=utf-8' }), baseName);
       fd.append('finalize_now', 'true');
@@ -2005,30 +2002,30 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       return lines.join('\n');
     }
     function downloadSubtitles() {
-      const fmt = document.getElementById('asrFormat').value;
+      const fmt = byId('asrFormat').value;
       const ext = fmt === 'srt' ? 'srt' : (fmt === 'vtt' ? 'vtt' : 'txt');
       downloadText('asrOut', 'subtitles.' + ext);
     }
     async function transcribeBlob(blob, filename) {
       setPre('asrOut', 'Uploading ' + filename + ' for transcription...');
-      const fmt = document.getElementById('asrFormat').value;
+      const fmt = byId('asrFormat').value;
       const fd = new FormData();
       fd.append('file', blob, filename);
-      fd.append('model', document.getElementById('asrModel').value.trim());
+      fd.append('model', byId('asrModel').value.trim());
       if (fmt === 'srt' || fmt === 'vtt') fd.append('response_format', 'verbose_json');
-      const lang = document.getElementById('asrLang').value.trim();
+      const lang = byId('asrLang').value.trim();
       if (lang) fd.append('language', lang);
       const res = await api('/v1/audio/transcriptions', { method:'POST', body:fd });
       setPre('asrOut', (fmt === 'srt' || fmt === 'vtt') ? formatSubtitles(res.data, fmt) : humanText(res.data));
     }
     function runASR() {
-      const f = document.getElementById('asrFile').files[0];
+      const f = byId('asrFile').files[0];
       if (!f) { setPre('asrOut', 'Select an audio file or record with Mic first.'); return; }
       transcribeBlob(f, f.name);
     }
     let micRec = null, micChunks = [];
     async function toggleMic() {
-      const btn = document.getElementById('recBtn');
+      const btn = byId('recBtn');
       if (micRec && micRec.state === 'recording') {
         micRec.stop();
         setLabel(btn, 'webui.action.record_mic', t('webui.action.record_mic', null, 'Record with the microphone'));
@@ -2049,38 +2046,35 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       } catch (e) { setPre('asrOut', 'Microphone error: ' + e); }
     }
     async function benchmarkModel() {
-      const id = document.getElementById('modelId').value;
+      const id = byId('modelId').value;
       setPre('modelsOut', `Benchmarking ${id}...`);
       const t0 = performance.now();
-      const res = await api('/v1/chat/completions', {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({ model:id, messages:[{role:'user', content:'Write 30 words about local AI.'}], max_tokens:64, stream:false })
-      });
+      const res = await api('/v1/chat/completions', post({ model:id, messages:[{role:'user', content:'Write 30 words about local AI.'}], max_tokens:64, stream:false }));
       const dt = (performance.now() - t0) / 1000;
       const outTok = res.data?.usage?.completion_tokens || 0;
       const tps = outTok && dt > 0 ? (outTok / dt).toFixed(1) + ' tok/s' : 'n/a';
       setPre('modelsOut', res.ok ? `Model: ${id}\nLatency: ${dt.toFixed(2)}s\nOutput tokens: ${outTok}\nSpeed: ${tps}` : humanText(res.data));
     }
     async function runEmbedding() {
-      const input = document.getElementById('embText').value.trim();
+      const input = byId('embText').value.trim();
       if (!input) { setPre('embOut', 'Enter text first.'); return; }
       setPre('embOut', 'Computing embedding...');
-      const res = await api('/v1/embeddings', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({model:document.getElementById('embModel').value, input}) });
+      const res = await api('/v1/embeddings', post({model:byId('embModel').value, input}));
       const vec = res.data?.data?.[0]?.embedding;
       setPre('embOut', Array.isArray(vec) ? `Dimensions: ${vec.length}\nFirst 8 values: [${vec.slice(0,8).map(v=>v.toFixed(4)).join(', ')}, ...]` : humanText(res.data));
     }
     async function runVideo() {
-      const prompt = document.getElementById('vidPrompt').value.trim();
+      const prompt = byId('vidPrompt').value.trim();
       if (!prompt) { setPre('embOut', 'Enter video prompt first.'); return; }
       setPre('embOut', 'Submitting video generation (MiniMax-H3-Turbo)...');
-      const model = document.getElementById('videoModel')?.value || '';
-      setPre('embOut', (await api('/v1/videos/generations', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({model, prompt}) })).data);
+      const model = byId('videoModel')?.value || '';
+      setPre('embOut', (await api('/v1/videos/generations', post({model, prompt}))).data);
     }
     async function runTTS() {
-      const input = document.getElementById('ttsText').value.trim();
+      const input = byId('ttsText').value.trim();
       if (!input) { setPre('ttsOut', 'Enter text first.'); return; }
       setPre('ttsOut', 'Generating speech...');
-      const model = document.getElementById('ttsModel').value;
+      const model = byId('ttsModel').value;
       const bodyObj = { model, input };
       if (!/base/i.test(model)) bodyObj.voice = 'alloy';
       const res = await api('/v1/audio/speech', {
@@ -2090,24 +2084,21 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       if (!reportPanel('ttsOut', res)) { setPre('ttsOut', humanText(res.data)); return; }
       const blob = res.data;
       const url = URL.createObjectURL(blob);
-      const au = document.getElementById('ttsAudio');
-      const dl = document.getElementById('ttsDl');
+      const au = byId('ttsAudio');
+      const dl = byId('ttsDl');
       au.src = url; au.hidden = false;
       dl.href = url; dl.hidden = false;
       setPre('ttsOut', `Speech generated (${(blob.size / 1024).toFixed(1)} KB).`);
     }
     async function generateImage() {
-      const prompt = document.getElementById('imgPrompt').value.trim();
+      const prompt = byId('imgPrompt').value.trim();
       if (!prompt) { setPre('imgOut', 'Enter a prompt first.'); return; }
       setPre('imgOut', 'Generating image...');
-      const res = await api('/v1/images/generations', {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({ model:document.getElementById('imgModel').value, prompt, size:document.getElementById('imgSize').value, response_format:'b64_json' })
-      });
+      const res = await api('/v1/images/generations', post({ model:byId('imgModel').value, prompt, size:byId('imgSize').value, response_format:'b64_json' }));
       const b64 = res.data?.data?.[0]?.b64_json;
       const url = res.data?.data?.[0]?.url;
-      const img = document.getElementById('imgPreview');
-      const dl = document.getElementById('imgDl');
+      const img = byId('imgPreview');
+      const dl = byId('imgDl');
       if (b64 || url) {
         const src = b64 ? 'data:image/png;base64,' + b64 : url;
         img.src = src; img.hidden = false;
@@ -2124,25 +2115,22 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       setPre('vpnOut', res.data);
     }
     async function setupWGServer() {
-      const address = (document.getElementById('wgServerAddr')?.value || '10.66.66.1/24').trim();
-      const listen_port = Number(document.getElementById('wgServerPort')?.value || 51820);
+      const address = (byId('wgServerAddr')?.value || '10.66.66.1/24').trim();
+      const listen_port = Number(byId('wgServerPort')?.value || 51820);
       setPre('vpnOut', `Configuring wg0 (${address} :${listen_port}) + firewall...`);
-      setPre('vpnOut', (await api('/router/vpn', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:'setup_server', address, listen_port}) })).data);
+      setPre('vpnOut', (await api('/router/vpn', post({action:'setup_server', address, listen_port}))).data);
     }
     async function addWGPeer() {
-      const res = await api('/router/vpn', {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({
+      const res = await api('/router/vpn', post({
           action:'add_peer',
-          peer_name:document.getElementById('wgPeerName').value,
-          allowed_ip:document.getElementById('wgAllowedIP').value,
-          endpoint:document.getElementById('wgEndpoint').value,
-          client_pubkey:document.getElementById('wgPeerPub').value
-        })
-      });
+          peer_name:byId('wgPeerName').value,
+          allowed_ip:byId('wgAllowedIP').value,
+          endpoint:byId('wgEndpoint').value,
+          client_pubkey:byId('wgPeerPub').value
+        }));
       const conf = res.data?.client_conf;
       setPre('vpnOut', conf || res.data);
-      const qrBox = document.getElementById('wgQR');
+      const qrBox = byId('wgQR');
       if (qrBox) {
         qrBox.innerHTML = '';
         if (res.data?.qr_svg) {
@@ -2154,15 +2142,15 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
           qrBox.appendChild(el('div', 'hint err', res.data.qr_error));
         }
       }
-      const dl = document.getElementById('wgConfDl');
+      const dl = byId('wgConfDl');
       if (dl && conf) {
         dl.href = URL.createObjectURL(new Blob([conf], { type: 'text/plain' }));
-        dl.download = (document.getElementById('wgPeerName').value.trim() || 'wg-peer') + '.conf';
+        dl.download = (byId('wgPeerName').value.trim() || 'wg-peer') + '.conf';
         dl.hidden = false;
       }
     }
     async function loadSupportInfo() {
-      const box = document.getElementById('supportList');
+      const box = byId('supportList');
       if (!box) return;
       const res = await api('/router/about?qr=1');
       reportPanel('supportList', res);
@@ -2212,9 +2200,9 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       try { document.execCommand('copy'); if (onDone) onDone(); } finally { ta.remove(); }
     }
     (function initSupportDialog() {
-      const dlg = document.getElementById('supportDlg');
-      const openBtn = document.getElementById('supportBtn');
-      const closeBtn = document.getElementById('supportCloseBtn');
+      const dlg = byId('supportDlg');
+      const openBtn = byId('supportBtn');
+      const closeBtn = byId('supportCloseBtn');
       if (!dlg || !openBtn) return;
       openBtn.addEventListener('click', () => {
         loadSupportInfo();
@@ -2230,14 +2218,14 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     let modelTestBaselineID = '';
     let modelTestSort = 'pass';
     async function startModelTest() {
-      const suite = document.getElementById('mtSuite').value;
-      const models = (document.getElementById('mtModels').value || '').split(',').map(s => s.trim()).filter(Boolean);
+      const suite = byId('mtSuite').value;
+      const models = (byId('mtModels').value || '').split(',').map(s => s.trim()).filter(Boolean);
       if (!models.length) { setPre('mtOut', 'Enter at least one model ID.'); return; }
-      const res = await api('/router/modeltest', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ suite, models }) });
+      const res = await api('/router/modeltest', post({ suite, models }));
       if (res.data?.run_id) {
         modelTestBaselineID = lastModelTestID;
         lastModelTestID = res.data.run_id;
-        document.getElementById('mtBaseline').value = modelTestBaselineID;
+        byId('mtBaseline').value = modelTestBaselineID;
       }
       setPre('mtOut', res.data);
     }
@@ -2264,7 +2252,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         addModelTestCell(tr, Number(row.errors).toString());
         body.appendChild(tr);
       }
-      document.getElementById('mtStatus').textContent = rows.length ? `${rows.length} models` : 'No completed results yet.';
+      byId('mtStatus').textContent = rows.length ? `${rows.length} models` : 'No completed results yet.';
     }
     function addModelTestCell(tr, text, best = false) {
       const td = document.createElement('td');
@@ -2288,7 +2276,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       link.download = `modeltest-${lastModelTestID}.${extension}`;
       link.click();
       URL.revokeObjectURL(url);
-      document.getElementById('mtStatus').textContent = `Exported ${format}.`;
+      byId('mtStatus').textContent = `Exported ${format}.`;
     }
     async function rerunModelTest() {
       if (!lastModelTestID) return;
@@ -2297,14 +2285,14 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       if (res.data?.run_id) {
         modelTestBaselineID = previous;
         lastModelTestID = res.data.run_id;
-        document.getElementById('mtBaseline').value = previous;
+        byId('mtBaseline').value = previous;
       }
       setPre('mtOut', res.data);
     }
     async function compareModelTest() {
-      const baseline = document.getElementById('mtBaseline').value.trim() || modelTestBaselineID;
+      const baseline = byId('mtBaseline').value.trim() || modelTestBaselineID;
       if (!lastModelTestID || !baseline) {
-        document.getElementById('mtStatus').textContent = 'Run a second test or enter a baseline run ID.';
+        byId('mtStatus').textContent = 'Run a second test or enter a baseline run ID.';
         return;
       }
       const res = await api(`/router/modeltest/${lastModelTestID}?format=regression&baseline=${encodeURIComponent(baseline)}`);
@@ -2321,15 +2309,15 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       document.querySelectorAll('.mt-sort').forEach(button => {
         button.addEventListener('click', () => sortModelTest(button.closest('th').dataset.key, button));
       });
-      document.getElementById('mtExportMd').addEventListener('click', () => exportModelTest('markdown'));
-      document.getElementById('mtExportCsv').addEventListener('click', () => exportModelTest('csv'));
-      document.getElementById('mtExportJson').addEventListener('click', () => exportModelTest('json'));
-      document.getElementById('mtRerun').addEventListener('click', rerunModelTest);
-      document.getElementById('mtCompare').addEventListener('click', compareModelTest);
+      byId('mtExportMd').addEventListener('click', () => exportModelTest('markdown'));
+      byId('mtExportCsv').addEventListener('click', () => exportModelTest('csv'));
+      byId('mtExportJson').addEventListener('click', () => exportModelTest('json'));
+      byId('mtRerun').addEventListener('click', rerunModelTest);
+      byId('mtCompare').addEventListener('click', compareModelTest);
     }
     initModelTestControls();
     function copyPre(id) {
-      const el = document.getElementById(id);
+      const el = byId(id);
       if (el && navigator.clipboard) navigator.clipboard.writeText(el.textContent || '');
     }
     async function loadSettings() {
@@ -2337,37 +2325,34 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       setPre('settingsOut', res.data);
       if (!reportPanel('settingsOut', res)) return;
       if (res.data && typeof res.data === 'object') {
-        document.getElementById('setIdle').value = res.data.idle_unload_minutes ?? 15;
-        document.getElementById('setMaxOut').value = res.data.max_output_tokens ?? 0;
-        document.getElementById('setMaxCtx').value = res.data.max_context_chars ?? 0;
-        document.getElementById('setDefModel').value = res.data.default_model || '';
-        document.getElementById('setHelperModel').value = res.data.helper_model || '';
-        document.getElementById('setWebTools').checked = !!res.data.web_tools;
-        document.getElementById('setTiinyOS').checked = !!res.data.tiinyos_compat;
-        document.getElementById('setLanPass').checked = !!res.data.lan_passthrough;
-        document.getElementById('setOffline').checked = !!res.data.offline_mode;
+        byId('setIdle').value = res.data.idle_unload_minutes ?? 15;
+        byId('setMaxOut').value = res.data.max_output_tokens ?? 0;
+        byId('setMaxCtx').value = res.data.max_context_chars ?? 0;
+        byId('setDefModel').value = res.data.default_model || '';
+        byId('setHelperModel').value = res.data.helper_model || '';
+        byId('setWebTools').checked = !!res.data.web_tools;
+        byId('setTiinyOS').checked = !!res.data.tiinyos_compat;
+        byId('setLanPass').checked = !!res.data.lan_passthrough;
+        byId('setOffline').checked = !!res.data.offline_mode;
         formLoaded.settingsOut = true;
       }
     }
     async function saveSettings(restart) {
       if (!(await ensureFormLoaded('settingsOut', loadSettings, 'settingsOut'))) return;
       confirmIf(restart ? 'restartSettings' : '', null, async () => {
-        const res = await api('/router/settings', {
-          method:'POST', headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({
-            idle_unload_minutes: Number(document.getElementById('setIdle').value) || 0,
-            max_output_tokens: Number(document.getElementById('setMaxOut').value) || 0,
-            max_context_chars: Number(document.getElementById('setMaxCtx').value) || 0,
-            default_model: document.getElementById('setDefModel').value,
-            helper_model: document.getElementById('setHelperModel').value,
-            client_tokens: document.getElementById('setClientTokens').value.trim(),
-            web_tools: document.getElementById('setWebTools').checked,
-            tiinyos_compat: document.getElementById('setTiinyOS').checked,
-            lan_passthrough: document.getElementById('setLanPass').checked,
-            offline_mode: document.getElementById('setOffline').checked,
+        const res = await api('/router/settings', post({
+            idle_unload_minutes: Number(byId('setIdle').value) || 0,
+            max_output_tokens: Number(byId('setMaxOut').value) || 0,
+            max_context_chars: Number(byId('setMaxCtx').value) || 0,
+            default_model: byId('setDefModel').value,
+            helper_model: byId('setHelperModel').value,
+            client_tokens: byId('setClientTokens').value.trim(),
+            web_tools: byId('setWebTools').checked,
+            tiinyos_compat: byId('setTiinyOS').checked,
+            lan_passthrough: byId('setLanPass').checked,
+            offline_mode: byId('setOffline').checked,
             restart
-          })
-        });
+          }));
         showResult('settingsOut', res.data);
       });
     }
@@ -2376,27 +2361,24 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       setPre('dynOut', res.data);
       if (!reportPanel('dynOut', res)) return;
       if (res.data?.dyndns) {
-        document.getElementById('dynProv').value = res.data.dyndns.provider || '';
-        document.getElementById('dynDom').value = res.data.dyndns.domain || '';
+        byId('dynProv').value = res.data.dyndns.provider || '';
+        byId('dynDom').value = res.data.dyndns.domain || '';
       }
       if (res.data && typeof res.data === 'object') {
-        document.getElementById('tlsAuto').checked = !!res.data.tls_auto;
+        byId('tlsAuto').checked = !!res.data.tls_auto;
         formLoaded.dynOut = true;
       }
     }
     async function saveDynDNS(restart) {
       if (!(await ensureFormLoaded('dynOut', loadDynDNS, 'dynOut'))) return;
       confirmIf(restart ? 'restartDynDNS' : '', null, async () => {
-        const res = await api('/router/dyndns', {
-          method:'POST', headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({
-            provider: document.getElementById('dynProv').value,
-            domain: document.getElementById('dynDom').value,
-            token: document.getElementById('dynTok').value,
-            tls_auto: document.getElementById('tlsAuto').checked,
+        const res = await api('/router/dyndns', post({
+            provider: byId('dynProv').value,
+            domain: byId('dynDom').value,
+            token: byId('dynTok').value,
+            tls_auto: byId('tlsAuto').checked,
             restart
-          })
-        });
+          }));
         showResult('dynOut', res.data);
       });
     }
@@ -2409,12 +2391,12 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       // The server refuses to switch the radio off without this confirm word.
       const body = enabled ? { enabled: true } : { enabled: false, confirm: 'WIFI_OFF' };
       confirmIf(enabled ? '' : 'wifiOff', null, async () => {
-        showResult('routerWifiOut', (await api('/router/wifi', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) })).data);
+        showResult('routerWifiOut', (await api('/router/wifi', post(body))).data);
       });
     }
     async function wifiStatus() { setPre('wifiOut', humanText((await api('/manage/wifi/sys/wifi/connection_status')).data)); }
     async function wifiScan() {
-      const box = document.getElementById('wifiList');
+      const box = byId('wifiList');
       box.textContent = 'Scanning...';
       const res = await api('/manage/wifi/sys/wifi/wifi_list');
       const nets = res.data?.wifi_list || res.data?.data || (Array.isArray(res.data) ? res.data : []);
@@ -2423,19 +2405,16 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       nets.forEach(n => {
         const ssid = n.ssid || n.wifi_name || n.name || String(n);
         const btn = el('button', 'sm', ssid + (n.signal !== undefined ? ` (${n.signal})` : ''));
-        btn.onclick = () => { document.getElementById('wifiSsid').value = ssid; };
+        btn.onclick = () => { byId('wifiSsid').value = ssid; };
         box.appendChild(btn);
       });
     }
     async function wifiConnect() {
-      const res = await api('/manage/wifi/sys/wifi/wifi_connect', {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({ wifi_name:document.getElementById('wifiSsid').value, password:document.getElementById('wifiPass').value })
-      });
+      const res = await api('/manage/wifi/sys/wifi/wifi_connect', post({ wifi_name:byId('wifiSsid').value, password:byId('wifiPass').value }));
       setPre('wifiOut', res.data);
     }
     async function listVaultFiles() {
-      const box = document.getElementById('vaultFilesList');
+      const box = byId('vaultFilesList');
       const res = await api('/manage/vault/kb/sources/files');
       const items = res.data?.items || [];
       if (!items.length) { box.textContent = res.ok ? 'No files uploaded yet.' : humanText(res.data); return; }
@@ -2462,7 +2441,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     }
     async function viewVault(path) {
       setPre('vaultOut', 'Loading ' + path + '...');
-      document.getElementById('vaultOut').scrollIntoView({ block: 'nearest' });
+      byId('vaultOut').scrollIntoView({ block: 'nearest' });
       setPre('vaultOut', humanText((await api(path)).data));
     }
     async function viewTiinySys(path, method = 'GET', body = {}) {
@@ -2471,13 +2450,13 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       setPre('tiinySysOut', (await api(path, opts)).data);
     }
     async function controlWebApp(action) {
-      const name = document.getElementById('webappName').value.trim();
+      const name = byId('webappName').value.trim();
       if (!name) { setPre('tiinySysOut', 'Enter an App/WebApp name first.'); return; }
-      setPre('tiinySysOut', (await api(`/api/v1/webapp/${action}`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name}) })).data);
+      setPre('tiinySysOut', (await api(`/api/v1/webapp/${action}`, post({name}))).data);
       loadWebApps();
     }
     async function loadWebApps() {
-      const box = document.getElementById('webappCards');
+      const box = byId('webappCards');
       box.textContent = 'Loading WebApps...';
       const [all, run] = await Promise.all([api('/api/v1/webapp/'), api('/api/v1/webapp/running')]);
       const apps = all.data?.webapps || {};
@@ -2493,9 +2472,9 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         row.innerHTML = `<div><b>${esc(apps[k])}</b> <code>${esc(k)}</code> <span class="muted">${esc(st ? st.status + (st.port ? ' :' + st.port : '') : 'stopped')}</span></div>`;
         const btns = el('div', 'row');
         const bStart = el('button', 'sm pri', 'Start');
-        bStart.onclick = () => { document.getElementById('webappName').value = k; controlWebApp('start'); };
+        bStart.onclick = () => { byId('webappName').value = k; controlWebApp('start'); };
         const bStop = el('button', 'sm', 'Stop');
-        bStop.onclick = () => { document.getElementById('webappName').value = k; controlWebApp('stop'); };
+        bStop.onclick = () => { byId('webappName').value = k; controlWebApp('stop'); };
         btns.append(bStart, bStop);
         if (st?.port && String(st.port) !== '9891' && !k.includes('openwebui')) {
           const openA = el('a', '', 'Open :' + st.port); openA.href = `/webapp/${st.port}/`; openA.target = '_blank'; openA.rel = 'noopener noreferrer';
@@ -2507,7 +2486,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       });
     }
     async function uploadVaultFile() {
-      const f = document.getElementById('vaultFile').files[0];
+      const f = byId('vaultFile').files[0];
       if (!f) { setPre('vaultOut', 'Select a file first.'); return; }
       setPre('vaultOut', 'Uploading ' + f.name + '...');
       const fd = new FormData(); fd.append('file', f); fd.append('finalize_now', 'true');
@@ -2516,7 +2495,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       listVaultFiles();
     }
     async function queryVault() {
-      const q = document.getElementById('vaultQuery').value.trim();
+      const q = byId('vaultQuery').value.trim();
       if (!q) { setPre('vaultOut', 'Enter a question first.'); return; }
       setPre('vaultOut', 'Searching files...');
       const res = await api('/manage/vault/kb/query?question=' + encodeURIComponent(q));
@@ -2536,11 +2515,11 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         return;
       }
       if (res.data && typeof res.data === 'object') {
-        document.getElementById('tgUsers').value = res.data.allowed_users || '';
+        byId('tgUsers').value = res.data.allowed_users || '';
         document.getElementById('tgAdmins').value = res.data.admin_users || '';
-        document.getElementById('tgModel').value = res.data.model || '';
-        if (res.data.mode) document.getElementById('tgMode').value = res.data.mode;
-        document.getElementById('tgOnline').checked = !res.data.offline_mode;
+        byId('tgModel').value = res.data.model || '';
+        if (res.data.mode) byId('tgMode').value = res.data.mode;
+        byId('tgOnline').checked = !res.data.offline_mode;
         formLoaded.tgOut = true;
         setPre('serverlessOut',
           `Bridge Auth Token : ${res.data.bridge_token_set ? 'CONFIGURED' : 'NOT SET (recommended for public tunnel)'}\n` +
@@ -2549,43 +2528,37 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       }
     }
     async function saveServerlessToken() {
-      const tok = document.getElementById('tgBridgeToken').value.trim();
+      const tok = byId('tgBridgeToken').value.trim();
       if (!tok) { setPre('serverlessOut', 'Enter a Bridge Auth Token first.'); return; }
       if (!(await ensureFormLoaded('tgOut', loadTelegram, 'serverlessOut'))) return;
       confirmDestructive('restartToken', null, async () => {
-        const res = await api('/router/telegram', {
-          method:'POST', headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({
-            allowed_users: document.getElementById('tgUsers').value,
-            model: document.getElementById('tgModel').value,
+        const res = await api('/router/telegram', post({
+            allowed_users: byId('tgUsers').value,
+            model: byId('tgModel').value,
             bridge_token: tok,
             restart: true
-          })
-        });
+          }));
         setPre('serverlessOut', res.data);
       });
     }
     async function saveTelegram(restart) {
       if (!(await ensureFormLoaded('tgOut', loadTelegram, 'tgOut'))) return;
       confirmIf(restart ? 'restartTelegram' : '', null, async () => {
-        const res = await api('/router/telegram', {
-          method:'POST', headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({
-            bot_token: document.getElementById('tgToken').value,
-            allowed_users: document.getElementById('tgUsers').value,
+        const res = await api('/router/telegram', post({
+            bot_token: byId('tgToken').value,
+            allowed_users: byId('tgUsers').value,
             admin_users: document.getElementById('tgAdmins').value,
-            model: document.getElementById('tgModel').value,
-            mode: document.getElementById('tgMode').value,
-            webhook_secret: document.getElementById('tgSecret').value,
-            offline_mode: !document.getElementById('tgOnline').checked,
+            model: byId('tgModel').value,
+            mode: byId('tgMode').value,
+            webhook_secret: byId('tgSecret').value,
+            offline_mode: !byId('tgOnline').checked,
             restart
-          })
-        });
+          }));
         showResult('tgOut', res.data);
       });
     }
     async function scanDevices() {
-      const box = document.getElementById('devicesList');
+      const box = byId('devicesList');
       box.textContent = 'Scanning USB /30, Wi-Fi & UDP 39217...';
       const res = await api('/router/devices');
       const devs = res.data?.devices || [];
@@ -2595,24 +2568,24 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         const row = el('div', 'item');
         row.innerHTML = `<div><b>${esc(d.device_name || 'Tiiny')}</b> <code>${esc(d.ip)}</code> (${esc(d.transport)})<div class="muted">${esc(d.device_id || '')} · ${d.reachable ? 'REACHABLE' : 'OFFLINE'} · ${esc(d.data_state || '')}${d.trusted ? '' : ' · not verified'}</div></div>`;
         const b = el('button', 'sm', 'Use');
-        b.onclick = async () => { await api('/router/devices/select', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ip:d.ip, transport:d.transport})}); refreshAll(); };
+        b.onclick = async () => { await api('/router/devices/select', post({ip:d.ip, transport:d.transport})); refreshAll(); };
         row.appendChild(b); box.appendChild(row);
       });
     }
     let pendingAction = null;
     function confirmAction(title, msg, fn) {
-      const dialog = document.getElementById('confirmDlg');
+      const dialog = byId('confirmDlg');
       // A browser without <dialog> still has to ask: use the built-in prompt there.
       if (typeof dialog.showModal !== 'function') {
         if (window.confirm(title + '\n\n' + msg)) fn();
         return;
       }
-      document.getElementById('dlgTitle').textContent = title;
-      document.getElementById('dlgMsg').textContent = msg;
+      byId('dlgTitle').textContent = title;
+      byId('dlgMsg').textContent = msg;
       pendingAction = fn;
       dialog.showModal();
     }
-    document.getElementById('dlgOk').onclick = () => { document.getElementById('confirmDlg').close(); if (pendingAction) pendingAction(); };
+    byId('dlgOk').onclick = () => { byId('confirmDlg').close(); if (pendingAction) pendingAction(); };
     // Destructive actions ask first. Each entry returns [title, message] for one kind of action.
     const CONFIRM_TEXTS = {
       vaultDelete: p => [t('webui.confirm.vault_delete_title', null, 'Delete Vault file'), t('webui.confirm.vault_delete', p, 'Delete "{name}" from the Tiiny Vault? This cannot be undone.')],
@@ -2635,11 +2608,11 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       else fn();
     }
     async function doFactoryReset() {
-      const res = await api('/router/factory-reset', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({confirm:'RESET'}) });
+      const res = await api('/router/factory-reset', post({confirm:'RESET'}));
       setPre('resetOut', res.data);
     }
     async function uploadFirmware(endpoint, inputId, outId) {
-      const f = document.getElementById(inputId).files[0];
+      const f = byId(inputId).files[0];
       if (!f) { setPre(outId, 'Select a .bin file first.'); return; }
       setPre(outId, 'Uploading ' + f.name + '...');
       const fd = new FormData(); fd.append('firmware', f);
@@ -2647,17 +2620,17 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       setPre(outId, res.data);
     }
     async function runCustomApi() {
-      const m = document.getElementById('testMethod').value;
-      const p = document.getElementById('testPath').value.trim();
+      const m = byId('testMethod').value;
+      const p = byId('testPath').value.trim();
       setPre('featureOut', m + ' ' + p + ' ...');
       const opts = { method: m };
-      if (m === 'POST') { opts.headers = {'Content-Type':'application/json'}; opts.body = document.getElementById('testBody').value; }
+      if (m === 'POST') { opts.headers = {'Content-Type':'application/json'}; opts.body = byId('testBody').value; }
       setPre('featureOut', (await api(p, opts)).data);
     }
     function listMcpTools() {
-      document.getElementById('testMethod').value = 'POST';
-      document.getElementById('testPath').value = '/mcp';
-      document.getElementById('testBody').value = '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}';
+      byId('testMethod').value = 'POST';
+      byId('testPath').value = '/mcp';
+      byId('testBody').value = '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}';
       runCustomApi();
     }
     // The markup has no inline event-handler attributes, so the Content-Security-Policy can
@@ -2683,12 +2656,12 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       showTab: el => showTab(el.dataset.arg),
       startSpecificModel: el => startSpecificModel(el.dataset.arg, el.dataset.arg2),
       openAuthTab: () => showTab('system'),
-      enableAutoStart: () => setAutoStart(document.getElementById('pinModelId').value),
+      enableAutoStart: () => setAutoStart(byId('pinModelId').value),
       disableAutoStart: () => setAutoStart(''),
-      showDisconnects: () => { document.getElementById('logFilter').value = 'disconnect'; loadLogs(); },
-      searchHFTiiny: () => { document.getElementById('hfSearchInput').value = 'tiiny'; searchHF(); },
-      saveOcrText: el => downloadText('ocrOut', (document.getElementById('ocrFile').files[0]?.name || 'document') + el.dataset.arg),
-      closeConfirm: () => document.getElementById('confirmDlg').close(),
+      showDisconnects: () => { byId('logFilter').value = 'disconnect'; loadLogs(); },
+      searchHFTiiny: () => { byId('hfSearchInput').value = 'tiiny'; searchHF(); },
+      saveOcrText: el => downloadText('ocrOut', (byId('ocrFile').files[0]?.name || 'document') + el.dataset.arg),
+      closeConfirm: () => byId('confirmDlg').close(),
       acPowerOn: () => viewTiinySys('/api/v1/sys/ac_power/', 'POST', {ac_power:true,enabled:true}),
       deviceInfo: () => { viewTiinySys('/api/v1/device_info'); viewTiinySys('/api/v1/sys/device_info'); },
       rebootTiiny: () => confirmAction('Reboot Tiiny', 'This will reboot the Tiiny AI Pocket Lab device.', () => viewTiinySys('/api/v1/sys/reboot/', 'POST')),
