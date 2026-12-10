@@ -70,11 +70,13 @@ type persistedClient struct {
 }
 
 // persistedQuota is the daily token-quota window of a client token: when the
-// window started (Unix seconds) and the client's cumulative tokens then.
+// window started (Unix seconds) and how many tokens the client used in it.
+// The used amount, not the cumulative baseline, is saved, so the window
+// survives even when the client itself did not fit into the file.
 type persistedQuota struct {
 	Name     string `json:"n"`
 	DayStart int64  `json:"s"`
-	Baseline int64  `json:"b"`
+	Used     int64  `json:"u"`
 }
 
 // tokenStatsFile is the saved form. Buckets are [start, requests, local
@@ -161,12 +163,18 @@ func exportUsageWindow(ring []usageCounts, unix, width int64) [][6]int64 {
 	return out
 }
 
-func exportQuotaBaselines() []persistedQuota {
+// exportQuotaWindows saves each window with the tokens used in it, taken from
+// the cumulative client totals.
+func exportQuotaWindows(totals map[string]int64) []persistedQuota {
 	quotaMu.Lock()
 	out := make([]persistedQuota, 0, len(quotaBuckets))
 	for name, bucket := range quotaBuckets {
 		if validPersistedName(name) && !bucket.dayStart.IsZero() {
-			out = append(out, persistedQuota{Name: name, DayStart: bucket.dayStart.Unix(), Baseline: bucket.dayBaseline})
+			used := totals[name] - bucket.dayBaseline
+			if used < 0 {
+				used = 0
+			}
+			out = append(out, persistedQuota{Name: name, DayStart: bucket.dayStart.Unix(), Used: used})
 		}
 	}
 	quotaMu.Unlock()
@@ -192,7 +200,7 @@ func (s *TokenStats) encodePersisted(now time.Time) ([]byte, error) {
 		return nil, err
 	}
 	room := tokenStatsMaxFileBytes - len(base)
-	st.Quotas = fitPersistedEntries(exportQuotaBaselines(), &room)
+	st.Quotas = fitPersistedEntries(exportQuotaWindows(persistedLocalTotals(clients)), &room)
 	st.Clients = fitPersistedEntries(clients, &room)
 	raw, err := json.Marshal(st)
 	if err == nil && len(raw) > tokenStatsMaxFileBytes {
@@ -323,7 +331,7 @@ func (s *TokenStats) LoadPersisted() bool {
 	loaded := err == nil
 	if loaded {
 		s.applyPersisted(st, now)
-		applyQuotaBaselines(st.Quotas)
+		applyQuotaWindows(st.Quotas, s.clientLocalTotals())
 		log.Printf("[stats] restored saved counters: %d requests, %d clients", st.Totals.Requests, len(st.Clients))
 	} else {
 		log.Printf("[stats] saved counters not loaded, starting from zero: %v", err)
@@ -387,9 +395,11 @@ func importUsageRing(ring []usageCounts, saved [][6]int64, width int64) {
 	}
 }
 
-// applyQuotaBaselines restores the daily quota windows of client tokens, so a
-// restart does not give a client a fresh daily allowance.
-func applyQuotaBaselines(saved []persistedQuota) {
+// applyQuotaWindows restores the daily quota windows of client tokens, so a
+// restart does not give a client a fresh daily allowance. The baseline is the
+// restored client total minus the used amount; it is negative when the client
+// was not restored, which still leaves "used" tokens counted in the window.
+func applyQuotaWindows(saved []persistedQuota, totals map[string]int64) {
 	now := quotaNow()
 	quotaMu.Lock()
 	defer quotaMu.Unlock()
@@ -397,10 +407,10 @@ func applyQuotaBaselines(saved []persistedQuota) {
 		if i >= maxPersistedQuotas {
 			break
 		}
-		if !validPersistedName(q.Name) || q.DayStart <= 0 || q.Baseline < 0 {
+		if !validPersistedName(q.Name) || q.DayStart <= 0 || q.Used < 0 {
 			continue
 		}
-		quotaBuckets[q.Name] = &clientQuotaBucket{minuteStart: now, dayStart: time.Unix(q.DayStart, 0), dayBaseline: q.Baseline}
+		quotaBuckets[q.Name] = &clientQuotaBucket{minuteStart: now, dayStart: time.Unix(q.DayStart, 0), dayBaseline: totals[q.Name] - q.Used}
 	}
 }
 
@@ -424,4 +434,24 @@ func (s *TokenStats) runPersistLoop(ctx context.Context, every time.Duration) {
 			s.persistOnHourRollover(s.clock())
 		}
 	}
+}
+
+// persistedLocalTotals maps each client to its cumulative local tokens, the
+// count the tpd= quota is measured in (clientTotalTokens).
+func persistedLocalTotals(clients []persistedClient) map[string]int64 {
+	totals := make(map[string]int64, len(clients))
+	for _, c := range clients {
+		totals[c.Name] = c.Usage[3]
+	}
+	return totals
+}
+
+func (s *TokenStats) clientLocalTotals() map[string]int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	totals := make(map[string]int64, len(s.clients))
+	for name, usage := range s.clients {
+		totals[name] = usage.TotalTokens
+	}
+	return totals
 }
