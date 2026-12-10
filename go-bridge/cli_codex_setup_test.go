@@ -62,7 +62,7 @@ func runCodexSetup(t *testing.T, mode, configPath string) (int, string, string) 
 func TestCodexSetupReportsSuccessInsteadOfUsage(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "codex", "config.toml")
 	code, stdout, stderr := runCodexSetup(t, "profile", configPath)
-	if code != 0 || !strings.Contains(stdout, "Merged Codex profile config into "+configPath) {
+	if code != 0 || !strings.Contains(stdout, "Wrote new Codex profile config "+configPath) {
 		t.Fatalf("exit code = %d, stdout = %q", code, stdout)
 	}
 	if strings.Contains(stderr, "usage:") {

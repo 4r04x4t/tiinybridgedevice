@@ -9,7 +9,7 @@ import (
 
 func TestCodexSetupSaysWhenTheConfigIsAlreadyUpToDate(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config.toml")
-	if code, stdout, stderr := runCodexSetup(t, "profile", configPath); code != 0 || !strings.Contains(stdout, "Merged") {
+	if code, stdout, stderr := runCodexSetup(t, "profile", configPath); code != 0 || !strings.Contains(stdout, "Wrote new Codex profile config") || strings.Contains(stdout, ".bak") {
 		t.Fatalf("first run: code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
 	before, _ := os.ReadFile(configPath)
@@ -18,7 +18,7 @@ func TestCodexSetupSaysWhenTheConfigIsAlreadyUpToDate(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("second run: exit code = %d, stderr = %q", code, stderr)
 	}
-	if strings.Contains(stdout, "Merged") || !strings.Contains(stdout, "already up to date") {
+	if strings.Contains(stdout, "Merged") || !strings.Contains(stdout, "nothing changed") {
 		t.Fatalf("second run claims a merge that did not happen: %q", stdout)
 	}
 	after, _ := os.ReadFile(configPath)
