@@ -13,6 +13,10 @@ import (
 const (
 	circuitFailureThreshold = 5
 	circuitOpenDuration     = 30 * time.Second
+	// circuitProbeTimeout bounds how long one caller may hold the single
+	// half-open probe. A holder that never reports a result (it returned early
+	// or panicked) would otherwise keep the circuit closed to everyone forever.
+	circuitProbeTimeout = time.Minute
 )
 
 type upstreamCircuit struct {
@@ -20,6 +24,7 @@ type upstreamCircuit struct {
 	State         string    `json:"state"`
 	OpenUntil     time.Time `json:"open_until,omitempty"`
 	halfOpenInUse bool
+	probeStarted  time.Time
 }
 
 type CircuitBreakers struct {
@@ -52,10 +57,11 @@ func (c *CircuitBreakers) Allow(target string) (bool, string) {
 		state.State = "half-open"
 	}
 	if state.State == "half-open" {
-		if state.halfOpenInUse {
+		if state.halfOpenInUse && now.Sub(state.probeStarted) < circuitProbeTimeout {
 			return false, key
 		}
 		state.halfOpenInUse = true
+		state.probeStarted = now
 	}
 	return true, key
 }
@@ -81,6 +87,31 @@ func (c *CircuitBreakers) Record(target string, success bool) {
 	if state.Failures >= circuitFailureThreshold || state.State == "half-open" {
 		state.State = "open"
 		state.OpenUntil = c.now().Add(circuitOpenDuration)
+	}
+}
+
+// RecordError records an upstream call that returned no response. When the
+// caller's own context has ended (the client went away, or the client's
+// deadline passed) the error says nothing about the upstream's health: the
+// failure is not counted and only a held half-open probe is handed back.
+func (c *CircuitBreakers) RecordError(ctx context.Context, target string, err error) {
+	if err == nil {
+		return
+	}
+	if ctx != nil && ctx.Err() != nil {
+		c.Release(target)
+		return
+	}
+	c.Record(target, false)
+}
+
+// Release gives back a half-open probe without judging the upstream. Use it
+// on every path that was allowed through but never reached the upstream.
+func (c *CircuitBreakers) Release(target string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if state := c.states[circuitKey(target)]; state != nil {
+		state.halfOpenInUse = false
 	}
 }
 

@@ -172,12 +172,13 @@ func (b *Bridge) runProxyAttempts(
 		}
 		request, err := b.newProxyPipelineRequest(r, pipeline)
 		if err != nil {
+			b.circuits.Release(pipeline.targetURL)
 			writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
 			return false
 		}
 		pipeline.response, err = b.httpClient.Do(request)
 		if err != nil {
-			b.circuits.Record(pipeline.targetURL, false)
+			b.circuits.RecordError(r.Context(), pipeline.targetURL, err)
 			logDisconnect(r, start, "upstream_do", err)
 			writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
 			return false
