@@ -1,5 +1,12 @@
 import { api } from 'sdk';
-import { callBridge, getUserRole, isDuplicateUpdate, setupBridge } from '../lib/bridge.js';
+import {
+  bridgeLowersPrivilege,
+  callBridge,
+  callBridgeCommand,
+  getUserRole,
+  isDuplicateUpdate,
+  setupBridge,
+} from '../lib/bridge.js';
 import { enqueueInference } from '../lib/queue.js';
 import {
   ADMIN_ONLY_TEXT,
@@ -77,26 +84,29 @@ async function handleSetup(message, text) {
   await sendReply(chatId, `Bridge URL and token saved.\n${note}`);
 }
 
-// agentCommandRefusal returns the reply for a command that would run an agent
-// with admin privilege, or ''. The Go bot lets such a command run for a user
-// but withholds admin from the agent; tgcloud cannot ask the bridge to do
-// that (POST /router/telegram/command is an admin context), so outside an
-// admin's private chat the command is refused here instead.
-async function agentCommandRefusal(command) {
-  if (commandWord(command) === '/research') return ADMIN_ONLY_TEXT;
+// agentCommandRefusal returns the reply for a command a user may not run here,
+// or ''. The Go bot refuses an agent model in /model for a user, but runs
+// /research and a preset with an agent model with admin withheld from the
+// agent. tgcloud allows those two only when the bridge honours
+// "sender_admin": false; an older bridge would run the agent as admin.
+async function agentCommandRefusal(chatId, command) {
   const model = modelCommandArgument(command);
   if (model !== null) return isAgentModel(model) ? AGENT_MODEL_ADMIN_ONLY_TEXT : '';
+  const research = commandWord(command) === '/research';
   const preset = presetUseName(command);
-  if (preset === null) return '';
+  if (!research && preset === null) return '';
+  if (await bridgeLowersPrivilege(chatId)) return '';
+  if (research) return ADMIN_ONLY_TEXT;
   const data = await callBridge('/router/presets');
   const found = (data?.presets || []).find((p) => p?.name === preset);
   return found && isAgentModel(found.model) ? AGENT_MODEL_ADMIN_ONLY_TEXT : '';
 }
 
 // forwardCommand runs a bot command on the bridge, after a confirmation for a
-// dangerous one.
+// dangerous one. A sender who is not an admin in a private chat is sent as a
+// non-admin, so the bridge withholds admin rights as for its own bot's users.
 async function forwardCommand(chatId, command, isPrivateAdmin) {
-  const refusal = isPrivateAdmin ? '' : await agentCommandRefusal(command);
+  const refusal = isPrivateAdmin ? '' : await agentCommandRefusal(chatId, command);
   if (refusal) {
     await sendReply(chatId, refusal);
     return;
@@ -105,7 +115,7 @@ async function forwardCommand(chatId, command, isPrivateAdmin) {
     await requestServerlessApproval(chatId, confirmationCommand(command));
     return;
   }
-  const data = await callBridge('/router/telegram/command', 'POST', { chat_id: chatId, text: command });
+  const data = await callBridgeCommand(chatId, command, isPrivateAdmin);
   await sendReply(chatId, data.reply || JSON.stringify(data));
 }
 

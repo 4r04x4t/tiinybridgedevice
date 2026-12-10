@@ -2,11 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sdk, loadModule } from './support/load.mjs';
 
-// tgcloud forwards every request with the admin bridge token, and the bridge
-// cannot tell that it acts for a user: a run of an agent model would get admin
-// privilege. Agent models (and /research, whose job runs as admin from the
-// bridge API) are therefore refused here for everyone but an admin in a
-// private chat, like Go parseTiinyAgentModel plus tgSenderIsNonAdmin.
+// tgcloud forwards every request with the admin bridge token. An agent model
+// in /model and the Mini App is refused here for everyone but an admin in a
+// private chat, like Go parseTiinyAgentModel plus tgSenderIsNonAdmin. The fake
+// bridge below does not echo "sender_admin", as an older bridge that ignores
+// the field: /research and agent presets are then refused too
+// (sender-admin.test.mjs covers a bridge that honours it).
 const { isAgentModel } = await loadModule('lib/utils.js');
 const { default: onMessage } = await loadModule('handlers/message.js');
 const { default: askEndpoint } = await loadModule('endpoints/ask.js');
@@ -40,10 +41,13 @@ async function send(text, userId, chatId = userId) {
   return sdk.callsOf('sendMessage').slice(before).map((m) => m.text).join('\n');
 }
 
+// forwarded lists the commands sent to the bridge, without the /whoami probe
+// that asks whether it honours "sender_admin".
 function forwarded() {
   return sdk.callsOf('fetch')
     .filter((call) => call.url.endsWith('/router/telegram/command'))
-    .map((call) => JSON.parse(call.init.body).text);
+    .map((call) => JSON.parse(call.init.body).text)
+    .filter((text) => text !== '/whoami');
 }
 
 test('agent models are recognised like Go parseTiinyAgentModel', () => {
@@ -67,7 +71,7 @@ test('a user cannot pick an agent model with /model', async () => {
   assert.deepEqual(forwarded(), ['/model llama3', '/model tiiny-agent:ops']);
 });
 
-test('a user cannot use a preset with an agent model', async () => {
+test('with an older bridge a user cannot use a preset with an agent model', async () => {
   setup();
   assert.match(await send('/preset use ops', USER), AGENT_ONLY);
   assert.deepEqual(forwarded(), []);
@@ -76,12 +80,12 @@ test('a user cannot use a preset with an agent model', async () => {
   assert.deepEqual(forwarded(), ['/preset use plain', '/preset use ops']);
 });
 
-test('/research is only for an admin in a private chat', async () => {
+test('with an older bridge /research is only for an admin in a private chat', async () => {
   setup();
   assert.match(await send('/research topic', USER), ADMIN_ONLY);
   assert.match(await send('/Research@my_bot topic', ADMIN, GROUP), ADMIN_ONLY);
   assert.match(await send('/ask /research topic', USER), ADMIN_ONLY);
-  assert.equal(sdk.callsOf('fetch').length, 0);
+  assert.deepEqual(forwarded(), []);
   await send('/research topic', ADMIN);
   assert.deepEqual(forwarded(), ['/research topic']);
 });

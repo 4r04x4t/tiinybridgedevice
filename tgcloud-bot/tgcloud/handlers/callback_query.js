@@ -1,5 +1,5 @@
 import { api } from 'sdk';
-import { callBridge, getUserRole, isDuplicateUpdate } from '../lib/bridge.js';
+import { callBridge, callBridgeCommand, getUserRole, isDuplicateUpdate } from '../lib/bridge.js';
 import { takeServerlessApproval } from '../lib/approval.js';
 import {
   ADMIN_CALLBACKS,
@@ -13,10 +13,15 @@ import {
 const MENU_COMMANDS = {
   'menu:status': '/status',
   'menu:models': '/models',
-  'menu:running': '/running',
   'menu:logs': '/logs',
   'menu:bench': '/benchmark smoke',
   'menu:donate': '/donate',
+};
+
+// Buttons that read a bridge path directly. /running is an admin command on the
+// bridge, but the Go bot's Running button shows every user the device list.
+const MENU_PATHS = {
+  'menu:running': '/api/v1/models/running',
 };
 
 export default async function (query, ctx) {
@@ -46,10 +51,8 @@ export default async function (query, ctx) {
         await finish(query.id, 'Canceled');
         return;
       }
-      const result = await callBridge('/router/telegram/command', 'POST', {
-        chat_id: chatId,
-        text: pending.command,
-      });
+      // Only an admin in a private chat gets here (needsAdmin).
+      const result = await callBridgeCommand(chatId, pending.command, true);
       await api.sendMessage({ chat_id: chatId, text: result.reply || JSON.stringify(result) });
       await finish(query.id, 'Approved');
       return;
@@ -64,12 +67,18 @@ export default async function (query, ctx) {
       return;
     }
 
+    if (MENU_PATHS[query.data]) {
+      const data = await callBridge(MENU_PATHS[query.data]);
+      await api.sendMessage({ chat_id: chatId, text: JSON.stringify(data, null, 2) });
+      await finish(query.id, 'OK');
+      return;
+    }
     const command = MENU_COMMANDS[query.data];
     if (!command) {
       await finish(query.id, 'Unknown action');
       return;
     }
-    const result = await callBridge('/router/telegram/command', 'POST', { chat_id: chatId, text: command });
+    const result = await callBridgeCommand(chatId, command, adminAllowed(role, userId, chatId));
     await api.sendMessage({ chat_id: chatId, text: result.reply || JSON.stringify(result) });
     await finish(query.id, 'OK');
   } catch (error) {

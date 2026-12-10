@@ -88,6 +88,31 @@ export async function callBridge(path, method = 'GET', body = null, extraHeaders
   }
 }
 
+// callBridgeCommand runs a bot command through POST /router/telegram/command.
+// With senderAdmin false the bridge handles it as from a sender without admin
+// rights, as its own bot does: admin commands are refused and agent runs get no
+// admin privilege. The field can only lower privilege, so an admin sends none.
+export async function callBridgeCommand(chatId, text, senderAdmin) {
+  const body = { chat_id: chatId, text };
+  if (!senderAdmin) body.sender_admin = false;
+  return callBridge('/router/telegram/command', 'POST', body);
+}
+
+const SENDER_ADMIN_KEY = 'bridge_sender_admin';
+
+// bridgeLowersPrivilege reports whether the bridge honours "sender_admin":
+// false. An older bridge ignores the field and would run an agent as admin, so
+// it is asked first with the harmless /whoami (a bridge that knows the field
+// echoes it). A yes is remembered for an hour; a no is not, so an upgraded
+// bridge is seen at once.
+export async function bridgeLowersPrivilege(chatId) {
+  if (await kv.get(SENDER_ADMIN_KEY)) return true;
+  const data = await callBridgeCommand(chatId, '/whoami', false);
+  if (data?.sender_admin !== false) return false;
+  await kv.set(SENDER_ADMIN_KEY, 1, { ttl: 3600 });
+  return true;
+}
+
 export async function isDuplicateUpdate(updateID) {
   if (!updateID) {
     return false;
@@ -120,6 +145,8 @@ export async function setupBridge(rawURL, token, adminChatId = null) {
     kv.set('bridge_url', parsed.toString().replace(/\/+$/, '')),
     kv.set('bridge_token', token.trim()),
     adminChatId === null ? Promise.resolve() : kv.set('admin_chat_id', adminChatId),
+    // Another bridge may not know "sender_admin": ask it again.
+    kv.delete(SENDER_ADMIN_KEY),
   ]);
 }
 
