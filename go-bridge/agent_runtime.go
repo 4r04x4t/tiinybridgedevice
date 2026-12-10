@@ -768,9 +768,9 @@ func parseAgentChatRequest(body []byte) (agentChatRequest, error) {
 			request.input.Model = model // a real model name, not the agent selector
 		}
 	}
-	request.input.MaxTokens = int(int64FromAny(reqMap["max_tokens"]))
+	request.input.MaxTokens = intFromAnyClamped(reqMap["max_tokens"])
 	if request.input.MaxTokens <= 0 {
-		request.input.MaxTokens = int(int64FromAny(reqMap["max_completion_tokens"]))
+		request.input.MaxTokens = intFromAnyClamped(reqMap["max_completion_tokens"])
 	}
 	return request, nil
 }

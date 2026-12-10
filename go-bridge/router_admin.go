@@ -1503,7 +1503,7 @@ func (b *Bridge) lookupLiveModelMetadata(ctx context.Context, requestedModel str
 				}
 				if chosen != nil {
 					for _, k := range []string{"context_window", "context_length", "max_context_length", "max_model_len"} {
-						if v := int(int64FromAny(chosen[k])); v > 0 {
+						if v := intFromAnyClamped(chosen[k]); v > 0 {
 							prof.ContextWindow = v
 							break
 						}

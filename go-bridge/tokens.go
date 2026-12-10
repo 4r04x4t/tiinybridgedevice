@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"sort"
@@ -318,10 +319,14 @@ func (b *Bridge) recordCloudUsage(r *http.Request, input, output int64) {
 	}
 }
 
+// int64FromAny converts a decoded JSON number to int64, truncating fractions
+// toward zero. float64 values outside the int64 range saturate and NaN gives
+// 0: Go leaves those conversions implementation-defined, so they would differ
+// between amd64 and the MIPS softfloat router build.
 func int64FromAny(v any) int64 {
 	switch x := v.(type) {
 	case float64:
-		return int64(x)
+		return int64FromFloat(x)
 	case int64:
 		return x
 	case int:
@@ -329,6 +334,37 @@ func int64FromAny(v any) int64 {
 	default:
 		return 0
 	}
+}
+
+// 2^63 is exactly representable as float64; every float64 at or above it is
+// outside the int64 range.
+const float64Int64Bound = float64(1 << 63)
+
+func int64FromFloat(x float64) int64 {
+	switch {
+	case math.IsNaN(x):
+		return 0
+	case x >= float64Int64Bound:
+		return math.MaxInt64
+	case x < -float64Int64Bound:
+		return math.MinInt64
+	}
+	return int64(x)
+}
+
+// intFromAnyClamped converts a decoded JSON number to int, clamped to
+// [-math.MaxInt32, math.MaxInt32]. A plain int(...) of the int64 keeps only
+// the low 32 bits on the 32-bit router build (2^32+100 becomes 100, 2^32
+// becomes 0), so the same request would mean something else there.
+func intFromAnyClamped(v any) int {
+	n := int64FromAny(v)
+	switch {
+	case n > math.MaxInt32:
+		return math.MaxInt32
+	case n < -math.MaxInt32:
+		return -math.MaxInt32
+	}
+	return int(n)
 }
 
 // tokenValueOutsideCap reports whether a requested token count is missing,

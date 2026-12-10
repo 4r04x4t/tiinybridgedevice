@@ -395,7 +395,7 @@ func (b *Bridge) executeMCPChat(ctx context.Context, args map[string]any) map[st
 		"messages": msgs,
 		"stream":   false,
 	}
-	if mt := int(int64FromAny(args["max_tokens"])); mt > 0 {
+	if mt := intFromAnyClamped(args["max_tokens"]); mt > 0 {
 		reqMap["max_tokens"] = mt
 	}
 	if b.cfg.MaxOutputTokens > 0 || b.cfg.MaxContextChars > 0 {

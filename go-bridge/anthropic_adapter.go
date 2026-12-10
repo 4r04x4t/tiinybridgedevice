@@ -651,7 +651,7 @@ func anthropicToOpenAIRequest(reqMap map[string]any, model string) map[string]an
 	if stream, ok := reqMap["stream"].(bool); ok {
 		oai["stream"] = stream
 	}
-	if mt := int(int64FromAny(reqMap["max_tokens"])); mt > 0 {
+	if mt := intFromAnyClamped(reqMap["max_tokens"]); mt > 0 {
 		oai["max_tokens"] = mt
 	}
 	if temp, ok := reqMap["temperature"]; ok {

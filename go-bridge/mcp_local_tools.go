@@ -517,7 +517,7 @@ func runRemoteChatCompletions(ctx context.Context, client *http.Client, remoteUR
 func executeLocalMCPTool(ctx context.Context, root, name string, args map[string]any, chatFn localChatFunc, stats *TokenStats) map[string]any {
 	model, _ := args["model"].(string)
 	var system, prompt, rawInput string
-	maxTokens := int(int64FromAny(args["max_tokens"]))
+	maxTokens := intFromAnyClamped(args["max_tokens"])
 	if maxTokens <= 0 {
 		maxTokens = 1024
 	}

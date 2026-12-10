@@ -612,7 +612,7 @@ func (msg *responsesStreamMessage) close(s *responsesStream) map[string]any {
 }
 
 func (s *responsesStream) handleToolCallDelta(toolCall map[string]any) {
-	idx := int(int64FromAny(toolCall["index"]))
+	idx := intFromAnyClamped(toolCall["index"])
 	st, exists := s.toolCalls[idx]
 	if !exists {
 		st = s.openToolCall(idx, toolCall)
