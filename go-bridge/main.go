@@ -718,10 +718,23 @@ func (b *Bridge) callDevice(ctx context.Context, base *url.URL, method, path, ho
 }
 
 func (b *Bridge) callDeviceQuery(ctx context.Context, base *url.URL, method, path, rawQuery, hostHeader string, body []byte) (int, []byte, error) {
-	return b.callDeviceQueryLimited(ctx, base, method, path, rawQuery, hostHeader, body, 0)
+	return b.callDeviceQueryLimited(ctx, base, method, path, rawQuery, hostHeader, body, defaultDeviceResponseBytes)
 }
 
+// Device control-plane replies are small JSON documents. Without a cap a
+// misbehaving (or impersonated) device could fill the router's memory, and
+// without a deadline a reply that stalls after its headers would block the
+// monitor loop forever, because that loop runs on a context that never ends.
+const defaultDeviceResponseBytes = 4 * 1024 * 1024
+
+var deviceCallTimeout = 5 * time.Minute
+
 func (b *Bridge) callDeviceQueryLimited(ctx context.Context, base *url.URL, method, path, rawQuery, hostHeader string, body []byte, maxResponseBytes int64) (int, []byte, error) {
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, deviceCallTimeout)
+		defer cancel()
+	}
 	targetURL := joinUpstreamURL(base, path, rawQuery)
 	var staleToken string
 	authRefreshed := false

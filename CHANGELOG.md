@@ -70,6 +70,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added read-only router firewall check [preflight.sh](scripts/preflight.sh) (`G-BLOCK 7`) and removed Python from all scripts (`G-BLOCK 8`).
 
 ### Fixed
+- Calls to the device control plane read at most 4 MiB and time out after 5 minutes when the caller has no deadline; a device that stalled after sending its headers could block the monitor loop (failover, pinned model, idle unload) forever.
 - The proxy no longer reads whole upstream replies into memory: audio, image and file replies are streamed to the client, JSON replies above 4 MiB are passed through unchanged instead of being buffered for normalisation, and upstream error bodies are read up to 256 KiB.
 - Firmware uploads are streamed straight to the flash image file: the old code spooled the whole upload into extra temp files in `/tmp` (RAM on the router) before checking its size and never removed them. A partial or rejected image is removed, the image is removed if the flash command fails, and a second upload while a flash is running is refused with `flash_in_progress`.
 - Settings saved from the WebUI, CLI or Telegram now survive a restart: the OpenWrt init script defines every setting the bridge saves (Telegram allowed users, model and mode, DynDNS provider and domain, TLS, helper model) and forwards the kiosk token, cloud API keys and OpenWebUI credentials from `secrets.env`. A setting the init script cannot carry is reported as not saved instead of silently lost.
