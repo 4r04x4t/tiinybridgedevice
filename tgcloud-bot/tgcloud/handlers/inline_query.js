@@ -29,11 +29,14 @@ export default async function (query, ctx) {
       input_message_content: { message_text: reply },
     }]);
   } catch (error) {
+    // An inline result is posted into a chat the user picks, which may have
+    // members who are not allowed: no bridge details there, only in the log.
+    console.error(`inline query: ${error?.message || error}`);
     await answer(query.id, [{
       type: 'article',
       id: `error-${query.id}`,
       title: 'Tiiny unavailable',
-      input_message_content: { message_text: `Tiiny is offline: ${error.message}` },
+      input_message_content: { message_text: 'Tiiny is unavailable right now. Try again later.' },
     }]);
   }
 }

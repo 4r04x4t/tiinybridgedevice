@@ -1,7 +1,7 @@
 import { db, fetch, kv } from 'sdk';
 import { eq } from 'sdk/db';
 import { allowedUsers } from '../schema.js';
-import { userRole } from './utils.js';
+import { bridgeErrorMessage, userRole } from './utils.js';
 import { getBridgeConfig } from './kv_secrets.js';
 export const DEFAULT_MODEL = '';
 
@@ -30,6 +30,29 @@ export async function isUserAdmin(userId) {
   return (await getUserRole(userId)) === 'admin';
 }
 
+const MAX_ERROR_BODY_BYTES = 64 * 1024;
+const LOG_ERROR_BODY_UNITS = 2000;
+
+// readErrorBody reads at most MAX_ERROR_BODY_BYTES of an error reply: only a
+// short message is shown, so a huge upstream dump is not read in full.
+async function readErrorBody(res) {
+  const reader = res.body?.getReader?.();
+  if (!reader || typeof TextDecoder !== 'function') {
+    return (await res.text()).slice(0, MAX_ERROR_BODY_BYTES);
+  }
+  const decoder = new TextDecoder();
+  let text = '';
+  let size = 0;
+  while (size < MAX_ERROR_BODY_BYTES) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    text += decoder.decode(value, { stream: true });
+  }
+  reader.cancel().catch(() => {});
+  return text.slice(0, MAX_ERROR_BODY_BYTES);
+}
+
 export async function callBridge(path, method = 'GET', body = null, extraHeaders = {}) {
   const cfg = await getBridgeConfig();
   if (!cfg.url || !cfg.token) {
@@ -44,11 +67,20 @@ export async function callBridge(path, method = 'GET', body = null, extraHeaders
     headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(body);
   }
-  const res = await fetch(`${String(cfg.url).replace(/\/+$/, '')}${path}`, init);
-  const text = await res.text();
-  if (!res.ok) {
-    throw new Error(`Bridge HTTP ${res.status}: ${text}`);
+  let res;
+  try {
+    res = await fetch(`${String(cfg.url).replace(/\/+$/, '')}${path}`, init);
+  } catch (error) {
+    // The runtime's text can name the private tunnel address; it goes to the log only.
+    console.error(`bridge ${method} ${path}: ${error?.message || error}`);
+    throw new Error('Bridge unreachable; try again later.');
   }
+  if (!res.ok) {
+    const errorBody = await readErrorBody(res);
+    console.error(`bridge ${method} ${path}: HTTP ${res.status}: ${errorBody.slice(0, LOG_ERROR_BODY_UNITS)}`);
+    throw new Error(bridgeErrorMessage(res.status, errorBody));
+  }
+  const text = await res.text();
   try {
     return JSON.parse(text);
   } catch {

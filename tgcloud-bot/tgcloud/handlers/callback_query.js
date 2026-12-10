@@ -6,6 +6,7 @@ import {
   ADMIN_ONLY_TEXT,
   adminAllowed,
   parseApprovalCallback,
+  clipText,
   parseBridgeApprovalCallback,
 } from '../lib/utils.js';
 
@@ -84,9 +85,18 @@ function needsAdmin(data) {
     parseBridgeApprovalCallback(data) !== null;
 }
 
+// Telegram allows at most 200 characters in a callback answer.
+const CALLBACK_TEXT_UNITS = 200;
+
+// finish answers the button press. A failed answer (too late, or refused) is
+// logged and not rethrown, so the error path of the handler cannot reject.
 async function finish(callbackQueryID, text) {
-  await api.answerCallbackQuery({
-    callback_query_id: callbackQueryID,
-    text,
-  });
+  try {
+    await api.answerCallbackQuery({
+      callback_query_id: callbackQueryID,
+      text: clipText(text, CALLBACK_TEXT_UNITS),
+    });
+  } catch (error) {
+    console.error(`answerCallbackQuery: ${error?.message || error}`);
+  }
 }

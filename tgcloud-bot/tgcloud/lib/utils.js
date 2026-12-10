@@ -26,6 +26,37 @@ export function splitMessage(text, maxUnits = 4000) {
   return chunks;
 }
 
+// clipText cuts text to at most maxUnits UTF-16 units without splitting a
+// surrogate pair, and marks a cut with an ellipsis.
+export function clipText(text, maxUnits) {
+  const value = String(text ?? '');
+  if (value.length <= maxUnits) return value;
+  let out = '';
+  for (const ch of value) {
+    if (out.length + ch.length > maxUnits - 1) break;
+    out += ch;
+  }
+  return `${out}…`;
+}
+
+const BRIDGE_ERROR_DETAIL_UNITS = 150;
+
+// bridgeErrorMessage returns a short, single-line error for a failed bridge
+// call: the status plus the message of an OpenAI-shaped error body. Any other
+// body (an HTML page from a tunnel, a long upstream dump) is left out, since
+// the text is shown in chats, inline results and callback answers.
+export function bridgeErrorMessage(status, body) {
+  let detail = '';
+  try {
+    const error = JSON.parse(body)?.error;
+    detail = typeof error === 'string' ? error : String(error?.message ?? '');
+  } catch {
+    detail = '';
+  }
+  detail = clipText(detail.replace(/\s+/g, ' ').trim(), BRIDGE_ERROR_DETAIL_UNITS);
+  return detail ? `Bridge HTTP ${status}: ${detail}` : `Bridge HTTP ${status}`;
+}
+
 export function parseModelCommand(raw) {
   const command = String(raw || '').trim();
   const match = /^\/(load|unload)\s+(\S+)\s*$/.exec(command);
