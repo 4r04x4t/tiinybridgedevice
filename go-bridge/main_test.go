@@ -1982,6 +1982,15 @@ func TestUnifiedModelsQuotaRerankConfigAndHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newBridge failed: %v", err)
 	}
+	// The quota bucket is package state keyed by the client name: a bucket left
+	// by an earlier run in the same process would refuse the first request.
+	clearQuota := func() {
+		quotaMu.Lock()
+		delete(quotaBuckets, "codex")
+		quotaMu.Unlock()
+	}
+	clearQuota()
+	t.Cleanup(clearQuota)
 
 	// Unified /v1/models + security headers (P7, N6) + RPM quota (P9)
 	req1 := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
