@@ -11,6 +11,13 @@ import (
 )
 
 func executeLocalPCTool(root string, call LocalToolCall) (string, error) {
+	return executeLocalPCToolContext(context.Background(), root, call)
+}
+
+// executeLocalPCToolContext runs one read-only PC tool. ctx carries the
+// deadline of the local-mode hook, so a long grep stops when it passes; git
+// has its own 20 s cap, which fits in the margin below the hook timeout.
+func executeLocalPCToolContext(ctx context.Context, root string, call LocalToolCall) (string, error) {
 	switch call.Name {
 	case "read_file":
 		path, ok := call.Arguments["path"].(string)
@@ -27,7 +34,7 @@ func executeLocalPCTool(root string, call LocalToolCall) (string, error) {
 	case "grep":
 		path, _ := call.Arguments["path"].(string)
 		pattern, _ := call.Arguments["pattern"].(string)
-		return grepProjectBounded(context.Background(), root, path, pattern)
+		return grepProjectBounded(ctx, root, path, pattern)
 	case "git_diff":
 		return executeLocalGitDiff(root, call.Arguments)
 	case "git_log":

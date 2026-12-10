@@ -36,7 +36,7 @@ The hook and these commands look for `.tiiny/local-mode` in the current director
 
 ## Failure and privacy
 
-`TIINY_LOCAL_ON_FAIL` is `block` by default. Set it to `cloud` to emit no block and let the original Claude flow continue. The hook requires `TIINY_API_KEY`; that token is read only from the environment. Session memory is bounded to 20 sessions, 24 messages, and 128 KiB per session.
+`TIINY_LOCAL_ON_FAIL` is `block` by default. Set it to `cloud` to emit no block and let the original Claude flow continue. The installed hook has a 300 s timeout; the hook gives up after 270 s in all (bridge turns and PC tools together) and then applies this policy, so Claude Code never kills it before it has decided. The hook requires `TIINY_API_KEY`; that token is read only from the environment. Session memory is bounded to 20 sessions, 24 messages, and 128 KiB per session.
 
 Local mode has no Claude tool loop, may be slower, and has less reliable tool use and smaller effective context than cloud models. Local prompts and tool results stay off cloud providers, but the local model and bridge see their contents. Markdown rendering by the outer client is not guaranteed.
 

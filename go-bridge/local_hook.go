@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,9 +17,19 @@ import (
 	"time"
 )
 
-const localHookTimeout = 300 * time.Second
+// localHookTimeoutSeconds is the timeout written into the installed Claude Code
+// hooks; localHookTimeout also bounds one bridge request of the local loop.
+const (
+	localHookTimeoutSeconds = 300
+	localHookTimeout        = localHookTimeoutSeconds * time.Second
+)
 
 var localModeNow = time.Now
+
+// localHookDeadline bounds the whole hook run. It stays 30 s below the hook
+// timeout, so the hook still writes its block (or cloud) decision before
+// Claude Code kills it.
+var localHookDeadline = localHookTimeout - 30*time.Second
 
 type localHookInput struct {
 	Prompt        string `json:"prompt"`
@@ -74,7 +86,9 @@ func runLocalHookCommand(baseURL string, input io.Reader, output io.Writer) int 
 	if sessionID == "" {
 		sessionID = strconv.FormatInt(time.Now().UnixNano(), 10)
 	}
-	answer, err := runLocalAgentLoop(baseURL, token, root, sessionID, hook.Prompt)
+	ctx, cancel := context.WithTimeout(context.Background(), localHookDeadline)
+	defer cancel()
+	answer, err := runLocalAgentLoop(ctx, baseURL, token, root, sessionID, hook.Prompt)
 	if err != nil {
 		return handleLocalHookFailure(output, err)
 	}
@@ -135,12 +149,15 @@ func localModeEnabled(root string) (bool, time.Time, error) {
 	return state.Enabled, state.ExpiresAt, nil
 }
 
-func runLocalAgentLoop(baseURL, token, root, sessionID, prompt string) (string, error) {
-	result, err := runLocalAgentTask(baseURL, token, root, sessionID, prompt)
+func runLocalAgentLoop(ctx context.Context, baseURL, token, root, sessionID, prompt string) (string, error) {
+	result, err := runLocalAgentTask(ctx, baseURL, token, root, sessionID, prompt)
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		err = fmt.Errorf("no local answer within %s, so the hook stopped before the %d s hook timeout", localHookDeadline, localHookTimeoutSeconds)
+	}
 	return result.Answer, err
 }
 
-func runLocalAgentTask(baseURL, token, root, sessionID, prompt string) (localAgentResult, error) {
+func runLocalAgentTask(ctx context.Context, baseURL, token, root, sessionID, prompt string) (localAgentResult, error) {
 	request := map[string]any{
 		"prompt": prompt,
 		"model":  os.Getenv("TIINY_LOCAL_MODEL"),
@@ -148,7 +165,7 @@ func runLocalAgentTask(baseURL, token, root, sessionID, prompt string) (localAge
 	}
 	client := &http.Client{Timeout: localHookTimeout}
 	for step := 0; step < 8; step++ {
-		response, err := postLocalSession(client, baseURL, token, sessionID, request)
+		response, err := postLocalSession(ctx, client, baseURL, token, sessionID, request)
 		if err != nil {
 			return localAgentResult{}, err
 		}
@@ -160,7 +177,10 @@ func runLocalAgentTask(baseURL, token, root, sessionID, prompt string) (localAge
 		}
 		results := make([]LocalToolResult, 0, len(response.ToolCalls))
 		for _, call := range response.ToolCalls {
-			content, toolErr := executeLocalPCTool(root, call)
+			if err := ctx.Err(); err != nil {
+				return localAgentResult{}, err
+			}
+			content, toolErr := executeLocalPCToolContext(ctx, root, call)
 			if toolErr != nil {
 				content = "error: " + toolErr.Error()
 			}
@@ -171,10 +191,10 @@ func runLocalAgentTask(baseURL, token, root, sessionID, prompt string) (localAge
 	return localAgentResult{}, fmt.Errorf("local agent exceeded its bounded 8-step tool loop")
 }
 
-func postLocalSession(client *http.Client, baseURL, token, sessionID string, payload any) (localSessionResponse, error) {
+func postLocalSession(ctx context.Context, client *http.Client, baseURL, token, sessionID string, payload any) (localSessionResponse, error) {
 	raw, _ := json.Marshal(payload)
 	endpoint := strings.TrimRight(baseURL, "/") + "/router/local-session/" + url.PathEscape(sessionID)
-	request, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(raw))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
 	if err != nil {
 		return localSessionResponse{}, err
 	}
@@ -410,7 +430,7 @@ func mergeClaudeHooks(existing any, commands map[string]string) (map[string]any,
 			continue
 		}
 		hooks[event] = append(entries, map[string]any{"hooks": []any{map[string]any{
-			"type": "command", "command": command, "timeout": 300, "onFailure": "block",
+			"type": "command", "command": command, "timeout": localHookTimeoutSeconds, "onFailure": "block",
 		}}})
 	}
 	return hooks, nil

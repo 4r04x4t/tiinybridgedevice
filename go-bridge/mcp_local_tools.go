@@ -665,7 +665,7 @@ func executeLocalAgentTaskMCP(ctx context.Context, client *http.Client, remoteUR
 		prompt += "\nFocus paths: " + strings.Join(paths, ", ")
 	}
 	prompt += "\nUse PC read-only tools only. Return a compact result and any proposed unified diff; do not claim files were edited."
-	result, err := runLocalAgentTask(remoteURL, bridgeToken, root, randID("local_task"), prompt)
+	result, err := runLocalAgentTask(ctx, remoteURL, bridgeToken, root, randID("local_task"), prompt)
 	if err != nil {
 		return mcpTextResult("Local agent task error: "+err.Error(), true)
 	}
@@ -682,7 +682,6 @@ func executeLocalAgentTaskMCP(ctx context.Context, client *http.Client, remoteUR
 		"local_tokens":                 localTokens,
 		"estimated_cloud_tokens_saved": localTokens,
 	}, "", "  ")
-	_ = ctx
 	_ = client
 	return mcpTextResult(string(out), false)
 }
