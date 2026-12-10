@@ -82,7 +82,7 @@ Authentication classes (decided in `go-bridge/main.go` and `go-bridge/http_dispa
 | `/router/hf/import`, `/router/hf/import/{toolkits,inspect,status,jobs,config,events,residuals}` | admin | no | Aliases of the native importer |
 | `/router/hf/ollama/{status,models,pull,delete,chat,pull-url,sharded}` | admin | `status`, `models` | GGUF models on the device's Ollama backend (`pull-url` answers `501`) |
 | `/router/models/library`, `/router/modeltest*` | admin | `/router/models/library` | Model library; model test runs, events and reports |
-| `/router/presets`, `/router/webhooks`, `/router/pipelines`, `/router/research*` | admin | no | Prompt presets (saved across restarts, see docs/CONFIGURATION.md), outgoing webhooks, pipelines, research jobs |
+| `/router/presets`, `/router/webhooks`, `/router/pipelines`, `/router/research*` | admin | no | Prompt presets and outgoing webhooks (both saved across restarts, see docs/CONFIGURATION.md), pipelines, research jobs |
 | `/router/agents*` | admin | no | Agent definitions, `<name>/run`, `jobs`, `runs`, `pattern`, `tiiny-native` |
 | `/router/local-session/<id>` | admin | no | Bounded sessions of the local-mode hook |
 

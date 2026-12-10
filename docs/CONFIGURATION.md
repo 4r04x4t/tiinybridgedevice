@@ -106,3 +106,4 @@ Some admin-defined stores are kept in the private state directory `/etc/tiiny-br
 | File | Route | Cap | Load rules |
 |---|---|---:|---|
 | `presets.json` | `/router/presets` | 32 presets, 32 KiB each | Name must be non-empty after trimming; a duplicate name keeps the first entry. A saved file replaces the built-in presets, so a deleted built-in stays deleted. |
+| `webhooks.json` | `/router/webhooks` | 16 webhooks, 16 KiB each | URL must pass the same http/https and SSRF checks as the API under the running `--allow-private-urls` setting; a missing id gets a new one; a duplicate id keeps the first entry. The file holds the full URLs (including any credentials in them), which is why it is `0600`; log lines name only the entry index and reason. |

@@ -23,12 +23,16 @@ import (
 const (
 	automationStateVersion = 1
 	presetsStateFile       = "presets.json"
+	webhooksStateFile      = "webhooks.json"
 
-	maxPresets     = 32
-	maxPresetBytes = 32 * 1024 // request body cap of POST /router/presets
+	maxPresets      = 32
+	maxPresetBytes  = 32 * 1024 // request body cap of POST /router/presets
+	maxWebhooks     = 16
+	maxWebhookBytes = 16 * 1024 // request body cap of POST /router/webhooks
 
 	// A file never holds more than the cap of entries at their body cap.
-	maxPresetsFileBytes = maxPresets*maxPresetBytes + 1024
+	maxPresetsFileBytes  = maxPresets*maxPresetBytes + 1024
+	maxWebhooksFileBytes = maxWebhooks*maxWebhookBytes + 1024
 
 	// maxLoggedDrops bounds the per-entry log lines of one load; the rest
 	// are counted in one summary line.
@@ -39,6 +43,7 @@ var (
 	errAutomationStateTooLarge = errors.New("the saved form would exceed its size cap")
 	errAutomationNoChange      = errors.New("nothing changed")
 	errPresetLimit             = errors.New("preset limit reached")
+	errWebhookLimit            = errors.New("webhook limit reached")
 
 	// automationSaveMu keeps file writes in the same order as the changes.
 	automationSaveMu sync.Mutex
@@ -181,6 +186,7 @@ func (d *loadDrops) finish(kept int) {
 // at start, before the server accepts requests.
 func (b *Bridge) loadAutomationState() {
 	loadPresetState()
+	b.loadWebhookState()
 }
 
 func loadPresetState() {
@@ -224,4 +230,52 @@ func validSavedPreset(raw json.RawMessage, loaded map[string]PromptPreset) (Prom
 		return preset, "over the preset cap"
 	}
 	return preset, ""
+}
+
+// loadWebhookState restores the saved webhooks. URLs may carry credentials,
+// so log lines name only the entry index and the reason.
+func (b *Bridge) loadWebhookState() {
+	entries, ok := readAutomationState("webhooks", webhooksStateFile, maxWebhooksFileBytes)
+	if !ok {
+		return
+	}
+	drops := loadDrops{area: "webhooks"}
+	loaded := make(map[string]WebhookSub, maxWebhooks)
+	for i, raw := range entries {
+		sub, reason := b.validSavedWebhook(raw, loaded)
+		if reason != "" {
+			drops.drop(i, reason)
+			continue
+		}
+		loaded[sub.ID] = sub
+	}
+	webhooksMu.Lock()
+	webhookStore = loaded
+	webhooksMu.Unlock()
+	drops.finish(len(loaded))
+}
+
+// validSavedWebhook applies the rules of POST /router/webhooks, including the
+// SSRF policy of the running configuration, to one entry.
+func (b *Bridge) validSavedWebhook(raw json.RawMessage, loaded map[string]WebhookSub) (WebhookSub, string) {
+	var sub WebhookSub
+	if len(raw) > maxWebhookBytes {
+		return sub, "larger than the API body cap"
+	}
+	if err := json.Unmarshal(raw, &sub); err != nil || sub.URL == "" {
+		return sub, "no valid webhook url"
+	}
+	if _, err := validatePublicFetchURL(sub.URL, b.cfg.AllowPrivateURLs); err != nil {
+		return sub, "url refused by the SSRF policy or not http/https"
+	}
+	if sub.ID == "" {
+		sub.ID = randID("wh")
+	}
+	if _, dup := loaded[sub.ID]; dup {
+		return sub, "duplicate webhook id"
+	}
+	if len(loaded) >= maxWebhooks {
+		return sub, "over the webhook cap"
+	}
+	return sub, ""
 }

@@ -116,7 +116,7 @@ func (b *Bridge) handleRouterWebhooks(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"webhooks": out})
 	case http.MethodPost:
 		var req WebhookSub
-		if err := json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&req); err != nil || req.URL == "" {
+		if err := json.NewDecoder(io.LimitReader(r.Body, maxWebhookBytes)).Decode(&req); err != nil || req.URL == "" {
 			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "webhook_url_required", "webhook url is required")
 			return
 		}
@@ -127,25 +127,40 @@ func (b *Bridge) handleRouterWebhooks(w http.ResponseWriter, r *http.Request) {
 		if req.ID == "" {
 			req.ID = randID("wh")
 		}
-		webhooksMu.Lock()
-		if len(webhookStore) >= 16 {
-			webhooksMu.Unlock()
-			writeOpenAIError(w, http.StatusInsufficientStorage, "invalid_request_error", "webhook_limit", "webhook limit (16) reached")
+		err := commitAutomationChange(&webhooksMu, &webhookStore, webhooksStateFile, maxWebhookBytes, func(store map[string]WebhookSub) error {
+			if len(store) >= maxWebhooks {
+				return errWebhookLimit
+			}
+			store[req.ID] = req
+			return nil
+		})
+		if err != nil {
+			writeWebhookSaveError(w, err)
 			return
 		}
-		webhookStore[req.ID] = req
-		webhooksMu.Unlock()
 		recordAudit(r, "webhook_add", "ok", req.ID)
 		writeJSON(w, http.StatusOK, req)
 	case http.MethodDelete:
 		id := strings.TrimSpace(r.URL.Query().Get("id"))
-		webhooksMu.Lock()
-		delete(webhookStore, id)
-		webhooksMu.Unlock()
+		_ = commitAutomationChange(&webhooksMu, &webhookStore, webhooksStateFile, maxWebhookBytes, func(store map[string]WebhookSub) error {
+			if _, ok := store[id]; !ok {
+				return errAutomationNoChange
+			}
+			delete(store, id)
+			return nil
+		})
 		writeJSON(w, http.StatusOK, map[string]any{"deleted": id})
 	default:
 		writeMethodNotAllowed(w, "GET, POST, DELETE")
 	}
+}
+
+func writeWebhookSaveError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errWebhookLimit) {
+		writeOpenAIError(w, http.StatusInsufficientStorage, "invalid_request_error", "webhook_limit", "webhook limit (16) reached")
+		return
+	}
+	writeOpenAIError(w, http.StatusInsufficientStorage, "invalid_request_error", "webhook_storage_full", "webhook is too large to be saved")
 }
 
 func (b *Bridge) fireWebhookEvent(event string, payload map[string]any) {
