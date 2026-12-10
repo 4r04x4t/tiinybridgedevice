@@ -175,6 +175,7 @@
   "webui.header.token_placeholder": "Bridge token (nem kötelező)",
   "webui.heading.running_models": "Futó modellek",
   "webui.heading.token_usage": "Tokenhasználat (/stats)",
+  "webui.kiosk.enter_token": "A nézet betöltéséhez írd be fent a kioszk tokent, majd nyomd meg a Token mentése gombot.",
   "webui.kiosk.token_label": "Kioszk token",
   "webui.kiosk.token_placeholder": "Kioszk token (csak olvasás)",
   "webui.label.benchmark_baseline": "Viszonyítási futás azonosítója",

@@ -101,6 +101,7 @@
     <button class="tab" data-i18n="webui.tab.firmware" data-action="showTab" data-arg="firmware">Router & Firmware Restore</button>
     <button class="tab" data-i18n="webui.tab.features" data-action="showTab" data-arg="features">All Features &amp; API</button>
   </nav>
+  <p id="kioskPrompt" role="status" hidden data-i18n="webui.kiosk.enter_token" style="margin:18px 20px;font-size:14px">Enter the kiosk token above and press Save Token to load this view.</p>
   <div id="authBanner" style="display:none;background:#7f1d1d;color:#fecaca;padding:10px 20px;font-size:13px;border-bottom:1px solid #ef4444">
     <b>Tiiny Token is MISSING (401 on Models/Vault/Chat).</b> Go to <a href="#" data-action="openAuthTab" style="color:#fff;text-decoration:underline">Auth &amp; Token</a> and log in once (enable "Save auto-login to router boot").
   </div>
@@ -860,7 +861,24 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const token = tokenEl.value.trim();
       if (kioskMode) kioskToken = token;
       try { tokenStore().setItem(TOKEN_KEY, token); } catch (err) { /* used for this page view only */ }
+      loadPage();
+    }
+    // Until a kiosk token is stored the kiosk view sends no protected request: each one would
+    // be an authentication failure, and repeated failures get the address throttled.
+    function kioskLocked() {
+      return kioskMode && !kioskToken;
+    }
+    function showKioskPrompt() {
+      const locked = kioskLocked();
+      document.getElementById('kioskPrompt').hidden = !locked;
+      document.querySelector('.tabs').hidden = locked;
+      document.querySelector('main').hidden = locked;
+    }
+    // Runs when the page opens and again after a token was saved.
+    function loadPage() {
+      showKioskPrompt();
       refreshAll();
+      if (!kioskLocked()) loadHFOllamaModels();
     }
     // In kiosk mode only the saved kiosk token counts, not whatever a password manager
     // may have filled into the field.
@@ -909,11 +927,12 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     });
 
     function showTab(id, btn) {
-      if (id === 'agents') { loadAgentsTab(); }
       document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
       document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
       document.getElementById(id).classList.add('active');
       btn.classList.add('active');
+      if (kioskLocked()) return;
+      if (id === 'agents') loadAgentsTab();
       if (id === 'firmware') { loadRouterInfo(); loadSettings(); }
       if (id === 'models') loadModels();
       if (id === 'network') { listVaultFiles(); loadRouterWifi(); loadVPN(); loadDynDNS(); }
@@ -1167,6 +1186,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       renderMeters();
     }
     async function runRefresh() {
+      if (kioskLocked()) return;
       if (!kioskMode) api('/router/time', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({unix: Math.floor(Date.now()/1000)}) });
       await Promise.allSettled([loadRoutes(), refreshHealth(), refreshStats(), refreshDevice(), refreshNpu(), refreshRouterMemory(), loadLogs()]);
     }
@@ -1190,7 +1210,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     const KIOSK_REFRESH_MS = 30000;
     let kioskTimer = 0;
     function kioskTick() {
-      if (document.hidden || refreshInFlight) return;
+      if (document.hidden || refreshInFlight || kioskLocked()) return;
       refreshAll();
     }
     function scheduleKioskRefresh() {
@@ -1339,6 +1359,8 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       if (pending && confirmed) applyClientRoute(pending.client, 'cloud', pending.duration);
     });
     async function generateClientConfig(resetAuto) {
+      // The generator is a POST route; the kiosk view sends only GET and HEAD.
+      if (kioskMode) return;
       const client = document.getElementById('cfgClient')?.value || 'codex';
       const model = document.getElementById('cfgModel')?.value || '';
       const payload = { client, model };
@@ -2620,8 +2642,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     document.getElementById('cfgClient').addEventListener('change', () => generateClientConfig());
     document.getElementById('cfgModel').addEventListener('change', () => generateClientConfig(true));
     renderFeatures();
-    refreshAll();
-    loadHFOllamaModels();
+    loadPage();
     if (kioskMode) {
       document.addEventListener('visibilitychange', () => { kioskTick(); scheduleKioskRefresh(); });
       scheduleKioskRefresh();

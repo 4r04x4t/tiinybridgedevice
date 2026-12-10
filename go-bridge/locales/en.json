@@ -254,6 +254,7 @@
   "webui.heading.token_usage": "Token Usage (/stats)",
   "webui.heading.vault_content_explorer_file_manager": "Vault Content Explorer & File Manager (/manage/vault/*)",
   "webui.heading.wireguard_server_tailscale": "WireGuard Server & Tailscale (/router/vpn)",
+  "webui.kiosk.enter_token": "Enter the kiosk token above and press Save Token to load this view.",
   "webui.kiosk.token_label": "Kiosk token",
   "webui.kiosk.token_placeholder": "Kiosk token (read-only)",
   "webui.label.benchmark_baseline": "Baseline run ID",

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -46,5 +47,51 @@ func TestWebUIRoutingPanelShowsDefaultClients(t *testing.T) {
 	load := webuiFunction(t, page, "loadRoutes")
 	if !strings.Contains(load, "routes.forEach(route => list.appendChild(createRouteRow(route)));") {
 		t.Errorf("loadRoutes does not render every returned route:\n%s", load)
+	}
+}
+
+// Until a kiosk token is stored, the kiosk view sends no protected request:
+// each one would be an authentication failure and the address would be
+// throttled. It shows a prompt instead. The client configuration generator
+// uses POST, so the kiosk view never calls it.
+func TestWebUIKioskViewWaitsForItsToken(t *testing.T) {
+	page := servedWebUI(t)
+	if !strings.Contains(webuiFunction(t, page, "kioskLocked"), "return kioskMode && !kioskToken;") {
+		t.Error("kioskLocked() does not depend on the stored kiosk token")
+	}
+	for name, guard := range map[string]string{
+		"runRefresh":           "if (kioskLocked()) return;",
+		"showTab":              "if (kioskLocked()) return;",
+		"kioskTick":            "kioskLocked()",
+		"loadPage":             "if (!kioskLocked()) loadHFOllamaModels();",
+		"generateClientConfig": "if (kioskMode) return;",
+	} {
+		body := webuiFunction(t, page, name)
+		at := strings.Index(body, guard)
+		if at < 0 {
+			t.Errorf("%s lacks the kiosk guard %q", name, guard)
+			continue
+		}
+		for _, call := range []string{"api(", "Promise.allSettled(", "refreshAll()", "loadModels()"} {
+			if first := strings.Index(body, call); first >= 0 && first < at && name != "loadPage" {
+				t.Errorf("%s reaches %s before the kiosk guard", name, call)
+			}
+		}
+	}
+	prompt := regexp.MustCompile(`<p id="kioskPrompt"[^>]*>`).FindString(page)
+	if !strings.Contains(prompt, " hidden") || !strings.Contains(prompt, `data-i18n="webui.kiosk.enter_token"`) {
+		t.Errorf("the kiosk token prompt is missing, untranslated or shown by default: %q", prompt)
+	}
+	show := webuiFunction(t, page, "showKioskPrompt")
+	for _, marker := range []string{"document.getElementById('kioskPrompt').hidden = !locked;", "document.querySelector('main').hidden = locked;"} {
+		if !strings.Contains(show, marker) {
+			t.Errorf("showKioskPrompt lacks %q", marker)
+		}
+	}
+	if !strings.Contains(webuiFunction(t, page, "saveToken"), "loadPage();") {
+		t.Error("saving the token does not load the page")
+	}
+	if strings.Contains(page, "\n    refreshAll();\n    loadHFOllamaModels();\n") {
+		t.Error("the page still loads protected panels unconditionally at start")
 	}
 }
