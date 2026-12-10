@@ -134,15 +134,138 @@ func mergeCodexConfigFile(path, snippet string) error {
 		return err
 	}
 	existing, err := os.ReadFile(path)
-	if err == nil {
-		_ = os.WriteFile(path+".bak", existing, 0600)
-		if strings.Contains(string(existing), "[profiles.tiiny]") {
-			return nil
-		}
-		merged := strings.TrimRight(string(existing), "\n") + "\n\n" + snippet
-		return os.WriteFile(path, []byte(merged), 0600)
+	if os.IsNotExist(err) {
+		return os.WriteFile(path, []byte(snippet), 0600)
 	}
-	return os.WriteFile(path, []byte(snippet), 0600)
+	if err != nil {
+		return err
+	}
+	// The backup comes first: without it the config is not touched.
+	if err := os.WriteFile(path+".bak", existing, 0600); err != nil {
+		return fmt.Errorf("write backup %s.bak: %w", path, err)
+	}
+	if strings.Contains(string(existing), "[profiles.tiiny]") {
+		return nil
+	}
+	return os.WriteFile(path, []byte(mergeCodexConfig(string(existing), snippet)), 0600)
+}
+
+// mergeCodexConfig adds the generated snippet to an existing config.toml.
+// Tables are appended. Top-level keys of the snippet (mode "default") must
+// not be appended: after the file's last table TOML reads them as keys of
+// that table. They replace the same keys in the file's top-level part.
+func mergeCodexConfig(existing, snippet string) string {
+	newTop, newTables := splitTOMLTopLevel(snippet)
+	replaced := map[string]bool{}
+	for _, statement := range newTop {
+		if statement.key != "" {
+			replaced[statement.key] = true
+		}
+	}
+	if len(replaced) == 0 {
+		return strings.TrimRight(existing, "\n") + "\n\n" + snippet
+	}
+	oldTop, oldTables := splitTOMLTopLevel(existing)
+	var top strings.Builder
+	for _, statement := range oldTop {
+		if !replaced[statement.key] {
+			top.WriteString(statement.text)
+		}
+	}
+	for _, statement := range newTop {
+		top.WriteString(statement.text)
+	}
+	parts := []string{}
+	for _, part := range []string{top.String(), oldTables, newTables} {
+		if part = strings.Trim(part, "\n"); part != "" {
+			parts = append(parts, part)
+		}
+	}
+	return strings.Join(parts, "\n\n") + "\n"
+}
+
+// tomlStatement is one item of a TOML document's top-level part: a
+// key/value pair with all its lines, a comment or a blank line.
+type tomlStatement struct {
+	text string // with line breaks
+	key  string // text before "=", empty for comments and blank lines
+}
+
+// splitTOMLTopLevel separates the statements before the first table header
+// from the rest of the document. A "[" that opens a multi-line array or
+// sits inside a string is not a table header.
+func splitTOMLTopLevel(doc string) (top []tomlStatement, tables string) {
+	offset, multi, depth := 0, "", 0
+	var current *tomlStatement
+	for offset < len(doc) {
+		line := doc[offset:]
+		if end := strings.IndexByte(line, '\n'); end >= 0 {
+			line = line[:end+1]
+		}
+		if current == nil {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "[") {
+				return top, doc[offset:]
+			}
+			top = append(top, tomlStatement{})
+			current = &top[len(top)-1]
+			if name, _, isPair := strings.Cut(trimmed, "="); isPair && !strings.HasPrefix(trimmed, "#") {
+				current.key = strings.TrimSpace(name)
+			}
+		}
+		current.text += line
+		offset += len(line)
+		if multi, depth = scanTOMLLine(line, multi, depth); multi == "" && depth <= 0 {
+			current, depth = nil, 0
+		}
+	}
+	return top, ""
+}
+
+// scanTOMLLine follows strings, comments and brackets through one line. It
+// returns the delimiter of a multi-line string that is still open, and how
+// many "[" are still open.
+func scanTOMLLine(line, multi string, depth int) (string, int) {
+	for i := 0; i < len(line); i++ {
+		rest := line[i:]
+		switch {
+		case multi != "":
+			if strings.HasPrefix(rest, multi) {
+				multi, i = "", i+2
+			} else if rest[0] == '\\' && multi == `"""` {
+				i++
+			}
+		case strings.HasPrefix(rest, `"""`), strings.HasPrefix(rest, `'''`):
+			multi, i = rest[:3], i+2
+		case rest[0] == '"':
+			i += tomlBasicStringEnd(rest)
+		case rest[0] == '\'':
+			if end := strings.IndexByte(rest[1:], '\''); end >= 0 {
+				i += end + 1
+			}
+		case rest[0] == '#':
+			return multi, depth
+		case rest[0] == '[':
+			depth++
+		case rest[0] == ']':
+			depth--
+		}
+	}
+	return multi, depth
+}
+
+// tomlBasicStringEnd returns the index of the quote that closes the basic
+// string starting at s[0], or the last index of s when it is not closed.
+func tomlBasicStringEnd(s string) int {
+	for i := 1; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			i++
+		case '"':
+			return i
+		}
+	}
+	return len(s) - 1
 }
 
 func printCLIHelp() {

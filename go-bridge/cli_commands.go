@@ -298,11 +298,13 @@ func runCLICodexSetup(do cliRequestFunc, args []string) (cliResult, int) {
 			configPath = filepath.Join(home, ".codex", "config.toml")
 		}
 	}
+	// -1 means "not a usage error": the caller then prints the message or the
+	// error. Any other value makes it print the usage text and nothing else.
 	if err := mergeCodexConfigFile(configPath, string(result.raw)); err != nil {
-		return cliResult{code: http.StatusInternalServerError, err: err}, 1
+		return cliResult{code: http.StatusInternalServerError, err: fmt.Errorf("write Codex config %s: %w", configPath, err)}, -1
 	}
 	return cliResult{
 		code: http.StatusOK,
 		raw:  []byte(fmt.Sprintf("Merged Codex %s config into %s (backup: %s.bak)\n", mode, configPath, configPath)),
-	}, 0
+	}, -1
 }

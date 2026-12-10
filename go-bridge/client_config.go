@@ -258,8 +258,39 @@ func writeCodexDefaults(sb *strings.Builder, p *clientConfigRequest) {
 	writeTOMLStringIfSet(sb, "sandbox_mode", p.SandboxMode)
 }
 
+// tomlKey writes s as a TOML key: as it is when it is a bare key, otherwise
+// as a quoted key. Unquoted, a provider id with a dot would name a nested
+// table, and one with "]" and a line break could add tables of its own to
+// the user's Codex config.
+func tomlKey(s string) string {
+	bare := s != ""
+	for _, r := range s {
+		bare = bare && (r == '_' || r == '-' || (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z'))
+	}
+	if bare {
+		return s
+	}
+	var sb strings.Builder
+	sb.WriteByte('"')
+	for _, r := range s {
+		switch {
+		case r == '"' || r == '\\':
+			sb.WriteByte('\\')
+			sb.WriteRune(r)
+		case r == '\n':
+			sb.WriteString(`\n`)
+		case r < 0x20 || r == 0x7f:
+			fmt.Fprintf(&sb, `\u%04X`, r)
+		default:
+			sb.WriteRune(r)
+		}
+	}
+	sb.WriteByte('"')
+	return sb.String()
+}
+
 func writeCodexProvider(sb *strings.Builder, p *clientConfigRequest) {
-	fmt.Fprintf(sb, "\n[model_providers.%s]\n", p.ProviderID)
+	fmt.Fprintf(sb, "\n[model_providers.%s]\n", tomlKey(p.ProviderID))
 	fmt.Fprintf(sb, "base_url = %q\n", p.openAIBase())
 	writeTOMLStringIfSet(sb, "env_key", p.EnvKey)
 	fmt.Fprintf(sb, "name = %q\n", p.ProviderName)
