@@ -54,7 +54,7 @@ The PC runner lets an MCP client or an agent on the bridge run a few fixed comma
 | `allow_from` | `--allow-from` (comma-separated) | Caller IPs allowed to connect: normally the router's LAN IP. Required unless `listen` is a loopback address, which then accepts only loopback callers. |
 | `token_file` | `--token-file` | File with the token, readable only by its owner. Without it, `TIINY_RUNNER_TOKEN` is used. |
 | `dir` | none | The directory every command runs in. Symlinks are resolved at start; it must exist and must not be `/`, `$HOME` or a parent of `$HOME`. |
-| `env_allow` | none | Names of the runner's environment variables copied to the commands. Nothing else is passed. |
+| `env_allow` | none | Names of the runner's environment variables copied to the commands. Nothing else is passed. `TIINY_RUNNER_TOKEN` is refused, so a command never sees the runner token. |
 | `commands` | none | 1 to 16 commands. `id` matches `^[a-z][a-z0-9_]{0,23}$`; `argv` holds 1 to 32 elements of at most 512 bytes; `timeout_sec` is 1 to 600 (default 60); `safe` (default false) skips the approval. |
 | none | `--config` | The config file, default `~/.config/tiiny-bridge/runner.json`. It must not be group- or world-writable and at most 16 KiB. Unknown fields are refused. |
 | none | `--approve` | `tty` (default), `deny` or `bridge`; see [Approval modes](#approval-modes). |

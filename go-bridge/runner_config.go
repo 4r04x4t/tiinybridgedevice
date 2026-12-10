@@ -232,6 +232,10 @@ func checkRunnerEnvAllow(cfg runnerConfig, setup *runnerSetup) error {
 		if !runnerEnvNamePattern.MatchString(name) {
 			return fmt.Errorf("env_allow entry %q is not a variable name", name)
 		}
+		if name == runnerTokenEnv {
+			// A command (go test runs repository code) must never see the token.
+			return fmt.Errorf("env_allow must not name %s", runnerTokenEnv)
+		}
 	}
 	setup.envAllow = append([]string(nil), cfg.EnvAllow...)
 	return nil
