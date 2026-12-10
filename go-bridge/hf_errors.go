@@ -1,9 +1,14 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"strings"
 )
 
 // hf.co/ models are served by the Tiiny's OpenWebUI backend (its Ollama),
@@ -72,4 +77,82 @@ func writeHFSendError(w http.ResponseWriter, err error) bool {
 		problem.writeOpenAI(w)
 	}
 	return ok
+}
+
+// hfUpstreamProblem maps an error reply of the OpenWebUI backend for an
+// hf.co/ model to a clear problem: a model that was never pulled, or a GGUF
+// without a tool template that was sent tools. It reports false for any
+// other reply, which keeps its own status and text.
+func hfUpstreamProblem(model string, status int, raw []byte) (hfProblem, bool) {
+	detail := upstreamErrorDetail(raw)
+	lower := strings.ToLower(detail)
+	switch {
+	case strings.Contains(lower, "does not support tools"):
+		return hfProblem{http.StatusBadRequest, "invalid_request_error", "model_no_tools", fmt.Sprintf(
+			"Model %q does not support tool calling (its GGUF has no tool template), but the request sent tools. "+
+				"Send the request without tools, or pick a model that supports them. OpenWebUI said: %s", model, detail)}, true
+	case status < http.StatusInternalServerError && strings.Contains(lower, "not found") && strings.Contains(lower, "model"):
+		return hfProblem{http.StatusNotFound, "invalid_request_error", "model_not_found", fmt.Sprintf(
+			"Model %q is not pulled on the Tiiny's Ollama. Pull it first with: tiiny-bridge --cli hf-pull %s, "+
+				"or POST /router/hf/ollama/pull with {\"model\":%q}. OpenWebUI said: %s", model, model, model, detail)}, true
+	}
+	return hfProblem{}, false
+}
+
+// upstreamErrorDetail extracts the message of an upstream error body in the
+// OpenWebUI ({"detail"}), Ollama ({"error"}) or OpenAI ({"error":{"message"}})
+// shape, or returns the body itself, cut to a readable length.
+func upstreamErrorDetail(raw []byte) string {
+	var body struct {
+		Detail  any `json:"detail"`
+		Error   any `json:"error"`
+		Message any `json:"message"`
+	}
+	if json.Unmarshal(raw, &body) == nil {
+		for _, value := range []any{body.Detail, body.Error, body.Message} {
+			if text := errorValueText(value); text != "" {
+				return text
+			}
+		}
+	}
+	return truncateForRecord(strings.TrimSpace(string(raw)), 300)
+}
+
+func errorValueText(value any) string {
+	switch v := value.(type) {
+	case string:
+		return truncateForRecord(strings.TrimSpace(v), 300)
+	case map[string]any:
+		return errorValueText(v["message"])
+	}
+	return ""
+}
+
+// writeHFProxyError answers an hf.co/ error reply that hfUpstreamProblem
+// knows in the OpenAI shape. Any other reply is left for the normal error
+// path, with its body put back unread.
+func (b *Bridge) writeHFProxyError(w http.ResponseWriter, pipeline *proxyPipeline) bool {
+	resp := pipeline.response
+	if pipeline.authKind != "openwebui" || resp.StatusCode < http.StatusBadRequest {
+		return false
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxProxyErrorResponseBytes))
+	_ = resp.Body.Close()
+	resp.Body = io.NopCloser(bytes.NewReader(raw))
+	problem, ok := hfUpstreamProblem(pipeline.localModel, resp.StatusCode, raw)
+	if !ok {
+		return false
+	}
+	b.tokens.RecordUpstreamError()
+	problem.writeOpenAI(w)
+	return true
+}
+
+// openWebUITransportError marks a send to the OpenWebUI backend that found
+// nothing listening as unavailable; other errors are returned unchanged.
+func openWebUITransportError(authKind string, err error) error {
+	if authKind == "openwebui" && isDialError(err) {
+		return &openWebUIUnavailableError{err: err}
+	}
+	return err
 }

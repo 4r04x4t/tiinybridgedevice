@@ -221,7 +221,9 @@ func (b *Bridge) runProxyAttempts(
 		if err != nil {
 			b.circuits.RecordError(r.Context(), pipeline.targetURL, err)
 			logDisconnect(r, start, "upstream_do", err)
-			writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
+			if !writeHFSendError(w, openWebUITransportError(pipeline.authKind, err)) {
+				writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
+			}
 			return false
 		}
 		b.circuits.Record(pipeline.targetURL, circuitResponseHealthy(pipeline.response.StatusCode))
@@ -424,6 +426,9 @@ func (b *Bridge) writeProxyPipelineResponse(
 	response := pipeline.response
 	pipeline.releaseRequest()
 	proxyReplyReadHook(pipeline)
+	if b.writeHFProxyError(w, pipeline) {
+		return
+	}
 	if b.writeProxyErrorResponse(w, r, response, start) {
 		return
 	}
