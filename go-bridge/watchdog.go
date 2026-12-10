@@ -37,6 +37,7 @@ type TransportState struct {
 	devices          []DiscoveredDevice
 	watchdog         WatchdogStats
 	modelMu          sync.Mutex
+	pinRetry         pinRetryState
 }
 
 // acquireInferenceSlot serializes NPU inference requests so concurrent clients never collide on Tiiny.
@@ -360,6 +361,58 @@ func (b *Bridge) ensureModelRunning(ctx context.Context, model string) {
 	}
 }
 
+// pinRetryState paces the pinned-model watchdog. A model that cannot start
+// (not installed, device out of memory, device rebooting) used to be started
+// again on every tick forever, with an unload_all each time.
+type pinRetryState struct {
+	target        string // model the counters belong to
+	failures      int    // consecutive failed recoveries
+	forcedReloads int    // consecutive unload_all attempts without a recovery
+	nextAttempt   time.Time
+}
+
+// Variables so tests can shorten them.
+var (
+	pinRetryBase          = 20 * time.Second
+	pinRetryMax           = 10 * time.Minute
+	pinForceAfterFailures = 3 // plain starts that must fail in a row before unload_all is tried
+	pinMaxForcedReloads   = 3 // unload_all attempts in a row before the watchdog stops forcing
+)
+
+// pinRetryDelay is the wait after the given number of consecutive failures:
+// it doubles each time and stops growing at pinRetryMax.
+func pinRetryDelay(failures int) time.Duration {
+	delay := pinRetryBase
+	for i := 1; i < failures && delay < pinRetryMax; i++ {
+		delay *= 2
+	}
+	if delay > pinRetryMax {
+		return pinRetryMax
+	}
+	return delay
+}
+
+// pinStartPlan reports whether a start may be attempted now and whether a
+// failed start may be followed by unload_all. Counters of another model are
+// dropped first.
+func (b *Bridge) pinStartPlan(target string, now time.Time) (attempt, force bool) {
+	b.state.mu.Lock()
+	defer b.state.mu.Unlock()
+	retry := &b.state.pinRetry
+	if retry.target != target {
+		*retry = pinRetryState{target: target}
+	}
+	attempt = !now.Before(retry.nextAttempt)
+	force = b.cfg.PinForceReload && retry.failures+1 >= pinForceAfterFailures && retry.forcedReloads < pinMaxForcedReloads
+	return attempt, force
+}
+
+func (b *Bridge) pinWatchdogMustWait() bool {
+	b.state.mu.RLock()
+	defer b.state.mu.RUnlock()
+	return b.state.npuBusy
+}
+
 func (b *Bridge) checkAndPinModel(ctx context.Context) {
 	target := b.getPinnedModel()
 	if target == "" {
@@ -370,6 +423,12 @@ func (b *Bridge) checkAndPinModel(ctx context.Context) {
 		b.setWatchdogError("no device IP configured (--device-ip or --wifi-ip)")
 		return
 	}
+	// Starting or unloading models under a request that is being served, or
+	// in the middle of a model swap, would break that request.
+	if b.pinWatchdogMustWait() || !b.state.modelMu.TryLock() {
+		return
+	}
+	defer b.state.modelMu.Unlock()
 
 	code, raw, err := b.callDevice(ctx, base, http.MethodGet, "/api/v1/models/running", base.Host, nil)
 	nowStr := time.Now().Format(time.RFC3339)
@@ -377,39 +436,68 @@ func (b *Bridge) checkAndPinModel(ctx context.Context) {
 		b.setWatchdogStatus(false, nowStr, fmt.Sprintf("running check failed: http=%d err=%v", code, err))
 		return
 	}
-
 	if isModelRunning(raw, target) {
+		b.state.mu.Lock()
+		b.state.pinRetry = pinRetryState{target: target}
+		b.state.mu.Unlock()
 		b.setWatchdogStatus(true, nowStr, "")
 		return
 	}
+	attempt, force := b.pinStartPlan(target, time.Now())
+	if !attempt {
+		return
+	}
+	sCode, sRaw, forced, sErr := b.startPinnedModel(ctx, base, target, force)
+	b.recordPinResult(target, nowStr, forced, sCode, sRaw, sErr)
+}
 
-	// Model is not running -> force start (and if configured, unload_all + start)
-	log.Printf("[watchdog] pinned model %q is NOT running; forcing start...", target)
+// startPinnedModel starts the model and, when allowed, retries once after
+// unload_all. forced reports whether unload_all was sent.
+func (b *Bridge) startPinnedModel(ctx context.Context, base *url.URL, target string, force bool) (code int, raw []byte, forced bool, err error) {
+	log.Printf("[watchdog] pinned model %q is NOT running; starting it...", target)
 	startPath := fmt.Sprintf("/api/v1/models/%s/start", target)
-	sCode, sRaw, sErr := b.callDevice(ctx, base, http.MethodPost, startPath, base.Host, []byte("{}"))
-
-	if (sErr != nil || sCode >= 400) && b.cfg.PinForceReload {
-		log.Printf("[watchdog] start failed (http=%d err=%v); forcing unload_all -> start...", sCode, sErr)
-		_, _, _ = b.callDevice(ctx, base, http.MethodPost, "/api/v1/models/unload_all", base.Host, []byte("{}"))
-		time.Sleep(2 * time.Second)
-		sCode, sRaw, sErr = b.callDevice(ctx, base, http.MethodPost, startPath, base.Host, []byte("{}"))
+	code, raw, err = b.callDevice(ctx, base, http.MethodPost, startPath, base.Host, []byte("{}"))
+	if (err == nil && code < 400) || !force {
+		return code, raw, false, err
 	}
+	log.Printf("[watchdog] start failed (http=%d err=%v); forcing unload_all -> start...", code, err)
+	_, _, _ = b.callDevice(ctx, base, http.MethodPost, "/api/v1/models/unload_all", base.Host, []byte("{}"))
+	select {
+	case <-ctx.Done():
+		return code, raw, true, ctx.Err()
+	case <-time.After(modelSwapPause):
+	}
+	code, raw, err = b.callDevice(ctx, base, http.MethodPost, startPath, base.Host, []byte("{}"))
+	return code, raw, true, err
+}
 
+func (b *Bridge) recordPinResult(target, nowStr string, forced bool, sCode int, sRaw []byte, sErr error) {
 	b.state.mu.Lock()
-	b.state.watchdog.PinnedModel = target
-	b.state.watchdog.LastCheck = nowStr
+	defer b.state.mu.Unlock()
+	stats, retry := &b.state.watchdog, &b.state.pinRetry
+	stats.PinnedModel = target
+	stats.LastCheck = nowStr
 	if sErr == nil && sCode < 400 {
-		b.state.watchdog.IsLoaded = true
-		b.state.watchdog.Recoveries++
-		b.state.watchdog.LastRecovery = nowStr
-		b.state.watchdog.LastError = ""
-		log.Printf("[watchdog] recovered pinned model %q (total recoveries=%d)", target, b.state.watchdog.Recoveries)
-	} else {
-		b.state.watchdog.IsLoaded = false
-		b.state.watchdog.LastError = fmt.Sprintf("start failed: http=%d err=%v body=%s", sCode, sErr, strings.TrimSpace(string(sRaw)))
-		log.Printf("[watchdog] recovery FAILED for %q: %s", target, b.state.watchdog.LastError)
+		*retry = pinRetryState{target: target}
+		stats.IsLoaded = true
+		stats.Recoveries++
+		stats.LastRecovery = nowStr
+		stats.LastError = ""
+		log.Printf("[watchdog] recovered pinned model %q (total recoveries=%d)", target, stats.Recoveries)
+		return
 	}
-	b.state.mu.Unlock()
+	retry.failures++
+	if forced {
+		retry.forcedReloads++
+	}
+	wait := pinRetryDelay(retry.failures)
+	retry.nextAttempt = time.Now().Add(wait)
+	stats.IsLoaded = false
+	stats.LastError = fmt.Sprintf("start failed: http=%d err=%v body=%s", sCode, sErr, strings.TrimSpace(string(sRaw)))
+	log.Printf("[watchdog] recovery FAILED for %q (%d in a row, next try in %s): %s", target, retry.failures, wait, stats.LastError)
+	if forced && retry.forcedReloads == pinMaxForcedReloads {
+		log.Printf("[watchdog] %d forced reloads did not help; no more unload_all until %q starts again", pinMaxForcedReloads, target)
+	}
 }
 
 func (b *Bridge) setWatchdogError(msg string) {
