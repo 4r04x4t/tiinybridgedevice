@@ -220,13 +220,20 @@ func (b *Bridge) handleBatchAPI(w http.ResponseWriter, r *http.Request) {
 		batchOrder = append(batchOrder, job.ID)
 		batchMu.Unlock()
 
+		// Items run under the caller's own credential, so its quota, scope and
+		// usage accounting apply to every item; they must never be replayed with
+		// the admin token.
+		callerAuth, callerKey := r.Header.Get("Authorization"), r.Header.Get("x-api-key")
 		b.goSafe("batch-"+job.ID, func() {
 			for i, item := range items {
 				reqBody, _ := json.Marshal(item)
 				req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(reqBody))
 				req.Header.Set("Content-Type", "application/json")
-				if b.cfg.BridgeToken != "" {
-					req.Header.Set("Authorization", "Bearer "+b.cfg.BridgeToken)
+				if callerAuth != "" {
+					req.Header.Set("Authorization", callerAuth)
+				}
+				if callerKey != "" {
+					req.Header.Set("x-api-key", callerKey)
 				}
 				rec := httptest.NewRecorder()
 				b.ServeHTTP(rec, req)
