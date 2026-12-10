@@ -2753,18 +2753,25 @@ func TestAgentDurableJobsAndApprovals(t *testing.T) {
 	var created AgentJob
 	_ = json.Unmarshal(rCreate.Body.Bytes(), &created)
 
-	// Wait briefly for pause at approval gate
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		j, ok := loadAgentJobCheckpoint(created.ID)
-		if ok && j.Status == "waiting_approval" {
-			break
+	// The job goroutine keeps writing the status, so it is read under the job's lock.
+	waitForStatus := func(want string) string {
+		status := ""
+		for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			if j, ok := loadAgentJobCheckpoint(created.ID); ok {
+				j.mu.Lock()
+				status = j.Status
+				j.mu.Unlock()
+			}
+			if status == want {
+				break
+			}
 		}
-		time.Sleep(20 * time.Millisecond)
+		return status
 	}
-	j, _ := loadAgentJobCheckpoint(created.ID)
-	if j.Status != "waiting_approval" {
-		t.Fatalf("expected waiting_approval, got %s", j.Status)
+
+	// Wait briefly for pause at approval gate
+	if got := waitForStatus("waiting_approval"); got != "waiting_approval" {
+		t.Fatalf("expected waiting_approval, got %s", got)
 	}
 
 	// Approve and verify completion
@@ -2773,16 +2780,8 @@ func TestAgentDurableJobsAndApprovals(t *testing.T) {
 	if rApp.Code != http.StatusOK {
 		t.Fatalf("approve failed: %d", rApp.Code)
 	}
-	deadline = time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		j, _ = loadAgentJobCheckpoint(created.ID)
-		if j.Status == "completed" {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if j.Status != "completed" {
-		t.Fatalf("expected completed after approval, got %s", j.Status)
+	if got := waitForStatus("completed"); got != "completed" {
+		t.Fatalf("expected completed after approval, got %s", got)
 	}
 
 	// Verify MCP job_status
