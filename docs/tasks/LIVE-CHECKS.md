@@ -165,3 +165,9 @@ AUTH=(-H "Authorization: Bearer ${TIINY_API_KEY}")
 - **Expected:** `VmRSS` stays below the `GOMEMLIMIT` set in the init script, `free_ram_kb` does not fall below about 3000, the bridge process ID is the same before and after (no OOM restart), and `Threads` returns to the idle value.
 - **Record:** Add the idle, load and after-load values to the "Measured results" table in `BUDGET.md` in a new "On device" column.
 - **Rollback:** None; observation only. Stop the client requests with Ctrl-C if the router becomes unresponsive.
+
+## T8 / E-TG-8 — Telegram admin list (added with the admin tier)
+- **Prerequisites:** Two Telegram accounts on the allow-list (`TELEGRAM_ALLOWED_USERS`), one of them also in `TELEGRAM_ADMIN_USERS`; bot restarted after the change.
+- **Check:** From the non-admin account send `/help`, `/status` and `/logs error` in a private chat. From the admin account send `/logs error` in a private chat and again in a group that contains the bot.
+- **Expected:** The non-admin gets normal replies to `/help` and `/status` and the admin-only notice for `/logs`. The admin gets the log lines in the private chat and the admin-only notice in the group.
+- **Rollback:** Clear `TELEGRAM_ADMIN_USERS` and restart the bridge; every allowed user is an admin again.

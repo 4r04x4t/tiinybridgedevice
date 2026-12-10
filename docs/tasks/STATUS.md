@@ -40,7 +40,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | T5 | Media inputs/outputs | `EXTENSION-PROPOSAL.md#T5` | done | `0e7d88e` | `go test ./...` | Live photo/voice | Photo OCR + Voice ASR + `/img` + `/tts` |
 | T6 | `setMyCommands` at startup | `EXTENSION-PROPOSAL.md#T6` | done | `f788498` | `go test ./...` | Live `/` menu | `tgSetMyCommands` called on bot boot |
 | T7 | Proactive alerts & schedules | `EXTENSION-PROPOSAL.md#T7` | needs-hardware | — | — | Live alert | Requires live Telegram bot token |
-| T8 | Telegram role tiers | `EXTENSION-PROPOSAL.md#T8` | needs-hardware | — | — | Live multi-user test | Requires multiple live Telegram user IDs |
+| T8 | Telegram role tiers | `EXTENSION-PROPOSAL.md#T8` | needs-hardware | `4c0024f` | `TestTelegramAdminCommandsNeedAnAdmin`, `TestTelegramUserCommandsStayOpenToAllowedUsers`, `TestTelegramAdminRules` | Live multi-user test | Admin tier implemented (`TELEGRAM_ADMIN_USERS`, private-chat rule); the live check with several Telegram user IDs is still open |
 | T9 | Telegram modular structure | `EXTENSION-PROPOSAL.md#T9` | done | `0e7d88e` | `go test ./...` | — | Split into `telegram_ext.go` |
 | S1 | Bridge command forwarder | `EXTENSION-PROPOSAL.md#S1` | done | `0e7d88e`, `341c2f6` | `TestPresetsWebhooksBatchAndTelegramParity` | Live `tgcloud` call | `POST /router/telegram/command` |
 | SV1 | `tgcloud` secrets in `kv` (`/setup`) | `EXTENSION-PROPOSAL-VISION.md#SV1` | done | `5fa3d8c` | `node --check` | `npx tgcloud run` | `kv_secrets.js` + `/setup` `deleteMessage` |
@@ -187,7 +187,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | E-TG-5 | Telegram media (photo/voice/TTS) | `EXTENSION-PROPOSAL-VISION.md#E-TG` | done | `0e7d88e` | `go test ./...` | Live media | Same as `T5` |
 | E-TG-6 | Telegram `setMyCommands` | `EXTENSION-PROPOSAL-VISION.md#E-TG` | done | `f788498` | `go test ./...` | Live `/` | Same as `T6` |
 | E-TG-7 | Telegram proactive alerts | `EXTENSION-PROPOSAL-VISION.md#E-TG` | needs-hardware | — | — | Live Telegram | Same as `T7` |
-| E-TG-8 | Telegram role tiers | `EXTENSION-PROPOSAL-VISION.md#E-TG` | needs-hardware | — | — | Live multi-user | Same as `T8` |
+| E-TG-8 | Telegram role tiers | `EXTENSION-PROPOSAL-VISION.md#E-TG` | needs-hardware | `4c0024f` | Same as `T8` | Live multi-user | Same as `T8` |
 | E-TG-9 | Telegram modular refactor | `EXTENSION-PROPOSAL-VISION.md#E-TG` | done | `0e7d88e` | `go test ./...` | — | Same as `T9` |
 | E-TG-10 | Telegram destructive 2FA | `EXTENSION-PROPOSAL-VISION.md#E-TG` | done | `0e7d88e` | `go test ./...` | Live Confirm | Same as `T0c` / `L-TG-1` |
 | S2 | Serverless webhook receiver | `EXTENSION-PROPOSAL.md#S2` | done | `341c2f6` | `node --check` | `npx tgcloud run` | `tgcloud-bot` message handler |
