@@ -18,9 +18,10 @@ func (b *Bridge) handleRouterAgentTriggerRun(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var req struct {
-		Task  string `json:"task"`
-		Model string `json:"model"`
-		Async bool   `json:"async"`
+		Task   string `json:"task"`
+		Model  string `json:"model"`
+		Async  bool   `json:"async"`
+		Client string `json:"client"` // optional owner of an async job
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON"})
@@ -30,11 +31,7 @@ func (b *Bridge) handleRouterAgentTriggerRun(w http.ResponseWriter, r *http.Requ
 		req.Task = "Run triggered task"
 	}
 	if req.Async {
-		if rejectOversizedJobTask(w, req.Task) {
-			return
-		}
-		j := b.startDurableAgentJob(r.Context(), name, req.Task, req.Model)
-		writeJSON(w, http.StatusAccepted, j.snapshotJSON())
+		b.startOwnedAgentJob(w, r, name, req.Task, req.Model, req.Client)
 		return
 	}
 	trace, _ := b.runAgentLoop(r.Context(), name, req.Task, req.Model, w.Header().Get("X-Tiiny-Request-Id"), nil)

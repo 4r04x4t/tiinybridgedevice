@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 type AgentJob struct {
@@ -250,23 +251,7 @@ func (b *Bridge) handleRouterAgentJobs(w http.ResponseWriter, r *http.Request, r
 			agentJobsMu.RUnlock()
 			writeJSON(w, http.StatusOK, map[string]any{"jobs": list})
 		case http.MethodPost:
-			var req struct {
-				Agent string `json:"agent"`
-				Task  string `json:"task"`
-				Model string `json:"model"`
-			}
-			if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req); err != nil || strings.TrimSpace(req.Task) == "" {
-				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "task required"})
-				return
-			}
-			if req.Agent == "" {
-				req.Agent = "web"
-			}
-			if rejectOversizedJobTask(w, req.Task) {
-				return
-			}
-			j := b.startDurableAgentJob(r.Context(), req.Agent, req.Task, req.Model)
-			writeJSON(w, http.StatusAccepted, j.snapshotJSON())
+			b.createAgentJob(w, r)
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
@@ -309,6 +294,58 @@ func (b *Bridge) handleRouterAgentJobs(w http.ResponseWriter, r *http.Request, r
 		}
 	}
 	writeJSON(w, http.StatusOK, j.snapshotJSON())
+}
+
+// createAgentJob handles POST /router/agents/jobs.
+func (b *Bridge) createAgentJob(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Agent  string `json:"agent"`
+		Task   string `json:"task"`
+		Model  string `json:"model"`
+		Client string `json:"client"` // optional owner: the client that may poll the job
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req); err != nil || strings.TrimSpace(req.Task) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "task required"})
+		return
+	}
+	if req.Agent == "" {
+		req.Agent = "web"
+	}
+	b.startOwnedAgentJob(w, r, req.Agent, req.Task, req.Model, req.Client)
+}
+
+// startOwnedAgentJob is the shared end of the admin routes that create a job:
+// it checks the task and the owner, starts the job and answers 202.
+func (b *Bridge) startOwnedAgentJob(w http.ResponseWriter, r *http.Request, agent, task, model, owner string) {
+	if rejectOversizedJobTask(w, task) {
+		return
+	}
+	ctx, err := jobOwnerContext(r.Context(), owner)
+	if err != nil {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_client", err.Error())
+		return
+	}
+	j := b.startDurableAgentJob(ctx, agent, task, model)
+	writeJSON(w, http.StatusAccepted, j.snapshotJSON())
+}
+
+// maxJobOwnerBytes bounds the client name an admin names as the owner of a job.
+const maxJobOwnerBytes = 64
+
+// jobOwnerContext records the named client as the creator of the job that is
+// about to start: only admin routes create jobs, so without it no client
+// token could ever read one with job_status or job_result. An empty name
+// keeps the caller of the request as the owner.
+func jobOwnerContext(ctx context.Context, owner string) (context.Context, error) {
+	owner = strings.ToLower(strings.TrimSpace(owner))
+	if owner == "" {
+		return ctx, nil
+	}
+	invalid := func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }
+	if len(owner) > maxJobOwnerBytes || strings.ContainsFunc(owner, invalid) {
+		return ctx, fmt.Errorf("client must be one client name of at most %d bytes", maxJobOwnerBytes)
+	}
+	return context.WithValue(ctx, requestClientNameKey{}, owner), nil
 }
 
 // rejectOversizedJobTask refuses a task that would be cut when the job is
