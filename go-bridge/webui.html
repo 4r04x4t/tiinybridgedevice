@@ -22,19 +22,21 @@
     header { flex-wrap:wrap; border-bottom:1px solid var(--border); background:var(--card); }
     [data-theme="pastel-night"] header { border-top:2px solid transparent; border-image:var(--accent-gradient) 1; }
     footer { flex-wrap:wrap; justify-content:space-between; border-top:1px solid var(--border); color:var(--muted); font-size:var(--fs-s); }
-    h1 { margin:0; margin-inline-end:auto; font-size:var(--fs-xl); }
+    h1 { flex:1 1 8rem; margin:0; font-size:var(--fs-xl); }
     h2, .card > summary { margin:0; font-size:var(--fs-l); font-weight:700; color:var(--accent); }
     h2, .card[open] > summary { margin-bottom:var(--s3); }
     h3 { margin:var(--s4) 0 var(--s2); font-size:var(--fs); }
     a { color:var(--accent); }
     :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
     /* Tab bar: one row that scrolls sideways on a narrow screen; the selected tab is underlined. */
-    .tabs { padding-block:0; overflow-x:auto; border-bottom:1px solid var(--border); }
+    .tabs { padding-block:0; overflow-x:auto; scrollbar-width:none; border-bottom:1px solid var(--border); }
+    .tabs::-webkit-scrollbar { display:none; }
     .tab { flex:none; position:relative; padding:var(--s3) var(--s2); border:0; border-radius:0; background:none; color:var(--muted); outline-offset:-2px; }
     .tab[aria-selected="true"] { color:var(--text); }
     .tab[aria-selected="true"]::after { content:""; position:absolute; inset:auto 0 0; border-bottom:3px solid var(--accent); }
     .banner { margin:0; padding:var(--s3) var(--s4); background:#7f1d1d; color:#fecaca; border-bottom:1px solid var(--err); }
     .banner a { color:#fff; }
+    .info { background:var(--card); color:var(--text); border-color:var(--border); }
     main { max-width:1100px; margin:var(--s4) auto; padding:0 var(--s4) var(--s5); }
     .panel { display:grid; gap:var(--s4); grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr)); align-items:start; }
     .card { min-width:0; padding:var(--s4); background:var(--card); border:1px solid var(--border); border-radius:var(--r); }
@@ -60,7 +62,7 @@
     .sm { min-height:calc(var(--tap) - 8px); padding:2px var(--s2); font-size:var(--fs-s); }
     .row { display:flex; flex-wrap:wrap; gap:var(--s2); align-items:center; margin-top:var(--s3); }
     label + .row, .item .row { margin-top:0; }
-    .row > input { flex:1 1 12rem; width:auto; min-width:0; }
+    .row > input { flex:1 1 8rem; width:auto; min-width:0; }
     .end { margin-inline-start:auto; }
     .sep { margin-top:var(--s4); padding-top:var(--s3); border-top:1px dashed var(--line); }
     pre { margin:var(--s3) 0 0; padding:var(--s3); max-height:280px; overflow:auto; background:var(--sunk); border:1px solid var(--border); border-radius:6px; font-size:var(--fs-s); white-space:pre-wrap; word-break:break-word; }
@@ -94,11 +96,13 @@
     .badge.warn { background:#78350f; color:#fde68a; }
     .badge.err { background:#7f1d1d; color:#fecaca; }
     .route-list { display:grid; gap:var(--s2); }
-    .route-row { display:grid; grid-template-columns:minmax(110px,1fr) auto minmax(130px,180px); gap:var(--s3); align-items:center; padding:var(--s2) 0; border-top:1px solid var(--border); }
+    .route-row { display:flex; flex-wrap:wrap; gap:var(--s2) var(--s3); align-items:center; padding:var(--s2) 0; border-top:1px solid var(--border); }
+    .route-row > div:first-child { flex:1 1 110px; }
+    .route-row > input { flex:1 1 130px; max-width:180px; }
     .route-row:first-child { border-top:0; }
     .route-client { font-weight:700; overflow-wrap:anywhere; }
     .route-expiry { color:var(--muted); font-size:var(--fs-s); }
-    .route-toolbar { display:inline-flex; border:1px solid var(--line); border-radius:var(--r); overflow:hidden; background:var(--bg); }
+    .route-toolbar { display:inline-flex; flex:none; border:1px solid var(--line); border-radius:var(--r); overflow:hidden; background:var(--bg); }
     .route-toolbar button.route-mode { min-width:56px; min-height:calc(var(--tap) - 8px); border:0; border-inline-end:1px solid var(--line); border-radius:0; outline-offset:-2px; }
     .route-toolbar button.route-mode:last-child { border-inline-end:0; }
     .route-toolbar button.route-mode[aria-pressed="true"] { background:var(--accent-gradient); color:var(--on-accent); box-shadow:inset 0 0 0 2px var(--accent); }
@@ -106,7 +110,7 @@
     .route-status.err, .panel-status { color:var(--err); }
     .panel-status { margin:0; font-size:var(--fs-s); }
     .panel-status:not(:empty) { margin:0 0 var(--s2); }
-    @media (max-width:560px) { .route-row { grid-template-columns:1fr; } h1 { font-size:var(--fs-l); } }
+    @media (max-width:560px) { h1 { font-size:var(--fs-l); } }
     dialog { max-width:min(440px,92vw); padding:var(--s4); background:var(--card); color:var(--text); border:1px solid var(--err); border-radius:var(--r); }
     dialog::backdrop { background:rgba(0,0,0,.7); }
     dialog h3 { margin-top:0; }
@@ -127,7 +131,7 @@
           <option value="en" lang="en">English</option>
         </select>
       </div>
-      <div>
+      <div class="no-kiosk">
         <label for="themeSel" data-i18n="webui.header.theme">Color theme</label>
         <select id="themeSel">
           <option value="classic">Classic</option>
@@ -141,7 +145,7 @@
           <button class="kiosk-keep" data-i18n="webui.header.save_token" data-action="saveToken">Save Token</button>
         </div>
       </div>
-      <div>
+      <div class="no-kiosk">
         <button type="button" id="supportBtn" data-i18n="webui.header.support" commandfor="supportDlg" command="show-modal">❤️ Support</button>
       </div>
     </div>
@@ -156,7 +160,7 @@
     <button type="button" class="tab" role="tab" id="tab-network" aria-selected="false" tabindex="-1" data-i18n="webui.tab.network" data-action="showTab" data-arg="network">Network</button>
     <button type="button" class="tab" role="tab" id="tab-system" aria-selected="false" tabindex="-1" data-i18n="webui.tab.system" data-action="showTab" data-arg="system">System</button>
   </div>
-  <p id="kioskPrompt" class="banner" role="status" hidden data-i18n="webui.kiosk.enter_token">Enter the kiosk token above and press Save Token to load this view.</p>
+  <p id="kioskPrompt" class="banner info" role="status" hidden data-i18n="webui.kiosk.enter_token">Enter the kiosk token above and press Save Token to load this view.</p>
   <p id="authBanner" class="banner" role="status" hidden>
     <span data-i18n="webui.banner.token_missing">The Tiiny token is missing, so models, files and chat answer with an error.</span>
     <a href="#" data-i18n="webui.banner.login_link" data-action="openAuthTab">Log in on the System tab</a>
@@ -1028,6 +1032,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const token = tokenEl.value.trim();
       if (kioskMode) kioskToken = token;
       try { tokenStore().setItem(TOKEN_KEY, token); } catch (err) { /* used for this page view only */ }
+      showSettings(false);
       loadPage();
     }
     // Until a kiosk token is stored the kiosk view sends no protected request: each one would
@@ -1606,7 +1611,8 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       if (event.key === 'ArrowLeft') next = (index - 1 + buttons.length) % buttons.length;
       if (event.key === 'Home') next = 0;
       if (event.key === 'End') next = buttons.length - 1;
-      buttons.forEach((button, i) => { button.tabIndex = i === next ? 0 : -1; });
+      // In the tab bar the tab stop stays on the selected tab; a toolbar moves it along.
+      if (toolbar.matches('.route-toolbar')) buttons.forEach((button, i) => { button.tabIndex = i === next ? 0 : -1; });
       buttons[next].focus();
     });
     const routeCloudDialog = byId('routeCloudDlg');

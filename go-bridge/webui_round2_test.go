@@ -570,3 +570,41 @@ func TestWebUICopyButtonsWorkOverPlainHTTP(t *testing.T) {
 		}
 	}
 }
+
+// Layout details found by looking at the page at desktop and phone width:
+// a route row wraps inside its card instead of squeezing the mode buttons,
+// the header title gives way to the buttons, the kiosk view shows no empty
+// settings cells, and the arrow keys leave the tab stop on the selected tab.
+func TestWebUIPhoneAndKioskLayout(t *testing.T) {
+	page := servedWebUI(t)
+	style := page[strings.Index(page, "<style>"):strings.Index(page, "</style>")]
+	for _, rule := range []string{
+		".route-row { display:flex; flex-wrap:wrap;",
+		".route-toolbar { display:inline-flex; flex:none;",
+		"h1 { flex:1 1 8rem;",
+		"scrollbar-width:none;",
+		".row > input { flex:1 1 8rem; width:auto; min-width:0; }",
+		`[data-kiosk="true"] label:not(.kiosk-keep), [data-kiosk="true"] .no-kiosk { display:none !important; }`,
+		".panel { display:grid; gap:var(--s4); grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr));",
+	} {
+		if !strings.Contains(style, rule) {
+			t.Errorf("the stylesheet lacks %q", rule)
+		}
+	}
+	if strings.Contains(style, "overflow-x:hidden") || strings.Contains(style, "overflow:hidden; }\n    body") {
+		t.Error("the page must not hide horizontal overflow instead of fitting")
+	}
+	markup := webuiMarkup(t)
+	if got := strings.Count(markup, `<div class="no-kiosk">`); got != 2 {
+		t.Errorf("%d settings cells are hidden in the kiosk view, want the theme and the support cell", got)
+	}
+	if !strings.Contains(markup, `<p id="kioskPrompt" class="banner info" role="status" hidden data-i18n="webui.kiosk.enter_token">`) {
+		t.Error("the kiosk prompt is not a calm, translated status line")
+	}
+	if !strings.Contains(page, "if (toolbar.matches('.route-toolbar')) buttons.forEach((button, i) => { button.tabIndex = i === next ? 0 : -1; });") {
+		t.Error("the arrow keys move the tab stop of the tab bar away from the selected tab")
+	}
+	if save := webuiFunction(t, page, "saveToken"); !strings.Contains(save, "showSettings(false);") {
+		t.Error("saving the token leaves the settings bar open")
+	}
+}
