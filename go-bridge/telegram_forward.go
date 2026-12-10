@@ -1,10 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
-	"io"
-	"mime/multipart"
 	"net/http"
 	"strings"
 	"sync"
@@ -70,7 +69,7 @@ func forwardItemFromMessage(message *tgMessage) tgForwardItem {
 	switch {
 	case len(message.Photo) > 0:
 		item.Kind = "photo"
-		item.FileID = message.Photo[len(message.Photo)-1].FileID
+		item.FileID = tgPickPhoto(message.Photo, tgMaxPhotoBytes)
 		item.Text = strings.TrimSpace(message.Caption)
 	case message.Voice != nil:
 		item.Kind = "voice"
@@ -127,7 +126,7 @@ func (b *Bridge) handleTGForwardCallback(ctx context.Context, client *http.Clien
 		defer cancel()
 		reply, err := b.processTGForwardAction(runCtx, client, item, parts[2])
 		if err != nil {
-			b.tgSendMessage(runCtx, client, chatID, trCtx(runCtx, "telegram.forward.failed", "error", err.Error()))
+			b.tgSendMessage(runCtx, client, chatID, trCtx(runCtx, "telegram.forward.failed", "error", tgMediaErrorText(runCtx, err)))
 			return
 		}
 		b.tgSendMessage(runCtx, client, chatID, reply)
@@ -164,13 +163,13 @@ func tgForwardActionPrompt(action, text string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	return prefix + limitForwardText(text, 32*1024), true
+	return prefix + limitForwardText(text, tgForwardTextLimit), true
 }
 
 func (b *Bridge) extractTGForwardText(ctx context.Context, client *http.Client, item tgForwardItem) (string, error) {
 	switch item.Kind {
 	case "text":
-		return limitForwardText(item.Text, 32*1024), nil
+		return limitForwardText(item.Text, tgForwardTextLimit), nil
 	case "photo":
 		return b.tgExtractPhoto(ctx, client, item.FileID, "Extract all text and provide a concise description of this forwarded image.")
 	case "voice", "audio":
@@ -200,19 +199,38 @@ func (b *Bridge) tgExtractForwardDocument(ctx context.Context, client *http.Clie
 	if err != nil {
 		return "", err
 	}
-	raw = []byte(limitForwardText(string(raw), 32*1024))
-	if !utf8.Valid(raw) || strings.IndexByte(string(raw), 0) >= 0 {
+	// The download is cut at a byte limit, which may split the last rune.
+	raw = trimPartialRune(raw)
+	if !utf8.Valid(raw) || bytes.IndexByte(raw, 0) >= 0 {
 		return "", fmt.Errorf("document is not valid UTF-8 text")
 	}
-	return string(raw), nil
+	return limitForwardText(string(raw), tgForwardTextLimit), nil
 }
 
+// limitForwardText cuts text to at most limit bytes without splitting a rune.
 func limitForwardText(text string, limit int) string {
-	runes := []rune(text)
-	if len(runes) <= limit {
+	if len(text) <= limit {
 		return text
 	}
-	return string(runes[:limit])
+	cut := max(limit, 0)
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut]
+}
+
+// trimPartialRune drops an incomplete UTF-8 sequence from the end of raw.
+func trimPartialRune(raw []byte) []byte {
+	for back := 1; back <= utf8.UTFMax && back <= len(raw); back++ {
+		start := len(raw) - back
+		if utf8.RuneStart(raw[start]) {
+			if !utf8.FullRune(raw[start:]) {
+				return raw[:start]
+			}
+			break
+		}
+	}
+	return raw
 }
 
 func (b *Bridge) saveTGForwardToVault(ctx context.Context, text string) (string, error) {
@@ -220,33 +238,18 @@ func (b *Bridge) saveTGForwardToVault(ctx context.Context, text string) (string,
 	if base == nil {
 		return "", fmt.Errorf("control plane requires --device-ip or --wifi-ip")
 	}
-	var body strings.Builder
-	writer := multipart.NewWriter(&body)
-	_ = writer.WriteField("finalize_now", "true")
-	file, err := writer.CreateFormFile("file", fmt.Sprintf("telegram-forward-%d.txt", time.Now().Unix()))
+	text = limitForwardText(text, tgForwardTextLimit)
+	body := b.tgMultipartStream(tgUpload{
+		fields:    [][2]string{{"finalize_now", "true"}},
+		fileField: "file", fileName: fmt.Sprintf("telegram-forward-%d.txt", time.Now().Unix()),
+		src: strings.NewReader(text), size: int64(len(text)),
+	})
+	code, raw, err := b.tgPostStream(ctx, base, "/kb/upload", "kb.tiiny.local", body)
 	if err != nil {
 		return "", err
 	}
-	_, _ = io.WriteString(file, limitForwardText(text, 32*1024))
-	_ = writer.Close()
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		joinUpstreamURL(base, "/kb/upload", ""), strings.NewReader(body.String()))
-	if err != nil {
-		return "", err
-	}
-	request.Host = "kb.tiiny.local"
-	request.Header.Set("Content-Type", writer.FormDataContentType())
-	if token := b.auth.Get(); token != "" {
-		request.Header.Set("Authorization", "Bearer "+token)
-	}
-	response, err := b.httpClient.Do(request)
-	if err != nil {
-		return "", err
-	}
-	defer response.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(response.Body, 256*1024))
-	if response.StatusCode >= http.StatusBadRequest {
-		return "", fmt.Errorf("Vault upload HTTP %d: %s", response.StatusCode, strings.TrimSpace(string(raw)))
+	if code >= http.StatusBadRequest {
+		return "", fmt.Errorf("Vault upload HTTP %d: %s", code, strings.TrimSpace(string(raw)))
 	}
 	return trCtx(ctx, "telegram.forward.saved"), nil
 }

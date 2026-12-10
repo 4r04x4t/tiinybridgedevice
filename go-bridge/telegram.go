@@ -5,12 +5,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/subtle"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
-	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -374,7 +372,7 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 		return
 	}
 	if len(msg.Photo) > 0 {
-		b.tgHandlePhoto(ctx, tgClient, chatID, msg.Photo[len(msg.Photo)-1].FileID, msg.Caption)
+		b.tgHandlePhoto(ctx, tgClient, chatID, tgPickPhoto(msg.Photo, tgMaxPhotoBytes), msg.Caption)
 		return
 	}
 	if msg.Voice != nil {
@@ -470,11 +468,22 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 	}
 }
 
+// tgCallTiiny calls the device and returns the status and the reply, of which
+// at most tgMaxDeviceReplyBytes are kept.
 func (b *Bridge) tgCallTiiny(ctx context.Context, method, path, hostHeader string, body []byte) (int, []byte, error) {
-	base := b.openaiURL
-	if active := b.activeDeviceURL(); active != nil {
-		base = active
+	resp, err := b.tgDeviceResponse(ctx, method, path, hostHeader, body)
+	if err != nil {
+		return 0, nil, err
 	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, tgMaxDeviceReplyBytes))
+	return resp.StatusCode, raw, err
+}
+
+// tgDeviceResponse sends a small request to the device and returns the open
+// reply, so a large one can be streamed. The caller closes the body.
+func (b *Bridge) tgDeviceResponse(ctx context.Context, method, path, hostHeader string, body []byte) (*http.Response, error) {
+	base := b.tgOpenAIBase()
 	targetURL := joinUpstreamURL(base, path, "")
 	var reader io.Reader
 	if body != nil {
@@ -482,7 +491,7 @@ func (b *Bridge) tgCallTiiny(ctx context.Context, method, path, hostHeader strin
 	}
 	req, err := http.NewRequestWithContext(ctx, method, targetURL, reader)
 	if err != nil {
-		return 0, nil, err
+		return nil, err
 	}
 	if hostHeader != "" {
 		req.Host = hostHeader
@@ -495,13 +504,7 @@ func (b *Bridge) tgCallTiiny(ctx context.Context, method, path, hostHeader strin
 	if tok := b.auth.Get(); tok != "" {
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}
-	resp, err := b.httpClient.Do(req)
-	if err != nil {
-		return 0, nil, err
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(resp.Body)
-	return resp.StatusCode, raw, err
+	return b.httpClient.Do(req)
 }
 
 func (b *Bridge) tgFetchStatus(ctx context.Context) string {
@@ -656,229 +659,6 @@ func (b *Bridge) tgVaultQuery(ctx context.Context, q string) string {
 		}
 	}
 	return strings.TrimSpace(string(raw))
-}
-
-func (b *Bridge) tgDownloadFile(ctx context.Context, tgClient *http.Client, fileID string) ([]byte, error) {
-	u := fmt.Sprintf("https://api.telegram.org/bot%s/getFile?file_id=%s", b.cfg.TGToken, url.QueryEscape(fileID))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := tgClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	var gf struct {
-		OK     bool `json:"ok"`
-		Result struct {
-			FilePath string `json:"file_path"`
-		} `json:"result"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&gf); err != nil || !gf.OK || gf.Result.FilePath == "" {
-		return nil, fmt.Errorf("telegram getFile failed")
-	}
-	dlReq, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("https://api.telegram.org/file/bot%s/%s", b.cfg.TGToken, gf.Result.FilePath), nil)
-	if err != nil {
-		return nil, err
-	}
-	dlResp, err := tgClient.Do(dlReq)
-	if err != nil {
-		return nil, err
-	}
-	defer dlResp.Body.Close()
-	return io.ReadAll(io.LimitReader(dlResp.Body, 8*1024*1024))
-}
-
-func (b *Bridge) tgHandlePhoto(ctx context.Context, tgClient *http.Client, chatID int64, fileID, caption string) {
-	text, err := b.tgExtractPhoto(ctx, tgClient, fileID, caption)
-	if err != nil {
-		b.tgSendMessage(ctx, tgClient, chatID, err.Error())
-		return
-	}
-	b.tgSendMessage(ctx, tgClient, chatID, text)
-}
-
-func (b *Bridge) tgHandleAudio(ctx context.Context, tgClient *http.Client, chatID int64, fileID, filename string) {
-	text, err := b.tgTranscribeAudio(ctx, tgClient, fileID, filename)
-	if err != nil {
-		b.tgSendMessage(ctx, tgClient, chatID, err.Error())
-		return
-	}
-	b.tgSendMessage(ctx, tgClient, chatID, text)
-}
-
-func (b *Bridge) tgTranscribeAudio(ctx context.Context, tgClient *http.Client, fileID, filename string) (string, error) {
-	audBytes, err := b.tgDownloadFile(ctx, tgClient, fileID)
-	if err != nil {
-		return "", fmt.Errorf("audio download error: %w", err)
-	}
-	asrModel := b.pickInstalledModelByType(ctx, "asr")
-	if asrModel == "" {
-		return "", fmt.Errorf("no ASR model installed on Tiiny")
-	}
-	b.ensureModelRunning(ctx, asrModel)
-	var buf bytes.Buffer
-	mw := multipart.NewWriter(&buf)
-	_ = mw.WriteField("model", asrModel)
-	fw, _ := mw.CreateFormFile("file", filename)
-	_, _ = fw.Write(audBytes)
-	_ = mw.Close()
-
-	base := b.openaiURL
-	if active := b.activeDeviceURL(); active != nil {
-		base = active
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, joinUpstreamURL(base, "/v1/audio/transcriptions", ""), &buf)
-	if err != nil {
-		return "", fmt.Errorf("ASR request error: %w", err)
-	}
-	req.Host = b.openaiURL.Host
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-	if tok := b.auth.Get(); tok != "" {
-		req.Header.Set("Authorization", "Bearer "+tok)
-	}
-	resp, err := b.httpClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("ASR error: %w", err)
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
-	var out struct {
-		Text string `json:"text"`
-	}
-	if json.Unmarshal(raw, &out) == nil && out.Text != "" {
-		return out.Text, nil
-	}
-	return strings.TrimSpace(string(raw)), nil
-}
-
-func (b *Bridge) tgExtractPhoto(ctx context.Context, tgClient *http.Client, fileID, prompt string) (string, error) {
-	imgBytes, err := b.tgDownloadFile(ctx, tgClient, fileID)
-	if err != nil {
-		return "", fmt.Errorf("photo download error: %w", err)
-	}
-	ocrModel := b.pickInstalledModelByType(ctx, "image-text-to-text", "image-to-text")
-	if ocrModel == "" {
-		return "", fmt.Errorf("no vision/OCR model installed on Tiiny")
-	}
-	b.ensureModelRunning(ctx, ocrModel)
-	prompt = strings.TrimSpace(prompt)
-	if prompt == "" {
-		prompt = "Extract all text from this image accurately, or describe it concisely."
-	}
-	dataURI := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(imgBytes)
-	body, _ := json.Marshal(map[string]any{
-		"model": ocrModel,
-		"messages": []map[string]any{{
-			"role": "user",
-			"content": []map[string]any{
-				{"type": "text", "text": prompt},
-				{"type": "image_url", "image_url": map[string]string{"url": dataURI}},
-			},
-		}},
-		"stream": false,
-	})
-	code, raw, err := b.tgCallTiiny(ctx, http.MethodPost, "/v1/chat/completions", b.openaiURL.Host, body)
-	if err != nil || code >= http.StatusBadRequest {
-		return "", fmt.Errorf("OCR error (http=%d err=%v): %s", code, err, strings.TrimSpace(string(raw)))
-	}
-	var output struct {
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-	if json.Unmarshal(raw, &output) == nil && len(output.Choices) > 0 {
-		return output.Choices[0].Message.Content, nil
-	}
-	return strings.TrimSpace(string(raw)), nil
-}
-
-func (b *Bridge) tgGenerateImage(ctx context.Context, tgClient *http.Client, chatID int64, prompt string) {
-	imgModel := b.pickInstalledModelByType(ctx, "text-to-image")
-	if imgModel == "" {
-		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.no_image_model"))
-		return
-	}
-	b.ensureModelRunning(ctx, imgModel)
-	body, _ := json.Marshal(map[string]any{
-		"model": imgModel, "prompt": prompt, "size": "512x512", "response_format": "b64_json",
-	})
-	code, raw, err := b.tgCallTiiny(ctx, http.MethodPost, "/v1/images/generations", b.openaiURL.Host, body)
-	if err != nil || code >= 400 {
-		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.image_error", "code", strconv.Itoa(code), "error", tgErrText(err), "detail", strings.TrimSpace(string(raw))))
-		return
-	}
-	var out struct {
-		Data []struct {
-			B64JSON string `json:"b64_json"`
-		} `json:"data"`
-	}
-	if json.Unmarshal(raw, &out) != nil || len(out.Data) == 0 || out.Data[0].B64JSON == "" {
-		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.image_response", "detail", string(raw)))
-		return
-	}
-	pngBytes, err := base64.StdEncoding.DecodeString(out.Data[0].B64JSON)
-	if err != nil {
-		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.image_decode_error", "error", err.Error()))
-		return
-	}
-	var buf bytes.Buffer
-	mw := multipart.NewWriter(&buf)
-	_ = mw.WriteField("chat_id", strconv.FormatInt(chatID, 10))
-	_ = mw.WriteField("caption", prompt)
-	fw, _ := mw.CreateFormFile("photo", "tiiny.png")
-	_, _ = fw.Write(pngBytes)
-	_ = mw.Close()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("https://api.telegram.org/bot%s/sendPhoto", b.cfg.TGToken), &buf)
-	if err != nil {
-		return
-	}
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-	resp, err := tgClient.Do(req)
-	if err == nil {
-		_ = resp.Body.Close()
-	}
-}
-
-func (b *Bridge) tgGenerateTTS(ctx context.Context, tgClient *http.Client, chatID int64, text string) {
-	if text == "" {
-		b.tgSendMessage(ctx, tgClient, chatID, tgUsage(ctx, "/tts <text>"))
-		return
-	}
-	ttsModel := b.pickInstalledModelByType(ctx, "text-to-speech", "tts")
-	if ttsModel == "" {
-		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.no_tts_model"))
-		return
-	}
-	b.ensureModelRunning(ctx, ttsModel)
-	ttsPayload := map[string]any{"model": ttsModel, "input": text}
-	if !isBaseTTSModel(ttsModel) {
-		ttsPayload["voice"] = "alloy"
-	}
-	body, _ := json.Marshal(ttsPayload)
-	code, raw, err := b.tgCallTiiny(ctx, http.MethodPost, "/v1/audio/speech", b.openaiURL.Host, body)
-	if err != nil || code >= 400 {
-		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.tts_error", "code", strconv.Itoa(code), "error", tgErrText(err), "detail", strings.TrimSpace(string(raw))))
-		return
-	}
-	var buf bytes.Buffer
-	mw := multipart.NewWriter(&buf)
-	_ = mw.WriteField("chat_id", strconv.FormatInt(chatID, 10))
-	fw, _ := mw.CreateFormFile("audio", "speech.wav")
-	_, _ = fw.Write(raw)
-	_ = mw.Close()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("https://api.telegram.org/bot%s/sendAudio", b.cfg.TGToken), &buf)
-	if err != nil {
-		return
-	}
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-	resp, err := tgClient.Do(req)
-	if err == nil {
-		_ = resp.Body.Close()
-	}
 }
 
 func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string, bool) {

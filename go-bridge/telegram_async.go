@@ -4,41 +4,99 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 )
 
-func (b *Bridge) handleAsyncTelegramInference(w http.ResponseWriter, r *http.Request, isResponses bool) {
+// Detached Telegram jobs hold their whole request and the model's whole reply
+// in memory, so both are small and only a few jobs may run at once.
+const (
+	tgMaxAsyncJobs       = 2
+	tgMaxAsyncBodyBytes  = 512 << 10
+	tgMaxAsyncReplyBytes = 512 << 10
+	tgAsyncRetryAfter    = "5" // seconds, sent with the 429 when all slots are taken
+)
+
+var tgAsyncSlots = make(chan struct{}, tgMaxAsyncJobs)
+
+// acquireTGAsyncSlot takes a job slot without waiting. The returned function
+// frees it and must be called exactly once.
+func acquireTGAsyncSlot() (func(), bool) {
+	slots := tgAsyncSlots
+	select {
+	case slots <- struct{}{}:
+		return func() { <-slots }, true
+	default:
+		return nil, false
+	}
+}
+
+// tgAsyncChatID returns the whitelisted chat a detached job reports to, or
+// writes the refusal and returns false.
+func (b *Bridge) tgAsyncChatID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	chatID, err := strconv.ParseInt(strings.TrimSpace(r.Header.Get("X-Tiiny-Telegram-Chat-ID")), 10, 64)
 	if err != nil || chatID == 0 {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(`{"error":"invalid_header","message":"Invalid X-Tiiny-Telegram-Chat-ID header"}`)))
-		return
+		return 0, false
 	}
 	if b.cfg.TGToken == "" {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_, _ = w.Write(normalizeErrorBytes(http.StatusServiceUnavailable, []byte(`{"error":"telegram_unconfigured","message":"Telegram bot token is not configured"}`)))
-		return
+		return 0, false
 	}
-	allowed := parseAllowedUsers(b.cfg.TGAllowedUsers)
-	if !allowed[chatID] {
+	if !parseAllowedUsers(b.cfg.TGAllowedUsers)[chatID] {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = w.Write(normalizeErrorBytes(http.StatusForbidden, []byte(`{"error":"forbidden","message":"Telegram chat_id is not whitelisted"}`)))
-		return
+		return 0, false
 	}
+	return chatID, true
+}
 
+// decodeTGAsyncRequest reads the bounded request body, or writes the error
+// and returns false.
+func decodeTGAsyncRequest(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
 	var reqMap map[string]any
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&reqMap); err != nil {
+	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, tgMaxAsyncBodyBytes)).Decode(&reqMap)
+	var tooLarge *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooLarge):
+		writeOpenAIError(w, http.StatusRequestEntityTooLarge, "invalid_request_error", "request_too_large",
+			fmt.Sprintf("a detached Telegram job accepts at most %d bytes", tgMaxAsyncBodyBytes))
+		return nil, false
+	case err != nil:
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte("Invalid JSON: "+err.Error())))
+		return nil, false
+	}
+	return reqMap, true
+}
+
+func (b *Bridge) handleAsyncTelegramInference(w http.ResponseWriter, r *http.Request, isResponses bool) {
+	chatID, ok := b.tgAsyncChatID(w, r)
+	if !ok {
+		return
+	}
+	// The slot is taken before the body is decoded, so the number of request
+	// bodies held in memory is capped as well.
+	release, ok := acquireTGAsyncSlot()
+	if !ok {
+		w.Header().Set("Retry-After", tgAsyncRetryAfter)
+		writeOpenAIError(w, http.StatusTooManyRequests, "rate_limit_error", "telegram_async_busy",
+			"too many detached Telegram jobs are running; retry later")
+		return
+	}
+	reqMap, ok := decodeTGAsyncRequest(w, r)
+	if !ok {
+		release()
 		return
 	}
 
@@ -55,6 +113,7 @@ func (b *Bridge) handleAsyncTelegramInference(w http.ResponseWriter, r *http.Req
 
 	jobID := randID("job")
 	b.goSafe("telegram-async-"+jobID, func() {
+		defer release()
 		b.runDetachedTelegramJob(jobID, chatID, reqMap)
 	}, GoSafeOptions{OnPanic: func(recovered any) {
 		b.tgSendMessage(context.Background(), b.httpClient, chatID, fmt.Sprintf("[%s] %s", jobID, trCtx(context.Background(), "telegram.async.internal_error", "error", fmt.Sprint(recovered))))
@@ -79,7 +138,7 @@ func (b *Bridge) runDetachedTelegramJob(jobID string, chatID int64, chatReq map[
 	payload, _ := json.Marshal(chatReq)
 	targetURL, hostHeader := b.effectiveTarget(b.openaiURL, "/v1/chat/completions", "")
 	upReq, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(payload))
-	tgClient := &http.Client{Timeout: 45 * time.Second}
+	tgClient := newTelegramHTTPClient()
 	if err != nil {
 		b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("[%s]\n%s", jobID, trCtx(ctx, "telegram.async.request_error", "error", tgErrText(err))))
 		return
@@ -97,7 +156,7 @@ func (b *Bridge) runDetachedTelegramJob(jobID string, chatID int64, chatReq map[
 	}
 	defer resp.Body.Close()
 
-	raw, err := io.ReadAll(resp.Body)
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, tgMaxAsyncReplyBytes))
 	if err != nil {
 		b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("[%s]\n%s", jobID, trCtx(ctx, "telegram.async.read_error", "error", tgErrText(err))))
 		return

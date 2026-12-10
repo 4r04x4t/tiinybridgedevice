@@ -31,6 +31,7 @@
   "telegram.device_switched": "Active Tiiny IP switched to {ip}",
   "telegram.device_unreachable": "Tiiny USB unreachable: {error}",
   "telegram.error": "Error: {error}",
+  "telegram.file_too_large": "This file is too large for the bot (limit: {limit}).",
   "telegram.forward.ask": "How should I process this forwarded {kind}?",
   "telegram.forward.expired": "That forwarded item expired. Forward it again.",
   "telegram.forward.explain": "Explain",

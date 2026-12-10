@@ -31,6 +31,7 @@
   "telegram.device_switched": "Az aktív Tiiny IP mostantól: {ip}",
   "telegram.device_unreachable": "Tiiny USB nem elérhető: {error}",
   "telegram.error": "Hiba: {error}",
+  "telegram.file_too_large": "Ez a fájl túl nagy a bot számára (korlát: {limit}).",
   "telegram.forward.ask": "Hogyan dolgozzam fel ezt a továbbított elemet ({kind})?",
   "telegram.forward.expired": "A továbbított elem lejárt. Továbbítsd újra.",
   "telegram.forward.explain": "Magyarázat",
