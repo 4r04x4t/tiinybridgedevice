@@ -409,43 +409,74 @@ func applyTokenGuardrails(reqMap map[string]any, maxOutputTokens, maxContextChar
 		}
 	}
 
-	if maxContextChars > 0 {
-		if msgs, ok := reqMap["messages"].([]any); ok && len(msgs) > 2 {
-			totalChars := estimateMessagesChars(msgs)
-			if totalChars > maxContextChars {
-				var head []any
-				var tail []any
-				for _, m := range msgs {
-					mm, isMap := m.(map[string]any)
-					role, _ := mm["role"].(string)
-					if isMap && (role == "system" || role == "developer") && len(tail) == 0 {
-						head = append(head, m)
-					} else {
-						tail = append(tail, m)
-					}
-				}
-				for len(tail) > 1 && estimateMessagesChars(append(append([]any{}, head...), tail...)) > maxContextChars {
-					tail = tail[1:]
-					trimmed = true
-					changed = true
-				}
-				if trimmed {
-					reqMap["messages"] = append(head, tail...)
-				}
-			}
-		}
+	if maxContextChars > 0 && trimContextMessages(reqMap, maxContextChars) {
+		trimmed = true
+		changed = true
 	}
 
 	return changed && trimmed
 }
 
+// trimContextMessages drops the oldest turns after the leading system and
+// developer messages until the messages fit maxContextChars; the newest turn
+// always stays. Each message is marshalled once and its size subtracted as it
+// is dropped: measuring all remaining messages again on every step was
+// quadratic and held the single NPU slot for minutes on the router.
+func trimContextMessages(reqMap map[string]any, maxContextChars int) bool {
+	msgs, ok := reqMap["messages"].([]any)
+	if !ok || len(msgs) <= 2 {
+		return false
+	}
+	sizes := make([]int, len(msgs))
+	total := 0
+	for i, m := range msgs {
+		sizes[i] = messageChars(m)
+		total += sizes[i]
+	}
+	if total <= maxContextChars {
+		return false
+	}
+	start := leadingInstructionCount(msgs)
+	first := start
+	for len(msgs)-first > 1 && total > maxContextChars {
+		total -= sizes[first]
+		first++
+	}
+	if first == start {
+		return false
+	}
+	kept := make([]any, 0, start+len(msgs)-first)
+	kept = append(kept, msgs[:start]...)
+	reqMap["messages"] = append(kept, msgs[first:]...)
+	return true
+}
+
+// leadingInstructionCount counts the system and developer messages at the
+// front; they are never trimmed.
+func leadingInstructionCount(msgs []any) int {
+	for i, m := range msgs {
+		mm, _ := m.(map[string]any)
+		if role, _ := mm["role"].(string); role != "system" && role != "developer" {
+			return i
+		}
+	}
+	return len(msgs)
+}
+
+// messageChars is the JSON size of one message; one that does not encode
+// counts as 0.
+func messageChars(m any) int {
+	b, err := json.Marshal(m)
+	if err != nil {
+		return 0
+	}
+	return len(b)
+}
+
 func estimateMessagesChars(msgs []any) int {
 	total := 0
 	for _, m := range msgs {
-		b, err := json.Marshal(m)
-		if err == nil {
-			total += len(b)
-		}
+		total += messageChars(m)
 	}
 	return total
 }
