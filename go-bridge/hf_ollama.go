@@ -102,12 +102,44 @@ func isDefiniteAuthRejection(status int) bool {
 	return status >= 400 && status < 500 && status != http.StatusRequestTimeout && status != http.StatusTooManyRequests
 }
 
+// openWebUISignInReplyBytes caps a sign-in reply; a real one is a few
+// hundred bytes.
+const openWebUISignInReplyBytes = 64 * 1024
+
+// openWebUIPostJSON posts body to OpenWebUI without any Authorization header.
+// It deliberately does not use callDevice: that helper signs every request
+// with the Tiiny device token and logs in to the device again on a 401, and
+// the device token must never reach OpenWebUI.
+func (b *Bridge) openWebUIPostJSON(ctx context.Context, base *url.URL, path string, body []byte) (int, []byte, error) {
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, deviceCallTimeout)
+		defer cancel()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, joinUpstreamURL(base, path, ""), bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Host = base.Host
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := b.httpClient.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, openWebUISignInReplyBytes+1))
+	if err == nil && len(raw) > openWebUISignInReplyBytes {
+		return 0, nil, fmt.Errorf("OpenWebUI reply exceeded %d bytes", openWebUISignInReplyBytes)
+	}
+	return resp.StatusCode, raw, err
+}
+
 func (b *Bridge) openWebUISignInOnce(ctx context.Context, base *url.URL, email, password string) (string, error) {
 	body, err := json.Marshal(map[string]string{"email": email, "password": password})
 	if err != nil {
 		return "", err
 	}
-	status, raw, err := b.callDevice(ctx, base, http.MethodPost, "/api/v1/auths/signin", base.Host, body)
+	status, raw, err := b.openWebUIPostJSON(ctx, base, "/api/v1/auths/signin", body)
 	if err != nil {
 		return "", err
 	}
