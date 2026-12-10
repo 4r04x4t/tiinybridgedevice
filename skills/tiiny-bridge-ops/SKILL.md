@@ -12,6 +12,8 @@ Full router guide: [go-bridge/wr1043nd-v1-openwrt-22.03.5.md](../../go-bridge/wr
 
 ## 1. Cross-Compile Static Binary for Your Router
 Run from `go-bridge/` (using local `go` or `podman run --rm -v "$PWD:/src:Z" -w /src docker.io/library/golang:1.22-alpine sh -c '...'`):
+For x86-64 or Raspberry Pi hosts (systemd or OpenWrt), see [docs/other-hardware.md](../../docs/other-hardware.md).
+
 
 ```sh
 # MIPS big-endian, softfloat: the repo's real target (TL-WR1043ND v1; same flags as scripts/verify.sh)
