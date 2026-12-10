@@ -466,7 +466,9 @@ func (b *Bridge) handleTGLocalCommand(ctx context.Context, kind tgExtendedComman
 			"suite": "smoke", "models": []string{argument},
 		})
 	case tgExtendedResearch:
-		return b.tgLocalJSON(ctx, http.MethodPost, "/router/research", map[string]any{"query": argument})
+		// The job follows the route mode of the "telegram" client, whose
+		// search may leave the bridge only in auto or cloud mode.
+		return b.tgLocalJSONAs(ctx, "telegram", http.MethodPost, "/router/research", map[string]any{"query": argument})
 	case tgExtendedPresetList:
 		return b.tgLocalJSON(ctx, http.MethodGet, "/router/presets", nil)
 	}

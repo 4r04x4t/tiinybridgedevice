@@ -50,6 +50,12 @@ var tgServeLocalOverride func(b *Bridge, w http.ResponseWriter, r *http.Request)
 // (tgChatCompletion): a user-level command such as /research must not run an
 // agent as an admin.
 func (b *Bridge) tgLocalJSON(ctx context.Context, method, path string, payload any) string {
+	return b.tgLocalJSONAs(ctx, "", method, path, payload)
+}
+
+// tgLocalJSONAs is tgLocalJSON for a request named as client (X-Tiiny-Client),
+// so that it follows that client's route mode; "" leaves it the admin client.
+func (b *Bridge) tgLocalJSONAs(ctx context.Context, client, method, path string, payload any) string {
 	if tgSenderIsNonAdmin(ctx) {
 		ctx = withoutAgentAdmin(ctx)
 	}
@@ -72,6 +78,9 @@ func (b *Bridge) tgLocalJSON(ctx context.Context, method, path string, payload a
 	}
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if client != "" {
+		req.Header.Set("X-Tiiny-Client", client)
 	}
 	recorder := &tgLocalRecorder{header: make(http.Header), body: tgHeadBuffer{max: tgMaxLocalReplyBytes}}
 	if tgServeLocalOverride != nil {

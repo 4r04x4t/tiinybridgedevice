@@ -22,6 +22,9 @@ type ResearchJob struct {
 	CreatedAt  string   `json:"created_at"`
 	FinishedAt string   `json:"finished_at,omitempty"`
 	Error      string   `json:"error,omitempty"`
+	// ToolsUnavailable says why the job did not search the web, in the
+	// same shape as an agent run's tools_unavailable list.
+	ToolsUnavailable []AgentToolUnavailable `json:"tools_unavailable,omitempty"`
 }
 
 // Research jobs run for up to two minutes and each one buffers a web search
@@ -95,6 +98,9 @@ func (b *Bridge) startResearchJob(w http.ResponseWriter, r *http.Request) {
 		Query:     strings.TrimSpace(req.Query),
 		Status:    "running",
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+		// Known before the job starts, so the 202 reply (and the Telegram
+		// reply) already says when the job will not search the web.
+		ToolsUnavailable: b.researchWebSearchUnavailable(r.Context()),
 	}
 	accepted := *job // copied before the job's goroutine can touch it
 	if !admitResearchJob(job) {
@@ -104,7 +110,7 @@ func (b *Bridge) startResearchJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	base := researchJobContext(r.Context())
+	base := researchJobContext(r.Context(), b.clientTokenName(r))
 	b.goSafe("research_"+job.ID, func() {
 		defer finishResearchJob(job)
 		b.runResearchJob(base, job, strings.TrimSpace(req.Model))
@@ -154,35 +160,83 @@ func finishResearchJob(job *ResearchJob) {
 	}
 }
 
+// researchCallerKey carries the name of the client that started a research
+// job, so that the job's own model call follows that client's route.
+type researchCallerKey struct{}
+
 // researchJobContext is the context a research job starts from. The job outlives
-// the request, so it does not inherit the request context; it keeps only the
-// mark that the request acts for someone who is not an admin (a Telegram user
-// without admin rights), so the job's own chat call cannot run an agent with
-// admin privilege.
-func researchJobContext(requestCtx context.Context) context.Context {
-	if withheld, _ := requestCtx.Value(agentAdminWithheldKey{}).(bool); withheld {
-		return withoutAgentAdmin(context.Background())
+// the request, so it does not inherit the request context. It keeps the name
+// of the calling client, the mark that the caller is limited to the local
+// route (X-EGRESS: local or route mode local, see requestWantsLocalEgress),
+// and the mark that the request acts for someone who is not an admin (a
+// Telegram user without admin rights), so the job's own chat call cannot run
+// an agent with admin privilege.
+func researchJobContext(requestCtx context.Context, caller string) context.Context {
+	ctx := context.WithValue(context.Background(), researchCallerKey{}, caller)
+	if hasLocalEgress(requestCtx) {
+		ctx = withLocalEgress(ctx)
 	}
-	return context.Background()
+	if withheld, _ := requestCtx.Value(agentAdminWithheldKey{}).(bool); withheld {
+		ctx = withoutAgentAdmin(ctx)
+	}
+	return ctx
 }
+
+// researchWebSearchUnavailable says why a job started from ctx may not search
+// the web, or returns nil when it may. A research job follows the same rule
+// as an agent's web tools: --offline, or a caller limited to the local route,
+// keeps it off the web; a caller in auto or cloud mode may search.
+func (b *Bridge) researchWebSearchUnavailable(ctx context.Context) []AgentToolUnavailable {
+	if !b.cfg.OfflineMode && !hasLocalEgress(ctx) {
+		return nil
+	}
+	return []AgentToolUnavailable{{Tool: "web_search", Reason: b.egressBlockReason(ctx)}}
+}
+
+// researchCloudRefused is the error of a job whose caller sent X-EGRESS: local
+// while its route mode is cloud: the model call would leave the bridge.
+const researchCloudRefused = "egress: the caller is limited to the local route (X-EGRESS: local), but its route mode is cloud; the model was not called"
 
 func (b *Bridge) runResearchJob(base context.Context, job *ResearchJob, model string) {
 	ctx, cancel := context.WithTimeout(base, 2*time.Minute)
 	defer cancel()
 
-	var contextNote string
-	if !b.cfg.OfflineMode {
-		if sr, err := webSearchDDG(ctx, job.Query); err == nil && sr != "" {
-			contextNote = sr
+	report, failure := b.researchAnswer(ctx, job.Query, model)
+	researchMu.Lock()
+	job.Report, job.Error, job.Status = report, failure, "completed"
+	if failure != "" {
+		job.Status = "failed"
+	}
+	job.FinishedAt = time.Now().UTC().Format(time.RFC3339)
+	researchMu.Unlock()
+}
+
+// researchAnswer asks the model for the report, with web snippets when the
+// job may search the web. A job limited to the local route asks only the
+// local model.
+func (b *Bridge) researchAnswer(ctx context.Context, query, model string) (report, failure string) {
+	prompt := "Summarize findings with clear sections and caveats for: " + query
+	if b.researchWebSearchUnavailable(ctx) == nil {
+		if sr, err := webSearchDDG(ctx, query); err == nil && sr != "" {
+			prompt += "\n\nWeb snippets:\n" + sr
 		}
 	}
 	if model == "" {
 		model = b.cfg.DefaultModel
 	}
-	prompt := "Summarize findings with clear sections and caveats for: " + job.Query
-	if contextNote != "" {
-		prompt += "\n\nWeb snippets:\n" + contextNote
+	req := b.researchModelRequest(ctx, model, prompt)
+	if hasLocalEgress(ctx) && b.routes != nil && b.routes.Get(b.clientTokenName(req)).Mode == routeModeCloud {
+		return "", researchCloudRefused
 	}
+	rec := httptest.NewRecorder()
+	b.ServeHTTP(rec, req)
+	return researchOutcome(rec.Code, rec.Body.Bytes())
+}
+
+// researchModelRequest is the job's in-process chat call. It names the
+// calling client, so the call follows that client's route mode, and carries
+// X-EGRESS: local for a job limited to the local route, so it gets no web tools.
+func (b *Bridge) researchModelRequest(ctx context.Context, model, prompt string) *http.Request {
 	body, _ := json.Marshal(map[string]any{
 		"model":    model,
 		"messages": []map[string]string{{"role": "user", "content": prompt}},
@@ -193,17 +247,13 @@ func (b *Bridge) runResearchJob(base context.Context, job *ResearchJob, model st
 	if b.cfg.BridgeToken != "" {
 		req.Header.Set("Authorization", "Bearer "+b.cfg.BridgeToken)
 	}
-	rec := httptest.NewRecorder()
-	b.ServeHTTP(rec, req)
-
-	report, failure := researchOutcome(rec.Code, rec.Body.Bytes())
-	researchMu.Lock()
-	job.Report, job.Error, job.Status = report, failure, "completed"
-	if failure != "" {
-		job.Status = "failed"
+	if caller, _ := ctx.Value(researchCallerKey{}).(string); caller != "" {
+		req.Header.Set("X-Tiiny-Client", caller)
 	}
-	job.FinishedAt = time.Now().UTC().Format(time.RFC3339)
-	researchMu.Unlock()
+	if hasLocalEgress(ctx) {
+		req.Header.Set("X-EGRESS", "local")
+	}
+	return req
 }
 
 // researchOutcome turns the reply of the internal chat call into the job's
