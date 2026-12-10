@@ -64,6 +64,10 @@ func isLargeUploadPath(path string) bool {
 }
 
 func (b *Bridge) handleBridgePreAuthPolicy(w http.ResponseWriter, r *http.Request) bool {
+	if hasAmbiguousControlPath(r.URL.Path) {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_path", "path must not contain empty, \".\" or \"..\" segments")
+		return true
+	}
 	if r.Body != nil && !isLargeUploadPath(r.URL.Path) {
 		r.Body = http.MaxBytesReader(w, r.Body, 4*1024*1024)
 	}

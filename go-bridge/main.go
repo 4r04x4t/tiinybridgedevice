@@ -472,8 +472,46 @@ func isAdminRoute(path string) bool {
 		return false
 	}
 	return strings.HasPrefix(path, "/router/") ||
-		strings.HasPrefix(path, "/api/v1/sys/") ||
+		isDeviceSystemPath(path) ||
 		strings.Contains(path, "/unload_all")
+}
+
+// deviceRewritePrefixes are client paths that the dispatcher rewrites onto the
+// device's /api/v1/ tree (see dispatchBridgeProtocolRoute and
+// dispatchManagedBridgePath). The admin decision must be made on the path
+// the device will actually receive.
+var deviceRewritePrefixes = []string{"/manage/auth/", "/manage/wifi/"}
+
+func isDeviceSystemPath(path string) bool {
+	for _, prefix := range deviceRewritePrefixes {
+		if strings.HasPrefix(path, prefix) {
+			path = "/api/v1/" + strings.TrimPrefix(path, prefix)
+			break
+		}
+	}
+	return path == "/api/v1/sys" || strings.HasPrefix(path, "/api/v1/sys/")
+}
+
+// controlPlanePrefixes are the path trees guarded by prefix checks.
+var controlPlanePrefixes = []string{"/api/", "/manage/", "/router/"}
+
+// hasAmbiguousControlPath reports control-plane paths with empty or dot
+// segments. The bridge never cleans the request path, so such a path could
+// pass a prefix check here and still be resolved to a guarded path upstream.
+func hasAmbiguousControlPath(path string) bool {
+	guarded := false
+	for _, prefix := range controlPlanePrefixes {
+		guarded = guarded || strings.HasPrefix(path, prefix)
+	}
+	if !guarded {
+		return false
+	}
+	for _, segment := range strings.Split(strings.Trim(path, "/"), "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return true
+		}
+	}
+	return false
 }
 
 func isLANOrLoopback(remoteAddr string) bool {
