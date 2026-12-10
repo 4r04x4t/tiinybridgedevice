@@ -26,8 +26,9 @@ type AgentJob struct {
 	Result      string             `json:"result,omitempty"`
 	Error       string             `json:"error,omitempty"`
 	UpdatedAt   string             `json:"updated_at"`
-	Egress      string             `json:"egress,omitempty"` // "local" when the creator was local-only
-	Client      string             `json:"client,omitempty"` // creating client; empty for admin and system jobs
+	Egress      string             `json:"egress,omitempty"`  // "local" when the creator was local-only
+	Client      string             `json:"client,omitempty"`  // creating client; empty for admin and system jobs
+	Trigger     string             `json:"trigger,omitempty"` // schedule or event trigger that started the job
 	Steps       []AgentStep        `json:"steps,omitempty"`
 	mu          sync.Mutex         `json:"-"`
 	cancel      context.CancelFunc `json:"-"`
@@ -155,6 +156,15 @@ func toolNeedsApproval(def AgentDefinition, tool string) bool {
 }
 
 func (b *Bridge) startDurableAgentJob(ctx context.Context, agentName, task, model string) *AgentJob {
+	return b.startAgentJobWithTrigger(ctx, agentName, task, model, "")
+}
+
+// startTriggeredAgentJob starts a system job for a schedule or event trigger.
+func (b *Bridge) startTriggeredAgentJob(ctx context.Context, agentName, task, trigger string) *AgentJob {
+	return b.startAgentJobWithTrigger(ctx, agentName, task, "", trigger)
+}
+
+func (b *Bridge) startAgentJobWithTrigger(ctx context.Context, agentName, task, model, trigger string) *AgentJob {
 	if b.agents == nil {
 		b.agents = newAgentStore()
 	}
@@ -164,6 +174,7 @@ func (b *Bridge) startDurableAgentJob(ctx context.Context, agentName, task, mode
 		Task:    redactForRecord(task, maxAgentTaskRecordBytes),
 		Model:   model,
 		Status:  "queued",
+		Trigger: trigger,
 		runTask: truncateForRecord(task, maxAgentTaskRecordBytes),
 	}
 	j.Client, _ = ctx.Value(requestClientNameKey{}).(string)
@@ -202,6 +213,7 @@ func (b *Bridge) executeDurableAgentJob(j *AgentJob, approvedPending bool) {
 		// Pause before the run: the approval covers the gated tools of this job.
 		j.pauseForApproval(def.Approvals)
 		saveAgentJobCheckpoint(j)
+		b.noteScheduledJobState(j)
 		return
 	}
 	if approvedPending && pendingTool != "" {
@@ -225,6 +237,7 @@ func (b *Bridge) executeDurableAgentJob(j *AgentJob, approvedPending bool) {
 	j.mu.Unlock()
 	saveAgentJobCheckpoint(j)
 	pruneAgentJobs()
+	b.noteScheduledJobState(j)
 }
 
 // beginRun moves the job to "running" if it is still in the state its starter

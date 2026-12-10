@@ -1267,7 +1267,7 @@ func envOr(key, def string) string {
 }
 
 func isClockSane() bool {
-	return time.Now().Year() >= 2025
+	return clockSaneAt(time.Now())
 }
 
 func (b *Bridge) syncClockFromDevice(ctx context.Context) {

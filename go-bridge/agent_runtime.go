@@ -109,6 +109,8 @@ type AgentStore struct {
 	mu     sync.RWMutex
 	defs   map[string]AgentDefinition
 	traces []AgentRunTrace
+	// sched holds the schedule and event trigger state (agent_scheduler.go).
+	sched agentScheduler
 }
 
 // maxAgentsFileBytes bounds agents.json in both directions: a larger file is
@@ -350,7 +352,7 @@ func formatAgentTraceMarkdown(tr AgentRunTrace) string {
 func (b *Bridge) handleRouterAgentRuns(w http.ResponseWriter, r *http.Request, rest string) {
 	sub := strings.Trim(strings.TrimPrefix(rest, "runs"), "/")
 	if sub == "" {
-		writeJSON(w, http.StatusOK, map[string]any{"runs": b.agents.ListTraces()})
+		writeJSON(w, http.StatusOK, map[string]any{"runs": b.agents.ListTraces(), "scheduled": b.agents.sched.snapshot()})
 		return
 	}
 	parts := strings.Split(sub, "/")

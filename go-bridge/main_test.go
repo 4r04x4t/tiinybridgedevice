@@ -2818,6 +2818,7 @@ func TestAgentTriggers(t *testing.T) {
 		OpenAIUpstream: srv.URL + "/v1",
 		DefaultModel:   "local-coder",
 		Timeout:        2 * time.Second,
+		AgentScheduler: true,
 	})
 	if err != nil {
 		t.Fatalf("newBridge failed: %v", err)
@@ -2847,9 +2848,8 @@ func TestAgentTriggers(t *testing.T) {
 	}
 
 	// 3. Schedule tick at :00
-	sJobs := b.runScheduledAgentTick(time.Date(2026, 12, 9, 8, 0, 0, 0, time.UTC))
-	if len(sJobs) < 1 {
-		t.Fatalf("expected at least 1 scheduled job at :00, got %d", len(sJobs))
+	if job := b.agentSchedulerTick(time.Date(2026, 12, 9, 8, 0, 0, 0, time.UTC)); job == nil {
+		t.Fatal("expected a scheduled job at :00")
 	}
 	time.Sleep(100 * time.Millisecond)
 }

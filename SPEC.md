@@ -160,6 +160,12 @@ Authentication classes (decided in `go-bridge/main.go` and `go-bridge/http_dispa
    - Tools: `web_search` (DuckDuckGo Lite, titles and URLs) and `web_fetch` (SSRF-checked HTTP GET of a public `http`/`https` URL, at most 256 KiB read, HTML stripped, cut at 6000 characters). Every tool output reaches the model wrapped as untrusted data (`<tool_output ... trust="untrusted_data">`, at most 8000 bytes).
    - Network policy: the run takes the strictest of `--offline`, the calling client's route mode and its parent agent. In `local` route mode, the default of every client, the web tools are not offered and the reply names them in `tools_unavailable` (see [docs/UPGRADING.md](docs/UPGRADING.md)).
    - Reply: without `stream`, one `chat.completion` with model `tiiny-agent:web` (`finish_reason: "length"` when the steps ran out without a final answer); with `stream: true`, one SSE chunk per step, a final chunk and `[DONE]`. A run that fails is answered with `502` (`agent_run_failed`) in the OpenAI error shape, or with an error chunk once the stream has started. Each run is recorded as an agent trace.
+4. **Agent Schedule Triggers (`--agent-scheduler` / `TIINY_AGENT_SCHEDULER=true`, off by default)**:
+   - Triggers: `schedule:hourly` (minute 0) and `schedule:daily:HH:MM` in the agent definition. Times use the fixed `--schedule-utc-offset` (`+HH:MM` / `-HH:MM`, default `+00:00`); the router has no time zone data. Nothing is scheduled while the clock is before 2025 (`isClockSane`).
+   - Tick: the monitor loop (`--pin-interval`) calls `agentSchedulerTick` on every pass; each minute is checked once, and a tick that comes up to 10 minutes late checks the minutes it missed. The tick never waits for the inference slot.
+   - Run rules: at most one scheduled run at a time, and none starts while the inference slot is busy. A due run waits in a queue of at most 8 for up to 30 minutes, then it is recorded as skipped. A trigger whose previous job is still queued, running or waiting for approval is skipped.
+   - Privilege: a run is a durable agent job (`trigger` field set, no client) with admin privilege and the agent's own egress and tool rules. Tools in the agent's `approvals` still stop the job in `waiting_approval`; nothing is approved automatically.
+   - Record: `GET /router/agents/runs` returns `scheduled`, the last 32 scheduled runs (`at`, `trigger`, `agent`, `detail`, `job_id`, `outcome`).
 
 ---
 

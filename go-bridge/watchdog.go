@@ -248,6 +248,7 @@ func (b *Bridge) startMonitorLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			b.agentSchedulerTick(time.Now()) // never waits; a minute is checked once
 			b.refreshTransport(ctx)
 			if b.getPinnedModel() != "" {
 				b.checkAndPinModel(ctx)

@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"time"
 )
 
 func (b *Bridge) handleRouterAgentTriggerRun(w http.ResponseWriter, r *http.Request, name string) {
@@ -49,24 +48,6 @@ func (b *Bridge) emitBridgeEvent(event, detail string) []*AgentJob {
 				j := b.startDurableAgentJob(context.Background(), def.Name, "Event "+event+": "+detail, "")
 				started = append(started, j)
 				break
-			}
-		}
-	}
-	return started
-}
-func (b *Bridge) runScheduledAgentTick(now time.Time) []*AgentJob {
-	if b.agents == nil {
-		return nil
-	}
-	var started []*AgentJob
-	hhmm := now.Format("15:04")
-	for _, def := range b.agents.List() {
-		for _, trig := range def.Triggers {
-			t := strings.TrimSpace(trig)
-			if t == "schedule:hourly" && now.Minute() == 0 {
-				started = append(started, b.startDurableAgentJob(context.Background(), def.Name, "Scheduled hourly run", ""))
-			} else if t == "schedule:daily:"+hhmm {
-				started = append(started, b.startDurableAgentJob(context.Background(), def.Name, "Scheduled daily run", ""))
 			}
 		}
 	}
