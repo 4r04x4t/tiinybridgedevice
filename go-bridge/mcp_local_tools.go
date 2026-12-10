@@ -517,7 +517,7 @@ func runRemoteChatCompletions(ctx context.Context, client *http.Client, remoteUR
 		return "", err
 	}
 	if resp.StatusCode >= 400 {
-		return "", fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(raw))
+		return "", remoteChatError(resp.StatusCode, raw)
 	}
 	return extractChatContent(raw), nil
 }

@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -82,4 +84,19 @@ func mcpChatModelProperty() map[string]any {
 func mcpChatModelsProperty() map[string]any {
 	return map[string]any{"type": "array", "items": map[string]any{"type": "string"},
 		"description": "Models to test, each " + mcpChatModelHelp}
+}
+
+// remoteChatError is the error of a failed chat on the remote bridge: its
+// OpenAI error as "code: message", or the status and body of another reply.
+func remoteChatError(status int, raw []byte) error {
+	var reply struct {
+		Error struct {
+			Message string `json:"message"`
+			Code    string `json:"code"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(raw, &reply) == nil && reply.Error.Message != "" && reply.Error.Code != "" {
+		return fmt.Errorf("%s: %s", reply.Error.Code, reply.Error.Message)
+	}
+	return fmt.Errorf("HTTP %d: %s", status, string(raw))
 }
