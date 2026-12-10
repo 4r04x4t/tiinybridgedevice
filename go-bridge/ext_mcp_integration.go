@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"log"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
@@ -199,7 +200,22 @@ func auditExtMCPCall(ctx context.Context, exported, result string) {
 	if marked, _ := ctx.Value(extAgentCallerKey{}).(bool); marked {
 		actor = "agent"
 	}
-	recordAuditAs(actor, "", "ext_mcp_call", result, extAuditTarget(exported))
+	origin, _ := ctx.Value(extAuditOriginKey{}).(extAuditOrigin)
+	if origin.label == "" {
+		origin.label, _ = ctx.Value(requestClientNameKey{}).(string)
+	}
+	addAuditRecord(AuditRecord{Actor: actor, IP: origin.ip, Label: origin.label, Action: "ext_mcp_call", Result: result, Reason: extAuditTarget(exported)})
+}
+
+type extAuditOriginKey struct{}
+
+// extAuditOrigin is who sent the /mcp request behind an external call.
+type extAuditOrigin struct{ ip, label string }
+
+// withExtAuditOrigin keeps the address and client label of a /mcp request
+// for the ext_mcp_call record of every call it causes.
+func withExtAuditOrigin(ctx context.Context, r *http.Request) context.Context {
+	return context.WithValue(ctx, extAuditOriginKey{}, extAuditOrigin{ip: requestRemoteIP(r.RemoteAddr), label: detectClientName(r)})
 }
 
 // auditExtAgentCall records an external call or refusal of an agent run.

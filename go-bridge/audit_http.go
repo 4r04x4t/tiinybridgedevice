@@ -62,6 +62,8 @@ type auditRequestState struct {
 	action   string
 	result   string
 	reason   string
+	// plainReason is the reason of a record that keeps the generic action.
+	plainReason string
 }
 
 // takeDetail stores the detail of an admin record made while the request
@@ -74,6 +76,21 @@ func (s *auditRequestState) takeDetail(action, result, reason string) bool {
 	}
 	s.action, s.result, s.reason = action, result, reason
 	return true
+}
+
+// auditRequestReason sets the reason of the admin_change record of r, for a
+// handler that keeps the generic action. The caller passes only checked,
+// short values (a server name), never a token or free text.
+func auditRequestReason(r *http.Request, reason string) {
+	state, _ := r.Context().Value(auditRequestKey{}).(*auditRequestState)
+	if state == nil {
+		return
+	}
+	state.mu.Lock()
+	if !state.finished {
+		state.plainReason = reason
+	}
+	state.mu.Unlock()
 }
 
 func auditRequestDetail(r *http.Request, action, result, reason string) bool {
@@ -109,11 +126,11 @@ func (b *Bridge) beginAdminAudit(w http.ResponseWriter, r *http.Request) (http.R
 func finishAdminAudit(r *http.Request, state *auditRequestState, actor, result string) {
 	state.mu.Lock()
 	state.finished = true
-	action, detail, reason := state.action, state.result, state.reason
+	action, detail, reason, plainReason := state.action, state.result, state.reason, state.plainReason
 	state.mu.Unlock()
 	rec := AuditRecord{
 		Actor: actor, Label: detectClientName(r), IP: requestRemoteIP(r.RemoteAddr),
-		Action: "admin_change", Method: r.Method, Path: r.URL.Path, Result: result,
+		Action: "admin_change", Method: r.Method, Path: r.URL.Path, Result: result, Reason: plainReason,
 	}
 	if action != "" {
 		rec.Action, rec.Reason = action, reason

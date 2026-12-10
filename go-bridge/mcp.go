@@ -479,16 +479,17 @@ func (b *Bridge) handleMCPHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, mcpMethodDenied(req))
 		return
 	}
+	ctx := withExtAuditOrigin(r.Context(), r)
 	if req.Method == "tools/call" && !b.callerIsAdmin(r) {
 		name, _ := req.Params["name"].(string)
 		args, _ := req.Params["arguments"].(map[string]any)
 		if mcpToolNeedsAdmin(name, args) {
-			auditExtMCPCall(r.Context(), name, "denied")
+			auditExtMCPCall(ctx, name, "denied")
 			writeJSON(w, http.StatusOK, mcpResponse{JSONRPC: "2.0", ID: req.ID, Result: mcpPermissionDenied(name)})
 			return
 		}
 	}
-	resp := b.dispatchMCP(withMCPCallerAdmin(r.Context(), b.callerIsAdmin(r)), req)
+	resp := b.dispatchMCP(withMCPCallerAdmin(ctx, b.callerIsAdmin(r)), req)
 	if resp == nil {
 		w.WriteHeader(http.StatusAccepted)
 		return

@@ -42,6 +42,7 @@ func (b *Bridge) handleRouterExtMCP(w http.ResponseWriter, r *http.Request) {
 		writeExtMCPError(w, errExtMCPNotFound)
 		return
 	}
+	auditRequestReason(r, name)
 	handleExtMCPServer(w, r, name, action)
 }
 
@@ -57,6 +58,9 @@ func (b *Bridge) handleExtMCPCollection(w http.ResponseWriter, r *http.Request) 
 		var in extServerInput
 		if !decodeExtMCPBody(w, r, &in) {
 			return
+		}
+		if name := strings.TrimSpace(in.Name); extAuditServerRE.MatchString(name) {
+			auditRequestReason(r, name)
 		}
 		view, err := extMCP.Upsert(r.Context(), in)
 		writeExtMCPView(w, view, err)
