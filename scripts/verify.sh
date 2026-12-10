@@ -66,6 +66,12 @@ echo "=== 4b. Go vet and test on 32-bit int (GOARCH=386) ==="
 podman run --rm --no-hosts -v "$ROOT:/repo:Z" -w /repo/go-bridge -e GOARCH=386 docker.io/library/golang:1.22-alpine \
   sh -c 'go vet . && go test -count=1 .'
 
+# Every release target must build: arm has a different syscall.Utsname type
+# and a _mips.go file name silently excludes mipsle, which only shows here.
+echo "=== 4c. Cross-build of the release targets (arm64, armv7, armv6, mipsle) ==="
+podman run --rm --no-hosts -v "$ROOT:/repo:ro,Z" -w /repo/go-bridge -e CGO_ENABLED=0 -e GOOS=linux -e GOFLAGS=-buildvcs=false docker.io/library/golang:1.22-alpine \
+  sh -c 'GOARCH=arm64 go build -o /dev/null . && GOARCH=arm GOARM=7 go build -o /dev/null . && GOARCH=arm GOARM=6 go build -o /dev/null . && GOARCH=mipsle GOMIPS=softfloat go build -o /dev/null .'
+
 # Optional: the race detector needs cgo and a C compiler, and it is several
 # times slower than the normal test run, so it only runs on demand:
 #   VERIFY_RACE=1 sh scripts/verify.sh

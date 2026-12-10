@@ -20,8 +20,8 @@ func readUname() (unameFields, error) {
 }
 
 // utsString turns a NUL-padded Utsname field into a string. The element type
-// is int8 on every Linux port, so the loop converts byte by byte.
-func utsString(field []int8) string {
+// is int8 on most Linux ports and uint8 on arm, so it is generic.
+func utsString[T int8 | uint8](field []T) string {
 	buf := make([]byte, 0, len(field))
 	for _, c := range field {
 		if c == 0 {
