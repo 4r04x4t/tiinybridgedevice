@@ -24,10 +24,19 @@ type ResearchJob struct {
 	Error      string   `json:"error,omitempty"`
 }
 
+// Research jobs run for up to two minutes and each one buffers a web search
+// and a model reply, so only a few may run at once on the router; the table
+// keeps the latest maxResearchJobs jobs.
+const (
+	maxRunningResearchJobs = 2
+	maxResearchJobs        = 10
+)
+
 var (
-	researchMu    sync.Mutex
-	researchJobs  = map[string]*ResearchJob{}
-	researchOrder []string
+	researchMu      sync.Mutex
+	researchJobs    = map[string]*ResearchJob{}
+	researchOrder   []string
+	researchRunning int // jobs whose goroutine has not returned yet
 )
 
 // snapshotResearchJobs returns copies of all jobs, oldest first. Handlers
@@ -88,19 +97,61 @@ func (b *Bridge) startResearchJob(w http.ResponseWriter, r *http.Request) {
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	}
 	accepted := *job // copied before the job's goroutine can touch it
+	if !admitResearchJob(job) {
+		w.Header().Set("Retry-After", "30")
+		writeOpenAIError(w, http.StatusTooManyRequests, "rate_limit_error", "research_busy",
+			fmt.Sprintf("%d research jobs are already running; try again later", maxRunningResearchJobs))
+		return
+	}
+
+	base := researchJobContext(r.Context())
+	b.goSafe("research_"+job.ID, func() {
+		defer finishResearchJob(job)
+		b.runResearchJob(base, job, strings.TrimSpace(req.Model))
+	})
+	writeJSON(w, http.StatusAccepted, accepted)
+}
+
+// admitResearchJob takes a running slot and records job, or reports false
+// when all slots are in use.
+func admitResearchJob(job *ResearchJob) bool {
 	researchMu.Lock()
-	if len(researchOrder) >= 10 {
-		oldest := researchOrder[0]
-		researchOrder = researchOrder[1:]
-		delete(researchJobs, oldest)
+	defer researchMu.Unlock()
+	if researchRunning >= maxRunningResearchJobs {
+		return false
+	}
+	researchRunning++
+	if len(researchOrder) >= maxResearchJobs {
+		evictOldestFinishedResearchJob()
 	}
 	researchJobs[job.ID] = job
 	researchOrder = append(researchOrder, job.ID)
-	researchMu.Unlock()
+	return true
+}
 
-	base := researchJobContext(r.Context())
-	b.goSafe("research_"+job.ID, func() { b.runResearchJob(base, job, strings.TrimSpace(req.Model)) })
-	writeJSON(w, http.StatusAccepted, accepted)
+// evictOldestFinishedResearchJob drops the oldest job that is not running:
+// a running job must stay reachable until it reports. Caller holds researchMu.
+func evictOldestFinishedResearchJob() {
+	for i, id := range researchOrder {
+		if job, ok := researchJobs[id]; ok && job.Status == "running" {
+			continue
+		}
+		researchOrder = append(researchOrder[:i], researchOrder[i+1:]...)
+		delete(researchJobs, id)
+		return
+	}
+}
+
+// finishResearchJob frees the job's running slot. A job whose goroutine
+// ended without a result (a panic) is marked failed instead of running forever.
+func finishResearchJob(job *ResearchJob) {
+	researchMu.Lock()
+	defer researchMu.Unlock()
+	researchRunning--
+	if job.Status == "running" {
+		job.Status, job.Error = "failed", "research job stopped unexpectedly"
+		job.FinishedAt = time.Now().UTC().Format(time.RFC3339)
+	}
 }
 
 // researchJobContext is the context a research job starts from. The job outlives
