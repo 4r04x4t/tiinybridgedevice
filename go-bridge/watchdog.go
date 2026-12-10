@@ -389,6 +389,10 @@ var (
 	pinRetryMax           = 10 * time.Minute
 	pinForceAfterFailures = 3 // plain starts that must fail in a row before unload_all is tried
 	pinMaxForcedReloads   = 3 // unload_all attempts in a row before the watchdog stops forcing
+	// pinSwapMinTime is the time a swap (unload_all, pause, start) needs. A
+	// caller with less time left (a health repair) never starts one: its
+	// deadline could fall between the unload and the start.
+	pinSwapMinTime = 30 * time.Second
 )
 
 // pinRetryDelay is the wait after the given number of consecutive failures:
@@ -510,13 +514,13 @@ func (b *Bridge) recordPinNotInstalled(pinned, nowStr string) {
 }
 
 // startPinnedModel starts the model and, when allowed and when a swap could
-// help, retries once after unload_all. forced reports whether unload_all was
-// sent.
+// help and ctx leaves time for the swap, retries once after unload_all.
+// forced reports whether unload_all was sent.
 func (b *Bridge) startPinnedModel(ctx context.Context, base *url.URL, target string, force bool) (code int, raw []byte, forced bool, err error) {
 	log.Printf("[watchdog] pinned model %q is NOT running; starting it...", target)
 	startPath := fmt.Sprintf("/api/v1/models/%s/start", target)
 	code, raw, err = b.callDevice(ctx, base, http.MethodPost, startPath, base.Host, []byte("{}"))
-	if (err == nil && code < 400) || !force || !swapCanFixModelStart(code, err) {
+	if (err == nil && code < 400) || !force || !swapCanFixModelStart(code, err) || !hasTimeForSwap(ctx) {
 		return code, raw, false, err
 	}
 	log.Printf("[watchdog] start failed (http=%d err=%v); forcing unload_all -> start...", code, err)
@@ -692,4 +696,10 @@ func isSafeDeviceModelName(model string) bool {
 		}
 	}
 	return true
+}
+
+// hasTimeForSwap reports whether ctx leaves at least pinSwapMinTime.
+func hasTimeForSwap(ctx context.Context) bool {
+	deadline, ok := ctx.Deadline()
+	return !ok || time.Until(deadline) >= pinSwapMinTime
 }

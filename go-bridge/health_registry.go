@@ -47,6 +47,12 @@ type HealthRegistry struct {
 	states map[string]*componentHealth
 }
 
+// healthComponentTimeout bounds one component's probe, repair and re-probe,
+// so a device that does not answer cannot hold up the components checked
+// after it (each device call alone may otherwise wait deviceCallTimeout).
+// A variable so tests can shorten it.
+var healthComponentTimeout = 20 * time.Second
+
 func newHealthRegistry(bridge *Bridge) *HealthRegistry {
 	return &HealthRegistry{
 		bridge: bridge,
@@ -204,7 +210,9 @@ func (h *HealthRegistry) start(ctx context.Context) {
 	}
 }
 
-func (h *HealthRegistry) checkComponent(ctx context.Context, component componentDefinition) {
+func (h *HealthRegistry) checkComponent(parent context.Context, component componentDefinition) {
+	ctx, cancel := context.WithTimeout(parent, healthComponentTimeout)
+	defer cancel()
 	now := healthClock()
 	ok, detail, err := component.probe(ctx)
 	state := h.state(component.name)
