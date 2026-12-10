@@ -19,11 +19,37 @@ type mcpRequest struct {
 	ID      any            `json:"id,omitempty"`
 	Method  string         `json:"method"`
 	Params  map[string]any `json:"params,omitempty"`
+	// hasID records that the message carried an "id" member, even a null
+	// one. A message without it is a notification and never gets a reply.
+	hasID bool
 }
 
+func (r *mcpRequest) UnmarshalJSON(data []byte) error {
+	type wire mcpRequest // same fields, no UnmarshalJSON: avoids recursion
+	var message struct {
+		wire
+		RawID json.RawMessage `json:"id"`
+	}
+	if err := json.Unmarshal(data, &message); err != nil {
+		return err
+	}
+	*r = mcpRequest(message.wire)
+	r.hasID = len(message.RawID) > 0
+	if r.hasID {
+		return json.Unmarshal(message.RawID, &r.ID)
+	}
+	return nil
+}
+
+func (r mcpRequest) isNotification() bool {
+	return !r.hasID && r.ID == nil
+}
+
+// mcpResponse always carries "id": JSON-RPC wants "id": null on a reply to a
+// message whose id could not be read.
 type mcpResponse struct {
 	JSONRPC string `json:"jsonrpc"`
-	ID      any    `json:"id,omitempty"`
+	ID      any    `json:"id"`
 	Result  any    `json:"result,omitempty"`
 	Error   any    `json:"error,omitempty"`
 }
@@ -264,6 +290,9 @@ func mcpTextResult(text string, isErr bool) map[string]any {
 }
 
 func (b *Bridge) dispatchMCP(ctx context.Context, req mcpRequest) *mcpResponse {
+	if req.isNotification() {
+		return nil // nothing here acts on a notification, and none gets a reply
+	}
 	switch req.Method {
 	case "initialize":
 		return &mcpResponse{
@@ -275,8 +304,6 @@ func (b *Bridge) dispatchMCP(ctx context.Context, req mcpRequest) *mcpResponse {
 				"serverInfo":      map[string]any{"name": "tiiny-bridge", "version": "0.2.0"},
 			},
 		}
-	case "notifications/initialized":
-		return nil
 	case "ping":
 		return &mcpResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{}}
 	case "resources/list":
@@ -396,28 +423,61 @@ func (b *Bridge) executeMCPChat(ctx context.Context, args map[string]any) map[st
 	return mcpTextResult(reply, false)
 }
 
+// maxMCPMessageBytes bounds one JSON-RPC message in either direction.
+const maxMCPMessageBytes = 4 << 20
+
+// JSON-RPC 2.0 error codes used by the MCP server.
+const (
+	rpcParseError     = -32700
+	rpcInvalidRequest = -32600
+	rpcInternalError  = -32603
+)
+
+// mcpErrorResponse builds an error reply. id is nil when the request could
+// not be read, which the encoder writes as the "id": null the protocol asks for.
+func mcpErrorResponse(id any, code int, message string) *mcpResponse {
+	return &mcpResponse{JSONRPC: "2.0", ID: id, Error: map[string]any{"code": code, "message": message}}
+}
+
+// parseMCPMessage decodes one JSON-RPC message. A batch array is refused with
+// a clear error instead of a misleading parse error: this server handles one
+// request per message.
+func parseMCPMessage(raw []byte) (mcpRequest, *mcpResponse) {
+	var req mcpRequest
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) > 0 && trimmed[0] == '[' {
+		return req, mcpErrorResponse(nil, rpcInvalidRequest, "Invalid Request: JSON-RPC batch arrays are not supported; send one request per message")
+	}
+	if err := json.Unmarshal(trimmed, &req); err != nil {
+		return req, mcpErrorResponse(nil, rpcParseError, "Parse error: "+err.Error())
+	}
+	return req, nil
+}
+
 func (b *Bridge) handleMCPHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	var req mcpRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, mcpResponse{
-			JSONRPC: "2.0",
-			Error:   map[string]any{"code": -32700, "message": "Parse error: " + err.Error()},
-		})
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxMCPMessageBytes+1))
+	if err != nil || len(raw) > maxMCPMessageBytes {
+		writeJSON(w, http.StatusBadRequest, mcpErrorResponse(nil, rpcInvalidRequest, "Invalid Request: message is unreadable or too large"))
+		return
+	}
+	req, invalid := parseMCPMessage(raw)
+	if invalid != nil {
+		writeJSON(w, http.StatusBadRequest, invalid)
+		return
+	}
+	if req.isNotification() {
+		w.WriteHeader(http.StatusAccepted) // a notification never gets a reply
 		return
 	}
 	if req.Method == "tools/call" && !b.mcpAdminAuthorized(r) {
 		name, _ := req.Params["name"].(string)
 		args, _ := req.Params["arguments"].(map[string]any)
 		if mcpToolNeedsAdmin(name, args) {
-			writeJSON(w, http.StatusOK, mcpResponse{
-				JSONRPC: "2.0",
-				ID:      req.ID,
-				Result:  mcpPermissionDenied(name),
-			})
+			writeJSON(w, http.StatusOK, mcpResponse{JSONRPC: "2.0", ID: req.ID, Result: mcpPermissionDenied(name)})
 			return
 		}
 	}
@@ -429,77 +489,125 @@ func (b *Bridge) handleMCPHTTP(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// mcpStdioProxy serves MCP over stdin/stdout: locally when remoteURL is
+// empty, otherwise by forwarding to a bridge over HTTP while the local_*
+// file tools still run on this machine.
+type mcpStdioProxy struct {
+	bridge    *Bridge
+	client    *http.Client
+	remoteURL string
+	token     string
+}
+
 func runMCPStdio(b *Bridge, remoteURL, bridgeToken string) {
 	scanner := bufio.NewScanner(os.Stdin)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-	client := &http.Client{Timeout: 245 * time.Second}
-
+	scanner.Buffer(make([]byte, 0, 64*1024), maxMCPMessageBytes)
+	proxy := &mcpStdioProxy{bridge: b, client: &http.Client{Timeout: 245 * time.Second}, remoteURL: remoteURL, token: bridgeToken}
 	for scanner.Scan() {
-		line := bytes.TrimSpace(scanner.Bytes())
-		if len(line) == 0 {
-			continue
-		}
-		if remoteURL != "" {
-			var req mcpRequest
-			if err := json.Unmarshal(line, &req); err == nil && req.Method == "tools/call" {
-				name, _ := req.Params["name"].(string)
-				args, _ := req.Params["arguments"].(map[string]any)
-				if isLocalTokenTool(name) {
-					if name == "local_agent_task" {
-						res := executeLocalAgentTaskMCP(context.Background(), client, remoteURL, bridgeToken, resolveProjectRoot(), args, b.tokens)
-						out, _ := json.Marshal(mcpResponse{JSONRPC: "2.0", ID: req.ID, Result: res})
-						fmt.Println(string(out))
-						continue
-					}
-					res := executeLocalMCPTool(context.Background(), resolveProjectRoot(), name, args, func(c context.Context, model, sys, prompt string, maxTok int) (string, error) {
-						return runRemoteChatCompletions(c, client, remoteURL, bridgeToken, model, sys, prompt, maxTok)
-					}, b.tokens)
-					out, _ := json.Marshal(mcpResponse{JSONRPC: "2.0", ID: req.ID, Result: res})
-					fmt.Println(string(out))
-					continue
-				}
-			}
-			respBytes, err := forwardMCPHTTP(client, remoteURL, bridgeToken, line)
-			if err != nil {
-				errResp, _ := json.Marshal(mcpResponse{
-					JSONRPC: "2.0",
-					Error:   map[string]any{"code": -32603, "message": err.Error()},
-				})
-				fmt.Println(string(errResp))
-				continue
-			}
-			if len(bytes.TrimSpace(respBytes)) > 0 {
-				fmt.Println(string(bytes.TrimSpace(respBytes)))
-			}
-			continue
-		}
-
-		var req mcpRequest
-		if err := json.Unmarshal(line, &req); err != nil {
-			errResp, _ := json.Marshal(mcpResponse{
-				JSONRPC: "2.0",
-				Error:   map[string]any{"code": -32700, "message": "Parse error: " + err.Error()},
-			})
-			fmt.Println(string(errResp))
-			continue
-		}
-		// Local stdio: the caller is the user who started the process.
-		resp := b.dispatchMCP(withAgentAdmin(withLocalStdioCaller(context.Background())), req)
-		if resp != nil {
-			out, _ := json.Marshal(resp)
+		if out := proxy.handleLine(scanner.Bytes()); out != nil {
 			fmt.Println(string(out))
 		}
 	}
 }
 
-func forwardMCPHTTP(client *http.Client, remoteURL, bridgeToken string, body []byte) ([]byte, error) {
+// handleLine returns the single-line reply to one message, or nil when the
+// message needs none. Every request gets a reply that carries its id, also
+// when the bridge is unreachable or answers with a plain HTTP error: a client
+// that never sees its id answered waits forever.
+func (p *mcpStdioProxy) handleLine(line []byte) []byte {
+	if len(bytes.TrimSpace(line)) == 0 {
+		return nil
+	}
+	req, invalid := parseMCPMessage(line)
+	if invalid != nil {
+		return marshalMCPResponse(invalid)
+	}
+	if p.remoteURL == "" {
+		// Local stdio: the caller is the user who started the process.
+		ctx := withAgentAdmin(withLocalStdioCaller(context.Background()))
+		return marshalMCPResponse(p.bridge.dispatchMCP(ctx, req))
+	}
+	if req.isNotification() {
+		_, _, _ = forwardMCPHTTP(p.client, p.remoteURL, p.token, line)
+		return nil
+	}
+	if result := p.runLocalTool(req); result != nil {
+		return marshalMCPResponse(&mcpResponse{JSONRPC: "2.0", ID: req.ID, Result: result})
+	}
+	return p.forward(req, line)
+}
+
+func marshalMCPResponse(resp *mcpResponse) []byte {
+	if resp == nil {
+		return nil
+	}
+	out, _ := json.Marshal(resp)
+	return out
+}
+
+// runLocalTool runs a local_* tool on this machine against the remote model.
+// It returns nil for every other message.
+func (p *mcpStdioProxy) runLocalTool(req mcpRequest) map[string]any {
+	name, _ := req.Params["name"].(string)
+	if req.Method != "tools/call" || !isLocalTokenTool(name) {
+		return nil
+	}
+	args, _ := req.Params["arguments"].(map[string]any)
+	var stats *TokenStats
+	if p.bridge != nil {
+		stats = p.bridge.tokens
+	}
+	ctx := context.Background()
+	if name == "local_agent_task" {
+		return executeLocalAgentTaskMCP(ctx, p.client, p.remoteURL, p.token, resolveProjectRoot(), args, stats)
+	}
+	chat := func(c context.Context, model, system, prompt string, maxTokens int) (string, error) {
+		return runRemoteChatCompletions(c, p.client, p.remoteURL, p.token, model, system, prompt, maxTokens)
+	}
+	return executeLocalMCPTool(ctx, resolveProjectRoot(), name, args, chat, stats)
+}
+
+// forward sends a request to the remote bridge and returns its JSON-RPC
+// reply. Anything else that comes back (a 401 or 429 body, an HTML error
+// page, a transport error) is turned into a JSON-RPC error for this request.
+func (p *mcpStdioProxy) forward(req mcpRequest, line []byte) []byte {
+	status, body, err := forwardMCPHTTP(p.client, p.remoteURL, p.token, line)
+	if err != nil {
+		return marshalMCPResponse(mcpErrorResponse(req.ID, rpcInternalError, "bridge unreachable: "+err.Error()))
+	}
+	if reply, ok := compactJSONRPCReply(body); ok {
+		return reply
+	}
+	detail := limitString(strings.Join(strings.Fields(string(body)), " "), 300)
+	return marshalMCPResponse(mcpErrorResponse(req.ID, rpcInternalError, fmt.Sprintf("bridge HTTP %d: %s", status, detail)))
+}
+
+// compactJSONRPCReply accepts a body only when it is a JSON-RPC 2.0 response
+// and returns it on one line, as the stdio framing needs.
+func compactJSONRPCReply(body []byte) ([]byte, bool) {
+	var probe struct {
+		JSONRPC string          `json:"jsonrpc"`
+		Result  json.RawMessage `json:"result"`
+		Error   json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal(body, &probe) != nil || probe.JSONRPC != "2.0" || (len(probe.Result) == 0 && len(probe.Error) == 0) {
+		return nil, false
+	}
+	var out bytes.Buffer
+	if json.Compact(&out, body) != nil {
+		return nil, false
+	}
+	return out.Bytes(), true
+}
+
+func forwardMCPHTTP(client *http.Client, remoteURL, bridgeToken string, body []byte) (int, []byte, error) {
 	target := strings.TrimRight(remoteURL, "/")
 	if !strings.HasSuffix(target, "/mcp") {
 		target += "/mcp"
 	}
 	req, err := http.NewRequest(http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return 0, nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if bridgeToken != "" {
@@ -507,11 +615,9 @@ func forwardMCPHTTP(client *http.Client, remoteURL, bridgeToken string, body []b
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return 0, nil, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusAccepted {
-		return nil, nil
-	}
-	return io.ReadAll(resp.Body)
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxMCPMessageBytes))
+	return resp.StatusCode, raw, err
 }

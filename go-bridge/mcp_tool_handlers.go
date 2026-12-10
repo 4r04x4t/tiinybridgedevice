@@ -110,13 +110,38 @@ func (b *Bridge) executeMCPListModels(ctx context.Context, _ map[string]any) map
 func (b *Bridge) executeMCPModelControl(ctx context.Context, args map[string]any) map[string]any {
 	action, _ := args["action"].(string)
 	modelID, _ := args["model_id"].(string)
-	if action == "interrupt_all" {
-		return mcpTextResult(b.tgInterruptAll(ctx), false)
+	path, label, err := mcpModelControlPath(action, strings.TrimSpace(modelID))
+	if err != nil {
+		return mcpTextResult(err.Error(), true)
 	}
-	if action == "start" || action == "stop" {
-		return mcpTextResult(b.tgControlModel(ctx, modelID, action), false)
+	base := b.activeDeviceURL()
+	if base == nil {
+		return mcpTextResult("No Tiiny device URL configured", true)
 	}
-	return mcpTextResult("Unsupported action: "+action, true)
+	code, raw, err := b.tgCallTiiny(ctx, http.MethodPost, path, base.Host, []byte("{}"))
+	if err != nil {
+		return mcpTextResult(label+" failed: "+err.Error(), true)
+	}
+	// The device answers a refused or failed action with an HTTP error; that
+	// must reach the caller as a tool error, not as a successful result.
+	return mcpTextResult(fmt.Sprintf("%s -> HTTP %d\n%s", label, code, strings.TrimSpace(string(raw))), code >= 400)
+}
+
+func mcpModelControlPath(action, modelID string) (path, label string, err error) {
+	switch action {
+	case "interrupt_all":
+		return "/api/v1/models/interrupt_all", "interrupt_all", nil
+	case "start", "stop":
+		if modelID == "" {
+			return "", "", fmt.Errorf("Missing required argument: model_id")
+		}
+		if !isSafeDeviceModelName(modelID) {
+			return "", "", fmt.Errorf("Invalid model_id")
+		}
+		return fmt.Sprintf("/api/v1/models/%s/%s", modelID, action), action + " " + modelID, nil
+	default:
+		return "", "", fmt.Errorf("Unsupported action: %s", action)
+	}
 }
 
 func (b *Bridge) executeMCPNPUStatus(ctx context.Context, _ map[string]any) map[string]any {
@@ -141,7 +166,10 @@ func (b *Bridge) executeMCPVaultQuery(ctx context.Context, args map[string]any) 
 	if base == nil {
 		return mcpTextResult("No Tiiny device URL configured", true)
 	}
-	code, raw, err := b.callDevice(ctx, base, http.MethodGet, "/kb/query?question="+url.QueryEscape(question), "kb.tiiny.local", nil)
+	// The question is a query string, not part of the path: inside the path the
+	// "?" is percent-encoded and the device never sees a question.
+	query := url.Values{"question": {question}}.Encode()
+	code, raw, err := b.callDeviceQuery(ctx, base, http.MethodGet, "/kb/query", query, "kb.tiiny.local", nil)
 	if err != nil || code >= 400 {
 		return mcpTextResult(fmt.Sprintf("Vault query failed (http=%d err=%v): %s", code, err, strings.TrimSpace(string(raw))), true)
 	}
@@ -153,7 +181,11 @@ func (b *Bridge) executeMCPSysStatus(ctx context.Context, _ map[string]any) map[
 	if base == nil {
 		return mcpTextResult("No Tiiny device URL configured", true)
 	}
-	_, statusRaw, _ := b.callDevice(ctx, base, http.MethodGet, "/api/v1/sys/status", base.Host, nil)
+	code, statusRaw, err := b.callDevice(ctx, base, http.MethodGet, "/api/v1/sys/status", base.Host, nil)
+	if err != nil || code >= 400 {
+		return mcpTextResult(fmt.Sprintf("System status failed (http=%d err=%v): %s", code, err, strings.TrimSpace(string(statusRaw))), true)
+	}
+	// The power mode is an extra: a device without that endpoint still has a status.
 	_, powerRaw, _ := b.callDevice(ctx, base, http.MethodGet, "/api/v1/sys/ac_power/", base.Host, nil)
 	return mcpTextResult(fmt.Sprintf("sys_status=%s\nac_power=%s", strings.TrimSpace(string(statusRaw)), strings.TrimSpace(string(powerRaw))), false)
 }
