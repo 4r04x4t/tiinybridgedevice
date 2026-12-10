@@ -152,9 +152,7 @@ func TestAgentPatternInheritsTheRequestsLocalEgress(t *testing.T) {
 }
 
 func TestDurableJobKeepsTheCreatorsLocalEgress(t *testing.T) {
-	previousDir := agentJobsDir
-	agentJobsDir = t.TempDir()
-	t.Cleanup(func() { agentJobsDir = previousDir })
+	useIsolatedAgentJobs(t)
 	bridge, model := newScriptedAgentBridge(t, Config{})
 	job := bridge.startDurableAgentJob(withLocalEgress(context.Background()), "research", "look it up", "")
 	deadline := time.Now().Add(3 * time.Second)

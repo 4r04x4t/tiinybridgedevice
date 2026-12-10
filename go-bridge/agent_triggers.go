@@ -30,6 +30,9 @@ func (b *Bridge) handleRouterAgentTriggerRun(w http.ResponseWriter, r *http.Requ
 		req.Task = "Run triggered task"
 	}
 	if req.Async {
+		if rejectOversizedJobTask(w, req.Task) {
+			return
+		}
 		j := b.startDurableAgentJob(r.Context(), name, req.Task, req.Model)
 		writeJSON(w, http.StatusAccepted, j)
 		return

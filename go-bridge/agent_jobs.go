@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +36,9 @@ var (
 	agentJobsMu  sync.RWMutex
 	agentJobsMap = make(map[string]*AgentJob)
 	agentJobsDir = filepath.Join(openWebUICredDir, "jobs")
+	// agentJobsRunning counts job goroutines so that a caller (the tests, a
+	// shutdown) can wait until none of them touches the job store any more.
+	agentJobsRunning sync.WaitGroup
 )
 
 func saveAgentJobCheckpoint(j *AgentJob) {
@@ -42,7 +46,7 @@ func saveAgentJobCheckpoint(j *AgentJob) {
 		return
 	}
 	j.mu.Lock()
-	j.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	j.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano) // sub-second: eviction sorts on it
 	raw, err := json.MarshalIndent(j, "", "  ")
 	j.mu.Unlock()
 	if err != nil {
@@ -58,6 +62,20 @@ func saveAgentJobCheckpoint(j *AgentJob) {
 	}
 }
 
+// maxFinishedAgentJobs is how many completed, failed or cancelled jobs are
+// kept in memory and on flash; older ones are evicted with their file.
+const maxFinishedAgentJobs = 20
+
+// maxAgentJobFileBytes bounds a checkpoint read. A record is far smaller: its
+// text fields are cut when they are recorded.
+const maxAgentJobFileBytes = 512 * 1024
+
+var finishedAgentJobStatus = map[string]bool{"completed": true, "failed": true, "cancelled": true}
+
+func agentJobFile(id string) string {
+	return filepath.Join(agentJobsDir, filepath.Base(id)+".json")
+}
+
 func loadAgentJobCheckpoint(id string) (*AgentJob, bool) {
 	agentJobsMu.RLock()
 	j, ok := agentJobsMap[id]
@@ -65,18 +83,84 @@ func loadAgentJobCheckpoint(id string) (*AgentJob, bool) {
 	if ok {
 		return j, true
 	}
-	raw, err := os.ReadFile(filepath.Join(agentJobsDir, filepath.Base(id)+".json"))
-	if err != nil {
-		return nil, false
-	}
-	var loaded AgentJob
-	if json.Unmarshal(raw, &loaded) != nil || loaded.ID == "" {
+	loaded, ok := readAgentJobFile(id)
+	if !ok {
 		return nil, false
 	}
 	agentJobsMu.Lock()
-	agentJobsMap[loaded.ID] = &loaded
-	agentJobsMu.Unlock()
+	defer agentJobsMu.Unlock()
+	if existing, ok := agentJobsMap[id]; ok {
+		return existing, true
+	}
+	agentJobsMap[id] = loaded
+	return loaded, true
+}
+
+// readAgentJobFile reads a checkpoint written by an earlier bridge process.
+// Such a job has no goroutine any more, so unless it waits for approval (which
+// can still be given) it is reported as failed instead of running forever.
+func readAgentJobFile(id string) (*AgentJob, bool) {
+	file, err := os.Open(agentJobFile(id))
+	if err != nil {
+		return nil, false
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(file, maxAgentJobFileBytes+1))
+	if err != nil || len(raw) > maxAgentJobFileBytes {
+		return nil, false
+	}
+	var loaded AgentJob
+	if json.Unmarshal(raw, &loaded) != nil || loaded.ID == "" || loaded.ID != filepath.Base(id) {
+		return nil, false
+	}
+	if !finishedAgentJobStatus[loaded.Status] && loaded.Status != "waiting_approval" {
+		loaded.Status = "failed"
+		loaded.Error = "interrupted by a bridge restart"
+	}
 	return &loaded, true
+}
+
+// pruneFinishedAgentJobs keeps the newest maxFinishedAgentJobs finished jobs
+// and deletes the rest from memory and from flash.
+func pruneFinishedAgentJobs() {
+	adoptAgentJobFiles()
+	type finishedJob struct{ id, updatedAt string }
+	var finished []finishedJob
+	agentJobsMu.Lock()
+	defer agentJobsMu.Unlock()
+	for id, job := range agentJobsMap {
+		job.mu.Lock()
+		if finishedAgentJobStatus[job.Status] {
+			finished = append(finished, finishedJob{id, job.UpdatedAt})
+		}
+		job.mu.Unlock()
+	}
+	if len(finished) <= maxFinishedAgentJobs {
+		return
+	}
+	sort.Slice(finished, func(i, k int) bool { return finished[i].updatedAt < finished[k].updatedAt })
+	for _, old := range finished[:len(finished)-maxFinishedAgentJobs] {
+		delete(agentJobsMap, old.id)
+		_ = os.Remove(agentJobFile(old.id))
+	}
+}
+
+// adoptAgentJobFiles loads checkpoints left by an earlier process so that
+// they count towards the limit, and removes checkpoints that cannot be read.
+func adoptAgentJobFiles() {
+	entries, err := os.ReadDir(agentJobsDir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasPrefix(name, "job_") || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		if _, ok := loadAgentJobCheckpoint(strings.TrimSuffix(name, ".json")); !ok {
+			_ = os.Remove(filepath.Join(agentJobsDir, name))
+		}
+	}
 }
 
 func toolNeedsApproval(def AgentDefinition, tool string) bool {
@@ -95,7 +179,7 @@ func (b *Bridge) startDurableAgentJob(ctx context.Context, agentName, task, mode
 	j := &AgentJob{
 		ID:     fmt.Sprintf("job_%d", time.Now().UnixNano()),
 		Agent:  agentName,
-		Task:   task,
+		Task:   truncateForRecord(task, maxAgentTaskRecordBytes),
 		Model:  model,
 		Status: "queued",
 	}
@@ -106,9 +190,8 @@ func (b *Bridge) startDurableAgentJob(ctx context.Context, agentName, task, mode
 	agentJobsMap[j.ID] = j
 	agentJobsMu.Unlock()
 	saveAgentJobCheckpoint(j)
-	b.goSafe("agent_job_"+j.ID, func() {
-		b.executeDurableAgentJob(j, false)
-	})
+	pruneFinishedAgentJobs()
+	b.runAgentJobAsync("agent_job_"+j.ID, j, false)
 	return j
 }
 
@@ -159,13 +242,14 @@ func (b *Bridge) executeDurableAgentJob(j *AgentJob, approvedPending bool) {
 	j.mu.Lock()
 	if j.Status != "cancelled" {
 		j.Status = trace.Status
-		j.Result = trace.Result
+		j.Result = truncateForRecord(trace.Result, maxAgentResultRecordBytes)
 		j.Error = trace.Error
 		j.Steps = append(j.Steps, trace.Steps...)
 		j.Step = len(j.Steps)
 	}
 	j.mu.Unlock()
 	saveAgentJobCheckpoint(j)
+	pruneFinishedAgentJobs()
 }
 
 func (b *Bridge) handleRouterAgentJobs(w http.ResponseWriter, r *http.Request, rest string) {
@@ -193,6 +277,9 @@ func (b *Bridge) handleRouterAgentJobs(w http.ResponseWriter, r *http.Request, r
 			if req.Agent == "" {
 				req.Agent = "web"
 			}
+			if rejectOversizedJobTask(w, req.Task) {
+				return
+			}
 			j := b.startDurableAgentJob(r.Context(), req.Agent, req.Task, req.Model)
 			writeJSON(w, http.StatusAccepted, j)
 		default:
@@ -219,7 +306,7 @@ func (b *Bridge) handleRouterAgentJobs(w http.ResponseWriter, r *http.Request, r
 				writeOpenAIError(w, http.StatusConflict, "invalid_request_error", "job_not_waiting", "only a job that is waiting for approval can be approved")
 				return
 			}
-			b.goSafe("resume_"+j.ID, func() { b.executeDurableAgentJob(j, true) })
+			b.runAgentJobAsync("resume_"+j.ID, j, true)
 			writeJSON(w, http.StatusOK, map[string]any{"id": j.ID, "status": "resuming"})
 			return
 		case "deny", "cancel":
@@ -230,9 +317,30 @@ func (b *Bridge) handleRouterAgentJobs(w http.ResponseWriter, r *http.Request, r
 			j.Status = "cancelled"
 			j.mu.Unlock()
 			saveAgentJobCheckpoint(j)
+			pruneFinishedAgentJobs()
 			writeJSON(w, http.StatusOK, map[string]any{"id": j.ID, "status": "cancelled"})
 			return
 		}
 	}
 	writeJSON(w, http.StatusOK, j)
+}
+
+// rejectOversizedJobTask refuses a task that would be cut when the job is
+// recorded: a durable job runs the recorded task, so cutting it silently
+// would run something other than what was asked.
+func rejectOversizedJobTask(w http.ResponseWriter, task string) bool {
+	if len(task) <= maxAgentTaskRecordBytes {
+		return false
+	}
+	writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "task_too_long",
+		fmt.Sprintf("a durable job task may be at most %d bytes", maxAgentTaskRecordBytes))
+	return true
+}
+
+func (b *Bridge) runAgentJobAsync(name string, j *AgentJob, approved bool) {
+	agentJobsRunning.Add(1)
+	b.goSafe(name, func() {
+		defer agentJobsRunning.Done()
+		b.executeDurableAgentJob(j, approved)
+	})
 }

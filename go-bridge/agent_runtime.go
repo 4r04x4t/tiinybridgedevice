@@ -23,6 +23,37 @@ const (
 	defaultAgentTimeout = 120 * time.Second
 )
 
+// Record bounds. A trace or job record outlives its run (50 traces in memory,
+// finished jobs in memory and on flash), so every free-text field is cut when
+// it is recorded. The running loop and its caller still see the full text.
+const (
+	maxAgentTaskRecordBytes   = 8 * 1024  // task text
+	maxAgentStepRecordBytes   = 1024      // output of one model or tool step
+	maxAgentResultRecordBytes = 16 * 1024 // final answer
+	maxAgentErrorBytes        = 512       // error text, including upstream error bodies
+	maxAgentToolCallsPerStep  = 4         // tool calls run from one model reply
+)
+
+const recordTruncationMark = "...[truncated]"
+
+// truncateForRecord cuts text to limit bytes on a rune boundary and marks the cut.
+func truncateForRecord(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	return strings.ToValidUTF8(text[:limit], "") + recordTruncationMark
+}
+
+// recordAgentStep hands the full step to the live listener and keeps a
+// bounded copy in the trace.
+func recordAgentStep(trace *AgentRunTrace, step AgentStep, onStep func(AgentStep)) {
+	if onStep != nil {
+		onStep(step)
+	}
+	step.Output = truncateForRecord(step.Output, maxAgentStepRecordBytes)
+	trace.Steps = append(trace.Steps, step)
+}
+
 type agentCtxKey string
 
 const agentDepthKey agentCtxKey = "agent_depth"
@@ -454,7 +485,7 @@ func (b *Bridge) runAgentLoop(ctx context.Context, agentName, task, modelOverrid
 		return &AgentRunTrace{
 			ID:     fmt.Sprintf("run_%d", time.Now().UnixNano()),
 			Agent:  agentName,
-			Task:   task,
+			Task:   truncateForRecord(task, maxAgentTaskRecordBytes),
 			Status: "failed",
 			Error:  "max agent recursion depth exceeded",
 		}, fmt.Errorf("max agent recursion depth exceeded")
@@ -506,7 +537,7 @@ func (b *Bridge) runAgentLoop(ctx context.Context, agentName, task, modelOverrid
 		Agent:     def.Name,
 		Model:     model,
 		RequestID: reqID,
-		Task:      task,
+		Task:      truncateForRecord(task, maxAgentTaskRecordBytes),
 		Status:    "running",
 		StartedAt: start.UTC().Format(time.RFC3339),
 	}
@@ -539,17 +570,16 @@ func (b *Bridge) runAgentLoop(ctx context.Context, agentName, task, modelOverrid
 		msg, err := b.callAgentModel(runCtx, targetURL, hostHeader, reqMap)
 		if err != nil {
 			trace.Status = "failed"
-			trace.Error = err.Error()
+			trace.Error = truncateForRecord(err.Error(), maxAgentErrorBytes)
 			break
 		}
 		trace.TotalTokens += msg.Tokens
+		if len(msg.ToolCalls) > maxAgentToolCallsPerStep {
+			msg.ToolCalls = msg.ToolCalls[:maxAgentToolCallsPerStep]
+		}
 
 		if len(msg.ToolCalls) == 0 {
-			st := AgentStep{Step: stepNum, Kind: "llm", Output: msg.Content, Tokens: msg.Tokens}
-			trace.Steps = append(trace.Steps, st)
-			if onStep != nil {
-				onStep(st)
-			}
+			recordAgentStep(&trace, AgentStep{Step: stepNum, Kind: "llm", Output: msg.Content, Tokens: msg.Tokens}, onStep)
 			trace.Status = "completed"
 			trace.Result = msg.Content
 			break
@@ -566,10 +596,7 @@ func (b *Bridge) runAgentLoop(ctx context.Context, agentName, task, modelOverrid
 				ArgsRedacted: redactToolArgs(tc.Function.Arguments),
 				Output:       toolOut,
 			}
-			trace.Steps = append(trace.Steps, st)
-			if onStep != nil {
-				onStep(st)
-			}
+			recordAgentStep(&trace, st, onStep)
 			msgs = append(msgs, map[string]any{
 				"role":         "tool",
 				"tool_call_id": tc.ID,
@@ -584,7 +611,9 @@ func (b *Bridge) runAgentLoop(ctx context.Context, agentName, task, modelOverrid
 		}
 	}
 	trace.DurationMS = time.Since(start).Milliseconds()
-	b.agents.RecordTrace(trace)
+	stored := trace // the caller keeps the whole answer, the store a bounded one
+	stored.Result = truncateForRecord(trace.Result, maxAgentResultRecordBytes)
+	b.agents.RecordTrace(stored)
 	return &trace, nil
 }
 
@@ -689,7 +718,11 @@ func (b *Bridge) callAgentModel(ctx context.Context, targetURL, hostHeader strin
 	if err != nil {
 		return agentModelReply{}, err
 	}
-	rawResp, _ := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	limit := int64(4 * 1024 * 1024)
+	if resp.StatusCode >= 400 {
+		limit = maxAgentErrorBytes // only the start of an error body is ever reported
+	}
+	rawResp, _ := io.ReadAll(io.LimitReader(resp.Body, limit))
 	_ = resp.Body.Close()
 	if resp.StatusCode >= 400 {
 		return agentModelReply{}, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(rawResp))

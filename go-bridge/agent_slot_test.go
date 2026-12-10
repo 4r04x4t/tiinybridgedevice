@@ -35,9 +35,7 @@ func assertNestedInferenceRan(t *testing.T, steps []AgentStep, result string) {
 }
 
 func TestDurableJobDoesNotHoldTheInferenceSlotAcrossTools(t *testing.T) {
-	previousDir := agentJobsDir
-	agentJobsDir = t.TempDir()
-	t.Cleanup(func() { agentJobsDir = previousDir })
+	useIsolatedAgentJobs(t)
 	bridge, _ := newScriptedAgentBridge(t, Config{}, slotScript()...)
 	bridge.agents.Upsert(slotAgent)
 	job := bridge.startDurableAgentJob(context.Background(), "delegator", "delegate it", "")

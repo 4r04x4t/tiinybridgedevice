@@ -16,6 +16,10 @@ import (
 const (
 	maxLocalFileBytes = 256 * 1024
 	maxLocalDirBytes  = 512 * 1024
+	// maxLocalInlineInputBytes caps text passed in the arguments themselves
+	// (local_llm prompt, local_log_digest command_output): the request body
+	// may be 4 MiB, far more than the model context or the router can hold.
+	maxLocalInlineInputBytes = 64 * 1024
 )
 
 type localChatFunc func(ctx context.Context, model, system, prompt string, maxTokens int) (string, error)
@@ -562,7 +566,7 @@ func executeLocalMCPTool(ctx context.Context, root, name string, args map[string
 			}
 			rawInput = data
 		} else {
-			rawInput = cmdOut
+			rawInput = lastLogBytes(cmdOut, maxLocalInlineInputBytes)
 		}
 		if strings.TrimSpace(rawInput) == "" {
 			return mcpTextResult("path or command_output is required", true)
@@ -604,6 +608,9 @@ func executeLocalMCPTool(ctx context.Context, root, name string, args map[string
 		p, _ := args["prompt"].(string)
 		if strings.TrimSpace(p) == "" {
 			return mcpTextResult("prompt is required", true)
+		}
+		if len(p) > maxLocalInlineInputBytes {
+			return mcpTextResult(fmt.Sprintf("prompt is too large: %d bytes, at most %d are accepted", len(p), maxLocalInlineInputBytes), true)
 		}
 		rawInput = p
 		prompt = p
@@ -685,4 +692,14 @@ func localUsageTokens(usage any) int {
 	}
 	_ = json.Unmarshal(raw, &parsed)
 	return parsed.TotalTokens
+}
+
+// lastLogBytes keeps the end of a long log, where the failure usually is, and
+// says that the start was dropped.
+func lastLogBytes(log string, limit int) string {
+	if len(log) <= limit {
+		return log
+	}
+	tail := strings.ToValidUTF8(log[len(log)-limit:], "")
+	return fmt.Sprintf("[log cut to its last %d bytes]\n%s", limit, tail)
 }
