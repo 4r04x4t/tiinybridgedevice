@@ -221,7 +221,7 @@ func (b *Bridge) runProxyAttempts(
 			}
 			return false
 		}
-		pipeline.response, err = b.httpClient.Do(request)
+		pipeline.response, err = b.upstreamClient(pipeline.authKind).Do(request)
 		// Redirects and transport retries resend the body inside Do only.
 		releaseBody()
 		if err != nil {
@@ -415,7 +415,7 @@ func (b *Bridge) applyProxyModelFallback(
 	request, err := b.newProxyAttemptRequest(r, pipeline.targetURL, pipeline.hostHeader,
 		pipeline.authKind, pipeline.rawRequest)
 	if err == nil {
-		pipeline.response, err = b.httpClient.Do(request)
+		pipeline.response, err = b.upstreamClient(pipeline.authKind).Do(request)
 	}
 	if err != nil {
 		logDisconnect(r, start, "fallback_upstream_do", err)

@@ -73,6 +73,7 @@ type Config struct {
 	FallbackChain              string
 	MockModel                  bool
 	Timeout                    time.Duration
+	HFTimeout                  time.Duration // response-header timeout for hf.co/ models (OpenWebUI); 0 = defaultHFTimeout
 	TLSCert                    string
 	TLSKey                     string
 	TLSAuto                    bool
@@ -128,6 +129,7 @@ type Bridge struct {
 	authFailures     *AuthFailureLimiter
 	agents           *AgentStore
 	httpClient       *http.Client
+	hfHTTPClient     *http.Client // httpClient with the longer hf.co/ header timeout
 	authRefreshMu    sync.Mutex
 	lastAuthRefresh  time.Time
 	healthRegistry   *HealthRegistry
@@ -216,6 +218,7 @@ func newBridge(cfg Config) (*Bridge, error) {
 		auth:         newAuthStore(cfg.TiinyAPIKey),
 		agents:       newAgentStore(),
 		httpClient:   &http.Client{Transport: transport},
+		hfHTTPClient: newHFHTTPClient(transport, cfg.HFTimeout),
 	}
 	bridge.healthRegistry = newHealthRegistry(bridge)
 	bridge.circuits = NewCircuitBreakers()
@@ -1385,6 +1388,7 @@ func (b *Bridge) waitForDeviceBoot(ctx context.Context) {
 func main() {
 	var cfg Config
 	var timeoutSec int
+	var hfTimeoutSec int
 	var pinIntervalSec int
 
 	flag.StringVar(&cfg.ListenAddr, "listen", envOr("BRIDGE_LISTEN", "127.0.0.1:11435"), "Listen address (use 0.0.0.0:11435 on router)")
@@ -1434,6 +1438,7 @@ func main() {
 	flag.StringVar(&cfg.FallbackChain, "fallback-chain", os.Getenv("TIINY_FALLBACK_CHAIN"), "Optional fallback model chain, e.g. model-a>model-b")
 	flag.BoolVar(&cfg.MockModel, "mock-model", os.Getenv("TIINY_MOCK_MODEL") == "true", "Enable deterministic tiiny-mock inference for offline CI and app tests")
 	flag.IntVar(&timeoutSec, "timeout", 240, "Upstream response header timeout in seconds")
+	flag.IntVar(&hfTimeoutSec, "hf-timeout", envIntOr("TIINY_HF_TIMEOUT", 900), "Response header timeout in seconds for hf.co/ models served by the Tiiny's OpenWebUI/Ollama (CPU model loading is slow)")
 	flag.StringVar(&cfg.TLSCert, "tls-cert", os.Getenv("BRIDGE_TLS_CERT"), "Optional TLS cert file")
 	flag.StringVar(&cfg.TLSKey, "tls-key", os.Getenv("BRIDGE_TLS_KEY"), "Optional TLS key file")
 	flag.BoolVar(&cfg.TLSAuto, "tls-auto", os.Getenv("BRIDGE_TLS_AUTO") == "true", "Auto-generate self-signed ECDSA TLS certificate for HTTPS proxy")
@@ -1512,6 +1517,7 @@ func main() {
 	warnIfAdminRoutesDisabled(cfg)
 
 	cfg.Timeout = time.Duration(timeoutSec) * time.Second
+	cfg.HFTimeout = time.Duration(hfTimeoutSec) * time.Second
 	cfg.PinInterval = time.Duration(pinIntervalSec) * time.Second
 	cfg.DynDNSInterval = time.Duration(dyndnsIntervalMin) * time.Minute
 	if cfg.TailscaleOnly {

@@ -225,5 +225,5 @@ func (b *Bridge) retryToolCall(src *http.Request, reqMap map[string]any, targetU
 	if err != nil {
 		return nil, err
 	}
-	return b.httpClient.Do(request)
+	return b.upstreamClient(authKind).Do(request)
 }

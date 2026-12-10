@@ -43,6 +43,10 @@ func openWebUISendProblem(err error) (hfProblem, bool) {
 	if errors.As(err, &unavailable) {
 		return hfProblem{http.StatusServiceUnavailable, "server_error", "openwebui_unavailable", unavailable.Error()}, true
 	}
+	var timeout *hfLoadTimeoutError
+	if errors.As(err, &timeout) {
+		return hfLoadTimeoutProblem(timeout), true
+	}
 	var authErr *openWebUIAuthError
 	if errors.As(err, &authErr) {
 		return hfProblem{http.StatusBadGateway, "server_error", "openwebui_auth_failed", authErr.Error()}, true
@@ -153,10 +157,17 @@ func (b *Bridge) writeHFUpstreamError(w http.ResponseWriter, resp *http.Response
 }
 
 // openWebUITransportError marks a send to the OpenWebUI backend that found
-// nothing listening as unavailable; other errors are returned unchanged.
+// nothing listening as unavailable and one that timed out as a model still
+// loading; other errors are returned unchanged.
 func openWebUITransportError(authKind string, err error) error {
-	if authKind == "openwebui" && isDialError(err) {
+	if authKind != "openwebui" || err == nil {
+		return err
+	}
+	if isDialError(err) {
 		return &openWebUIUnavailableError{err: err}
+	}
+	if isTimeoutError(err) {
+		return &hfLoadTimeoutError{err: err}
 	}
 	return err
 }

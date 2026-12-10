@@ -1011,7 +1011,7 @@ func (b *Bridge) sendAgentModelRequest(ctx context.Context, run *agentLoopState,
 	} else {
 		b.applyUpstreamAuth(upReq, upReq)
 	}
-	resp, err := b.httpClient.Do(upReq)
+	resp, err := b.upstreamClient(run.authKind).Do(upReq)
 	return resp, openWebUITransportError(run.authKind, err)
 }
 

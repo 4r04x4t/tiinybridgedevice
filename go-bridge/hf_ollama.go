@@ -567,7 +567,7 @@ func (b *Bridge) openWebUIAttempt(r *http.Request, base *url.URL, method, path s
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	return b.httpClient.Do(req)
+	return b.upstreamClient("openwebui").Do(req)
 }
 
 func writeOpenWebUIResponse(w http.ResponseWriter, resp *http.Response) {

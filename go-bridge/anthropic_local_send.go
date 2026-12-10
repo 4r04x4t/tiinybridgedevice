@@ -85,7 +85,7 @@ func (b *Bridge) openWebUIChatAttempt(ctx context.Context, targetURL, host strin
 	if err := b.applyOpenWebUIAuth(req); err != nil {
 		return nil, err
 	}
-	resp, err := b.httpClient.Do(req)
+	resp, err := b.upstreamClient("openwebui").Do(req)
 	if err != nil {
 		return nil, openWebUITransportError("openwebui", err)
 	}

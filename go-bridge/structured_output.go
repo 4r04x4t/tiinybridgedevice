@@ -575,5 +575,5 @@ func (b *Bridge) retryStructuredResponse(src *http.Request, reqMap map[string]an
 	if err != nil {
 		return nil, err
 	}
-	return b.httpClient.Do(request)
+	return b.upstreamClient(authKind).Do(request)
 }
