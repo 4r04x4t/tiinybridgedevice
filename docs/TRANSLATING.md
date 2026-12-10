@@ -66,10 +66,22 @@ Not translated (stays in English, outside the catalog):
 ## How the language is chosen
 
 - **Bridge default.** `--lang <lang>` or the `TIINY_LANG` environment variable, default `en`. Region and case are ignored (`hu-HU`, `HU` and `hu_HU` all mean `hu`). An unknown value falls back to `en` and writes one log line. See [CONFIGURATION.md](CONFIGURATION.md).
+- **WebUI.** In this order: the language picked in the header selector (kept in the browser's `localStorage` under `tiiny-lang`), else the first browser language that has a locale file, else the bridge default. The selector lists the languages from `GET /i18n` and applies a change at once, without a reload. If the catalog cannot be loaded, the page stays in English.
 - **Telegram bot.** Each reply uses the `language_code` that Telegram sends with the sender of the message or button press. If that language has no locale file, or Telegram sends none, the bridge default is used. Texts that are not addressed to one sender use the bridge default: the pinned status dashboard, the command list shown in the Telegram menu, and replies to jobs started over HTTP.
 - **HTTP clients.** `POST /router/telegram/command` answers in the best match of the request's `Accept-Language` header, else in the bridge default.
 - **Router-side web tools.** The "no results" text of `web_search` uses the bridge default, except when the search was started by a Telegram user.
 - **Fallback order for every single text.** The selected language, then English, then the key itself. A half-finished translation is therefore always usable.
+
+## Marking WebUI text as translatable
+
+For developers changing [`go-bridge/webui.html`](../go-bridge/webui.html):
+
+- Element text: `<h2 data-i18n="webui.heading.token_usage">Token Usage (/stats)</h2>`. The element must contain text only, because the loader replaces its whole content with `textContent`.
+- Attributes: `data-i18n-attr="placeholder:webui.some.key;aria-label:webui.other.key"`. Only `placeholder`, `title` and `aria-label` are accepted.
+- Strings built in JavaScript: `t('webui.some.key', {count: 3}, 'English fallback')`.
+- Keep the English text inline. It is what the page shows before the catalog arrives and when it cannot be loaded, and a test requires it to be identical to the value in `en.json`.
+- Do not put `data-i18n` on an element whose text the script changes later; use `t()` at the place that changes it.
+- Right-to-left languages (`ar`, `he`, `fa`, `ur`) get `<html dir="rtl">`. Use logical CSS properties (`margin-inline-start`, `text-align:start`) in new styles.
 
 ## HTTP interface
 
