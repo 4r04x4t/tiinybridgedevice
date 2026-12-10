@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"log"
 	"net/url"
@@ -14,6 +15,20 @@ import (
 func registerExtMCPFlag(fs *flag.FlagSet, cfg *Config) {
 	fs.StringVar(&cfg.ExtMCP, "ext-mcp", envOr("TIINY_EXT_MCP", "off"),
 		"External MCP servers re-exported on /mcp as ext_<server>__<tool>: off | lan | public | all")
+}
+
+// checkExtMCPSetting refuses a start with a bad TIINY_EXT_MCP value, and with
+// external MCP on but no bridge token: in open mode every /mcp caller is an
+// admin, so any LAN client could call every external tool.
+func checkExtMCPSetting(cfg Config) error {
+	mode, err := parseExtMCPMode(cfg.ExtMCP)
+	if err != nil {
+		return err
+	}
+	if mode != extMCPOff && strings.TrimSpace(cfg.BridgeToken) == "" {
+		return errors.New("TIINY_EXT_MCP needs BRIDGE_AUTH_TOKEN: without a bridge token every /mcp caller is an admin and could call every external tool; set the token or TIINY_EXT_MCP=off")
+	}
+	return nil
 }
 
 // startExtMCP loads the external MCP registry once at start. A failure only

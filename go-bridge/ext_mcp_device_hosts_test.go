@@ -19,6 +19,7 @@ func startExtMCPForTest(t *testing.T, cfg Config) *Bridge {
 	previous := extDeviceHosts
 	t.Cleanup(func() { extDeviceHosts = previous })
 	cfg.ExtMCP = "lan"
+	cfg.BridgeToken = "test-admin-token"
 	bridge := newRouteTestBridge(t, cfg)
 	bridge.startExtMCP()
 	return bridge

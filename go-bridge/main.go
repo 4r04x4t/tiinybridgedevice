@@ -168,7 +168,7 @@ func newBridge(cfg Config) (*Bridge, error) {
 	if _, err := parseScheduleUTCOffset(cfg.ScheduleUTCOffset); err != nil {
 		return nil, err
 	}
-	if _, err := parseExtMCPMode(cfg.ExtMCP); err != nil {
+	if err := checkExtMCPSetting(cfg); err != nil {
 		return nil, err
 	}
 

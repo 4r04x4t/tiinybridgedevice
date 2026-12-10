@@ -75,7 +75,7 @@ The runner writes one line per call to its stderr: the time, the command id, who
 
 ## Register the runner on the bridge
 
-External MCP servers must be enabled on the bridge first: `TIINY_EXT_MCP=lan` (or `all`); the default `off` keeps them away. See [CONFIGURATION.md](CONFIGURATION.md).
+External MCP servers must be enabled on the bridge first: `TIINY_EXT_MCP=lan` (or `all`); the default `off` keeps them away. The bridge also needs `BRIDGE_AUTH_TOKEN`; without it the bridge refuses to start with external MCP on. See [CONFIGURATION.md](CONFIGURATION.md).
 
 Then, as an admin:
 

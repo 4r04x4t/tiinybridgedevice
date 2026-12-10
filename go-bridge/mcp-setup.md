@@ -74,7 +74,7 @@ For MCP clients supporting HTTP JSON-RPC endpoints, point directly to:
 
 The bridge can re-export tools of other MCP servers (Streamable HTTP only) as `ext_<server>__<tool>`, for example the PC runner's `ext_pc__cmd_go_test` ([docs/pc-runner.md](../docs/pc-runner.md)). It is off by default; the rules are in [SPEC.md section 3.3](../SPEC.md#33-external-mcp-servers-tiiny_ext_mcp).
 
-1. Switch it on in the init script or the systemd environment file and restart: `TIINY_EXT_MCP=lan` (only servers on a literal LAN address), `public` (only `https` servers on the internet) or `all`.
+1. Switch it on in the init script or the systemd environment file and restart: `TIINY_EXT_MCP=lan` (only servers on a literal LAN address), `public` (only `https` servers on the internet) or `all`. The bridge must have an admin token (`BRIDGE_AUTH_TOKEN`); without one it refuses to start with external MCP on.
 2. Add a server from a LAN machine with the admin token. Put the server's token into a file (mode 0600) or pipe it in; it is never taken from the command line. A `--token-file` after the command name is the server's token; one before it (`--cli --token-file`) is the bridge admin token:
 
    ```sh

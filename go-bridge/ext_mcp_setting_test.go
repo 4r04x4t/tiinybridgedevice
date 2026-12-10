@@ -42,7 +42,7 @@ func TestNewBridgeRefusesAnInvalidExtMCPMode(t *testing.T) {
 		t.Fatalf("newBridge with ExtMCP=sometimes: err = %v, want the TIINY_EXT_MCP error", err)
 	}
 	for _, mode := range []string{"", "off", "lan", "public", "all", "1"} {
-		if _, err := newBridge(Config{ExtMCP: mode, routeStatePath: t.TempDir() + "/routes.json"}); err != nil {
+		if _, err := newBridge(Config{ExtMCP: mode, BridgeToken: "test-admin-token", routeStatePath: t.TempDir() + "/routes.json"}); err != nil {
 			t.Fatalf("newBridge with ExtMCP=%q: %v", mode, err)
 		}
 	}
