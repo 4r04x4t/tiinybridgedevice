@@ -338,7 +338,13 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 // tgCallTiiny calls the device and returns the status and the reply, of which
 // at most tgMaxDeviceReplyBytes are kept.
 func (b *Bridge) tgCallTiiny(ctx context.Context, method, path, hostHeader string, body []byte) (int, []byte, error) {
-	resp, err := b.tgDeviceResponse(ctx, method, path, hostHeader, body)
+	return b.tgCallTiinyQuery(ctx, method, path, "", hostHeader, body)
+}
+
+// tgCallTiinyQuery is tgCallTiiny with a query string. The query must be
+// passed here and not appended to path, where "?" would be percent-encoded.
+func (b *Bridge) tgCallTiinyQuery(ctx context.Context, method, path, rawQuery, hostHeader string, body []byte) (int, []byte, error) {
+	resp, err := b.tgDeviceResponse(ctx, method, path, rawQuery, hostHeader, body)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -349,9 +355,9 @@ func (b *Bridge) tgCallTiiny(ctx context.Context, method, path, hostHeader strin
 
 // tgDeviceResponse sends a small request to the device and returns the open
 // reply, so a large one can be streamed. The caller closes the body.
-func (b *Bridge) tgDeviceResponse(ctx context.Context, method, path, hostHeader string, body []byte) (*http.Response, error) {
+func (b *Bridge) tgDeviceResponse(ctx context.Context, method, path, rawQuery, hostHeader string, body []byte) (*http.Response, error) {
 	base := b.tgOpenAIBase()
-	targetURL := joinUpstreamURL(base, path, "")
+	targetURL := joinUpstreamURL(base, path, rawQuery)
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
@@ -515,7 +521,7 @@ func (b *Bridge) tgVaultQuery(ctx context.Context, q string) string {
 	if q == "" {
 		return tgUsage(ctx, "/vault <question>")
 	}
-	code, raw, err := b.tgCallTiiny(ctx, http.MethodGet, "/kb/query?question="+url.QueryEscape(q), "kb.tiiny.local", nil)
+	code, raw, err := b.tgCallTiinyQuery(ctx, http.MethodGet, "/kb/query", url.Values{"question": {q}}.Encode(), "kb.tiiny.local", nil)
 	if err != nil || code >= 400 {
 		return trCtx(ctx, "telegram.vault_error", "code", strconv.Itoa(code), "error", tgErrText(err), "detail", strings.TrimSpace(string(raw)))
 	}

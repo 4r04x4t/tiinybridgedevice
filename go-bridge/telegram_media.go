@@ -497,7 +497,7 @@ func (b *Bridge) tgGenerateTTS(ctx context.Context, tgClient *http.Client, chatI
 		ttsPayload["voice"] = "alloy"
 	}
 	body, _ := json.Marshal(ttsPayload)
-	resp, err := b.tgDeviceResponse(ctx, http.MethodPost, "/v1/audio/speech", b.openaiURL.Host, body)
+	resp, err := b.tgDeviceResponse(ctx, http.MethodPost, "/v1/audio/speech", "", b.openaiURL.Host, body)
 	if code, detail, failed := tgDeviceFailure(resp, err); failed {
 		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.tts_error", "code", strconv.Itoa(code), "error", tgErrText(err), "detail", detail))
 		return
@@ -524,7 +524,7 @@ func (b *Bridge) tgGenerateImage(ctx context.Context, tgClient *http.Client, cha
 	body, _ := json.Marshal(map[string]any{
 		"model": imgModel, "prompt": prompt, "size": "512x512", "response_format": "b64_json",
 	})
-	resp, err := b.tgDeviceResponse(ctx, http.MethodPost, "/v1/images/generations", b.openaiURL.Host, body)
+	resp, err := b.tgDeviceResponse(ctx, http.MethodPost, "/v1/images/generations", "", b.openaiURL.Host, body)
 	if code, detail, failed := tgDeviceFailure(resp, err); failed {
 		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.image_error", "code", strconv.Itoa(code), "error", tgErrText(err), "detail", detail))
 		return
