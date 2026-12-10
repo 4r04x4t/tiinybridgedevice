@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -1065,20 +1066,45 @@ func TestRemoteCLICommands(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newBridge failed: %v", err)
 	}
-	srv := httptest.NewServer(b)
+	// The CLI talks to the real bridge; the wrapper records what arrived and
+	// how the bridge answered.
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := httptest.NewRecorder()
+		b.ServeHTTP(rec, r)
+		seen = append(seen, fmt.Sprintf("%s %s -> %d", r.Method, r.URL.RequestURI(), rec.Code))
+		for key, values := range rec.Header() {
+			w.Header()[key] = values
+		}
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write(rec.Body.Bytes())
+	}))
 	defer srv.Close()
 
-	if code := runRemoteCLI(srv.URL, "cli-secret", []string{"health"}); code != 0 {
-		t.Fatalf("cli health failed with %d", code)
+	cases := []struct {
+		name     string
+		token    string
+		args     []string
+		wantCode int
+		wantSeen []string
+	}{
+		{"health", "cli-secret", []string{"health"}, 0, []string{"GET /health -> 200"}},
+		{"stats", "cli-secret", []string{"stats"}, 0, []string{"GET /stats -> 200"}},
+		{"client config", "cli-secret", []string{"client-config", "codex", "hf.co/test/model:latest"}, 0,
+			[]string{"GET /router/client-config?client=codex&format=raw&model=hf.co%2Ftest%2Fmodel%3Alatest -> 200"}},
+		{"wrong token", "not-the-token", []string{"doctor"}, 1, []string{"GET /router/selftest -> 401"}},
+		{"unknown command", "cli-secret", []string{"unknown-cmd"}, 2, nil},
 	}
-	if code := runRemoteCLI(srv.URL, "cli-secret", []string{"stats"}); code != 0 {
-		t.Fatalf("cli stats failed with %d", code)
-	}
-	if code := runRemoteCLI(srv.URL, "cli-secret", []string{"client-config", "codex", "hf.co/test/model:latest"}); code != 0 {
-		t.Fatalf("cli client-config failed with %d", code)
-	}
-	if code := runRemoteCLI(srv.URL, "cli-secret", []string{"unknown-cmd"}); code != 2 {
-		t.Fatalf("expected exit code 2 for unknown command, got %d", code)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			seen = nil
+			if code := runRemoteCLI(srv.URL, tc.token, tc.args); code != tc.wantCode {
+				t.Fatalf("exit code = %d, want %d", code, tc.wantCode)
+			}
+			if !equalStrings(seen, tc.wantSeen) {
+				t.Fatalf("bridge saw %q, want %q", seen, tc.wantSeen)
+			}
+		})
 	}
 }
 
