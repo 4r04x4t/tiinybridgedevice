@@ -106,7 +106,10 @@ Each bound is a constant in the code; the last column names the test that exerci
 | Audit records | 100 | `TestLogAndAuditHandlersUseBoundedState` |
 | Per-client usage counters | 256 client entries, including cloud counters | `TestCloudBudgetStatsAndAlerts` |
 | Route modes and aliases | 256 clients, 256 aliases, 4 MiB state file | `TestRouteStorePersistsAndDropsExpired` |
-| Presets, webhooks, and batch jobs | 32, 16, and 10 | — |
+| Prompt presets (`presets.json` on flash) | 32 presets, 32 KiB each; file 128 KiB, a larger file is ignored at start | `TestPresetFileStaysWithinItsFlashBudget`, `TestPresetLargerThanItsSavedCapIsRefused`, `TestPresetStateDropsEntriesTheAPIRefuses`, `TestStateFilesOverTheFlashBudgetAreIgnored` |
+| Outgoing webhooks (`webhooks.json` on flash) | 16 webhooks, 16 KiB each; file 64 KiB, a larger file is ignored at start | `TestWebhookFileStaysWithinItsFlashBudget`, `TestWebhookLargerThanItsSavedCapIsRefused`, `TestWebhookStateDropsEntriesTheAPIRefuses`, `TestStateFilesOverTheFlashBudgetAreIgnored` |
+| Drop log lines when a state file loads | 8 per file, the rest in one summary line | — |
+| Batch jobs | 10 | — |
 | Research jobs and model-test runs | 10 each; the oldest is dropped | — |
 
 ### Agents and local sessions
