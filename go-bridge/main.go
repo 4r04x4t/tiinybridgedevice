@@ -672,6 +672,8 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if b.handleBridgeAuthentication(w, r) {
 		return
 	}
+	w, r, finishAudit := b.beginAdminAudit(w, r)
+	defer finishAudit()
 
 	if b.handleImmediateBridgeRoute(w, r) {
 		return

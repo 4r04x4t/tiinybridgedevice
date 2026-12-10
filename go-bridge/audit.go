@@ -44,11 +44,19 @@ type AuditRecord struct {
 }
 
 // recordAudit adds a record about request r (nil for an action the bridge
-// takes on its own). A result of "denied" makes it a denial.
+// takes on its own, actor "system"). A result of "denied" makes it a denial.
+// Inside a state-changing admin request the record becomes the detail of
+// that request's one record (see beginAdminAudit). Outside one, the
+// credential was not resolved, so the actor is "unverified" and the
+// self-declared client name is only the label.
 func recordAudit(r *http.Request, action, result, reason string) {
-	rec := AuditRecord{Actor: "anonymous", Action: action, Result: result, Reason: reason}
+	rec := AuditRecord{Actor: "system", Action: action, Result: result, Reason: reason}
 	if r != nil {
-		rec.Actor = detectClientName(r)
+		if result != "denied" && auditRequestDetail(r, action, result, reason) {
+			return
+		}
+		rec.Actor = "unverified"
+		rec.Label = detectClientName(r)
 		rec.IP = requestRemoteIP(r.RemoteAddr)
 	}
 	addAuditRecord(rec)
@@ -61,8 +69,11 @@ func addAuditRecord(rec AuditRecord) {
 	}
 	rec.Class = auditClassOf(rec)
 	auditMu.Lock()
-	appendAuditLocked(rec)
+	added := appendAuditLocked(rec)
 	auditMu.Unlock()
+	if added && rec.Class == auditClassAdmin {
+		logAuditRecord(rec)
+	}
 }
 
 func auditClassOf(rec AuditRecord) string {
