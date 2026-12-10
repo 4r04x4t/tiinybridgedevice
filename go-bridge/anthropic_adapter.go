@@ -759,6 +759,9 @@ func (b *Bridge) handleAnthropicMessages(w http.ResponseWriter, r *http.Request,
 	}
 
 	model := b.resolveSmartModel(w, r, reqMap)
+	// Smart routing sets the served-by header while resolving the model; it is
+	// set again once a model reply is actually being written.
+	w.Header().Del("X-Tiiny-Served-By")
 	client := b.clientTokenName(r)
 	if aliased, ok := b.routes.ResolveAlias(client, model); ok {
 		model = aliased
@@ -855,6 +858,7 @@ func (b *Bridge) handleAnthropicMessages(w http.ResponseWriter, r *http.Request,
 	}
 
 	if stream, _ := oai["stream"].(bool); stream {
+		w.Header().Set("X-Tiiny-Served-By", "local:"+model)
 		b.streamOpenAIToAnthropicSSE(w, resp.Body, model, inTokens)
 		return
 	}
@@ -864,6 +868,7 @@ func (b *Bridge) handleAnthropicMessages(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	b.tokens.RecordUsageFromBytes(rawResp)
+	w.Header().Set("X-Tiiny-Served-By", "local:"+model)
 	writeJSON(w, http.StatusOK, openAIRespToAnthropic(rawResp, model, inTokens))
 }
 
