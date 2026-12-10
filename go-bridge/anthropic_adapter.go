@@ -4,12 +4,15 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -886,18 +889,56 @@ func writeSSEEvent(w http.ResponseWriter, flusher http.Flusher, event string, pa
 	}
 }
 
+// openAIStreamChunk is one "data:" payload of an OpenAI chat completion stream.
+type openAIStreamChunk struct {
+	Error   json.RawMessage `json:"error"`
+	Choices []struct {
+		FinishReason string `json:"finish_reason"`
+		Delta        struct {
+			Content   string                 `json:"content"`
+			ToolCalls []openAIStreamToolCall `json:"tool_calls"`
+		} `json:"delta"`
+	} `json:"choices"`
+}
+
+type openAIStreamToolCall struct {
+	Index    int    `json:"index"`
+	ID       string `json:"id"`
+	Function struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
+}
+
+// anthropicStreamWriter turns OpenAI stream chunks into Anthropic SSE events
+// and remembers which content blocks are open and at which index.
+type anthropicStreamWriter struct {
+	w          http.ResponseWriter
+	flusher    http.Flusher
+	textIndex  int         // index of the open text block, -1 when none is open
+	nextIndex  int         // index the next opened block gets
+	toolBlocks map[int]int // upstream tool-call index -> content block index
+	stopReason string
+	outChars   int
+	finished   bool // the upstream announced the end of the reply
+}
+
+func (s *anthropicStreamWriter) emit(event string, payload map[string]any) {
+	payload["type"] = event
+	writeSSEEvent(s.w, s.flusher, event, payload)
+}
+
 func (b *Bridge) streamOpenAIToAnthropicSSE(w http.ResponseWriter, body io.Reader, model string, inTokens int) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	w.WriteHeader(http.StatusOK)
 	flusher, _ := w.(http.Flusher)
+	stream := &anthropicStreamWriter{w: w, flusher: flusher, textIndex: -1, toolBlocks: make(map[int]int), stopReason: "end_turn"}
 
-	msgID := fmt.Sprintf("msg_%d", time.Now().UnixNano())
-	writeSSEEvent(w, flusher, "message_start", map[string]any{
-		"type": "message_start",
+	stream.emit("message_start", map[string]any{
 		"message": map[string]any{
-			"id":            msgID,
+			"id":            fmt.Sprintf("msg_%d", time.Now().UnixNano()),
 			"type":          "message",
 			"role":          "assistant",
 			"model":         model,
@@ -907,118 +948,170 @@ func (b *Bridge) streamOpenAIToAnthropicSSE(w http.ResponseWriter, body io.Reade
 			"usage":         map[string]any{"input_tokens": inTokens, "output_tokens": 0},
 		},
 	})
-	writeSSEEvent(w, flusher, "ping", map[string]any{"type": "ping"})
+	stream.emit("ping", map[string]any{})
+	streamErr := stream.consume(body)
 
-	textOpen := false
-	nextIdx := 0
-	toolIdx := make(map[int]int)
-	stopReason := "end_turn"
-	outChars := 0
-
-	scanner := bufio.NewScanner(body)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if !strings.HasPrefix(line, "data:") {
-			continue
-		}
-		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		if data == "[DONE]" {
-			break
-		}
-		var chunk struct {
-			Choices []struct {
-				FinishReason string `json:"finish_reason"`
-				Delta        struct {
-					Content   string `json:"content"`
-					ToolCalls []struct {
-						Index    int    `json:"index"`
-						ID       string `json:"id"`
-						Function struct {
-							Name      string `json:"name"`
-							Arguments string `json:"arguments"`
-						} `json:"function"`
-					} `json:"tool_calls"`
-				} `json:"delta"`
-			} `json:"choices"`
-		}
-		if json.Unmarshal([]byte(data), &chunk) != nil || len(chunk.Choices) == 0 {
-			continue
-		}
-		ch := chunk.Choices[0]
-		if ch.FinishReason != "" {
-			stopReason = mapStopReason(ch.FinishReason)
-		}
-		if ch.Delta.Content != "" {
-			if !textOpen {
-				writeSSEEvent(w, flusher, "content_block_start", map[string]any{
-					"type":          "content_block_start",
-					"index":         nextIdx,
-					"content_block": map[string]any{"type": "text", "text": ""},
-				})
-				textOpen = true
-				nextIdx++
-			}
-			outChars += len(ch.Delta.Content)
-			writeSSEEvent(w, flusher, "content_block_delta", map[string]any{
-				"type":  "content_block_delta",
-				"index": 0,
-				"delta": map[string]any{"type": "text_delta", "text": ch.Delta.Content},
-			})
-		}
-		for _, tc := range ch.Delta.ToolCalls {
-			if textOpen {
-				writeSSEEvent(w, flusher, "content_block_stop", map[string]any{"type": "content_block_stop", "index": 0})
-				textOpen = false
-			}
-			blockIdx, exists := toolIdx[tc.Index]
-			if !exists {
-				blockIdx = nextIdx
-				nextIdx++
-				toolIdx[tc.Index] = blockIdx
-				id := tc.ID
-				if id == "" {
-					id = fmt.Sprintf("toolu_%d_%d", time.Now().UnixNano(), tc.Index)
-				}
-				writeSSEEvent(w, flusher, "content_block_start", map[string]any{
-					"type":  "content_block_start",
-					"index": blockIdx,
-					"content_block": map[string]any{
-						"type":  "tool_use",
-						"id":    id,
-						"name":  tc.Function.Name,
-						"input": map[string]any{},
-					},
-				})
-			}
-			if tc.Function.Arguments != "" {
-				outChars += len(tc.Function.Arguments)
-				writeSSEEvent(w, flusher, "content_block_delta", map[string]any{
-					"type":  "content_block_delta",
-					"index": blockIdx,
-					"delta": map[string]any{"type": "input_json_delta", "partial_json": tc.Function.Arguments},
-				})
-			}
-		}
-	}
-
-	if textOpen {
-		writeSSEEvent(w, flusher, "content_block_stop", map[string]any{"type": "content_block_stop", "index": 0})
-	}
-	for _, blockIdx := range toolIdx {
-		writeSSEEvent(w, flusher, "content_block_stop", map[string]any{"type": "content_block_stop", "index": blockIdx})
-	}
-	outTok := outChars / 4
+	outTok := stream.outChars / 4
 	if outTok < 1 {
 		outTok = 1
 	}
 	b.tokens.RecordUsageFromBytes([]byte(fmt.Sprintf(`{"usage":{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d}}`, inTokens, outTok, inTokens+outTok)))
-	writeSSEEvent(w, flusher, "message_delta", map[string]any{
-		"type":  "message_delta",
-		"delta": map[string]any{"stop_reason": stopReason, "stop_sequence": nil},
+	if streamErr != nil {
+		// A failed or truncated reply must not end like a finished one: the
+		// client gets an error event and no message_stop.
+		log.Printf("[anthropic] local stream ended early: %v", streamErr)
+		stream.emit("error", map[string]any{"error": map[string]any{"type": "api_error", "message": streamErr.Error()}})
+		return
+	}
+	stream.closeBlocks()
+	stream.emit("message_delta", map[string]any{
+		"delta": map[string]any{"stop_reason": stream.stopReason, "stop_sequence": nil},
 		"usage": map[string]any{"output_tokens": outTok},
 	})
-	writeSSEEvent(w, flusher, "message_stop", map[string]any{"type": "message_stop"})
+	stream.emit("message_stop", map[string]any{})
+}
+
+// consume translates the upstream stream until it ends. It returns an error
+// when the upstream reported one, the read failed, or the stream stopped
+// without either a finish_reason or the [DONE] marker.
+func (s *anthropicStreamWriter) consume(body io.Reader) error {
+	scanner := bufio.NewScanner(body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		data, isData := strings.CutPrefix(strings.TrimSpace(scanner.Text()), "data:")
+		if !isData {
+			continue
+		}
+		data = strings.TrimSpace(data)
+		if data == "[DONE]" {
+			return nil
+		}
+		if err := s.handleChunk(data); err != nil {
+			return err
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("upstream stream failed: %w", err)
+	}
+	if !s.finished {
+		return errors.New("upstream stream ended before the reply was complete")
+	}
+	return nil
+}
+
+func (s *anthropicStreamWriter) handleChunk(data string) error {
+	var chunk openAIStreamChunk
+	if json.Unmarshal([]byte(data), &chunk) != nil {
+		return nil
+	}
+	if message := openAIStreamErrorMessage(chunk.Error); message != "" {
+		return errors.New("upstream error: " + message)
+	}
+	if len(chunk.Choices) == 0 {
+		return nil
+	}
+	choice := chunk.Choices[0]
+	if choice.FinishReason != "" {
+		s.stopReason = mapStopReason(choice.FinishReason)
+		s.finished = true
+	}
+	if choice.Delta.Content != "" {
+		s.writeText(choice.Delta.Content)
+	}
+	for _, call := range choice.Delta.ToolCalls {
+		s.writeToolCall(call)
+	}
+	return nil
+}
+
+// openAIStreamErrorMessage extracts the message of an in-stream
+// {"error": ...} value, which is an object or a plain string. It returns ""
+// when the chunk carries no error.
+func openAIStreamErrorMessage(raw json.RawMessage) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var detail struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(raw, &detail) == nil && detail.Message != "" {
+		return detail.Message
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil && text != "" {
+		return text
+	}
+	if len(raw) > 300 {
+		raw = raw[:300]
+	}
+	return string(raw)
+}
+
+func (s *anthropicStreamWriter) writeText(text string) {
+	if s.textIndex < 0 {
+		s.textIndex = s.nextIndex
+		s.nextIndex++
+		s.emit("content_block_start", map[string]any{
+			"index":         s.textIndex,
+			"content_block": map[string]any{"type": "text", "text": ""},
+		})
+	}
+	s.outChars += len(text)
+	s.emit("content_block_delta", map[string]any{
+		"index": s.textIndex,
+		"delta": map[string]any{"type": "text_delta", "text": text},
+	})
+}
+
+func (s *anthropicStreamWriter) closeText() {
+	if s.textIndex < 0 {
+		return
+	}
+	s.emit("content_block_stop", map[string]any{"index": s.textIndex})
+	s.textIndex = -1
+}
+
+func (s *anthropicStreamWriter) writeToolCall(call openAIStreamToolCall) {
+	s.closeText()
+	blockIndex, open := s.toolBlocks[call.Index]
+	if !open {
+		blockIndex = s.nextIndex
+		s.nextIndex++
+		s.toolBlocks[call.Index] = blockIndex
+		id := call.ID
+		if id == "" {
+			id = fmt.Sprintf("toolu_%d_%d", time.Now().UnixNano(), call.Index)
+		}
+		s.emit("content_block_start", map[string]any{
+			"index":         blockIndex,
+			"content_block": map[string]any{"type": "tool_use", "id": id, "name": call.Function.Name, "input": map[string]any{}},
+		})
+	}
+	if call.Function.Arguments == "" {
+		return
+	}
+	s.outChars += len(call.Function.Arguments)
+	s.emit("content_block_delta", map[string]any{
+		"index": blockIndex,
+		"delta": map[string]any{"type": "input_json_delta", "partial_json": call.Function.Arguments},
+	})
+}
+
+// closeBlocks stops every block that is still open, in ascending index
+// order: clients finalise blocks in the order the stops arrive.
+func (s *anthropicStreamWriter) closeBlocks() {
+	open := make([]int, 0, len(s.toolBlocks)+1)
+	for _, blockIndex := range s.toolBlocks {
+		open = append(open, blockIndex)
+	}
+	if s.textIndex >= 0 {
+		open = append(open, s.textIndex)
+		s.textIndex = -1
+	}
+	sort.Ints(open)
+	for _, blockIndex := range open {
+		s.emit("content_block_stop", map[string]any{"index": blockIndex})
+	}
 }
 
 func (b *Bridge) handleAnthropicCountTokens(w http.ResponseWriter, r *http.Request) {
