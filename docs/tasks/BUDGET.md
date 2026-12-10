@@ -84,7 +84,8 @@ Each bound is a constant in the code; the last column names the test that exerci
 
 | State | Bound | Coverage |
 |---|---:|---|
-| Non-upload request bodies | 4 MiB through `http.MaxBytesReader` | `TestOnlyStreamedUploadPathsSkipTheBodyLimit`, `TestSpeechRequestBodyIsCapped` |
+| Non-upload request bodies | `--max-body-bytes` / `TIINY_MAX_BODY_BYTES` through `http.MaxBytesReader`: 4 MiB by default, 1 MiB in the OpenWrt init script; a larger body gets `413` | `TestOnlyStreamedUploadPathsSkipTheBodyLimit`, `TestSpeechRequestBodyIsCapped`, `TestBodyOverTheConfiguredCapGets413` |
+| `/anthropic/v1/messages` bodies read and not yet answered | the body cap in total; a request that does not fit waits unread. `/v1/responses` (translate) and the proxy read only after taking the inference slot | `TestLargeAnthropicBodyIsNotReadWhileTheBudgetIsTaken`, `TestResponsesBodyIsNotReadWhileTheSlotIsBusy` |
 | SSE/NDJSON parser line fragments | 32 KiB | `TestProxyStreamLongLineUsesBoundedReader` |
 | Upstream JSON reply held for normalisation | 4 MiB; a larger reply is passed through unchanged | `TestProxyPassesOversizedJSONThroughUnchanged` |
 | Upstream error body | 256 KiB | `TestProxyBoundsUpstreamErrorBodies` |
@@ -135,6 +136,21 @@ Jobs that wait for an approval are not counted by the limit for finished jobs; n
 | Confirmation, forward, and dashboard stores | 32, 32, and 32 entries; dashboard state file 16 KiB | `TestTelegramCallbacksForwardsAndDashboard`, `TestTelegramDashboardStateFileIsBounded` |
 
 Uploads continue to stream directly instead of being fully buffered. The stream parser forwards an oversized SSE line fragment-by-fragment; only line fragments up to 32 KiB are retained for usage parsing.
+
+## Go memory limit on the router
+
+The OpenWrt init script starts the bridge with `GOMEMLIMIT=8MiB` and `GOGC=50`. It used `GOMEMLIMIT=14MiB` before.
+
+Why 8 MiB:
+
+- The TL-WR1043ND v1 has about 7.9 MB `MemAvailable` for the bridge and no swap. Go-managed memory can therefore grow by at most about 7.9 MB over its idle size (about 2.45 MB) before the kernel's OOM killer acts, so about 10.3 MB in total, and less in practice, because `MemAvailable` also counts the bridge's own squashfs text pages. A soft limit of 14 MiB (14.7 MB) can never be reached there, so it never made the GC push back.
+- Normal use needs far less. Measured on a stripped 32-bit (386) build with `GOMAXPROCS=1`: Go heap 150-200 kB idle and about 0.5 MB with five streams; Go-managed memory (`Sys - HeapReleased`, what the limit counts) about 2.45 MB idle and about 2.8 MB with five streams; `RssAnon` 0.84 MB idle, 1.1 MB after loading the WebUI and 1.7-1.9 MB with five streams (3.4 MB in one run). The estimate for the router is 1-3.5 MB of anonymous memory, so 8 MiB leaves more than twice the working set and adds no GC work in normal use.
+- Between those two, the limit helps. In a `GOARCH=mips GOMIPS=softfloat` experiment under qemu with `GOGC=50`, peak Go-managed memory was about 1.5 x live heap + 1.5 MiB: with a 14 MiB limit, 4 / 5 / 6 MiB of live heap peaked at 7.5 / 9.1 / 10.5 MiB, at or above what the router has. With a 7 MiB limit the same cases peaked at 6.0 / 6.6 / 7.6 MiB, at 9 / 29 / 27 % GC CPU (qemu-relative). 8 MiB keeps those spikes inside the available memory with less GC work than 7 MiB.
+
+What it does not do:
+
+- A soft limit cannot free live data. When the live heap is above the limit the GC runs almost continuously (measured with 15 MB live under the old 14 MiB limit: 17,000-18,500 GCs at 41-42 % CPU) and the heap does not shrink. The project notes record the same for `GOMEMLIMIT=10MiB` with `GOGC=15`, which is why `GOGC` stays at 50. The hard bounds are the request body cap (1 MiB on the router; a 1 MB body added about 5 MB in the measurements) and the reply limits above.
+- The numbers come from 386 and qemu builds, not from the device. Owner check after installing: `grep -E 'VmRSS|VmHWM|RssAnon' /proc/$(pidof tiiny-bridge)/status` and the GC share (`top`) while idle, during five streams and during a 1 MiB request.
 
 ## Limitations and owner checks
 
