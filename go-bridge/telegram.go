@@ -86,6 +86,12 @@ func verifyWebhookSecret(expected, actual string) bool {
 	return subtle.ConstantTimeCompare([]byte(expected), []byte(actual)) == 1
 }
 
+// newTelegramHTTPClient builds the client for Telegram Bot API calls made from
+// the webhook handler. Tests replace it so that no request leaves the host.
+var newTelegramHTTPClient = func() *http.Client {
+	return &http.Client{Timeout: 45 * time.Second}
+}
+
 func (b *Bridge) handleTelegramWebhook(w http.ResponseWriter, r *http.Request) {
 	if b.cfg.TGToken == "" || !verifyWebhookSecret(b.cfg.TGWebhookSecret, r.Header.Get("X-Telegram-Bot-Api-Secret-Token")) {
 		w.Header().Set("Content-Type", "application/json")
@@ -102,6 +108,11 @@ func (b *Bridge) handleTelegramWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if u.CallbackQuery != nil {
+		b.dispatchWebhookCallback(u.CallbackQuery)
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
 	if u.Message == nil || !hasTGMessageContent(u.Message) {
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		return
@@ -124,11 +135,32 @@ func (b *Bridge) handleTelegramWebhook(w http.ResponseWriter, r *http.Request) {
 	b.goSafe("telegram-webhook-message", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), b.cfg.Timeout)
 		defer cancel()
-		tgClient := &http.Client{Timeout: 45 * time.Second}
+		tgClient := newTelegramHTTPClient()
 		b.handleTGMessage(ctx, tgClient, msg)
 	})
 
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// dispatchWebhookCallback handles inline-button presses in webhook mode with
+// the same sender whitelist as the polling loop. Without it every Confirm,
+// Cancel and menu button was silently dropped when the bot ran on a webhook.
+func (b *Bridge) dispatchWebhookCallback(query *tgCallbackQuery) {
+	sender := int64(0)
+	if query.From != nil {
+		sender = query.From.ID
+	}
+	if !parseAllowedUsers(b.cfg.TGAllowedUsers)[sender] {
+		if b.cfg.Debug {
+			log.Printf("[telegram] webhook blocked unauthorized callback user_id=%d", sender)
+		}
+		return
+	}
+	b.goSafe("telegram-webhook-callback", func() {
+		ctx, cancel := context.WithTimeout(context.Background(), b.cfg.Timeout)
+		defer cancel()
+		b.handleTGCallbackQuery(ctx, newTelegramHTTPClient(), query)
+	})
 }
 
 func (b *Bridge) startTelegramBot(ctx context.Context) {
