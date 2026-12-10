@@ -21,12 +21,25 @@ if [ -z "$FILES" ]; then
   exit 1
 fi
 
-for fn in $FILES; do
+# One file name per line: read them whole, so a name with spaces or glob characters is
+# neither split nor expanded by the shell.
+while IFS= read -r fn; do
+  [ -n "$fn" ] || continue
   echo "Downloading $fn..."
-  curl -fL "https://huggingface.co/$REPO/resolve/main/$fn" -o "$WORKDIR/$(basename "$fn")"
-done
+  curl -fL "https://huggingface.co/$REPO/resolve/main/$fn" -o "$WORKDIR/$(basename -- "$fn")"
+done <<< "$FILES"
 
-FIRST="$(ls "$WORKDIR"/*-00001-of-*.gguf | head -n1)"
+FIRST=""
+for candidate in "$WORKDIR"/*-00001-of-*.gguf; do
+  if [ -f "$candidate" ]; then
+    FIRST="$candidate"
+    break
+  fi
+done
+if [ -z "$FIRST" ]; then
+  echo "No first shard (*-00001-of-*.gguf) was downloaded for $QUANT" >&2
+  exit 1
+fi
 MERGED="$WORKDIR/merged.gguf"
 llama-gguf-split --merge "$FIRST" "$MERGED"
 NAME="hf.co/${REPO}:${QUANT}"
