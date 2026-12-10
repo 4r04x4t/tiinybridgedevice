@@ -553,7 +553,7 @@ func rvcParameterCases() []rvcCase {
 	return []rvcCase{
 		{
 			// Flat Responses tools are wrapped, nested ones pass through, other
-			// tool types and non-objects are dropped, tool_choice is not forwarded.
+			// tool types and non-objects are dropped, a string tool_choice passes through.
 			// A tool call without an id gets a generated one; the reply has no
 			// text, so there is no message item.
 			name: "tools and tool call reply",
@@ -573,6 +573,7 @@ func rvcParameterCases() []rvcCase {
 				"usage":{"prompt_tokens":10,"completion_tokens":7}}`}},
 			upstream: rvcWantUpstream{bodies: []string{`{"model":"test-model","stream":false,
 				"messages":[{"role":"user","content":"What is the weather in Paris?"}],
+				"tool_choice":"auto",
 				"tools":[
 					{"type":"function","function":{"name":"get_weather","description":"Look up weather",
 						"parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}},
@@ -589,18 +590,80 @@ func rvcParameterCases() []rvcCase {
 			usage: rvcUsage{requests: 1, prompt: 10, completion: 7, total: 17},
 		},
 		{
-			// max_output_tokens is renamed to max_tokens; top_p and other fields
-			// are not forwarded; a non-boolean stream counts as false; a tools
-			// list with no function tools is omitted. Empty choices give a null
-			// output list.
+			// max_output_tokens is renamed to max_tokens; a non-boolean stream
+			// counts as false; with no function tools left, tools, tool_choice
+			// and parallel_tool_calls are all omitted (chat rejects them without
+			// tools). Empty choices give a null output list.
 			name:     "temperature and max_output_tokens passthrough",
-			body:     `{"model":"test-model","input":"Hi","temperature":0.2,"max_output_tokens":256,"top_p":0.9,"stream":"true","tools":[{"type":"web_search"}]}`,
+			body:     `{"model":"test-model","input":"Hi","temperature":0.2,"max_output_tokens":256,"stream":"true","tools":[{"type":"web_search"}],"tool_choice":"required","parallel_tool_calls":true}`,
 			replies:  []rvcReply{{body: `{"choices":[]}`}},
 			upstream: rvcWantUpstream{bodies: []string{`{"model":"test-model","messages":[{"role":"user","content":"Hi"}],"stream":false,"temperature":0.2,"max_tokens":256}`}},
 			want: rvcWant{status: http.StatusOK, header: rvcJSONHeader, json: `{
 				"id":"resp_GEN1","object":"response","created_at":0,"status":"completed","model":"test-model",
 				"output":null,"output_text":"",
 				"usage":{"input_tokens":null,"output_tokens":null,"total_tokens":null}}`},
+		},
+		{
+			// Sampling fields pass through under the same name; a Responses
+			// function tool_choice and a json_schema text.format are reshaped
+			// for chat; fields with no chat equivalent (store, reasoning) are
+			// not forwarded.
+			name: "sampling, tool_choice and json_schema format fields",
+			body: `{"model":"test-model","input":"Hello","top_p":0.9,"parallel_tool_calls":false,"user":"user-1","seed":7,
+				"presence_penalty":0.5,"frequency_penalty":0.25,"stop":["END"],
+				"tool_choice":{"type":"function","name":"get_weather"},
+				"tools":[{"type":"function","function":{"name":"get_weather"}}],
+				"text":{"verbosity":"low","format":{"type":"json_schema","name":"weather","description":"A report",
+					"schema":{"type":"object","properties":{"temp_c":{"type":"number"}}},"strict":true}},
+				"store":false,"reasoning":{"effort":"low"}}`,
+			replies: []rvcReply{{body: rvcReplyHi}},
+			upstream: rvcWantUpstream{bodies: []string{`{"model":"test-model","messages":[{"role":"user","content":"Hello"}],"stream":false,
+				"top_p":0.9,"parallel_tool_calls":false,"user":"user-1","seed":7,
+				"presence_penalty":0.5,"frequency_penalty":0.25,"stop":["END"],
+				"tool_choice":{"type":"function","function":{"name":"get_weather"}},
+				"tools":[{"type":"function","function":{"name":"get_weather"}}],
+				"response_format":{"type":"json_schema","json_schema":{"name":"weather","description":"A report",
+					"schema":{"type":"object","properties":{"temp_c":{"type":"number"}}},"strict":true}}}`}},
+			want:  rvcWantHi("local:test-model"),
+			usage: rvcUsageHi,
+		},
+		{
+			// A tool_choice already in chat shape passes through, one naming a
+			// hosted tool is dropped; json_object and text formats keep only
+			// their type.
+			name: "chat-shaped tool_choice and json_object format",
+			body: `{"model":"test-model","input":"Hello",
+				"tool_choice":{"type":"function","function":{"name":"get_weather"}},
+				"tools":[{"type":"function","function":{"name":"get_weather"}}],
+				"text":{"format":{"type":"json_object","name":"ignored"}}}`,
+			replies: []rvcReply{{body: rvcReplyHi}},
+			upstream: rvcWantUpstream{bodies: []string{`{"model":"test-model","messages":[{"role":"user","content":"Hello"}],"stream":false,
+				"tool_choice":{"type":"function","function":{"name":"get_weather"}},
+				"tools":[{"type":"function","function":{"name":"get_weather"}}],
+				"response_format":{"type":"json_object"}}`}},
+			want:  rvcWantHi("local:test-model"),
+			usage: rvcUsageHi,
+		},
+		{
+			name: "hosted tool_choice is dropped and text format passes by type",
+			body: `{"model":"test-model","input":"Hello","top_p":null,"stop":null,
+				"tool_choice":{"type":"web_search"},
+				"tools":[{"type":"function","function":{"name":"get_weather"}}],
+				"text":{"format":{"type":"text"}}}`,
+			replies: []rvcReply{{body: rvcReplyHi}},
+			upstream: rvcWantUpstream{bodies: []string{`{"model":"test-model","messages":[{"role":"user","content":"Hello"}],"stream":false,
+				"tools":[{"type":"function","function":{"name":"get_weather"}}],
+				"response_format":{"type":"text"}}`}},
+			want:  rvcWantHi("local:test-model"),
+			usage: rvcUsageHi,
+		},
+		{
+			name:     "unknown text format is not forwarded",
+			body:     `{"model":"test-model","input":"Hello","text":{"format":{"type":"grammar"}}}`,
+			replies:  []rvcReply{{body: rvcReplyHi}},
+			upstream: rvcWantUpstream{bodies: []string{rvcHelloChat}},
+			want:     rvcWantHi("local:test-model"),
+			usage:    rvcUsageHi,
 		},
 		{
 			name:     "null temperature and max_output_tokens are omitted",

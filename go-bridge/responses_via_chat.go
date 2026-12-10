@@ -555,3 +555,106 @@ func responsesArgumentsString(arguments any) string {
 	}
 	return string(encoded)
 }
+
+// --- Responses request fields -> chat request fields --------------------------
+
+// responsesChatPassthroughFields lists the Responses request fields that the
+// chat API accepts with the same value, and the chat field that carries them.
+var responsesChatPassthroughFields = []struct{ from, to string }{
+	{"temperature", "temperature"},
+	{"max_output_tokens", "max_tokens"},
+	{"top_p", "top_p"},
+	{"user", "user"},
+	{"seed", "seed"},
+	{"presence_penalty", "presence_penalty"},
+	{"frequency_penalty", "frequency_penalty"},
+	{"stop", "stop"},
+}
+
+func copyResponsesPassthroughFields(req, out map[string]any) {
+	for _, field := range responsesChatPassthroughFields {
+		if value, ok := req[field.from]; ok && value != nil {
+			out[field.to] = value
+		}
+	}
+}
+
+// applyResponsesTools forwards function tools. tool_choice and
+// parallel_tool_calls go out only with them: chat-completions servers reject
+// both when the request has no tools.
+func applyResponsesTools(req, out map[string]any) {
+	chatTools := responsesChatTools(req["tools"])
+	if len(chatTools) == 0 {
+		return
+	}
+	out["tools"] = chatTools
+	if choice := responsesChatToolChoice(req["tool_choice"]); choice != nil {
+		out["tool_choice"] = choice
+	}
+	if parallel, ok := req["parallel_tool_calls"].(bool); ok {
+		out["parallel_tool_calls"] = parallel
+	}
+}
+
+// responsesChatTools keeps function tools only; hosted tools (web search,
+// file search, ...) have no local equivalent.
+func responsesChatTools(raw any) []map[string]any {
+	tools, _ := raw.([]any)
+	var chatTools []map[string]any
+	for _, tool := range tools {
+		tm, ok := tool.(map[string]any)
+		if !ok || tm["type"] != "function" {
+			continue
+		}
+		fn, nested := tm["function"].(map[string]any)
+		if !nested {
+			fn = map[string]any{
+				"name":        tm["name"],
+				"description": tm["description"],
+				"parameters":  tm["parameters"],
+			}
+		}
+		chatTools = append(chatTools, map[string]any{"type": "function", "function": fn})
+	}
+	return chatTools
+}
+
+// responsesChatToolChoice returns nil for choices chat cannot express, such
+// as a hosted tool.
+func responsesChatToolChoice(raw any) any {
+	switch choice := raw.(type) {
+	case string:
+		if choice != "" {
+			return choice
+		}
+	case map[string]any:
+		if choice["type"] != "function" {
+			return nil
+		}
+		if _, nested := choice["function"].(map[string]any); nested {
+			return choice
+		}
+		return map[string]any{"type": "function", "function": map[string]any{"name": choice["name"]}}
+	}
+	return nil
+}
+
+// responsesChatResponseFormat converts Responses text.format into the chat
+// response_format, or nil when there is none to forward.
+func responsesChatResponseFormat(req map[string]any) map[string]any {
+	text, _ := req["text"].(map[string]any)
+	format, _ := text["format"].(map[string]any)
+	switch format["type"] {
+	case "json_object", "text":
+		return map[string]any{"type": format["type"]}
+	case "json_schema":
+		schema := map[string]any{}
+		for _, key := range []string{"name", "description", "schema", "strict"} {
+			if value, ok := format[key]; ok && value != nil {
+				schema[key] = value
+			}
+		}
+		return map[string]any{"type": "json_schema", "json_schema": schema}
+	}
+	return nil
+}

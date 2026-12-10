@@ -1125,44 +1125,19 @@ func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, 
 	b.streamResponsesReply(w, r, resp, model, start)
 }
 
+// responsesToChatRequest translates a Responses API request into a
+// chat-completions request; its parts live in responses_via_chat.go.
 func responsesToChatRequest(req map[string]any) map[string]any {
-	messages := responsesInputMessages(req)
-
 	stream, _ := req["stream"].(bool)
 	out := map[string]any{
 		"model":    req["model"],
-		"messages": messages,
+		"messages": responsesInputMessages(req),
 		"stream":   stream,
 	}
-	if temp, ok := req["temperature"]; ok && temp != nil {
-		out["temperature"] = temp
-	}
-	if maxTok, ok := req["max_output_tokens"]; ok && maxTok != nil {
-		out["max_tokens"] = maxTok
-	}
-	if tools, ok := req["tools"].([]any); ok && len(tools) > 0 {
-		var chatTools []map[string]any
-		for _, t := range tools {
-			tm, ok := t.(map[string]any)
-			if !ok || tm["type"] != "function" {
-				continue
-			}
-			if fn, ok := tm["function"].(map[string]any); ok {
-				chatTools = append(chatTools, map[string]any{"type": "function", "function": fn})
-			} else {
-				chatTools = append(chatTools, map[string]any{
-					"type": "function",
-					"function": map[string]any{
-						"name":        tm["name"],
-						"description": tm["description"],
-						"parameters":  tm["parameters"],
-					},
-				})
-			}
-		}
-		if len(chatTools) > 0 {
-			out["tools"] = chatTools
-		}
+	copyResponsesPassthroughFields(req, out)
+	applyResponsesTools(req, out)
+	if format := responsesChatResponseFormat(req); format != nil {
+		out["response_format"] = format
 	}
 	return out
 }
