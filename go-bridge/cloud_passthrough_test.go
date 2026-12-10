@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -118,5 +120,134 @@ func TestClaudeModelStreamRecordsCloudUsage(t *testing.T) {
 	}
 	if got := cloudTokensOf(t, bridge); got != 40 {
 		t.Fatalf("cloud tokens = %d, want 40", got)
+	}
+}
+
+func TestCloudRouteAsksOpenAIForStreamUsage(t *testing.T) {
+	cases := []struct {
+		name        string
+		body        string
+		wantRewrite bool
+		wantTokens  int64
+	}{
+		{name: "stream without options", body: `{"model":"m","stream":true,"messages":[{"role":"user","content":"a<b"}]}`, wantRewrite: true, wantTokens: 12},
+		{name: "stream with other options", body: `{"model":"m","stream":true,"stream_options":{"extra":1}}`, wantRewrite: true, wantTokens: 12},
+		{name: "stream with null options", body: `{"model":"m","stream":true,"stream_options":null}`, wantRewrite: true, wantTokens: 12},
+		{name: "not streaming", body: `{"model":"m","stream":false}`},
+		{name: "not json", body: `not json`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var seen []byte
+			cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				seen, _ = io.ReadAll(r.Body)
+				if int64(len(seen)) != r.ContentLength {
+					t.Errorf("content length = %d, body = %d bytes", r.ContentLength, len(seen))
+				}
+				if !tc.wantRewrite {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"choices":[]}`))
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte("data: {\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":5}}\n\ndata: [DONE]\n\n"))
+			}))
+			defer cloud.Close()
+			bridge := newRouteTestBridge(t, Config{
+				ClientTokens:        "codex=tok:cloud=true",
+				CloudOpenAIUpstream: cloud.URL,
+				CloudOpenAIAPIKey:   "cloud-key",
+			})
+			setTestRouteMode(t, bridge, "codex", routeModeCloud)
+
+			rec := routeTestRequest(bridge, http.MethodPost, "/v1/chat/completions", tc.body, "tok")
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d %s", rec.Code, rec.Body.String())
+			}
+			if !tc.wantRewrite {
+				if string(seen) != tc.body {
+					t.Fatalf("body was changed: %s", seen)
+				}
+				return
+			}
+			var sent struct {
+				Model         string         `json:"model"`
+				Stream        bool           `json:"stream"`
+				StreamOptions map[string]any `json:"stream_options"`
+				Messages      []struct {
+					Content string `json:"content"`
+				} `json:"messages"`
+			}
+			if err := json.Unmarshal(seen, &sent); err != nil {
+				t.Fatalf("upstream body is not JSON: %v: %s", err, seen)
+			}
+			if sent.Model != "m" || !sent.Stream || sent.StreamOptions["include_usage"] != true {
+				t.Fatalf("upstream body = %s", seen)
+			}
+			if strings.Contains(tc.body, "extra") && sent.StreamOptions["extra"] != float64(1) {
+				t.Fatalf("existing stream option lost: %s", seen)
+			}
+			if len(sent.Messages) == 1 && sent.Messages[0].Content != "a<b" {
+				t.Fatalf("message content changed: %s", seen)
+			}
+			if got := cloudTokensOf(t, bridge); got != tc.wantTokens {
+				t.Fatalf("cloud tokens = %d, want %d", got, tc.wantTokens)
+			}
+		})
+	}
+}
+
+func TestCloudRouteRecordsResponsesStreamUsage(t *testing.T) {
+	cases := []struct {
+		name       string
+		outputSize int
+	}{
+		{name: "short completed event", outputSize: 10},
+		{name: "completed event longer than the line buffer", outputSize: 5 * maxCloudUsageLineBytes},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			event := `data: {"type":"response.completed","response":{"output_text":"` + strings.Repeat("x", tc.outputSize) +
+				`","usage":{"input_tokens":9,"input_tokens_details":{"cached_tokens":0},"output_tokens":4,"total_tokens":13},"metadata":{}}}` + "\n\n"
+			cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte("data: {\"type\":\"response.created\",\"response\":{\"usage\":null}}\n\n" + event))
+			}))
+			defer cloud.Close()
+			bridge := newRouteTestBridge(t, Config{
+				ClientTokens:        "codex=tok:cloud=true",
+				CloudOpenAIUpstream: cloud.URL,
+				CloudOpenAIAPIKey:   "cloud-key",
+			})
+			setTestRouteMode(t, bridge, "codex", routeModeCloud)
+
+			rec := routeTestRequest(bridge, http.MethodPost, "/v1/responses", `{"stream":true}`, "tok")
+
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "response.completed") {
+				t.Fatalf("status = %d", rec.Code)
+			}
+			if got := cloudTokensOf(t, bridge); got != 13 {
+				t.Fatalf("cloud tokens = %d, want 13", got)
+			}
+		})
+	}
+}
+
+func TestCloudUsageRecorderKeepsBoundedLine(t *testing.T) {
+	recorder := &cloudUsageLineRecorder{}
+	chunk := []byte(strings.Repeat("y", 4096))
+	for i := 0; i < 256; i++ {
+		_, _ = recorder.Write(chunk)
+	}
+	if len(recorder.line) > 2*maxCloudUsageLineBytes || cap(recorder.line) > 8*maxCloudUsageLineBytes {
+		t.Fatalf("line buffer grew to len=%d cap=%d", len(recorder.line), cap(recorder.line))
+	}
+	_, _ = recorder.Write([]byte(`,"usage":{"prompt_tokens":3,"completion_tokens":2}}` + "\n"))
+	if !recorder.found || recorder.inputTokens != 3 || recorder.outputTokens != 2 {
+		t.Fatalf("tail usage = found:%v in:%d out:%d", recorder.found, recorder.inputTokens, recorder.outputTokens)
+	}
+	if len(recorder.line) != 0 || recorder.truncated {
+		t.Fatalf("recorder not reset after newline")
 	}
 }

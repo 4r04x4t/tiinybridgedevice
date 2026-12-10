@@ -125,13 +125,22 @@ func (b *Bridge) applyLocalRouteAndCloudPassthrough(w http.ResponseWriter, r *ht
 	}
 
 	targetURL := joinUpstreamURL(target.base, target.path, r.URL.RawQuery)
-	upReq, err := http.NewRequestWithContext(r.Context(), r.Method, targetURL, r.Body)
+	body, contentLength, err := cloudRequestBody(r, target)
+	if err != nil {
+		status := http.StatusBadRequest
+		if err == errCloudRequestTooLarge {
+			status = http.StatusRequestEntityTooLarge
+		}
+		writeOpenAIError(w, status, "invalid_request_error", "cloud_request_body", err.Error())
+		return true
+	}
+	upReq, err := http.NewRequestWithContext(r.Context(), r.Method, targetURL, body)
 	if err != nil {
 		writeOpenAIError(w, http.StatusBadGateway, "server_error", "cloud_request_error", err.Error())
 		return true
 	}
 	applyCloudHeaders(upReq, r, target)
-	upReq.ContentLength = r.ContentLength
+	upReq.ContentLength = contentLength
 
 	resp, err := b.cloudHTTPClient(target.base).Do(upReq)
 	if err != nil {
@@ -205,9 +214,12 @@ func (b *Bridge) copyCloudStream(w http.ResponseWriter, r *http.Request, src io.
 
 const maxCloudUsageLineBytes = 8 * 1024
 
+// cloudUsageLineRecorder watches a streamed cloud response for token usage.
+// It keeps at most 2*maxCloudUsageLineBytes of the current line; for longer
+// lines only the tail survives, which is where providers put the usage object.
 type cloudUsageLineRecorder struct {
 	line         []byte
-	discardLine  bool
+	truncated    bool
 	found        bool
 	inputTokens  int64
 	outputTokens int64
@@ -219,13 +231,10 @@ func (r *cloudUsageLineRecorder) Write(p []byte) (int, error) {
 			r.consumeLine()
 			continue
 		}
-		if r.discardLine {
-			continue
-		}
-		if len(r.line) >= maxCloudUsageLineBytes {
-			r.line = r.line[:0]
-			r.discardLine = true
-			continue
+		if len(r.line) >= 2*maxCloudUsageLineBytes {
+			kept := copy(r.line, r.line[len(r.line)-maxCloudUsageLineBytes:])
+			r.line = r.line[:kept]
+			r.truncated = true
 		}
 		r.line = append(r.line, b)
 	}
@@ -233,19 +242,21 @@ func (r *cloudUsageLineRecorder) Write(p []byte) (int, error) {
 }
 
 func (r *cloudUsageLineRecorder) consumeLine() {
-	if !r.discardLine {
-		if inTok, outTok, ok := parseCloudUsage(r.line); ok {
-			r.found = true
-			r.inputTokens = max(r.inputTokens, inTok)
-			r.outputTokens = max(r.outputTokens, outTok)
-		}
+	inTok, outTok, ok := parseCloudUsage(r.line)
+	if r.truncated {
+		inTok, outTok, ok = parseCloudUsageTail(r.line)
+	}
+	if ok {
+		r.found = true
+		r.inputTokens = max(r.inputTokens, inTok)
+		r.outputTokens = max(r.outputTokens, outTok)
 	}
 	r.line = r.line[:0]
-	r.discardLine = false
+	r.truncated = false
 }
 
 func (r *cloudUsageLineRecorder) Finish() {
-	if len(r.line) > 0 || r.discardLine {
+	if len(r.line) > 0 {
 		r.consumeLine()
 	}
 }
@@ -257,11 +268,33 @@ type cloudUsageValues struct {
 	OutputTokens     int64 `json:"output_tokens"`
 }
 
+func (u cloudUsageValues) tokens() (int64, int64) {
+	return max(u.PromptTokens, u.InputTokens), max(u.CompletionTokens, u.OutputTokens)
+}
+
+type cloudUsageHolder struct {
+	Usage *cloudUsageValues `json:"usage"`
+}
+
+// cloudUsageEnvelope covers the three places providers report usage:
+// top level (OpenAI chat, Anthropic message_delta), "message" (Anthropic
+// message_start) and "response" (OpenAI Responses events).
 type cloudUsageEnvelope struct {
-	Usage   *cloudUsageValues `json:"usage"`
-	Message *struct {
-		Usage *cloudUsageValues `json:"usage"`
-	} `json:"message"`
+	Usage    *cloudUsageValues `json:"usage"`
+	Message  *cloudUsageHolder `json:"message"`
+	Response *cloudUsageHolder `json:"response"`
+}
+
+func (e cloudUsageEnvelope) usage() *cloudUsageValues {
+	switch {
+	case e.Usage != nil:
+		return e.Usage
+	case e.Message != nil && e.Message.Usage != nil:
+		return e.Message.Usage
+	case e.Response != nil:
+		return e.Response.Usage
+	}
+	return nil
 }
 
 func parseCloudUsage(raw []byte) (int64, int64, bool) {
@@ -276,22 +309,92 @@ func parseCloudUsage(raw []byte) (int64, int64, bool) {
 	if err := json.Unmarshal(payload, &envelope); err != nil {
 		return 0, 0, false
 	}
-	usage := envelope.Usage
-	if usage == nil && envelope.Message != nil {
-		usage = envelope.Message.Usage
-	}
+	usage := envelope.usage()
 	if usage == nil {
 		return 0, 0, false
 	}
-	inTok := usage.PromptTokens
-	if usage.InputTokens != 0 {
-		inTok = usage.InputTokens
-	}
-	outTok := usage.CompletionTokens
-	if usage.OutputTokens != 0 {
-		outTok = usage.OutputTokens
-	}
+	inTok, outTok := usage.tokens()
 	return inTok, outTok, true
+}
+
+// parseCloudUsageTail finds the last usage object in the tail of a line that
+// was too long to keep whole (for example an OpenAI Responses
+// "response.completed" event that repeats the full output).
+func parseCloudUsageTail(tail []byte) (int64, int64, bool) {
+	key := []byte(`"usage":`)
+	at := bytes.LastIndex(tail, key)
+	if at < 0 {
+		return 0, 0, false
+	}
+	var usage cloudUsageValues
+	if err := json.NewDecoder(bytes.NewReader(tail[at+len(key):])).Decode(&usage); err != nil {
+		return 0, 0, false
+	}
+	inTok, outTok := usage.tokens()
+	return inTok, outTok, true
+}
+
+const maxCloudRequestBytes = 4 * 1024 * 1024
+
+var errCloudRequestTooLarge = fmt.Errorf("request body exceeds %d bytes", maxCloudRequestBytes)
+
+// cloudStreamUsagePaths are OpenAI endpoints that report usage on a stream
+// only when the request asks for it.
+var cloudStreamUsagePaths = map[string]bool{
+	"/v1/chat/completions": true,
+	"/v1/completions":      true,
+}
+
+// ensureCloudStreamUsage adds stream_options.include_usage to a streaming
+// request so the response can be counted against the daily cloud budget.
+// Anything that is not a streaming JSON object is returned unchanged.
+func ensureCloudStreamUsage(raw []byte) []byte {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return raw
+	}
+	var stream bool
+	if err := json.Unmarshal(fields["stream"], &stream); err != nil || !stream {
+		return raw
+	}
+	options := map[string]json.RawMessage{}
+	if existing, ok := fields["stream_options"]; ok {
+		if err := json.Unmarshal(existing, &options); err != nil {
+			return raw
+		}
+		if options == nil {
+			options = map[string]json.RawMessage{}
+		}
+	}
+	options["include_usage"] = json.RawMessage("true")
+	encodedOptions, err := json.Marshal(options)
+	if err != nil {
+		return raw
+	}
+	fields["stream_options"] = encodedOptions
+	encoded, err := json.Marshal(fields)
+	if err != nil {
+		return raw
+	}
+	return encoded
+}
+
+// cloudRequestBody returns the body to send to the cloud. Streaming OpenAI
+// chat requests are read (bounded) and rewritten to ask for usage; everything
+// else is passed through without buffering.
+func cloudRequestBody(r *http.Request, target cloudRouteTarget) (io.Reader, int64, error) {
+	if target.provider != "openai" || r.Method != http.MethodPost || !cloudStreamUsagePaths[target.path] {
+		return r.Body, r.ContentLength, nil
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxCloudRequestBytes+1))
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(raw) > maxCloudRequestBytes {
+		return nil, 0, errCloudRequestTooLarge
+	}
+	raw = ensureCloudStreamUsage(raw)
+	return bytes.NewReader(raw), int64(len(raw)), nil
 }
 
 func copyAndFlush(dst http.ResponseWriter, src io.Reader) (int64, error) {
