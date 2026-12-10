@@ -397,21 +397,39 @@ func writeOpenAIError(w http.ResponseWriter, status int, errorType, code, messag
 // Telegram bot send in X-Tiiny-Client.
 var wellKnownRouteClients = []string{clientNameAdmin, "cli", "webui", "telegram"}
 
-// listedRoutes returns the stored routes plus the well-known clients in
-// their effective mode. Without them a client that never had a route stored
-// could not be found, and so not be moved out of local mode, in the WebUI.
+// clientTokenNames returns the client names configured in --client-tokens
+// ("name=token[:option...]", comma separated), lower-cased the way a request
+// with that token is named. Token values never leave this function.
+func clientTokenNames(spec string) []string {
+	names := []string{}
+	for _, entry := range strings.Split(spec, ",") {
+		pair, _, _ := strings.Cut(strings.TrimSpace(entry), ":")
+		name, secret, ok := strings.Cut(pair, "=")
+		name, secret = strings.TrimSpace(name), strings.TrimSpace(secret)
+		if ok && name != "" && secret != "" {
+			names = append(names, strings.ToLower(name))
+		}
+	}
+	return names
+}
+
+// listedRoutes returns the stored routes plus the well-known clients and the
+// configured client-token names in their effective mode. Without them a
+// client that never had a route stored could not be found, and so not be
+// moved out of local mode, in the WebUI.
 func (b *Bridge) listedRoutes() []ClientRoute {
 	routes := b.routes.List()
 	listed := make(map[string]bool, len(routes))
 	for _, route := range routes {
 		listed[route.Client] = true
 	}
-	names := wellKnownRouteClients
+	names := append(append([]string{}, wellKnownRouteClients...), clientTokenNames(b.cfg.ClientTokens)...)
 	if !b.bridgeAuthConfigured() {
-		names = append(append([]string{}, names...), clientNameLocal)
+		names = append(names, clientNameLocal)
 	}
 	for _, name := range names {
 		if !listed[name] {
+			listed[name] = true
 			routes = append(routes, b.routes.Get(name))
 		}
 	}
