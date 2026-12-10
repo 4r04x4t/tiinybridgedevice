@@ -40,6 +40,8 @@ func TestMCPSideEffectPermissionsCoverAllTools(t *testing.T) {
 		{"tiiny_webapp_control", map[string]any{"action": "start"}},
 		{"tiiny_hf_pull", map[string]any{}},
 		{"tiiny_hf_delete", map[string]any{}},
+		{"tiiny_hf_load", map[string]any{}},
+		{"tiiny_hf_unload", map[string]any{}},
 	}
 	seen := make(map[string]bool)
 	for _, test := range cases {

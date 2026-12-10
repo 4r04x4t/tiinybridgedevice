@@ -203,6 +203,32 @@ func mcpToolList() []map[string]any {
 			},
 		},
 		{
+			"name":        "tiiny_hf_ps",
+			"description": "List the hf.co models loaded in RAM in the Tiiny's Ollama (GET /router/hf/ollama/ps): size, size_vram, expires_at. Check before a chat with an hf.co model. Admin only.",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
+		},
+		{
+			"name":        "tiiny_hf_load",
+			"description": "Load an hf.co model into the Tiiny's RAM and keep it there (POST /router/hf/ollama/load); returns once loaded, which can take minutes on the CPU. Use before tiiny_chat with a large hf.co model. Admin only.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"model":      map[string]any{"type": "string", "description": "hf.co/<owner>/<repo>:<tag>"},
+					"keep_alive": map[string]any{"type": "string", "description": "How long to keep it loaded, e.g. 30m (default), 2h, -1 = until unloaded"},
+				},
+				"required": []string{"model"},
+			},
+		},
+		{
+			"name":        "tiiny_hf_unload",
+			"description": "Unload an hf.co model from the Tiiny's RAM (POST /router/hf/ollama/unload, keep_alive 0) to make room for another model. Admin only.",
+			"inputSchema": map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"model": map[string]any{"type": "string", "description": "hf.co/<owner>/<repo>:<tag>"}},
+				"required":   []string{"model"},
+			},
+		},
+		{
 			"name":        "agent_run",
 			"description": "Run a named bridge agent (default: web) with a task and return the trace result.",
 			"inputSchema": map[string]any{
@@ -239,7 +265,7 @@ func mcpToolList() []map[string]any {
 		name, _ := tool["name"].(string)
 		tool["annotations"] = map[string]any{
 			"readOnlyHint":    !mcpToolSideEffect(name, nil),
-			"destructiveHint": name == "route_set" || name == "tiiny_model_control" || name == "tiiny_webapp_control" || name == "tiiny_hf_delete",
+			"destructiveHint": name == "route_set" || name == "tiiny_model_control" || name == "tiiny_webapp_control" || name == "tiiny_hf_delete" || name == "tiiny_hf_unload",
 		}
 	}
 	return tools
@@ -256,6 +282,8 @@ var staticMCPSideEffectTools = map[string]bool{
 	"local_agent_task":     true,
 	"tiiny_hf_pull":        true,
 	"tiiny_hf_delete":      true,
+	"tiiny_hf_load":        true,
+	"tiiny_hf_unload":      true,
 }
 
 func mcpToolSideEffect(name string, args map[string]any) bool {
@@ -389,6 +417,9 @@ func (b *Bridge) executeMCPTool(ctx context.Context, name string, args map[strin
 		b.executeMCPLocalAgentTask,
 		b.executeMCPHFPull,
 		b.executeMCPHFDelete,
+		b.executeMCPHFPS,
+		b.executeMCPHFLoad,
+		b.executeMCPHFUnload,
 	}
 	result := handlers[kind](ctx, args)
 	auditMCPTool(name, args, result)

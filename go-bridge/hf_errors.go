@@ -91,6 +91,9 @@ func writeHFSendError(w http.ResponseWriter, err error) bool {
 // other reply, which keeps its own status and text.
 func hfUpstreamProblem(model string, status int, raw []byte) (hfProblem, bool) {
 	detail := upstreamErrorDetail(raw)
+	if problem, ok := hfMemoryProblem(model, detail); ok {
+		return problem, true
+	}
 	lower := strings.ToLower(detail)
 	switch {
 	case strings.Contains(lower, "does not support tools"):

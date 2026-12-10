@@ -1069,6 +1069,7 @@ func isBaseTTSModel(model string) bool {
 // here, so no other request can ever take one of these slots.
 var longRunningRouteLimits = map[string]int{
 	"/router/hf/ollama/pull":   1,
+	"/router/hf/ollama/load":   1,
 	"/router/logs/stream":      3,
 	"/router/hf/import/events": 2,
 }

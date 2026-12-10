@@ -304,6 +304,9 @@ const (
 	routeHFCompatible
 	routeHFOllamaPullURL
 	routeHFOllamaSharded
+	routeHFOllamaPS
+	routeHFOllamaLoad
+	routeHFOllamaUnload
 	routeModelsLibrary
 	routeFactoryReset
 	routeUploadSysupgrade
@@ -365,6 +368,9 @@ var bridgeHFRoutes = map[string]bridgeRouteKind{
 	"/router/hf/compatible":       routeHFCompatible,
 	"/router/hf/ollama/pull-url":  routeHFOllamaPullURL,
 	"/router/hf/ollama/sharded":   routeHFOllamaSharded,
+	"/router/hf/ollama/ps":        routeHFOllamaPS,
+	"/router/hf/ollama/load":      routeHFOllamaLoad,
+	"/router/hf/ollama/unload":    routeHFOllamaUnload,
 	"/router/models/library":      routeModelsLibrary,
 }
 
@@ -505,6 +511,12 @@ func (b *Bridge) handleHFBridgeRoute(kind bridgeRouteKind, w http.ResponseWriter
 		b.handleRouterHFOllamaPullURL(w, r)
 	case routeHFOllamaSharded:
 		b.handleRouterHFOllamaSharded(w, r)
+	case routeHFOllamaPS:
+		b.handleRouterHFOllamaPS(w, r)
+	case routeHFOllamaLoad:
+		b.handleRouterHFOllamaLoad(w, r)
+	case routeHFOllamaUnload:
+		b.handleRouterHFOllamaUnload(w, r)
 	case routeModelsLibrary:
 		b.handleRouterModelsLibrary(w, r)
 	}

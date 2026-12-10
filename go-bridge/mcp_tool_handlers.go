@@ -33,6 +33,9 @@ const (
 	mcpToolLocalAgentTask
 	mcpToolHFPull
 	mcpToolHFDelete
+	mcpToolHFPS
+	mcpToolHFLoad
+	mcpToolHFUnload
 )
 
 var mcpToolKinds = map[string]mcpToolKind{
@@ -55,6 +58,9 @@ var mcpToolKinds = map[string]mcpToolKind{
 	"local_agent_task":     mcpToolLocalAgentTask,
 	"tiiny_hf_pull":        mcpToolHFPull,
 	"tiiny_hf_delete":      mcpToolHFDelete,
+	"tiiny_hf_ps":          mcpToolHFPS,
+	"tiiny_hf_load":        mcpToolHFLoad,
+	"tiiny_hf_unload":      mcpToolHFUnload,
 }
 
 func (b *Bridge) executeMCPRouteSet(_ context.Context, args map[string]any) map[string]any {

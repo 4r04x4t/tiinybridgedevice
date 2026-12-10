@@ -46,3 +46,33 @@ func (b *Bridge) mcpInternalRoute(ctx context.Context, method, path string, body
 	b.ServeHTTP(rec, req)
 	return mcpTextResult(rec.Body.String(), rec.Code >= 400)
 }
+
+// executeMCPHFPS lists the hf.co models loaded in the Tiiny's Ollama through
+// GET /router/hf/ollama/ps.
+func (b *Bridge) executeMCPHFPS(ctx context.Context, _ map[string]any) map[string]any {
+	return b.mcpInternalRoute(ctx, http.MethodGet, "/router/hf/ollama/ps", map[string]any{})
+}
+
+// executeMCPHFLoad loads an hf.co model into RAM through
+// POST /router/hf/ollama/load.
+func (b *Bridge) executeMCPHFLoad(ctx context.Context, args map[string]any) map[string]any {
+	model, _ := args["model"].(string)
+	if strings.TrimSpace(model) == "" {
+		return mcpTextResult("Missing required argument: model", true)
+	}
+	body := map[string]any{"model": strings.TrimSpace(model)}
+	if keepAlive, ok := args["keep_alive"]; ok {
+		body["keep_alive"] = keepAlive
+	}
+	return b.mcpInternalRoute(ctx, http.MethodPost, "/router/hf/ollama/load", body)
+}
+
+// executeMCPHFUnload frees an hf.co model's RAM through
+// POST /router/hf/ollama/unload.
+func (b *Bridge) executeMCPHFUnload(ctx context.Context, args map[string]any) map[string]any {
+	model, _ := args["model"].(string)
+	if strings.TrimSpace(model) == "" {
+		return mcpTextResult("Missing required argument: model", true)
+	}
+	return b.mcpInternalRoute(ctx, http.MethodPost, "/router/hf/ollama/unload", map[string]any{"model": strings.TrimSpace(model)})
+}

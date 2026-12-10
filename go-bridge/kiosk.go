@@ -28,6 +28,7 @@ var kioskReadOnlyPaths = map[string]bool{
 	"/router/models/library":         true,
 	"/router/hf/ollama/status":       true,
 	"/router/hf/ollama/models":       true,
+	"/router/hf/ollama/ps":           true,
 	"/api/v1/models":                 true,
 	"/api/v1/models/running":         true,
 	"/api/v1/npu/status":             true,
