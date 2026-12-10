@@ -21,12 +21,21 @@ var (
 	reDDGLink     = regexp.MustCompile(`(?is)<a[^>]+class=['"]result-link['"][^>]+href=['"]([^'"]+)['"][^>]*>(.*?)</a>`)
 )
 
+// webSearchEndpoint and newWebSearchHTTPClient are variables so that tests can
+// point the search at a local fake instead of the real service.
+var (
+	webSearchEndpoint      = "https://html.duckduckgo.com/lite/"
+	newWebSearchHTTPClient = func() *http.Client {
+		return newFixedHostHTTPClient(12*time.Second, "html.duckduckgo.com")
+	}
+)
+
 func webSearchDDG(ctx context.Context, query string) (string, error) {
-	c := newFixedHostHTTPClient(12*time.Second, "html.duckduckgo.com")
+	c := newWebSearchHTTPClient()
 	form := url.Values{}
 	form.Set("q", query)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://html.duckduckgo.com/lite/", strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, webSearchEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return "", err
 	}

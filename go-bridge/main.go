@@ -156,10 +156,10 @@ func newBridge(cfg Config) (*Bridge, error) {
 	}
 
 	transport := &http.Transport{
-		DialContext: (&net.Dialer{
+		DialContext: outboundDialContext(&net.Dialer{
 			Timeout:   5 * time.Second,
 			KeepAlive: 30 * time.Second,
-		}).DialContext,
+		}),
 		MaxIdleConns:          32,
 		IdleConnTimeout:       90 * time.Second,
 		ResponseHeaderTimeout: cfg.Timeout, // No total Client.Timeout so SSE streams are never killed mid-flight

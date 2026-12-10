@@ -172,16 +172,30 @@ func TestTelegramWebhookSecurity(t *testing.T) {
 }
 
 func TestAsyncTelegramWhitelist(t *testing.T) {
-	called := make(chan struct{}, 1)
+	called := make(chan struct{}, 4)
 	mockUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case called <- struct{}{}:
-		default:
-		}
+		called <- struct{}{}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}]}`))
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"detached answer"}}]}`))
 	}))
 	defer mockUpstream.Close()
+
+	type telegramCall struct {
+		path   string
+		chatID float64
+		text   string
+	}
+	sent := make(chan telegramCall, 4)
+	telegram := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		chatID, _ := payload["chat_id"].(float64)
+		text, _ := payload["text"].(string)
+		sent <- telegramCall{path: r.URL.Path, chatID: chatID, text: text}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer telegram.Close()
+	useTestTelegramAPI(t, telegram.URL)
 
 	b, err := newBridge(Config{
 		OpenAIUpstream: mockUpstream.URL + "/v1",
@@ -202,6 +216,13 @@ func TestAsyncTelegramWhitelist(t *testing.T) {
 	if recForbidden.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for non-whitelisted chat_id, got %d", recForbidden.Code)
 	}
+	select {
+	case <-called:
+		t.Fatalf("a request for a non-whitelisted chat_id reached the device")
+	case call := <-sent:
+		t.Fatalf("a request for a non-whitelisted chat_id reached Telegram: %+v", call)
+	case <-time.After(100 * time.Millisecond):
+	}
 
 	reqOK := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`))
 	reqOK.Header.Set("X-Tiiny-Telegram-Chat-ID", "12345")
@@ -215,6 +236,14 @@ func TestAsyncTelegramWhitelist(t *testing.T) {
 	case <-called:
 	case <-time.After(2 * time.Second):
 		t.Fatalf("expected detached job to hit mock upstream")
+	}
+	select {
+	case call := <-sent:
+		if call.path != "/botdummy-token/sendMessage" || call.chatID != 12345 || !strings.Contains(call.text, "detached answer") {
+			t.Fatalf("unexpected Telegram delivery: %+v", call)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("expected the detached job to deliver its answer to the Telegram API")
 	}
 }
 
@@ -2431,8 +2460,20 @@ func TestHybridAnthropicRouter(t *testing.T) {
 }
 
 func TestAgentRuntimeLoop(t *testing.T) {
+	var searchQueries []string
+	search := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		searchQueries = append(searchQueries, r.Method+" "+r.PostForm.Get("q"))
+		_, _ = w.Write([]byte(`<a class="result-link" href="https://example.invalid/tiiny">Fake Tiiny Result</a>`))
+	}))
+	defer search.Close()
+	useTestWebSearch(t, search.URL)
+
 	step := 0
+	var modelRequests []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		modelRequests = append(modelRequests, string(body))
 		w.Header().Set("Content-Type", "application/json")
 		step++
 		if step == 1 {
@@ -2461,6 +2502,18 @@ func TestAgentRuntimeLoop(t *testing.T) {
 	b.ServeHTTP(r1, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"tiiny-agent:web","messages":[{"role":"user","content":"search tiiny"}]}`)))
 	if r1.Code != http.StatusOK || !strings.Contains(r1.Body.String(), "Agent final answer") {
 		t.Fatalf("tiiny-agent non-stream failed: %d %s", r1.Code, r1.Body.String())
+	}
+	if len(searchQueries) != 1 || searchQueries[0] != "POST tiiny" {
+		t.Fatalf("search endpoint received %q, want one POST for \"tiiny\"", searchQueries)
+	}
+	if len(modelRequests) != 2 {
+		t.Fatalf("model received %d requests, want 2 (tool call, then answer)", len(modelRequests))
+	}
+	// The search result must come back to the model wrapped as untrusted data.
+	for _, want := range []string{"Fake Tiiny Result", "https://example.invalid/tiiny", `trust=\"untrusted_data\"`} {
+		if !strings.Contains(modelRequests[1], want) {
+			t.Fatalf("second model request lacks %q: %s", want, modelRequests[1])
+		}
 	}
 
 	// Streaming tiiny-agent

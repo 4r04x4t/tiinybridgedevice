@@ -73,7 +73,7 @@ func (b *Bridge) tgPostJSON(ctx context.Context, client *http.Client, method str
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("https://api.telegram.org/bot%s/%s", b.cfg.TGToken, method), bytes.NewReader(raw))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/bot%s/%s", telegramAPIBase, b.cfg.TGToken, method), bytes.NewReader(raw))
 	if err != nil {
 		return err
 	}
@@ -147,7 +147,7 @@ func (b *Bridge) tgSendIncompleteNotice(ctx context.Context, client *http.Client
 }
 
 func (b *Bridge) tgGetUpdates(ctx context.Context, client *http.Client, offset int64) ([]tgUpdate, error) {
-	url := fmt.Sprintf("https://api.telegram.org/bot%s/getUpdates?timeout=30&limit=%d&offset=%d", b.cfg.TGToken, tgPollLimit, offset)
+	url := fmt.Sprintf("%s/bot%s/getUpdates?timeout=30&limit=%d&offset=%d", telegramAPIBase, b.cfg.TGToken, tgPollLimit, offset)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err

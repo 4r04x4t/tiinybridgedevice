@@ -119,7 +119,13 @@ func probeTiinyMetadata(ctx context.Context, client *http.Client, ip, transport 
 	pCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(pCtx, http.MethodGet, "http://"+net.JoinHostPort(ip, "39218")+"/device.json", nil)
+	// A configured address may carry its own port; the metadata service
+	// still lives on :39218 of the same host.
+	metaHost := ip
+	if host, _, splitErr := net.SplitHostPort(ip); splitErr == nil {
+		metaHost = host
+	}
+	req, err := http.NewRequestWithContext(pCtx, http.MethodGet, "http://"+net.JoinHostPort(metaHost, "39218")+"/device.json", nil)
 	if err == nil {
 		if resp, err := client.Do(req); err == nil {
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, 16*1024))
@@ -199,12 +205,19 @@ func pickAutoSelectableDevice(devices []DiscoveredDevice) (DiscoveredDevice, boo
 	return DiscoveredDevice{}, false
 }
 
+// discoveryCandidates lists the addresses discoverTiinyDevices probes. It is
+// a variable so that tests can keep discovery away from the host's
+// interfaces, the UDP broadcast and the well-known device addresses.
+var discoveryCandidates = func(cfgDev, cfgWifi string) []candidateIP {
+	return buildDiscoveryCandidates(cfgDev, cfgWifi, collectUSBPeerCandidates(), probeUDPDiscovery(450*time.Millisecond))
+}
+
 func (b *Bridge) discoverTiinyDevices(ctx context.Context) []DiscoveredDevice {
 	b.state.mu.RLock()
 	cfgDev, cfgWifi := b.cfg.DeviceIP, b.cfg.WifiIP
 	b.state.mu.RUnlock()
 
-	candidates := buildDiscoveryCandidates(cfgDev, cfgWifi, collectUSBPeerCandidates(), probeUDPDiscovery(450*time.Millisecond))
+	candidates := discoveryCandidates(cfgDev, cfgWifi)
 
 	var results []DiscoveredDevice
 	for _, c := range candidates {

@@ -89,7 +89,7 @@ func (b *Bridge) tgSendWithKeyboard(ctx context.Context, tgClient *http.Client, 
 		"text":         text,
 		"reply_markup": map[string]any{"inline_keyboard": rows},
 	})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", b.cfg.TGToken), bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/bot%s/sendMessage", telegramAPIBase, b.cfg.TGToken), bytes.NewReader(payload))
 	if err != nil {
 		return
 	}
@@ -105,7 +105,7 @@ func (b *Bridge) tgAnswerCallbackQuery(ctx context.Context, tgClient *http.Clien
 		return
 	}
 	payload, _ := json.Marshal(map[string]any{"callback_query_id": id, "text": text})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("https://api.telegram.org/bot%s/answerCallbackQuery", b.cfg.TGToken), bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/bot%s/answerCallbackQuery", telegramAPIBase, b.cfg.TGToken), bytes.NewReader(payload))
 	if err != nil {
 		return
 	}
@@ -595,7 +595,7 @@ func (b *Bridge) tgSendTyping(ctx context.Context, tgClient *http.Client, chatID
 		return
 	}
 	payload, _ := json.Marshal(map[string]any{"chat_id": chatID, "action": "typing"})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("https://api.telegram.org/bot%s/sendChatAction", b.cfg.TGToken), bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/bot%s/sendChatAction", telegramAPIBase, b.cfg.TGToken), bytes.NewReader(payload))
 	if err == nil {
 		req.Header.Set("Content-Type", "application/json")
 		if resp, err := tgClient.Do(req); err == nil {
@@ -609,7 +609,7 @@ func (b *Bridge) tgEditMessage(ctx context.Context, tgClient *http.Client, chatI
 		return
 	}
 	payload, _ := json.Marshal(map[string]any{"chat_id": chatID, "message_id": messageID, "text": text})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("https://api.telegram.org/bot%s/editMessageText", b.cfg.TGToken), bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/bot%s/editMessageText", telegramAPIBase, b.cfg.TGToken), bytes.NewReader(payload))
 	if err == nil {
 		req.Header.Set("Content-Type", "application/json")
 		if resp, err := tgClient.Do(req); err == nil {
@@ -630,7 +630,7 @@ func (b *Bridge) tgSetMyCommands(ctx context.Context, tgClient *http.Client) {
 		cmds = append(cmds, map[string]string{"command": name, "description": tr(lang, "telegram.command."+name)})
 	}
 	payload, _ := json.Marshal(map[string]any{"commands": cmds})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("https://api.telegram.org/bot%s/setMyCommands", b.cfg.TGToken), bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/bot%s/setMyCommands", telegramAPIBase, b.cfg.TGToken), bytes.NewReader(payload))
 	if err == nil {
 		req.Header.Set("Content-Type", "application/json")
 		if resp, err := tgClient.Do(req); err == nil {

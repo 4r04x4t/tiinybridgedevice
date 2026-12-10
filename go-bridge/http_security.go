@@ -13,9 +13,30 @@ import (
 type safeIPLookup func(context.Context, string) ([]net.IPAddr, error)
 type safeDialContext func(context.Context, string, string) (net.Conn, error)
 
+// dialOutbound and lookupOutbound are the only doors through which the
+// bridge's own transports reach the network. They are variables so that the
+// test binary can refuse every non-loopback target (see testmain_test.go).
+var (
+	dialOutbound = func(ctx context.Context, dialer *net.Dialer, network, address string) (net.Conn, error) {
+		return dialer.DialContext(ctx, network, address)
+	}
+	lookupOutbound safeIPLookup = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+		return net.DefaultResolver.LookupIPAddr(ctx, host)
+	}
+)
+
+// outboundDialContext adapts a dialer to a DialContext that goes through
+// dialOutbound.
+func outboundDialContext(dialer *net.Dialer) safeDialContext {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		return dialOutbound(ctx, dialer, network, address)
+	}
+}
+
 func newSafePublicHTTPClient(timeout time.Duration, allowPrivate bool) *http.Client {
 	dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
-	return newSafePublicHTTPClientWithDial(timeout, allowPrivate, net.DefaultResolver.LookupIPAddr, dialer.DialContext)
+	lookup := func(ctx context.Context, host string) ([]net.IPAddr, error) { return lookupOutbound(ctx, host) }
+	return newSafePublicHTTPClientWithDial(timeout, allowPrivate, lookup, outboundDialContext(dialer))
 }
 
 func newSafePublicHTTPClientWithDial(timeout time.Duration, allowPrivate bool, lookup safeIPLookup, dial safeDialContext) *http.Client {

@@ -56,6 +56,18 @@ func TestOpenWebUIBaseURL(t *testing.T) {
 }
 
 func TestRouterHFOllamaFallback(t *testing.T) {
+	// The pull resolves the repository on the hub first; keep that lookup on
+	// a local fake so the test never contacts the real hub.
+	var hubPaths []string
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hubPaths = append(hubPaths, r.URL.Path)
+		http.NotFound(w, r)
+	}))
+	defer hub.Close()
+	previousHub := hfBaseURL
+	hfBaseURL = hub.URL
+	t.Cleanup(func() { hfBaseURL = previousHub })
+
 	var pullBody map[string]any
 	device := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {

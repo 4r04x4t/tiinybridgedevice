@@ -109,7 +109,7 @@ func (f tgFileStream) Close() error { return f.body.Close() }
 // tgFilePath asks Telegram where a file can be downloaded and how large it is
 // (0 when Telegram does not say).
 func (b *Bridge) tgFilePath(ctx context.Context, tgClient *http.Client, fileID string) (string, int64, error) {
-	u := fmt.Sprintf("https://api.telegram.org/bot%s/getFile?file_id=%s", b.cfg.TGToken, url.QueryEscape(fileID))
+	u := fmt.Sprintf("%s/bot%s/getFile?file_id=%s", telegramAPIBase, b.cfg.TGToken, url.QueryEscape(fileID))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return "", 0, err
@@ -153,7 +153,7 @@ func (b *Bridge) tgOpenFile(ctx context.Context, tgClient *http.Client, fileID s
 	if limit > 0 && size > limit {
 		return nil, 0, &tgTooLargeError{limit: limit}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("https://api.telegram.org/file/bot%s/%s", b.cfg.TGToken, path), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/file/bot%s/%s", telegramAPIBase, b.cfg.TGToken, path), nil)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -367,7 +367,7 @@ func (b *Bridge) tgOpenAIBase() *url.URL {
 // tgSendMedia uploads one streamed file to the chat (sendPhoto, sendAudio).
 func (b *Bridge) tgSendMedia(ctx context.Context, tgClient *http.Client, method string, up tgUpload) error {
 	body := b.tgMultipartStream(up)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("https://api.telegram.org/bot%s/%s", b.cfg.TGToken, method), body.reader)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/bot%s/%s", telegramAPIBase, b.cfg.TGToken, method), body.reader)
 	if err != nil {
 		_ = body.finish()
 		return err
