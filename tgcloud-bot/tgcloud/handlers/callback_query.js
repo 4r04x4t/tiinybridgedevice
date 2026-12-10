@@ -1,7 +1,13 @@
 import { api } from 'sdk';
-import { callBridge, isDuplicateUpdate, isUserWhitelisted } from '../lib/bridge.js';
+import { callBridge, getUserRole, isDuplicateUpdate } from '../lib/bridge.js';
 import { takeServerlessApproval } from '../lib/approval.js';
-import { parseApprovalCallback, parseBridgeApprovalCallback } from '../lib/utils.js';
+import {
+  ADMIN_CALLBACKS,
+  ADMIN_ONLY_TEXT,
+  adminAllowed,
+  parseApprovalCallback,
+  parseBridgeApprovalCallback,
+} from '../lib/utils.js';
 
 const MENU_COMMANDS = {
   'menu:status': '/status',
@@ -15,11 +21,16 @@ const MENU_COMMANDS = {
 export default async function (query, ctx) {
   const userId = query.from?.id;
   const chatId = query.message?.chat?.id;
-  if (!(await isUserWhitelisted(userId))) {
+  const role = await getUserRole(userId);
+  if (!role) {
     await api.answerCallbackQuery({ callback_query_id: query.id, text: 'Access denied' });
     return;
   }
   if (await isDuplicateUpdate(ctx?.update?.update_id)) return;
+  if (needsAdmin(query.data) && !adminAllowed(role, userId, chatId)) {
+    await finish(query.id, ADMIN_ONLY_TEXT);
+    return;
+  }
 
   try {
     const serverless = parseApprovalCallback(query.data);
@@ -63,6 +74,14 @@ export default async function (query, ctx) {
   } catch (error) {
     await finish(query.id, `Error: ${error.message}`);
   }
+}
+
+// needsAdmin reports whether a button leads to an admin command: the admin
+// menu buttons and every confirmation of a pending (dangerous) command.
+function needsAdmin(data) {
+  return ADMIN_CALLBACKS.has(data) ||
+    parseApprovalCallback(data) !== null ||
+    parseBridgeApprovalCallback(data) !== null;
 }
 
 async function finish(callbackQueryID, text) {

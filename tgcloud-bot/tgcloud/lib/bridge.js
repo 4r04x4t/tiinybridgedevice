@@ -1,22 +1,33 @@
 import { db, fetch, kv } from 'sdk';
 import { eq } from 'sdk/db';
 import { allowedUsers } from '../schema.js';
-import { isUserAllowed } from './utils.js';
+import { userRole } from './utils.js';
 import { getBridgeConfig } from './kv_secrets.js';
 export const DEFAULT_MODEL = '';
 
 // Default-deny whitelist: add your numeric Telegram user ID(s) here (or insert rows into `allowed_users`).
+// The IDs listed here are admins. A row in `allowed_users` is an admin only with role 'admin';
+// with the default role 'user' it may run only the user commands (see USER_COMMANDS in utils.js).
 export const ALLOWED_USER_IDS = [];
 
-export async function isUserWhitelisted(userId) {
-  if (!Number.isInteger(userId)) return false;
-  if (ALLOWED_USER_IDS.includes(userId)) return true;
+// getUserRole returns 'admin', 'user', or null for a user who is not allowed.
+export async function getUserRole(userId) {
+  if (!Number.isInteger(userId)) return null;
+  if (ALLOWED_USER_IDS.includes(userId)) return 'admin';
   const rows = await db
     .select()
     .from(allowedUsers)
     .where(eq(allowedUsers.userId, userId))
     .all();
-  return isUserAllowed(userId, ALLOWED_USER_IDS, rows);
+  return userRole(userId, ALLOWED_USER_IDS, rows);
+}
+
+export async function isUserWhitelisted(userId) {
+  return (await getUserRole(userId)) !== null;
+}
+
+export async function isUserAdmin(userId) {
+  return (await getUserRole(userId)) === 'admin';
 }
 
 export async function callBridge(path, method = 'GET', body = null, extraHeaders = {}) {

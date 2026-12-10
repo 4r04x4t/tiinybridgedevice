@@ -95,6 +95,50 @@ export function isDangerousCommand(raw) {
     CONFIRM_PREFIXES.some((prefix) => command.startsWith(prefix));
 }
 
+// userRole returns 'admin', 'user' or null (not allowed). The IDs configured
+// in the source are the operator's and count as admins; a database row is an
+// admin only with role 'admin' (the column defaults to 'user').
+export function userRole(userId, adminIDs, databaseRows) {
+  if (!Number.isInteger(userId)) return null;
+  if (adminIDs.includes(userId)) return 'admin';
+  const row = databaseRows.find((r) => Number(r.userId) === userId);
+  if (!row) return null;
+  return String(row.role || '').trim().toLowerCase() === 'admin' ? 'admin' : 'user';
+}
+
+// Commands every allowed user may run: the same list as Go tgUserCommands.
+// Every other slash command is an admin command, so a command added later is
+// restricted until it is listed here on purpose.
+const USER_COMMANDS = new Set([
+  '/start', '/menu', '/help', '/status', '/models', '/usage',
+  '/vault', '/img', '/tts', '/web', '/ask', '/research',
+  '/new', '/system', '/model', '/regenerate', '/whoami',
+  '/preset', '/presets', '/donate', '/about',
+]);
+
+// Inline buttons that lead to an admin command (Go tgAdminCallbacks).
+export const ADMIN_CALLBACKS = new Set(['menu:logs', 'menu:bench']);
+
+export const ADMIN_ONLY_TEXT = 'This command is only for bot admins, in a private chat with the bot.';
+
+function isAdminCommand(text) {
+  const word = commandWord(text);
+  return word !== '' && !USER_COMMANDS.has(word);
+}
+
+// isAdminRequest reports whether a normalised message needs admin rights,
+// including a command passed on through "/ask /command".
+export function isAdminRequest(text) {
+  if (isAdminCommand(text)) return true;
+  return commandWord(text) === '/ask' && isAdminCommand(normalizeCommand(text.slice(4)));
+}
+
+// adminAllowed mirrors Go tgAdminAllowed: an admin, in their private chat with
+// the bot (whose chat ID is the user ID), so admin replies never reach a group.
+export function adminAllowed(role, userId, chatId) {
+  return role === 'admin' && Number.isInteger(userId) && chatId === userId;
+}
+
 export function parseApprovalCallback(raw) {
   const match = /^(s4a|s4r):(.+)$/.exec(String(raw || ''));
   if (!match) return null;

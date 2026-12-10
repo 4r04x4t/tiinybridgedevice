@@ -1,9 +1,11 @@
 import { EndpointError } from 'sdk';
-import { callBridge, isUserWhitelisted } from '../lib/bridge.js';
+import { callBridge, isUserAdmin } from '../lib/bridge.js';
 
 export default async function (params, ctx) {
-  if (!(await isUserWhitelisted(ctx?.user?.id))) {
-    throw new EndpointError('Access denied: user not whitelisted');
+  // Approving a pending command and loading or unloading models are admin
+  // commands on the bridge (they are not in USER_COMMANDS).
+  if (!(await isUserAdmin(ctx?.user?.id))) {
+    throw new EndpointError('Access denied: admin only');
   }
   if (!params?.id) {
     return await callBridge('/router/telegram/approvals');

@@ -9,6 +9,7 @@ This folder implements an optional **Telegram Serverless (`tgcloud`)** frontend 
 
 ## Setup & Deploy
 1. Add your numeric Telegram user ID(s) to `ALLOWED_USER_IDS` in [tgcloud/lib/bridge.js](tgcloud/lib/bridge.js), or insert them into `allowed_users` after migration. Access is default-deny.
+   The IDs in `ALLOWED_USER_IDS` are admins. A row in `allowed_users` is an admin only with `role` set to `admin`; with the default role `user` it may run only the user commands that the Go bot also allows every user (`/status`, `/models`, `/usage`, `/ask`, chat and the like). As in the Go bot, admin commands, `/setup`, the Logs and Benchmark buttons, confirmations and the Mini App approvals and model commands work only for admins, and commands only in their private chat with the bot.
 2. Deploy modules and create the SQLite tables:
    ```sh
    cd tgcloud-bot

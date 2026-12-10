@@ -1,9 +1,12 @@
 import { api } from 'sdk';
-import { callBridge, isDuplicateUpdate, isUserWhitelisted, setupBridge } from '../lib/bridge.js';
+import { callBridge, getUserRole, isDuplicateUpdate, setupBridge } from '../lib/bridge.js';
 import { enqueueInference } from '../lib/queue.js';
 import {
+  ADMIN_ONLY_TEXT,
+  adminAllowed,
   commandWord,
   confirmationCommand,
+  isAdminRequest,
   isDangerousCommand,
   normalizeCommand,
   splitMessage,
@@ -21,7 +24,8 @@ async function sendReply(chatId, text) {
 
 export default async function (message, ctx) {
   const userId = message.from?.id;
-  if (!(await isUserWhitelisted(userId))) {
+  const role = await getUserRole(userId);
+  if (!role) {
     return;
   }
   if (await isDuplicateUpdate(ctx?.update?.update_id)) {
@@ -37,6 +41,12 @@ export default async function (message, ctx) {
   }
 
   try {
+    // Like the Go bot: admin commands (and /setup, which repoints the bot at
+    // another bridge) only for admins, in their private chat with the bot.
+    if (isAdminRequest(text) && !adminAllowed(role, userId, chatId)) {
+      await sendReply(chatId, ADMIN_ONLY_TEXT);
+      return;
+    }
     if (commandWord(text) === '/setup') {
       const fields = text.split(/\s+/);
       if (fields.length !== 3) {
