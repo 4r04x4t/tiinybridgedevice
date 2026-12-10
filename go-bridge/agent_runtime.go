@@ -47,27 +47,27 @@ type AgentDefinition struct {
 }
 
 type AgentStep struct {
-	Step       int    `json:"step"`
-	Kind       string `json:"kind"` // "llm" | "tool" | "approval" | "error"
-	Tool       string `json:"tool,omitempty"`
+	Step         int    `json:"step"`
+	Kind         string `json:"kind"` // "llm" | "tool" | "approval" | "error"
+	Tool         string `json:"tool,omitempty"`
 	ArgsRedacted string `json:"args_redacted,omitempty"`
-	Output     string `json:"output,omitempty"`
-	Tokens     int    `json:"tokens,omitempty"`
+	Output       string `json:"output,omitempty"`
+	Tokens       int    `json:"tokens,omitempty"`
 }
 
 type AgentRunTrace struct {
-	ID         string      `json:"id"`
-	Agent      string      `json:"agent"`
-	Model      string      `json:"model"`
-	RequestID  string      `json:"request_id,omitempty"`
-	Task       string      `json:"task"`
-	Status     string      `json:"status"` // "running" | "completed" | "failed" | "paused" | "cancelled"
-	Steps      []AgentStep `json:"steps"`
-	Result     string      `json:"result,omitempty"`
-	Error      string      `json:"error,omitempty"`
-	TotalTokens int        `json:"total_tokens"`
-	DurationMS int64       `json:"duration_ms"`
-	StartedAt  string      `json:"started_at"`
+	ID          string      `json:"id"`
+	Agent       string      `json:"agent"`
+	Model       string      `json:"model"`
+	RequestID   string      `json:"request_id,omitempty"`
+	Task        string      `json:"task"`
+	Status      string      `json:"status"` // "running" | "completed" | "failed" | "paused" | "cancelled"
+	Steps       []AgentStep `json:"steps"`
+	Result      string      `json:"result,omitempty"`
+	Error       string      `json:"error,omitempty"`
+	TotalTokens int         `json:"total_tokens"`
+	DurationMS  int64       `json:"duration_ms"`
+	StartedAt   string      `json:"started_at"`
 }
 
 type AgentStore struct {

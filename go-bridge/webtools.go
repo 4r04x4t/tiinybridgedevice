@@ -183,7 +183,6 @@ func (b *Bridge) handleChatWithWebTools(w http.ResponseWriter, r *http.Request, 
 	b.handleTiinyAgentChat(w, r, rawReq, "web")
 }
 
-
 func writeChatResponseAsSSE(w http.ResponseWriter, rawResp []byte) {
 	var parsed map[string]any
 	if err := json.Unmarshal(rawResp, &parsed); err != nil {

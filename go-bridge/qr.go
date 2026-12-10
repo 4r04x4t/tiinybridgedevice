@@ -324,4 +324,3 @@ func qrReedSolomon(data []byte, eccLen int) []byte {
 	}
 	return out
 }
-

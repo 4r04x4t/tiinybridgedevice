@@ -21,8 +21,8 @@ for s in "$ROOT/scripts"/*.sh "$ROOT/go-bridge"/*.sh; do
     [ -f "$s" ] && sh -n "$s"
 done
 
-echo "=== 4. Go vet, test, coverage, and MIPS build ==="
+echo "=== 4. Go fmt, vet, test, coverage, and MIPS build ==="
 podman run --rm --no-hosts -v "$ROOT:/repo:Z" -w /repo/go-bridge docker.io/library/golang:1.22-alpine \
-  sh -c 'go vet ./... && go test -count=1 -cover ./... && CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -ldflags="-s -w" -o /tmp/tb . && ls -lh /tmp/tb'
+  sh -c 'unformatted="$(gofmt -l .)"; if [ -n "$unformatted" ]; then echo "FAIL: gofmt needed for:" >&2; echo "$unformatted" >&2; exit 1; fi; go vet ./... && go test -count=1 -cover ./... && CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -ldflags="-s -w" -o /tmp/tb . && ls -lh /tmp/tb'
 
 echo "VERIFY OK"

@@ -13,7 +13,7 @@ import (
 )
 
 type PipelineStep struct {
-	Kind   string `json:"kind"`   // llm | image | tts | vault
+	Kind   string `json:"kind"` // llm | image | tts | vault
 	Model  string `json:"model,omitempty"`
 	Prompt string `json:"prompt,omitempty"`
 }
@@ -24,8 +24,8 @@ type PipelineDef struct {
 }
 
 var (
-	pipelinesMu    sync.Mutex
-	pipelineStore  = map[string]PipelineDef{
+	pipelinesMu   sync.Mutex
+	pipelineStore = map[string]PipelineDef{
 		"illustrated_answer": {
 			Name: "illustrated_answer",
 			Steps: []PipelineStep{
@@ -228,4 +228,3 @@ func (b *Bridge) injectVaultRAGIfRequested(r *http.Request, reqMap map[string]an
 	reqMap["messages"] = append([]any{sysMsg}, msgs...)
 	return true
 }
-

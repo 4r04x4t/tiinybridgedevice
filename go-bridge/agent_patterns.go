@@ -17,6 +17,7 @@ type MultiAgentResult struct {
 	TotalTokens int      `json:"total_tokens"`
 	ExtraTokens int      `json:"extra_tokens,omitempty"`
 }
+
 func (b *Bridge) runPlannerWorkerReviewer(ctx context.Context, task, plannerModel, workerModel, reviewerModel string, hybridPlanner bool) (*MultiAgentResult, error) {
 	if !hybridPlanner && isCloudClaudeModel(plannerModel) {
 		plannerModel = b.cfg.DefaultModel

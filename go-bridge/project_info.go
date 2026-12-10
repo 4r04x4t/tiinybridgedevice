@@ -46,4 +46,3 @@ func (b *Bridge) handleRouterAbout(w http.ResponseWriter, r *http.Request) {
 		"donate":   donate,
 	})
 }
-

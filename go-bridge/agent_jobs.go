@@ -14,21 +14,22 @@ import (
 )
 
 type AgentJob struct {
-	ID          string           `json:"id"`
-	Agent       string           `json:"agent"`
-	Task        string           `json:"task"`
-	Model       string           `json:"model,omitempty"`
-	Status      string           `json:"status"` // queued|running|waiting_approval|completed|failed|cancelled
-	Step        int              `json:"step"`
-	PendingTool string           `json:"pending_tool,omitempty"`
-	PendingArgs string           `json:"pending_args,omitempty"`
-	Result      string           `json:"result,omitempty"`
-	Error       string           `json:"error,omitempty"`
-	UpdatedAt   string           `json:"updated_at"`
-	Steps       []AgentStep      `json:"steps,omitempty"`
-	mu          sync.Mutex       `json:"-"`
+	ID          string             `json:"id"`
+	Agent       string             `json:"agent"`
+	Task        string             `json:"task"`
+	Model       string             `json:"model,omitempty"`
+	Status      string             `json:"status"` // queued|running|waiting_approval|completed|failed|cancelled
+	Step        int                `json:"step"`
+	PendingTool string             `json:"pending_tool,omitempty"`
+	PendingArgs string             `json:"pending_args,omitempty"`
+	Result      string             `json:"result,omitempty"`
+	Error       string             `json:"error,omitempty"`
+	UpdatedAt   string             `json:"updated_at"`
+	Steps       []AgentStep        `json:"steps,omitempty"`
+	mu          sync.Mutex         `json:"-"`
 	cancel      context.CancelFunc `json:"-"`
 }
+
 var (
 	agentJobsMu  sync.RWMutex
 	agentJobsMap = make(map[string]*AgentJob)

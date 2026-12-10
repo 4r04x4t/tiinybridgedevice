@@ -29,6 +29,7 @@ jobs:
       - name: Run Go unit tests
         working-directory: go-bridge
         run: |
+          test -z "$(gofmt -l .)" || { echo "gofmt needed for:"; gofmt -l .; exit 1; }
           go vet ./...
           go test -count=1 -cover ./...
 

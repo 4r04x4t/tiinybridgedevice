@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added 7 token-saving local MCP tools (`local_summarize_file`, `local_summarize_dir`, `local_grep_explain`, `local_log_digest`, `local_extract`, `local_draft`, `local_llm`) in [mcp_local_tools.go](go-bridge/mcp_local_tools.go) and [mcp.go](go-bridge/mcp.go) with read-only project-root allowlisting, secret-file exclusion, `estimated_cloud_tokens_saved` tracking in [tokens.go](go-bridge/tokens.go), [CLAUDE.md](CLAUDE.md) delegation guidance, and [.claude/agents/local-reader.md](.claude/agents/local-reader.md) (`T-AG-4`).
 
 ### Changed
+- All Go files are `gofmt`-formatted; `scripts/verify.sh` and CI now fail on unformatted Go code.
 - `X-Tiiny-Served-By` always uses `local:<model>` or `cloud:<provider>`.
 
 ### Security
