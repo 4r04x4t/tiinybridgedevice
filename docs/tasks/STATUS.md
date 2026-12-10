@@ -7,7 +7,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | P1 | Universal `hf.co/` routing on `/v1` | `EXTENSION-PROPOSAL.md#P1` | done | `0e7d88e` | `TestHFRoutingAuthAndGuardrails` | Live `hf.co/` stream | Table-driven `resolveInferenceTarget` |
 | P2 | Auto-start `wa-openwebui` on demand | `EXTENSION-PROPOSAL.md#P2` | done | `0e7d88e` | `TestRouterHFOllamaFallback` | Stopped `wa-openwebui` | Single-flight + 30s up cache |
 | P3 | Memory-fit preflight for GGUF pulls | `EXTENSION-PROPOSAL.md#P3` | done | `0e7d88e` | `TestHFResolveOracleAndSSRF`, `TestRouterHFOllamaPullURLMemoryPreflight` | Oversize pull | HEAD content-length gate + `--ollama-max-model-gb` |
-| P3b | Sharded GGUF support | `EXTENSION-PROPOSAL.md#P3b` | done | `0e7d88e`, `3480faa` | `TestHFResolveOracleAndSSRF` | Live merge + upload | `scripts/gguf-merge-import.sh` (POSIX shell) |
+| P3b | Sharded GGUF support | `EXTENSION-PROPOSAL.md#P3b` | blocked | `0e7d88e`, `3480faa` | `TestHFResolveOracleAndSSRF`, `TestHFShardedReportsGroupsWithoutAPublishedSize`, `TestRouterHFOllamaPullURLIsHonestlyNotImplemented`, `TestCLIHFUploadFailsImmediately` | Live merge + upload | `scripts/gguf-merge-import.sh` (POSIX shell). Blocked 2026-12-10: the upload step was removed (`pull-url` answers 501, `hf-upload` is disabled, the OpenWebUI port is private), so a merged GGUF file cannot be imported through the bridge; the script only merges |
 | P4 | Upstream quirk adapters | `EXTENSION-PROPOSAL.md#P4` | done | `0e7d88e` | `TestMultipartASRAutoLoadAndHelperResponses` | Live Base TTS & ASR | `isBaseTTSModel` + 4KB multipart peek |
 | P5 | WebUI HF & video additions | `EXTENSION-PROPOSAL.md#P5` | done | `0909213` | Manual / JS | Open WebUI HF panel | Delegated listeners + `esc()` |
 | P6 | Router robustness (WR1043ND) | `EXTENSION-PROPOSAL.md#P6` | done | `0e7d88e` | `go test ./...` | Flash + `/tmp` check | `GOMEMLIMIT=14MiB`, offline errors |
@@ -15,31 +15,31 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | P8 | Fallback routing chain | `EXTENSION-PROPOSAL.md#P8` | done | `b98d448`, `8440b54` | `TestFallbackChainRetriesOnce`, `TestOpenCircuitUsesFallbackModel` | Live `529` fallback | One fallback before response bytes; O3 degraded fallback included |
 | P9 | Per-client quotas & rate limits | `EXTENSION-PROPOSAL.md#P9` | done | `b98d448` | `TestUnifiedModelsQuotaRerankConfigAndHeaders` | — | `--client-tokens` `:rpm=N:tpd=N`, `429` |
 | P10 | Observability (`/metrics`, SSE logs) | `EXTENSION-PROPOSAL.md#P10` | done | `0e7d88e` | `TestStructuredLogsMetricsAuditAndReport` | Live `/metrics` scrape | Prometheus text + SSE `/router/logs/stream` |
-| P11 | Health alerts to Telegram | `EXTENSION-PROPOSAL.md#P11` | needs-hardware | — | — | Live Telegram alert | Requires live Telegram bot token |
-| P12 | Request queue with visibility | `EXTENSION-PROPOSAL.md#P12` | needs-hardware | `0e7d88e` | `acquireInferenceSlot` | Live concurrent load | NPU mutex queue active; FIFO depth pending |
+| P11 | Health alerts to Telegram | `EXTENSION-PROPOSAL.md#P11` | needs-hardware | `20c67aa`, `7ca6698` | `TestHealthRegistryRepairBudgetAndFailureTransitions`, `TestAuthLockoutAlertUsesAllowedChats` | Live Telegram alert | Requires live Telegram bot token. Implemented (`alertComponentIncident` sends one message per incident through `sendBridgeAlert`); live check open. The Telegram delivery of a health incident has no direct test |
+| P12 | Request queue with visibility | `EXTENSION-PROPOSAL.md#P12` | needs-hardware | `0e7d88e`, `b91c8e5`, `70fc39a` | `TestAgentModelCallQueuesForTheInferenceSlot`, `TestInferenceSlotIsNotGivenToACancelledCaller`, `TestResponsesViaChatQueueWaitCancelled` | Live concurrent load | NPU mutex queue active; FIFO depth pending. Implemented as a one-slot queue (`acquireInferenceSlot`) with `npu_busy` on `/health`; no queue depth is reported; live check open |
 | P13 | Rerank and RAG helpers | `EXTENSION-PROPOSAL.md#P13` | done | `b98d448` | `TestUnifiedModelsQuotaRerankConfigAndHeaders` | Live embeddings rerank | `POST /v1/rerank` cosine similarity |
 | P14 | MCP expansion | `EXTENSION-PROPOSAL.md#P14` | done | `0e7d88e` | `TestRemoteCLICommands` | Live MCP client | Includes `tiiny_model_test` |
 | P15 | Config backup and restore | `EXTENSION-PROPOSAL.md#P15` | done | `b98d448` | `TestUnifiedModelsQuotaRerankConfigAndHeaders` | Reflash restore test | `GET /router/config/export`, `POST /router/config/import` |
 | P16 | Compatibility test suite | `EXTENSION-PROPOSAL.md#P16` | needs-hardware | — | `test_bridge.sh` | Live `test_bridge.sh` | Unit tests pass; live device matrix pending |
 | W1 | WebUI navigation & tabs | `EXTENSION-PROPOSAL.md#W1` | done | `0909213` | Manual | Open WebUI tabs | Tabbed UI |
-| W2 | Dashboard home & sparklines | `EXTENSION-PROPOSAL.md#W2` | needs-hardware | — | — | Live `/stats` sparkline | Live router telemetry check pending |
+| W2 | Dashboard home & sparklines | `EXTENSION-PROPOSAL.md#W2` | todo | — | — | Live `/stats` sparkline | Live router telemetry check pending. Corrected 2026-12-10: no sparkline code exists in `webui.html`, so there is nothing to check live yet |
 | W3 | Playground upgrade | `EXTENSION-PROPOSAL.md#W3` | needs-hardware | — | — | Live chat compare | Live multi-model playground check pending |
 | W4 | Model manager unified table | `EXTENSION-PROPOSAL.md#W4` | done | `0909213` | Manual | Live Model Lab | Model Lab + HF Ollama list |
 | W5 | Live logs SSE viewer | `EXTENSION-PROPOSAL.md#W5` | done | `0909213` | Manual | Live SSE tail | `EventSource` `/router/logs/stream` |
 | W6 | Usability & accessibility | `EXTENSION-PROPOSAL.md#W6` | done | `0909213` | Manual | Keyboard nav check | Focus-visible, reduced-motion, ARIA |
-| W7 | PWA / mobile manifest & SW | `EXTENSION-PROPOSAL.md#W7` | done | `f788498` | `TestResearchFIMAndPWA` | Install on phone | `/manifest.json` + `/sw.js` |
-| W8 | Onboarding wizard | `EXTENSION-PROPOSAL.md#W8` | needs-hardware | — | — | Fresh boot wizard | Requires fresh WR1043ND flash without token |
+| W7 | PWA / mobile manifest & SW | `EXTENSION-PROPOSAL.md#W7` | in-progress | `f788498` | `TestResearchFIMAndPWA` | Install on phone | `/manifest.json` + `/sw.js`. Corrected 2026-12-10: both files are served and the page links the manifest, but no script registers the service worker |
+| W8 | Onboarding wizard | `EXTENSION-PROPOSAL.md#W8` | todo | — | — | Fresh boot wizard | Requires fresh WR1043ND flash without token. Corrected 2026-12-10: no onboarding wizard code exists (no match for `wizard` or `onboard` in `go-bridge/`) |
 | T0a | UTF-16-safe Telegram split | `EXTENSION-PROPOSAL.md#T0a` | done | `0e7d88e` | `TestTelegramUTF8Split` | — | `utf16RuneUnits` + emoji test |
 | T0b | Base TTS `voice` fix | `EXTENSION-PROPOSAL.md#T0b` | done | `0e7d88e` | `go test ./...` | Live Base TTS | `isBaseTTSModel` |
 | T0c | Destructive command confirm | `EXTENSION-PROPOSAL.md#T0c` | done | `0e7d88e` | `go test ./...` | Live Telegram button | `tgRequestConfirm` |
 | T0d | No secrets in `tgcloud-bot` | `EXTENSION-PROPOSAL.md#T0d` | done | `341c2f6`, `5fa3d8c` | `preflight-secrets.sh` | — | Placeholders only + `kv` storage |
 | T1 | Inline keyboards & callbacks | `EXTENSION-PROPOSAL.md#T1` | done | `0e7d88e` | `go test ./...` | Live `/menu` tap | `/menu` + `callback_query` |
-| T2 | Telegram streaming edits | `EXTENSION-PROPOSAL.md#T2` | done | `f788498` | `go test ./...` | Live Telegram edit | `tgSendTyping` + `tgEditMessage` |
+| T2 | Telegram streaming edits | `EXTENSION-PROPOSAL.md#T2` | in-progress | `f788498` | `TestTelegramCallbacksForwardsAndDashboard` | Live Telegram edit | `tgSendTyping` + `tgEditMessage`. Corrected 2026-12-10: `tgEditMessage` and `tgSendTyping` are called only by that test; no reply path uses them, so replies are not streamed by editing a message |
 | T3 | Per-chat conversation memory | `EXTENSION-PROPOSAL.md#T3` | done | `0e7d88e` | `TestPresetsWebhooksBatchAndTelegramParity` | Live multi-turn chat | `/new`, `/system`, `/model`, `/regenerate` |
-| T4 | Telegram formatting | `EXTENSION-PROPOSAL.md#T4` | needs-hardware | — | — | Live MarkdownV2 | Requires live Telegram API parse check |
+| T4 | Telegram formatting | `EXTENSION-PROPOSAL.md#T4` | todo | — | — | Live MarkdownV2 | Requires live Telegram API parse check. Corrected 2026-12-10: replies are sent as plain text; no `parse_mode` or MarkdownV2 code exists |
 | T5 | Media inputs/outputs | `EXTENSION-PROPOSAL.md#T5` | done | `0e7d88e` | `go test ./...` | Live photo/voice | Photo OCR + Voice ASR + `/img` + `/tts` |
 | T6 | `setMyCommands` at startup | `EXTENSION-PROPOSAL.md#T6` | done | `f788498` | `go test ./...` | Live `/` menu | `tgSetMyCommands` called on bot boot |
-| T7 | Proactive alerts & schedules | `EXTENSION-PROPOSAL.md#T7` | needs-hardware | — | — | Live alert | Requires live Telegram bot token |
+| T7 | Proactive alerts & schedules | `EXTENSION-PROPOSAL.md#T7` | needs-hardware | `20c67aa`, `7ca6698` | Same as `P11`, `TestCloudBudgetStatsAndAlerts` | Live alert | Requires live Telegram bot token. Alerts implemented (health incidents, auth lockout, cloud budget); live check open. No code for scheduled messages was found |
 | T8 | Telegram role tiers | `EXTENSION-PROPOSAL.md#T8` | needs-hardware | `4c0024f` | `TestTelegramAdminCommandsNeedAnAdmin`, `TestTelegramUserCommandsStayOpenToAllowedUsers`, `TestTelegramAdminRules` | Live multi-user test | Admin tier implemented (`TELEGRAM_ADMIN_USERS`, private-chat rule); the live check with several Telegram user IDs is still open |
 | T9 | Telegram modular structure | `EXTENSION-PROPOSAL.md#T9` | done | `0e7d88e` | `go test ./...` | — | Split into `telegram_ext.go` |
 | S1 | Bridge command forwarder | `EXTENSION-PROPOSAL.md#S1` | done | `0e7d88e`, `341c2f6` | `TestPresetsWebhooksBatchAndTelegramParity` | Live `tgcloud` call | `POST /router/telegram/command` |
@@ -47,8 +47,8 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | SV2 | `tgcloud` external health watchdog | `EXTENSION-PROPOSAL-VISION.md#SV2` | done | `5fa3d8c` | `node --check` | `npx tgcloud tasks` | `bridge_health.js` cron + alert/recovery |
 | SV3 | `tgcloud` dedupe/retries/offline queue | `EXTENSION-PROPOSAL-VISION.md#SV3` | done | `f788498`, `511d5f0` | `node --check`, tgcloud Node tests | `npx tgcloud run` | `kv` dedupe, 4-step backoff, pending SQLite queue |
 | SV4 | `tgcloud` callbacks & inline mode | `EXTENSION-PROPOSAL-VISION.md#SV4` | done | `f788498`, `bf1a6dc` | `node --check`, tgcloud Node tests | `npx tgcloud run` | Callback forwarding + approval `kv` + inline queries |
-| SV5 | `tgcloud` static Mini App | `EXTENSION-PROPOSAL-VISION.md#SV5` | done | `28edc61` | Playwright Mini App check, Node tests | `npx tgcloud push` | Static `dist/` Dashboard/Chat/Models/Approvals |
-| SV6 | `tgcloud` SQLite schema | `EXTENSION-PROPOSAL-VISION.md#SV6` | done | `341c2f6`, `9ecdf85` | `node --check`, `4/4` Node tests | `npx tgcloud migrate --dry-run` | Settings/history/usage/alerts/pending tables |
+| SV5 | `tgcloud` static Mini App | `EXTENSION-PROPOSAL-VISION.md#SV5` | done | `28edc61` | `tgcloud-bot/tgcloud/tests/sv5.test.mjs` (`whitelist is default deny and accepts configured or database IDs`, `message splitting preserves surrogate pairs`, `model command parser is allowlisted`, `serverless approval callbacks are bounded and parsed`) | `npx tgcloud push` | Static `dist/` Dashboard/Chat/Models/Approvals. Corrected 2026-12-10: no Playwright test is in the repository |
+| SV6 | `tgcloud` SQLite schema | `EXTENSION-PROPOSAL-VISION.md#SV6` | done | `341c2f6`, `9ecdf85` | — | `npx tgcloud migrate --dry-run` | Settings/history/usage/alerts/pending tables. Corrected 2026-12-10: only a `node --check` syntax check was run; no test in the repository covers the schema |
 | SV7 | `tgcloud` deploy & CI | `EXTENSION-PROPOSAL-VISION.md#SV7` | needs-owner | — | — | `npx tgcloud push` | Needs owner `TGCLOUD_TOKEN` |
 | N1 | Secure-by-default non-loopback auth | `EXTENSION-PROPOSAL.md#N1` | done | `c51f843` | `TestPreLANBlockers` | LAN `401` check | Refuses open non-loopback start |
 | N2 | Scoped client/admin tokens | `EXTENSION-PROPOSAL.md#N2` | done | `c51f843` | `TestPreLANBlockers` | LAN `401` check | Admin token required on `/router/*` |
@@ -103,7 +103,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | K4 | `SECURITY.md` + Security changelog | `EXTENSION-PROPOSAL-VISION.md#K4` | done | `cbf45d9` | — | — | `SECURITY.md` |
 | H-WIDE-1 | HF compatibility oracle | `EXTENSION-PROPOSAL-VISION.md#H-WIDE-1` | done | `0e7d88e` | `TestHFResolveOracleAndSSRF` | Live `/router/hf/resolve` | Format/quant/RAM-fit verdict |
 | H-WIDE-2 | Toolkit-aware native matcher | `EXTENSION-PROPOSAL-VISION.md#H-WIDE-2` | done | `0e7d88e` | `go test ./...` | Live `/router/hf/compatible` | 6-toolkit base map |
-| H-WIDE-3 | Sharded GGUF merge + register | `EXTENSION-PROPOSAL-VISION.md#H-WIDE-3` | done | `0e7d88e`, `3480faa` | `TestHFResolveOracleAndSSRF` | Live `gguf-merge-import.sh` | `/router/hf/ollama/sharded` |
+| H-WIDE-3 | Sharded GGUF merge + register | `EXTENSION-PROPOSAL-VISION.md#H-WIDE-3` | blocked | `0e7d88e`, `3480faa` | `TestHFResolveOracleAndSSRF`, `TestHFShardedReportsGroupsWithoutAPublishedSize`, `TestRouterHFOllamaPullURLIsHonestlyNotImplemented`, `TestCLIHFUploadFailsImmediately` | Live `gguf-merge-import.sh` | `/router/hf/ollama/sharded`. Blocked 2026-12-10: the endpoint only reports the shard groups; the upload step was removed (see `P3b`), so a merged GGUF file cannot be registered through the bridge |
 | H-WIDE-4 | Safetensors -> GGUF converter | `EXTENSION-PROPOSAL-VISION.md#H-WIDE-4` | blocked | — | — | — | Blocked by `AGENTS.md` invariant 11 (requires Python `convert_hf_to_gguf.py`) |
 | H-WIDE-5 | Direct upload & SSRF-safe `pull-url` | `EXTENSION-PROPOSAL-VISION.md#H-WIDE-5` | done | `0e7d88e`, `61b81de` | `TestSSRFProtectionAndRedirects`, `TestRouterHFOllamaPullURLMemoryPreflight` | Live `pull-url` | DNS/redirect checks + bounded GGUF preflight |
 | H-WIDE-7 | Unified model library | `EXTENSION-PROPOSAL-VISION.md#H-WIDE-7` | done | `0e7d88e` | `go test ./...` | Live `/router/models/library` | NPU + Ollama + RAM-fit |
@@ -135,7 +135,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | L-TG-2 | Pinned live status message | `EXTENSION-PROPOSAL-VISION.md#L-TG-2` | done | `d814c98` | `TestTelegramDashboardIsPinnedAndEditedOnlyOnChange` | Live pinned message | Change-aware pin/edit loop + buttons |
 | WF1 | Fix router Wi-Fi `uci` rollback | `EXTENSION-PROPOSAL-VISION.md#WF1` | done | `0e7d88e` | `go test ./...` | Live `KEEP_WIFI=1` router | `runUCISteps` + `uci revert wireless` |
 | WF2 | Delete `/wifi_connect` password msg | `EXTENSION-PROPOSAL-VISION.md#WF2` | done | `0e7d88e` | `go test ./...` | Live `deleteMessage` | `tgHandleWifiConnect` |
-| WF3 | Router AP SSID/channel/client mgmt | `EXTENSION-PROPOSAL-VISION.md#WF3` | needs-hardware | — | — | Live `KEEP_WIFI=1` router | Requires OpenWrt Wi-Fi hardware |
+| WF3 | Router AP SSID/channel/client mgmt | `EXTENSION-PROPOSAL-VISION.md#WF3` | todo | — | — | Live `KEEP_WIFI=1` router | Requires OpenWrt Wi-Fi hardware. Corrected 2026-12-10: `/router/wifi` only reports and switches the radio; no SSID, channel or client management code exists |
 | WF5 | USB ↔ Wi-Fi failover hysteresis | `EXTENSION-PROPOSAL-VISION.md#WF5` | done | `0e7d88e` | `TestTransportFailoverHysteresis` | Live USB unplug | 3-fail / 5-ok + 60s dwell + `/router/transport` |
 | WF6 | Typed Tiiny Wi-Fi management | `EXTENSION-PROPOSAL-VISION.md#WF6` | needs-hardware | — | — | Live Tiiny Wi-Fi scan | Requires live `wifi.api.tiiny` |
 | O1 | `goSafe` + HTTP panic recovery | `EXTENSION-PROPOSAL-VISION.md#O1` | done | `1fd82fa`, `a9702c0` | `TestGoSafeRestartsPanickedLoop`, `TestHTTPPanicReturnsNormalizedError` | — | All goroutines routed via `goSafe` |
@@ -158,16 +158,16 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | T-AG-2 | Mode A launcher profile (`claude-tiiny`) | `EXTENSION-PROPOSAL-VISION.md#T-AG-2` | done | `a5d547c` | `TestClaudeModeAClientConfig` | Live `claude --settings` | `~/.claude/tiiny.json` profile, kill switches, unsupported notice |
 | T-AG-5 | Other agentic program profiles | `EXTENSION-PROPOSAL-VISION.md#T-AG-5` | done | `e6723e8` | `TestAgentClientConfigProfiles` | Live agent CLI profiles | Codex, OpenCode, Aider, Cline, Continue, Zed, Copilot, Goose, Gemini/Cursor MCP |
 | T-AG-6 | API keys separation & ephemeral tokens | `EXTENSION-PROPOSAL-VISION.md#T-AG-6` | done | `d51af62` | `TestAPIKeySeparationAndEphemeralToken` | Live `apiKeyHelper` | `x-api-key` + `Bearer`, `cli token --ttl`, upstream keys in `0600` secrets |
-| T-AG-7 | Savings view & coding-agent test suite | `EXTENSION-PROPOSAL-VISION.md#T-AG-7` | done | `6ca88f4` | `TestTokenSavingsAndCodingAgentSuite` | Live `/stats` & Telegram digest | Local vs cloud tokens, cost avoided, `coding-agent` test suite |
+| T-AG-7 | Savings view & coding-agent test suite | `EXTENSION-PROPOSAL-VISION.md#T-AG-7` | done | `6ca88f4` | `TestTokenSavingsAndCodingAgentSuite` | Live `/stats` & Telegram digest | Local vs cloud tokens, cost avoided, `coding-agent` test suite. Noted 2026-12-10: `/stats` carries `savings_digest`; the separate digest text function had no caller and was removed, so no Telegram digest is sent |
 | T-AG-3 | Hybrid router (local + Anthropic API key) | `EXTENSION-PROPOSAL-VISION.md#T-AG-3` | done | `3ae91af` | `TestHybridAnthropicRouter` | Live hybrid `/model` switch | `claude-*` passthrough with `ANTHROPIC_UPSTREAM_API_KEY` only (no OAuth proxy) |
 | T-AG-8 | Agent setup docs, skills & safety notes | `EXTENSION-PROPOSAL-VISION.md#T-AG-8` | done | `e6fdfca` | `scripts/verify.sh` | — | `go-bridge/agents-setup.md`, `skills/*`, unsupported-by-Anthropic warning |
 | U1 | Generic server-side agent loop | `EXTENSION-PROPOSAL-VISION.md#U1` | done | `3e84314` | `TestAgentRuntimeLoop` | Live `tiiny-agent` stream | Unified loop + SSE + injection guard; replaces `handleChatWithWebTools` |
 | U2 | Agents as data (`/router/agents` + WebUI) | `EXTENSION-PROPOSAL-VISION.md#U2` | done | `5a5418e` | `TestAgentDefinitionsCRUD` | Live WebUI Agents tab | `/router/agents` CRUD, config export/import, WebUI Agents tab |
 | U8 | Observability for agents | `EXTENSION-PROPOSAL-VISION.md#U8` | done | `d1b1e98` | `TestAgentTracesAndMetrics` | Live SSE run trace | Bounded traces, redacted args, Markdown/JSON export, replay, `/metrics` |
 | U4 | Durable, long-running agent jobs | `EXTENSION-PROPOSAL-VISION.md#U4` | done | `364ad7d` | `TestAgentDurableJobsAndApprovals` | Live approval + resume | Step checkpoints, resume/cancel, L-TG-1 approval gate, NPU priority |
-| U3 | Agent triggers (cron, webhook, TG, events) | `EXTENSION-PROPOSAL-VISION.md#U3` | done | `3c51fc2` | `TestAgentTriggers` | Live webhook/cron trigger | Schedule, `POST /router/agents/<name>/run`, Telegram, events, MCP |
+| U3 | Agent triggers (cron, webhook, TG, events) | `EXTENSION-PROPOSAL-VISION.md#U3` | in-progress | `3c51fc2` | `TestAgentTriggers` | Live webhook/cron trigger | Schedule, `POST /router/agents/<name>/run`, Telegram, events, MCP. Corrected 2026-12-10: `runScheduledAgentTick` and `emitBridgeEvent` have no production caller, so schedule and event triggers never fire; the manual trigger `POST /router/agents/<name>/run`, Telegram `/agent` and MCP `agent_run` work |
 | U7 | Built-in agents | `EXTENSION-PROPOSAL-VISION.md#U7` | done | `857bf59` | `TestBuiltinAgents` | Live built-in agent runs | `research`, `ops`, `briefing`, `model-scout`, `inbox`, `code-review`, `security-triage`, `telegram-assistant`, `web` |
-| U6 | Tools agents can use | `EXTENSION-PROPOSAL-VISION.md#U6` | done | `97c5e80` | `TestAgentExternalToolsAndRunner` | Live `tiiny-bridge runner` | Bridge tools, external MCP, SSRF-safe HTTP allowlist, opt-in PC runner |
+| U6 | Tools agents can use | `EXTENSION-PROPOSAL-VISION.md#U6` | in-progress | `97c5e80` | `TestAgentExternalToolsAndRunner` | Live `tiiny-bridge runner` | Bridge tools, external MCP, SSRF-safe HTTP allowlist, opt-in PC runner. Corrected 2026-12-10: bridge tools and the allowlisted `http_request` tool are wired into the runtime; the external MCP registry and the PC runner (`executePCRunnerCommand`) are called only by the test, and there is no `runner` CLI command |
 | U5 | Multi-agent patterns | `EXTENSION-PROPOSAL-VISION.md#U5` | done | `7db2c85` | `TestMultiAgentPatterns` | Live planner->worker->reviewer | Planner->workers->reviewer, optional hybrid planner, opt-in debate |
 | U9 | Agent interoperability | `EXTENSION-PROPOSAL-VISION.md#U9` | done | `1c32eb1` | `TestAgentInterop` | Live A2A / MCP resources | Responses built-in tools, MCP resources/prompts, A2A card, Tiiny store inventory |
 | U10 | Safety rules for the runtime | `EXTENSION-PROPOSAL-VISION.md#U10` | done | `ce54f26` | `TestAgentSafetyRules` | Live `X-EGRESS: local` test | Default-deny tools, recursion depth, `egress: local`, secret redaction |
@@ -177,23 +177,23 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | S-MCP-4 | MCP HTTP transport (`POST /mcp`) | `EXTENSION-PROPOSAL-VISION.md#S-MCP-4` | done | `0e7d88e` | `go test ./...` | — | `handleMCPHTTP` |
 | S-MCP-5 | MCP resources & prompts | `EXTENSION-PROPOSAL-VISION.md#S-MCP-5` | done | `1c32eb1` | `TestAgentInterop` | — | `resources/list`, `prompts/list` |
 | S-MCP-6 | MCP bridge tools parity | `EXTENSION-PROPOSAL-VISION.md#S-MCP-6` | done | `0e7d88e` | `go test ./...` | — | `tiiny_chat`, `tiiny_health`, `tiiny_stats`, etc. |
-| S-MCP-7 | External MCP server aggregation | `EXTENSION-PROPOSAL-VISION.md#S-MCP-7` | done | `97c5e80` | `TestAgentExternalToolsAndRunner` | — | `registerExternalMCP`, `listExternalMCP` |
+| S-MCP-7 | External MCP server aggregation | `EXTENSION-PROPOSAL-VISION.md#S-MCP-7` | in-progress | `97c5e80` | `TestAgentExternalToolsAndRunner` | — | `registerExternalMCP`, `listExternalMCP`. Corrected 2026-12-10: both functions are called only by the test; nothing in the bridge registers or queries an external MCP server |
 | S-MCP-8 | MCP auth & scope enforcement | `EXTENSION-PROPOSAL-VISION.md#S-MCP-8` | done | `c51f843`, `1e59164` | `TestMCPSideEffectPermissionsAreTableDriven`, `TestMCPClientTokenCannotSetRoute` | — | Admin-only route/webapp/agent/local-task effects; read-only stays available |
 | S-MCP-9 | MCP setup docs (`mcp-setup.md`) | `EXTENSION-PROPOSAL-VISION.md#S-MCP-9` | done | `0e7d88e` | — | — | `go-bridge/mcp-setup.md` |
-| E-TG-1 | Telegram streaming `editMessageText` | `EXTENSION-PROPOSAL-VISION.md#E-TG` | done | `f788498` | `go test ./...` | Live Telegram | Same as `T2` |
+| E-TG-1 | Telegram streaming `editMessageText` | `EXTENSION-PROPOSAL-VISION.md#E-TG` | in-progress | `f788498` | Same as `T2` | Live Telegram | Same as `T2`. Corrected 2026-12-10: see `T2` |
 | E-TG-2 | Telegram inline keyboards | `EXTENSION-PROPOSAL-VISION.md#E-TG` | done | `0e7d88e` | `go test ./...` | Live `/menu` | Same as `T1` |
 | E-TG-3 | Telegram per-chat memory | `EXTENSION-PROPOSAL-VISION.md#E-TG` | done | `0e7d88e` | `TestPresetsWebhooksBatchAndTelegramParity` | Live multi-turn | Same as `T3` |
 | E-TG-4 | Telegram UTF-16 chunking | `EXTENSION-PROPOSAL-VISION.md#E-TG` | done | `0e7d88e` | `TestTelegramUTF8Split` | — | Same as `T0a` |
 | E-TG-5 | Telegram media (photo/voice/TTS) | `EXTENSION-PROPOSAL-VISION.md#E-TG` | done | `0e7d88e` | `go test ./...` | Live media | Same as `T5` |
 | E-TG-6 | Telegram `setMyCommands` | `EXTENSION-PROPOSAL-VISION.md#E-TG` | done | `f788498` | `go test ./...` | Live `/` | Same as `T6` |
-| E-TG-7 | Telegram proactive alerts | `EXTENSION-PROPOSAL-VISION.md#E-TG` | needs-hardware | — | — | Live Telegram | Same as `T7` |
-| E-TG-8 | Telegram role tiers | `EXTENSION-PROPOSAL-VISION.md#E-TG` | needs-hardware | `4c0024f` | Same as `T8` | Live multi-user | Same as `T8` |
+| E-TG-7 | Telegram proactive alerts | `EXTENSION-PROPOSAL-VISION.md#E-TG` | needs-hardware | `20c67aa`, `7ca6698` | Same as `T7` | Live Telegram | Same as `T7`. Implemented; live check open |
+| E-TG-8 | Telegram role tiers | `EXTENSION-PROPOSAL-VISION.md#E-TG` | needs-hardware | `4c0024f` | Same as `T8` | Live multi-user | Same as `T8`. Implemented; live check open |
 | E-TG-9 | Telegram modular refactor | `EXTENSION-PROPOSAL-VISION.md#E-TG` | done | `0e7d88e` | `go test ./...` | — | Same as `T9` |
 | E-TG-10 | Telegram destructive 2FA | `EXTENSION-PROPOSAL-VISION.md#E-TG` | done | `0e7d88e` | `go test ./...` | Live Confirm | Same as `T0c` / `L-TG-1` |
 | S2 | Serverless webhook receiver | `EXTENSION-PROPOSAL.md#S2` | done | `341c2f6` | `node --check` | `npx tgcloud run` | `tgcloud-bot` message handler |
 | S3 | Serverless KV state | `EXTENSION-PROPOSAL.md#S3` | done | `5fa3d8c` | `node --check` | `npx tgcloud run` | `kv_secrets.js` |
 | S4 | Serverless health cron | `EXTENSION-PROPOSAL.md#S4` | done | `5fa3d8c` | `node --check` | `npx tgcloud tasks` | `bridge_health.js` |
-| S5 | Serverless Mini App UI | `EXTENSION-PROPOSAL.md#S5` | done | `28edc61` | Playwright Mini App check, `4/4` Node tests | `npx tgcloud push` | Same as `SV5` |
+| S5 | Serverless Mini App UI | `EXTENSION-PROPOSAL.md#S5` | done | `28edc61` | `tgcloud-bot/tgcloud/tests/sv5.test.mjs` (`whitelist is default deny and accepts configured or database IDs`, `message splitting preserves surrogate pairs`, `model command parser is allowlisted`, `serverless approval callbacks are bounded and parsed`) | `npx tgcloud push` | Same as `SV5`. Corrected 2026-12-10: no Playwright test is in the repository |
 | H1 | Quickstart & README polish | `EXTENSION-PROPOSAL.md#H1` | done | `0e7d88e` | — | — | `README.md` |
 | H2 | Architecture & endpoint table | `EXTENSION-PROPOSAL.md#H2` | done | `0e7d88e` | — | — | `README.md` & `SPEC.md` |
 | H3 | Function size & clean code audit | `EXTENSION-PROPOSAL.md#H3` | done | `0e7d88e` | `go vet ./...` | — | Modularized files |
@@ -207,7 +207,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | R2-res | Research web search & fetch | `EXTENSION-PROPOSAL.md#R2` | done | `f788498` | `TestResearchFIMAndPWA` | — | `research.go` + SSRF checks |
 | R3-res | Research citation synthesis | `EXTENSION-PROPOSAL.md#R3` | done | `f788498` | `TestResearchFIMAndPWA` | — | `research.go` |
 | R4-res | Research WebUI & Telegram view | `EXTENSION-PROPOSAL.md#R4` | done | `0909213` | Manual | Live `/research` | `webui.html` |
-| N10 | WebUI onboarding wizard | `EXTENSION-PROPOSAL.md#N10` | needs-hardware | — | — | Fresh boot wizard | Same as `W8` |
+| N10 | WebUI onboarding wizard | `EXTENSION-PROPOSAL.md#N10` | todo | — | — | Fresh boot wizard | Same as `W8`. Corrected 2026-12-10: see `W8` |
 | N12 | TLS/DynDNS auto-setup | `EXTENSION-PROPOSAL.md#N12` | done | `0e7d88e` | `TestDynDNSAndSelfSignedCert` | Live HTTPS | `https_dyndns.go` |
 | N13 | Secret preflight scanner | `EXTENSION-PROPOSAL.md#N13` | done | `ccbc2ef` | `preflight-secrets.sh` | — | `scripts/preflight-secrets.sh` |
 | N14 | `SECURITY.md` disclosure policy | `EXTENSION-PROPOSAL.md#N14` | done | `cbf45d9` | — | — | `SECURITY.md` |
@@ -240,7 +240,7 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | J7 | Audit trail for security tools | `EXTENSION-PROPOSAL-VISION.md#J7` | done | `0e7d88e` | `TestStructuredLogsMetricsAuditAndReport` | — | `auditSnapshot` |
 | J8 | Triage agent (`security-triage`) | `EXTENSION-PROPOSAL-VISION.md#J8` | done | `857bf59` | `TestBuiltinAgents` | — | `agent_builtin.go` |
 | J9 | Kali/BlackArch docs | `EXTENSION-PROPOSAL-VISION.md#J9` | done | `0e7d88e` | — | — | `go-bridge/agents-setup.md` |
-| L-TG-3 | Telegram alerts (`P11`/`T7`) | `EXTENSION-PROPOSAL-VISION.md#L-TG-3` | needs-hardware | — | — | Live Telegram | Requires bot token |
+| L-TG-3 | Telegram alerts (`P11`/`T7`) | `EXTENSION-PROPOSAL-VISION.md#L-TG-3` | needs-hardware | `20c67aa`, `7ca6698` | Same as `P11` | Live Telegram | Requires bot token. Implemented as plain alert messages to the allowed users, without buttons; live check open |
 | L-TG-4 | Telegram `/hf_pull` streaming | `EXTENSION-PROPOSAL-VISION.md#L-TG-4` | done | `0e7d88e` | `go test ./...` | Live `/hf_pull` | `tgPullHFOllamaAsync` |
 | L-TG-5 | Telegram forwarded content | `EXTENSION-PROPOSAL-VISION.md#L-TG-5` | done | `2e5a79d` | `TestProcessForwardedTextUsesDeterministicModel`, `TestSaveForwardedTextToVault` | Live forward | Text/photo/voice/document action menu |
 | L-TG-6 | Telegram topic/agent command | `EXTENSION-PROPOSAL-VISION.md#L-TG-6` | done | `3e84314` | `go test ./...` | Live `/agent` | `/agent` in `telegram_ext.go` |
@@ -252,8 +252,8 @@ Status values: `todo`, `in-progress`, `done`, `blocked`, `needs-owner`, `needs-h
 | L-TG-12 | Telegram `/interrupt` | `EXTENSION-PROPOSAL-VISION.md#L-TG-12` | done | `0e7d88e` | `go test ./...` | Live `/interrupt` | `telegram.go` |
 | L-TG-13 | Telegram `/new` & `/regenerate` | `EXTENSION-PROPOSAL-VISION.md#L-TG-13` | done | `0e7d88e` | `TestPresetsWebhooksBatchAndTelegramParity` | Live `/new` | `telegram_ext.go` |
 | L-TG-14 | Telegram webhook + polling modes | `EXTENSION-PROPOSAL-VISION.md#L-TG-14` | done | `0e7d88e` | `go test ./...` | Live webhook | `telegram.go` |
-| WF4 | Wi-Fi client list & signal | `EXTENSION-PROPOSAL-VISION.md#WF4` | needs-hardware | — | — | Live `KEEP_WIFI=1` | Requires OpenWrt Wi-Fi |
-| WF7 | Wi-Fi scan UI | `EXTENSION-PROPOSAL-VISION.md#WF7` | needs-hardware | — | — | Live WebUI scan | Requires live Wi-Fi |
+| WF4 | Wi-Fi client list & signal | `EXTENSION-PROPOSAL-VISION.md#WF4` | todo | — | — | Live `KEEP_WIFI=1` | Requires OpenWrt Wi-Fi. Corrected 2026-12-10: no client list or signal code exists (no `iwinfo` or `assoclist` call) |
+| WF7 | Wi-Fi scan UI | `EXTENSION-PROPOSAL-VISION.md#WF7` | needs-hardware | `7aebbe2` | `TestTGExtendedCommandMatrix`, `TestWebUIActionsAreRegistered` | Live WebUI scan | Requires live Wi-Fi. Implemented (WebUI `wifiScan` for the Tiiny Wi-Fi list, Telegram `/wifi_scan`); live check open |
 | WF8 | Wi-Fi secret redaction in logs | `EXTENSION-PROPOSAL-VISION.md#WF8` | done | `0e7d88e` | `go test ./...` | — | `WF2` password msg delete |
 | WF9 | Transport status `/router/transport` | `EXTENSION-PROPOSAL-VISION.md#WF9` | done | `0e7d88e` | `TestTransportFailoverHysteresis` | — | `watchdog.go` |
 | WF10 | Direct PC Ethernet script | `EXTENSION-PROPOSAL-VISION.md#WF10` | done | `0e7d88e` | `bash -n setup-direct-lan-pc.sh` | — | `scripts/setup-direct-lan-pc.sh` |
