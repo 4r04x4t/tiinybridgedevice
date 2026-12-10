@@ -17,7 +17,22 @@ func isWebSocketUpgrade(r *http.Request) bool {
 		strings.Contains(strings.ToLower(r.Header.Get("Connection")), "upgrade")
 }
 
+// proxyTransparent relays a request to the device without rewriting its body,
+// for --lan-passthrough and /webapp/<port>/. Both are reached through the
+// bridge's own authentication, so the request is re-authenticated for the
+// device (see setPassthroughAuth).
 func (b *Bridge) proxyTransparent(w http.ResponseWriter, r *http.Request, targetHostPort string, overrideHost string) {
+	b.serveTransparentProxy(w, r, targetHostPort, overrideHost, b.setPassthroughAuth)
+}
+
+// proxyTiinyOSCompat relays a request of the TiinyOS desktop client. Its
+// listeners take no bridge credential: what the client sends is its own
+// device session and goes to the device as it is.
+func (b *Bridge) proxyTiinyOSCompat(w http.ResponseWriter, r *http.Request, targetHostPort string) {
+	b.serveTransparentProxy(w, r, targetHostPort, "", b.injectDeviceTokenIfAbsent)
+}
+
+func (b *Bridge) serveTransparentProxy(w http.ResponseWriter, r *http.Request, targetHostPort, overrideHost string, authenticate func(*httputil.ProxyRequest)) {
 	b.serveReverseProxy(w, r, func(pr *httputil.ProxyRequest) {
 		pr.Out.URL.Scheme = "http"
 		pr.Out.URL.Host = targetHostPort
@@ -28,14 +43,33 @@ func (b *Bridge) proxyTransparent(w http.ResponseWriter, r *http.Request, target
 		} else {
 			pr.Out.Host = pr.In.Host
 		}
-		// Inject Tiiny token only if the client (e.g. TiinyOS) sent no auth headers of its own.
-		if tok := b.auth.Get(); tok != "" &&
-			pr.In.Header.Get("Authorization") == "" &&
-			pr.In.Header.Get("x-api-key") == "" &&
-			pr.In.Header.Get("Sec-WebSocket-Protocol") == "" {
-			pr.Out.Header.Set("Authorization", "Bearer "+tok)
-		}
+		authenticate(pr)
 	})
+}
+
+// setPassthroughAuth authenticates a passthrough request to the device. Once
+// the bridge has a credential of its own, what the caller sent is a bridge
+// credential: it is removed and the bridge's device token is attached, as on
+// every other route. In open mode the caller's own device key is kept.
+func (b *Bridge) setPassthroughAuth(pr *httputil.ProxyRequest) {
+	if !b.bridgeAuthConfigured() {
+		b.injectDeviceTokenIfAbsent(pr)
+		return
+	}
+	pr.Out.Header.Del("Authorization")
+	pr.Out.Header.Del("x-api-key")
+	b.applyUpstreamAuth(pr.Out, pr.In)
+}
+
+// injectDeviceTokenIfAbsent adds the bridge's device token only when the
+// client (e.g. TiinyOS) sent no credential of its own.
+func (b *Bridge) injectDeviceTokenIfAbsent(pr *httputil.ProxyRequest) {
+	if tok := b.auth.Get(); tok != "" &&
+		pr.In.Header.Get("Authorization") == "" &&
+		pr.In.Header.Get("x-api-key") == "" &&
+		pr.In.Header.Get("Sec-WebSocket-Protocol") == "" {
+		pr.Out.Header.Set("Authorization", "Bearer "+tok)
+	}
 }
 
 // proxyUpgradeToTarget tunnels a protocol upgrade to the already rewritten
@@ -96,7 +130,7 @@ func (b *Bridge) newTiinyOSVHostHandler(upstreamPort string) http.Handler {
 			_, _ = w.Write(normalizeErrorBytes(http.StatusServiceUnavailable, []byte(`{"error":"device_unconfigured","message":"TiinyOS compat requires --device-ip or --wifi-ip"}`)))
 			return
 		}
-		b.proxyTransparent(w, r, targetHostPort, "")
+		b.proxyTiinyOSCompat(w, r, targetHostPort)
 	})
 }
 
