@@ -1,6 +1,6 @@
 # Safe Live Hardware Checks
 
-Use an owner-controlled bridge URL in `BRIDGE_URL` and read the admin token only from `TIINY_API_KEY`; do not put it on the command line. The list below covers the 19 rows currently marked `needs-hardware` in `STATUS.md`, plus one on-device measurement for `P-DEV` at the end. Every check is read-only or a short inference smoke test. Commands that would reset, flash, power off, stop Wi-Fi, or rewrite router state are intentionally omitted and require a separately reviewed hardware plan.
+Use an owner-controlled bridge URL in `BRIDGE_URL` and read the admin token only from `TIINY_API_KEY`; do not put it on the command line. The list below covers the 19 rows currently marked `needs-hardware` in `STATUS.md`, plus on-device checks for `U3` (agent scheduler), `F7` (TiinyOS desktop) and the Telegram Serverless roles, and one on-device measurement for `P-DEV` at the end. Every check is read-only, a short inference smoke test, or a test setting that its Rollback line undoes. Commands that would reset, flash, power off, stop Wi-Fi, or rewrite router state are intentionally omitted and require a separately reviewed hardware plan.
 
 ```sh
 export BRIDGE_URL="http://tiiny-bridge.local:11435"
@@ -114,6 +114,24 @@ AUTH=(-H "Authorization: Bearer ${TIINY_API_KEY}")
 - **Check:** Open `$BRIDGE_URL/ui`, select Network, and use the read-only scan view; separately call `GET /manage/wifi/sys/wifi/wifi_list`.
 - **Expected:** Scan results are displayed without connecting or changing radio state.
 - **Rollback:** Close the browser tab.
+
+## U3 — Agent scheduler
+- **Prerequisites:** A test install with a bot token, the shipped init script, and the scheduler turned on (`POST /router/settings` with `{"agent_scheduler":true}`, answering `persisted: true`).
+- **Check:** Let the built-in `ops` agent's hourly run start and pause for approval. Take its job ID from the approval message or from `curl -fsS "$BRIDGE_URL/router/agents/runs" "${AUTH[@]}"`, then deny it with `curl -fsS -X POST "$BRIDGE_URL/router/agents/jobs/<id>/deny" "${AUTH[@]}"`. Read `GET /router/agents/runs` again.
+- **Expected:** Exactly one "cancelled" message in each admin's private chat, none in other chats, and the run under `scheduled` with outcome `cancelled`. No second scheduled job started while the first one waited.
+- **Rollback:** `POST /router/settings` with `{"agent_scheduler":false}`.
+
+## F7 — TiinyOS desktop through the compatibility listeners
+- **Prerequisites:** `--tiinyos-compat` on, the HTTP, discovery and upgrade relays (`TIINYOS_HTTP_ADDR`, `TIINYOS_DISCOVERY_ADDR`, `TIINYOS_UPGRADE_ADDR`) on the router's LAN address, the bridge logged in to the device, and the real TiinyOS desktop on a LAN PC that is not given the device password.
+- **Check:** Start the desktop and let it discover the box; open the model list and send one short chat. From the same PC run `curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: api.tiiny' "http://<router-lan-ip>/api/v1/sys/storage/llm"` and the same with `-H 'Origin: http://example.invalid'` on a normal API path. Read `curl -fsS "$BRIDGE_URL/health" "${AUTH[@]}"`.
+- **Expected:** The desktop finds the box at the router's address and lists and runs models with the bridge's device token. Both `curl` calls get the device's own refusal (`401` or `403`), not `200`, because the bridge adds no token to a system path or a cross-site request. The desktop keeps working after it has been open for several minutes (idle keep-alive connections do not block new ones).
+- **Rollback:** Close the desktop; turn `--tiinyos-compat` off or put the relay addresses back on loopback.
+
+## Telegram Serverless roles (`tgcloud-bot`)
+- **Prerequisites:** A deployed test bot with two accounts in `allowed_users`: one admin (in `ALLOWED_USER_IDS` or role `admin`) and one with the default role `user`; `/setup` done from the admin's private chat.
+- **Check:** From the user account send `/status`, `/help`, then `/logs`, `/model tiiny-agent` and `/research test` in a private chat, and press a Logs button if one is shown. From the admin account send `/logs` in a private chat and again in a group that contains the bot. In the Mini App, open Approvals as the user.
+- **Expected:** The user gets normal replies to `/status` and `/help` and an admin-only refusal for the rest, also in the Mini App. The admin gets the logs in the private chat and a refusal in the group. Errors are short, with no full bridge reply in the chat.
+- **Rollback:** Remove the test accounts from `allowed_users`.
 
 ## P-DEV — On-device memory budget
 - **Why:** The numbers in [BUDGET.md](BUDGET.md) were measured in the development container, not on the TL-WR1043ND. This check replaces them with real ones.

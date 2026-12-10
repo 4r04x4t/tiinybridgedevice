@@ -76,6 +76,11 @@ Job ids are random strings, a non-admin token can read only the jobs it created,
 ### Device system paths are admin-only on every spelling
 `/manage/auth/sys/...` and `/manage/wifi/sys/...` are treated like `/api/v1/sys/...`, and control-plane paths with empty or dot segments are rejected with `400`.
 
+### Kiosk token reads exact paths only
+`BRIDGE_KIOSK_TOKEN` opens only the exact paths in the `SPEC.md` kiosk column; sub-paths are no longer included. A wall display or script that reads `/router/logs/report`, `/router/logs/stream`, `/router/logs/level`, `/api/v1/models/<id>` or the importer paths with the kiosk token now gets `403 kiosk_read_only`. The WebUI kiosk view (`?kiosk=1`) keeps working.
+
+- **Do this:** use the admin token for those reads.
+
 ## Device discovery
 
 The bridge no longer switches to a device just because a host answered the LAN discovery broadcast. Only the configured address or the peer of a directly connected USB link is selected automatically.
@@ -95,11 +100,15 @@ The bridge no longer switches to a device just because a host answered the LAN d
 - **Alerts:** bridge alerts (component health, auth lockouts, cloud budget) go only to the admins' private chats: `TELEGRAM_ADMIN_USERS`, or every allowed user when it is empty. Allowed users who are not admins stop receiving them.
 - **Menu:** non-admins no longer see the Logs and Benchmark buttons in `/menu`, and pressing an old Benchmark button answers "admin only".
 - **Size limits:** photos above 2 MiB, audio above 8 MiB and forwarded text documents above 128 KiB are refused or cut with a message. Detached Telegram jobs (`X-Tiiny-Telegram-Chat-ID`) are limited to two at a time and a 512 KiB request body.
+- **`/wg_peer`:** it needs the device's own WireGuard public key (`/wg_peer [name] <client_pubkey>`) and no longer makes a key pair or a QR code in the chat. Without the key it adds no peer and explains how to make one. **Do this:** run `wg genkey | tee priv | wg pubkey` on the device, or add the device in the WebUI on the LAN.
+- **Scheduled runs:** with the agent scheduler on, the admins' private chats get one message each time a scheduled or event agent run ends.
 
 ### Telegram Serverless (`tgcloud-bot`)
 The serverless bot no longer reads the bridge address and token from placeholders in its code. Until both are stored, every bridge call answers with a set-up message.
 
-- **Do this:** send `/setup <https-url> <token>` to the bot once from an allowed account. The address must be HTTPS; the bot deletes the message that carried the token, and the chat that sent it receives the bridge outage notices.
+- **Do this:** before upgrading, give at least one account admin rights: put its numeric ID in `ALLOWED_USER_IDS` in `tgcloud/lib/bridge.js`, or run `UPDATE allowed_users SET role = 'admin' WHERE user_id = <id>;`. Then send `/setup <https-url> <token>` once from that admin account, in a private chat with the bot. The address must be HTTPS; the bot tries to delete the message that carried the token and says whether that worked, and the chat that sent it receives the bridge outage notices.
+- **Roles:** a row in `allowed_users` with the default role `user` may now run only the user commands the Go bot allows everyone, in any allowed chat. `/setup`, admin commands, the Logs and Benchmark buttons and confirmations need an admin in a private chat with the bot, and the Mini App approvals and model commands need an admin.
+- **Agent models:** agent models (`tiiny-agent`, `tiiny-agent:<name>`) and `/research` need an admin in a private chat: `/model tiiny-agent:...`, `/preset use` of a preset with an agent model, and an agent model in the Mini App `ask` or `settings` endpoint are refused for users. A user whose saved Mini App model is an agent model gets an error from `ask` until the model is changed.
 
 ## WebUI
 
@@ -111,7 +120,7 @@ The serverless bot no longer reads the bridge address and token from placeholder
 
 ## Replies
 
-`X-Tiiny-Served-By` and `X-Tiiny-Degraded` are sent only with a model reply, never with an error; on `/anthropic/v1/messages` a local model reply carries `local:<model>` for every model name, not only for `tiiny-auto`. Errors from `/router/agents/*` and `/a2a/tasks` are `{"error":{"message","type","code"}}` instead of `{"error":"text"}`, and a `405` carries an `Allow` header; a script that read the error as a string must read `error.message`. Denying or cancelling an agent job that has already finished answers `409 job_finished`. On `/v1/responses` (translate mode) an upstream reply above 4 MiB is refused with `502 upstream_response_too_large`. When a structured-output repair call fails, the model's first reply is returned. A JSON schema that needs more than 50,000 validation steps is not validated.
+`X-Tiiny-Served-By` and `X-Tiiny-Degraded` are sent only with a model reply, never with an error; on `/anthropic/v1/messages` a local model reply carries `local:<model>` for every model name, not only for `tiiny-auto`. Errors from `/router/agents/*` and `/a2a/tasks` are `{"error":{"message","type","code"}}` instead of `{"error":"text"}`, and a `405` carries an `Allow` header; a script that read the error as a string must read `error.message`. Denying or cancelling an agent job that has already finished answers `409 job_finished`. Errors from `/router/pipelines` have the same shape (a failed step, `502`, still lists the steps that ran in `steps`), as do `409 modeltest_busy` and `400 baseline_not_found` from `/router/modeltest`; `DELETE /router/modeltest/<id>` on a finished run answers `409 modeltest_finished` and keeps its status. On `/v1/responses` (translate mode) an upstream reply above 4 MiB is refused with `502 upstream_response_too_large`. When a structured-output repair call fails, the model's first reply is returned. A JSON schema that needs more than 50,000 validation steps is not validated.
 
 ## Request body size
 
@@ -126,7 +135,7 @@ A JSON integer above 2147483647 in Anthropic `max_tokens`, agent `max_tokens` / 
 
 ## Credentials sent upstream
 
-Once the bridge has any bridge, client or kiosk token configured, a caller's own `Authorization` / `x-api-key` is never forwarded to the device. If the bridge has no device token or password yet, upstream requests then carry no credential. This also holds for `--lan-passthrough` and `/webapp/<port>/`; the TiinyOS compatibility listeners still pass the desktop client's own session on.
+Once the bridge has any bridge, client or kiosk token configured, a caller's own `Authorization` / `x-api-key` is never forwarded to the device. If the bridge has no device token or password yet, upstream requests then carry no credential. This also holds for `--lan-passthrough` and `/webapp/<port>/`; the TiinyOS compatibility listeners still pass the desktop client's own session on. They add the bridge's own device token only to a request from the TiinyOS desktop (a TiinyOS Host name or the listener's IP, no cross-site `Origin`) on a canonical path that is not a device system path; any other request, a path with a doubled slash included, reaches the device without it.
 
 - **Do this:** log the bridge in to the device (`TIINY_PASSWORD` or the WebUI login) so it holds its own device token.
 
@@ -141,10 +150,18 @@ Once the bridge has any bridge, client or kiosk token configured, a caller's own
 - **CLI:** `codex-setup` writes nothing (and no `.bak`) when the config already has `[profiles.tiiny]`; remove that table to merge again. `hf-pull` treats an argument starting with `-` (other than `--skip-preflight`) or a second model name as a usage error (exit 2), and the CLI refuses a reply larger than 4 MiB.
 - **OpenWebUI is private:** `/webapp/9891/...` answers `403` (`openwebui_private`); the same holds for the port set with `--ollama-port`. Use `/router/hf/ollama/*` and `hf.co/` model names on `/v1` instead; a client configuration that pointed at `/webapp/9891/ollama/v1` must point at `/v1`.
 - **OpenWebUI admin password:** on first use the bridge signs in with the bootstrap account (`OPENWEBUI_BOOTSTRAP_EMAIL` / `OPENWEBUI_BOOTSTRAP_PASSWORD`), replaces its password and keeps the new one in `/etc/tiiny-bridge/state/openwebui.cred` (mode `0600`). The bootstrap password stops working once the change has gone through. **Do this:** put the bootstrap account, or an account you rotated yourself (`OPENWEBUI_EMAIL` / `OPENWEBUI_PASSWORD`), into `secrets.env`.
+- **OpenWebUI sign-up lockdown:** `/health` has a new field `openwebui_locked` (true once OpenWebUI has confirmed that sign-ups are off). **Do this:** if it stays false after the bridge has signed in to OpenWebUI, check the log for `openwebui_lockdown` and turn off sign-ups in the OpenWebUI admin settings yourself.
+- **Research:** `POST /router/research` answers `429 research_busy` with `Retry-After: 30` while two research jobs are already running; a script that starts many jobs at once should retry later.
+- **WireGuard peer addresses:** `add_peer` without `allowed_ip` gets the next free address in the wg0 subnet instead of `10.66.66.2/32`. An `allowed_ip` that overlaps another peer or the router's own address answers `409` (`wireguard_address_in_use`), and a full subnet answers `409` (`wireguard_subnet_full`). **Do this:** a script that sent a fixed address must leave `allowed_ip` out or send a free one.
+- **Hanging reloads:** a `uci` reload (`/etc/init.d/network`, `/etc/init.d/firewall`, `wifi`) that runs longer than 60 seconds is stopped. The VPN or Wi-Fi request then fails and its staged change is reverted.
+- **DynDNS domain:** `POST /router/dyndns` answers `400` (`invalid_dyndns_domain`) for a domain that is not an ASCII host name, for example one with non-ASCII letters or an underscore. **Do this:** write an international name in its `xn--` form.
+- **Presets and webhooks:** `POST /router/presets` and `/router/webhooks` answer `507` (`preset_storage_full` / `webhook_storage_full`) when a change would make the saved file pass its cap (128 KiB / 64 KiB); delete or shorten entries. Webhook URLs are trimmed of surrounding spaces, and a URL of only spaces answers `400 webhook_url_required` instead of `ssrf_blocked`.
 
 ## Settings saved from the WebUI
 
 Saved settings now survive a restart, and a setting the init script cannot carry is reported as not saved. If you run an older copy of `/etc/init.d/tiiny-bridge`, replace it with the shipped `go-bridge/tiiny-bridge.openwrt` so the new settings (`TELEGRAM_ADMIN_USERS`, kiosk token, cloud keys, OpenWebUI credentials) are forwarded to the service. The shipped script also forwards `TIINY_INSECURE_NO_AUTH`, `TIINY_LANG`, `TIINY_MCP_ROOT`, `TIINY_CLOUD_DAILY_TOKEN_BUDGET`, `TIINY_CLOUD_PRICE_PER_M`, `TIINY_FALLBACK_CHAIN`, `TIINY_MODEL_MAP`, `TIINY_VISION_MODEL`, `BRIDGE_LOG_LEVEL` and `TIINY_RESPONSES_MODE`; the responses mode is no longer a fixed `--responses-mode "translate"` argument. With an older init script, saving the responses mode is reported as not saved.
+
+- **Agent scheduler:** `TIINY_AGENT_SCHEDULER` and `TIINY_SCHEDULE_UTC_OFFSET` are new init-script settings; the scheduler stays off unless you turn it on. An old init script does not forward them, so `POST /router/settings` with `agent_scheduler` answers `persisted: false` ("init script does not forward TIINY_AGENT_SCHEDULER"). **Do this:** replace `/etc/init.d/tiiny-bridge` with the shipped one before turning the scheduler on.
 
 ## Files on the router
 
@@ -152,6 +169,9 @@ Saved settings now survive a restart, and a setting the init script cannot carry
 - **Listen address:** the shipped init script listens on `127.0.0.1:11435` and refuses to start on another address without `BRIDGE_AUTH_TOKEN`. **Do this:** after the token is in `secrets.env`, set `LISTEN_ADDR` in the init script (for example `0.0.0.0:11435`) to serve the LAN.
 - **State directory:** the bridge state, the crash record, route modes, agent jobs and the OpenWebUI credential live in `/etc/tiiny-bridge/state` (mode `0700`, files `0600`). When that directory cannot be used the bridge writes nothing and keeps the state in memory; it no longer falls back to `/tmp`. **Do this:** make sure `/etc/tiiny-bridge` exists and is writable for the bridge.
 - **Binary path:** the init script starts `/usr/bin/tiiny-bridge` (or the path in `TIINY_BRIDGE_BIN`) and no longer prefers a binary in `/tmp/tiiny-bridge`. **Do this:** install the binary to `/usr/bin/tiiny-bridge`.
+- **Usage counters:** the bridge writes `token-stats.json` (at most 16 KB, about once an hour and on a graceful stop) to its state directory and restores the counters, cloud-budget day and usage history from it at start. Delete it while the bridge is stopped to reset all counters.
+- **Presets and webhooks:** added presets and webhooks are saved to `presets.json` and `webhooks.json` in the state directory. A file larger than its cap (128 KiB / 64 KiB) is ignored at start with one log line, and the built-in presets and no webhooks are used until they are saved again.
+- **TLS-auto certificate:** the bridge overwrites the self-signed certificate and key under `/etc/tiiny-bridge` when they do not match, expire within 30 days or do not name the local domain and the DynDNS domain. It checks at start and once a day. **Do this:** if you put your own certificate at those paths, turn TLS-auto off or keep a copy, because it can be replaced.
 
 ## Firmware image (`build-openwrt-wr1043nd-v1.sh`)
 
@@ -169,6 +189,8 @@ Saved settings now survive a restart, and a setting the init script cannot carry
 When `.tiiny/local-mode` exists but cannot be read or parsed, the hook blocks the prompt with a message instead of letting it go to the cloud.
 
 - **Do this:** run `tiiny-bridge cli local off` or `tiiny-bridge cli local on` in the project to write the file again. `TIINY_LOCAL_ON_FAIL=cloud` lets prompts through when local mode fails.
+- **Project root:** the hook and `local on`/`off`, `local-status` and `local-session-start` find `.tiiny/local-mode` in parent directories and from `CLAUDE_PROJECT_DIR`, so local mode stays on in subdirectories; `local off` run in a subdirectory also removes a state file in a parent directory.
+- **Time and size limits:** the prompt hook gives up after 270 s (installed hook timeout 300 s) and applies `TIINY_LOCAL_ON_FAIL`; each tool output sent to the bridge is cut to 32 KiB and one turn to 512 KiB.
 
 ## Removed
 
