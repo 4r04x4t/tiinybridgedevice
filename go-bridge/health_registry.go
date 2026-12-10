@@ -130,7 +130,7 @@ func (h *HealthRegistry) definitions() []componentDefinition {
 			name: "dyndns",
 			probe: func(context.Context) (bool, string, error) {
 				status := getDynDNSStatus()
-				if h.bridge.cfg.DynDNSProvider == "" {
+				if h.bridge.dynDNSSettings().provider == "" {
 					return true, "not configured", nil
 				}
 				ok := strings.EqualFold(status.LastResult, "ok") || strings.HasPrefix(status.LastResult, "OK")

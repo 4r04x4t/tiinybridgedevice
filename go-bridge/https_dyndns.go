@@ -36,6 +36,41 @@ var dynDNSState struct {
 	status DynDNSStatus
 }
 
+// dynDNSCfgMu guards cfg.DynDNSProvider, DynDNSDomain and DynDNSToken, which
+// POST /router/dyndns changes at run time. It is a leaf lock: nothing else
+// is taken while it is held, so the secret scrubber may use it from any
+// goroutine. The writer also holds b.state.mu, for the readers that read
+// these fields under that lock.
+var dynDNSCfgMu sync.RWMutex
+
+// dynDNSSettings is a consistent copy of the DynDNS settings.
+type dynDNSSettings struct {
+	provider, domain, token string
+}
+
+func (b *Bridge) dynDNSSettings() dynDNSSettings {
+	dynDNSCfgMu.RLock()
+	defer dynDNSCfgMu.RUnlock()
+	return dynDNSSettings{
+		provider: strings.TrimSpace(b.cfg.DynDNSProvider),
+		domain:   strings.TrimSpace(b.cfg.DynDNSDomain),
+		token:    strings.TrimSpace(b.cfg.DynDNSToken),
+	}
+}
+
+// setDynDNSSettings stores new settings; an empty token keeps the old one.
+func (b *Bridge) setDynDNSSettings(provider, domain, token string) {
+	b.state.mu.Lock()
+	defer b.state.mu.Unlock()
+	dynDNSCfgMu.Lock()
+	defer dynDNSCfgMu.Unlock()
+	b.cfg.DynDNSProvider = strings.TrimSpace(provider)
+	b.cfg.DynDNSDomain = strings.TrimSpace(domain)
+	if token = strings.TrimSpace(token); token != "" {
+		b.cfg.DynDNSToken = token
+	}
+}
+
 // ensureSelfSignedCert generates a 1-year ECDSA P-256 certificate if certPath or keyPath does not exist.
 func ensureSelfSignedCert(certPath, keyPath string, extraHosts ...string) error {
 	if _, err := os.Stat(certPath); err == nil {
@@ -126,9 +161,8 @@ func buildDynDNSURL(provider, domain, token string) (string, error) {
 }
 
 func (b *Bridge) updateDynDNSOnce(ctx context.Context) {
-	provider := strings.TrimSpace(b.cfg.DynDNSProvider)
-	domain := strings.TrimSpace(b.cfg.DynDNSDomain)
-	token := strings.TrimSpace(b.cfg.DynDNSToken)
+	settings := b.dynDNSSettings()
+	provider, domain, token := settings.provider, settings.domain, settings.token
 
 	dynDNSState.mu.Lock()
 	dynDNSState.status.Provider = provider
@@ -241,10 +275,8 @@ func (b *Bridge) handleRouterDynDNS(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.TrimSpace(req.Token) != "" {
 		updates["DYNDNS_TOKEN"] = req.Token
-		b.cfg.DynDNSToken = strings.TrimSpace(req.Token)
 	}
-	b.cfg.DynDNSProvider = strings.TrimSpace(req.Provider)
-	b.cfg.DynDNSDomain = strings.TrimSpace(req.Domain)
+	b.setDynDNSSettings(req.Provider, req.Domain, req.Token)
 	if req.TLSAuto != nil {
 		if *req.TLSAuto {
 			updates["BRIDGE_TLS_AUTO"] = "true"
@@ -257,7 +289,7 @@ func (b *Bridge) handleRouterDynDNS(w http.ResponseWriter, r *http.Request) {
 	if pErr != nil {
 		note = pErr.Error()
 	}
-	if b.cfg.DynDNSProvider != "" && b.cfg.DynDNSDomain != "" && b.cfg.DynDNSToken != "" && !b.cfg.OfflineMode {
+	if s := b.dynDNSSettings(); s.provider != "" && s.domain != "" && s.token != "" && !b.cfg.OfflineMode {
 		b.updateDynDNSOnce(r.Context())
 	}
 	if persisted && req.Restart {

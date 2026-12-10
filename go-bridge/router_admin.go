@@ -783,9 +783,7 @@ func registerWireGuardPeer(desc, clientPub, allowedIP string) (bool, error) {
 func (b *Bridge) wireGuardEndpoint(req routerVPNRequest) (string, bool) {
 	endpoint := strings.TrimSpace(req.Endpoint)
 	if endpoint == "" {
-		b.state.mu.RLock()
-		endpoint = strings.TrimSpace(b.cfg.DynDNSDomain)
-		b.state.mu.RUnlock()
+		endpoint = b.dynDNSSettings().domain
 	}
 	if endpoint == "" {
 		return "<YOUR_PUBLIC_IP_OR_DYNDNS>", true

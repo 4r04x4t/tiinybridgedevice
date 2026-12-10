@@ -47,7 +47,7 @@ const minScrubbedSecretLen = 8
 // is safe for chat messages that may legitimately contain "key=value".
 func (b *Bridge) scrubOwnSecrets(text string) string {
 	secrets := []string{
-		b.cfg.TGToken, b.cfg.TGWebhookSecret, b.cfg.DynDNSToken, b.cfg.BridgeToken, b.cfg.KioskToken,
+		b.cfg.TGToken, b.cfg.TGWebhookSecret, b.dynDNSSettings().token, b.cfg.BridgeToken, b.cfg.KioskToken,
 		b.cfg.TiinyAPIKey, b.cfg.TiinyPassword, b.cfg.OpenWebUIPassword, b.cfg.OpenWebUIBootstrapPassword,
 		b.cfg.CloudOpenAIAPIKey, b.cfg.CloudAnthropicAPIKey,
 	}

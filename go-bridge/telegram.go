@@ -621,7 +621,7 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 		usbOK, wifiOK, busy, devIP := b.state.usbReachable, b.state.wifiReachable, b.state.npuBusy, b.cfg.DeviceIP
 		b.state.mu.RUnlock()
 		return fmt.Sprintf("usb=%v (%s) wifi=%v token=%v npu_busy=%v idle_unload=%dm offline=%v dyndns=%s",
-			usbOK, devIP, wifiOK, b.auth.Get() != "", busy, b.cfg.IdleUnloadMinutes, b.cfg.OfflineMode, b.cfg.DynDNSDomain), true
+			usbOK, devIP, wifiOK, b.auth.Get() != "", busy, b.cfg.IdleUnloadMinutes, b.cfg.OfflineMode, b.dynDNSSettings().domain), true
 	case text == "/selftest":
 		return b.tgLocalJSON(ctx, http.MethodGet, "/router/selftest", nil), true
 	case text == "/logs":
