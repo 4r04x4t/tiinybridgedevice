@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // hfTestModel is a pulled HuggingFace GGUF as the Tiiny's Ollama names it.
@@ -165,9 +166,22 @@ func newFakeHFBridge(t *testing.T, fake *fakeHFDevice, host string, cfg Config) 
 		cfg.OpenWebUIEmail = "owui-test@example.invalid"
 		cfg.OpenWebUIPassword = fakeHFSignInSecret
 	}
+	resetModelsCache(t)
 	bridge := newRouteTestBridge(t, cfg)
 	bridge.auth.Set(testDeviceToken)
 	return bridge
+}
+
+// resetModelsCache empties the process-wide /v1/models cache now and after
+// the test: its key does not tell two test bridges apart.
+func resetModelsCache(t *testing.T) {
+	reset := func() {
+		modelsCacheMu.Lock()
+		modelsCacheUntil = time.Time{}
+		modelsCacheMu.Unlock()
+	}
+	reset()
+	t.Cleanup(reset)
 }
 
 // hfChatBody is an OpenAI chat request for the hf.co test model.

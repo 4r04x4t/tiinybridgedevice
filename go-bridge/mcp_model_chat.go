@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 )
 
 // hfToolError is the clear text of an hf.co/ backend failure for an MCP tool
@@ -51,4 +52,11 @@ func mcpChatErrorText(prefix string, err error) string {
 		return toolErr.Error()
 	}
 	return prefix + err.Error()
+}
+
+// unifiedModelsText is the body of GET /v1/models, served in-process.
+func (b *Bridge) unifiedModelsText(ctx context.Context) string {
+	rec := httptest.NewRecorder()
+	b.handleUnifiedModels(rec, newInternalRequest(http.MethodGet, "/v1/models", nil).WithContext(ctx))
+	return rec.Body.String()
 }

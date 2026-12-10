@@ -100,18 +100,10 @@ func (b *Bridge) executeMCPStats(_ context.Context, _ map[string]any) map[string
 	return mcpTextResult(string(out), false)
 }
 
+// executeMCPListModels lists the models as GET /v1/models does: the Tiiny
+// runtime's models and the hf.co/ models pulled into its OpenWebUI Ollama.
 func (b *Bridge) executeMCPListModels(ctx context.Context, _ map[string]any) map[string]any {
-	code, raw, err := b.tgCallTiiny(ctx, http.MethodGet, "/v1/models", b.openaiURL.Host, nil)
-	if err != nil {
-		return mcpTextResult("Error: "+err.Error(), true)
-	}
-	if code >= 400 {
-		return mcpTextResult(fmt.Sprintf("HTTP %d: %s", code, string(raw)), true)
-	}
-	if norm, nErr := normalizeModelsBytes(raw); nErr == nil {
-		raw = norm
-	}
-	return mcpTextResult(string(raw), false)
+	return mcpTextResult(b.unifiedModelsText(ctx), false)
 }
 
 func (b *Bridge) executeMCPModelControl(ctx context.Context, args map[string]any) map[string]any {
