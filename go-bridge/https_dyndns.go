@@ -100,8 +100,11 @@ func ensureSelfSignedCert(certPath, keyPath string, extraHosts ...string) error 
 		}
 		if ip := net.ParseIP(h); ip != nil {
 			tmpl.IPAddresses = append(tmpl.IPAddresses, ip)
+		} else if isASCIIHostName(h) {
+			tmpl.DNSNames = append(tmpl.DNSNames, strings.TrimSuffix(h, "."))
 		} else {
-			tmpl.DNSNames = append(tmpl.DNSNames, h)
+			// A certificate cannot carry it; failing here stopped the bridge.
+			log.Printf("[tls] %q left out of the certificate: not an ASCII host name", h)
 		}
 	}
 	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
@@ -263,10 +266,12 @@ func (b *Bridge) handleRouterDynDNS(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(`{"error":"invalid_request","message":"Invalid JSON body"}`)))
 		return
 	}
-	// The domain ends up in the init script, in update URLs and, as the
-	// WireGuard endpoint, in client configs: a line break must never get in.
-	if hasControlChars(req.Domain) || hasControlChars(req.Provider) {
-		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_dyndns_domain", "provider and domain must not contain control characters")
+	// The domain ends up in the init script, in update URLs, in the TLS
+	// certificate and, as the WireGuard endpoint, in client configs.
+	req.Domain = strings.TrimSuffix(strings.TrimSpace(req.Domain), ".")
+	if hasControlChars(req.Provider) || (req.Domain != "" && !isASCIIHostName(req.Domain)) {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_dyndns_domain",
+			"domain must be an ASCII host name (an international name in its xn-- form) and provider must not contain control characters")
 		return
 	}
 	updates := map[string]string{
@@ -304,4 +309,35 @@ func (b *Bridge) handleRouterDynDNS(w http.ResponseWriter, r *http.Request) {
 		"dyndns":       getDynDNSStatus(),
 		"restarting":   persisted && req.Restart,
 	})
+}
+
+// isASCIIHostName reports whether h can go into a TLS certificate and an
+// update URL: labels of 1 to 63 ASCII letters, digits and inner hyphens,
+// 253 characters at most, one trailing dot allowed. The standard library has
+// no IDNA conversion, so an international name must be given in its
+// punycode (xn--) form.
+func isASCIIHostName(h string) bool {
+	h = strings.TrimSuffix(h, ".")
+	if h == "" || len(h) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(h, ".") {
+		if !isASCIIHostLabel(label) {
+			return false
+		}
+	}
+	return true
+}
+
+func isASCIIHostLabel(label string) bool {
+	if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+		return false
+	}
+	for i := 0; i < len(label); i++ {
+		c := label[i]
+		if c != '-' && (c < '0' || c > '9') && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') {
+			return false
+		}
+	}
+	return true
 }
