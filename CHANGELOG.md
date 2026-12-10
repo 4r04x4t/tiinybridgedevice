@@ -40,6 +40,9 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - Added 7 token-saving local MCP tools (`local_summarize_file`, `local_summarize_dir`, `local_grep_explain`, `local_log_digest`, `local_extract`, `local_draft`, `local_llm`) in [mcp_local_tools.go](go-bridge/mcp_local_tools.go) and [mcp.go](go-bridge/mcp.go) with read-only project-root allowlisting, secret-file exclusion, `estimated_cloud_tokens_saved` tracking in [tokens.go](go-bridge/tokens.go), [CLAUDE.md](CLAUDE.md) delegation guidance, and [.claude/agents/local-reader.md](.claude/agents/local-reader.md) (`T-AG-4`).
 
 ### Changed
+- `POST /router/wifi` needs an explicit `"enabled"` and, to switch the radio off, `"confirm":"WIFI_OFF"`.
+- `/router/hf/ollama/pull-url` answers 501; the `hf-upload` CLI command is disabled; `gguf-merge-import.sh` only merges (the bridge has no upload path for local GGUF files).
+- The HuggingFace pre-flight fails closed: when the size of the file to pull cannot be verified the pull is refused with 409 unless the request carries `"skip_preflight": true`.
 - `claude-*` models on `/anthropic/v1/messages` are sent to the cloud only for a client whose route mode is `auto` or `cloud`. In the default `local` mode they are refused with 403 instead, so local mode never sends a prompt out. Per-client aliases now apply on this path too, so `{"claude-*": "<local model>"}` keeps such requests local.
 - The Telegram bot replies in the sender's Telegram language when a translation exists, otherwise in the bridge default language. Replies that were hard-coded in Hungarian are now English by default; set `--lang hu` to keep them Hungarian for every user.
 - `POST /router/telegram/command` answers in the request's `Accept-Language` when a translation exists.
@@ -94,6 +97,13 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - Added read-only router firewall check [preflight.sh](scripts/preflight.sh) (`G-BLOCK 7`) and removed Python from all scripts (`G-BLOCK 8`).
 
 ### Fixed
+- OpenWebUI credential rotation no longer locks the bridge out when the password update is lost, answered with 5xx, or rejected; the file keeps the previous and the pending password until a sign-in proves one, and rotation is retried later. The bridge signs in again when its session token is refused instead of failing until restart.
+- `POST /router/settings` changes only the fields it names.
+- WireGuard setup validates address and port and reports failed uci/init commands; `add_peer` no longer returns a config for a peer that was not added. WireGuard QR codes were unreadable (format bits transposed, alignment patterns missing from version 7) and now scan.
+- The pinned-model watchdog backs off, limits forced reloads and leaves a busy device alone.
+- HuggingFace import events are streamed to the client; device error replies are read with a bound. An open log stream or a request to a path ending in `/events` no longer blocks model pulls.
+- `codex-setup` reports its result, keeps top-level TOML keys top-level and quotes the provider id; the `hf-del` CLI command sends the field the bridge reads.
+- Admin errors use the OpenAI error object everywhere; research jobs end as failed when the model call fails; job lists and 202 replies encode copies taken under the lock.
 - Scripts: `setup-direct-lan-pc.sh` no longer leaves `/etc/hosts` unreadable for normal users; `preflight.sh` fails closed and checks port forwards and the secrets file mode; `router-restore.sh` verifies board and checksum before flashing; `gguf-merge-import.sh` no longer word-splits shard names.
 - The no-Python check covers every tracked file and runs in CI together with the secret-scanner self-test.
 - Tests can no longer reach the network (a guard in the test binary fails the run on any non-loopback dial or lookup) or start host programs; the search endpoint and the Telegram API base are injectable. Tests that could not fail were rewritten to assert behaviour, and admin, kiosk, webhook and credential security matrices were added.

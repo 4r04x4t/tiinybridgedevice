@@ -70,6 +70,13 @@ Once the bridge has any bridge, client or kiosk token configured, a caller's own
 
 - **Do this:** log the bridge in to the device (`TIINY_PASSWORD` or the WebUI login) so it holds its own device token.
 
+## Router administration and model management
+
+- **Wi-Fi off:** `POST /router/wifi` must carry `"enabled": false` together with `"confirm": "WIFI_OFF"`. The WebUI and the Telegram bot send it after their confirmation step; a script of your own must add the field.
+- **Settings:** `POST /router/settings` changes only the fields in the request. A script that relied on omitted fields being reset must now send them explicitly.
+- **Model pulls:** a pull is refused with `409 hf_preflight_unverified` when the size of the file cannot be checked on HuggingFace (unknown size, unknown tag, hub unreachable). Send `"skip_preflight": true` to pull anyway.
+- **Local GGUF upload:** `pull-url` answers 501 and the `hf-upload` CLI command is disabled, because the bridge has no upload path for local files. Publish a merged file as a single-file repository and use `hf-pull`.
+
 ## Settings saved from the WebUI
 
 Saved settings now survive a restart, and a setting the init script cannot carry is reported as not saved. If you run an older copy of `/etc/init.d/tiiny-bridge`, replace it with the shipped `go-bridge/tiiny-bridge.openwrt` so the new settings (`TELEGRAM_ADMIN_USERS`, kiosk token, cloud keys, OpenWebUI credentials) are forwarded to the service.
