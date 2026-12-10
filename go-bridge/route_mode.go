@@ -99,6 +99,10 @@ func (s *ClientRouteStore) Aliases(client string) map[string]string {
 
 func (s *ClientRouteStore) ResolveAlias(client, model string) (string, bool) {
 	aliases := s.Aliases(client)
+	// An exact alias always wins over a wildcard, whatever their lengths.
+	if target, ok := aliases[model]; ok {
+		return target, true
+	}
 	aliasList := make([]string, 0, len(aliases))
 	for alias := range aliases {
 		aliasList = append(aliasList, alias)

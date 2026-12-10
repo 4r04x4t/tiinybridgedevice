@@ -680,11 +680,23 @@ func (b *Bridge) handleAnthropicMessages(w http.ResponseWriter, r *http.Request,
 	}
 
 	model := b.resolveSmartModel(w, r, reqMap)
+	client := b.clientTokenName(r)
+	if aliased, ok := b.routes.ResolveAlias(client, model); ok {
+		model = aliased
+	}
 	if hasSubscriptionOAuthToken(r) {
 		writeAnthropicError(w, http.StatusForbidden, "permission_error", "claude.ai subscription OAuth tokens are never proxied; use an Anthropic API key in bridge secrets", 0)
 		return
 	}
 	if isCloudClaudeModel(model) {
+		// Local route mode means nothing leaves the bridge. A claude-* model has
+		// no local counterpart unless an alias maps it to one, so refuse rather
+		// than send the prompt to the cloud or answer with a different model.
+		if b.routes.Get(client).Mode == routeModeLocal {
+			recordAudit(r, "cloud_route", "denied", "local_mode")
+			writeAnthropicError(w, http.StatusForbidden, "permission_error", "this client is in local route mode, so claude-* models are not sent to the cloud; set the client's route to auto or cloud, or add an alias that maps the model to a local one", 0)
+			return
+		}
 		b.handleAnthropicCloudPassthrough(w, r, body, model)
 		return
 	}

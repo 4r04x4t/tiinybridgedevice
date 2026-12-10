@@ -2364,6 +2364,13 @@ func TestHybridAnthropicRouter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newBridge failed: %v", err)
 	}
+	// The hybrid router only applies to clients in auto (or cloud) route mode;
+	// in the default local mode claude-* models are refused.
+	for _, client := range []string{"hybrid", "localonly"} {
+		if _, err := b.routes.Set(client, routeModeAuto, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	// 1. OAuth subscription token rejected
 	rOAuth := httptest.NewRecorder()

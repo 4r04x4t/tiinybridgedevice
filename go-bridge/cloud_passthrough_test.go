@@ -111,6 +111,8 @@ func TestClaudeModelStreamRecordsCloudUsage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// claude-* models leave the bridge only for a client in auto or cloud mode.
+	setTestRouteMode(t, bridge, "hybrid", routeModeAuto)
 
 	rec := routeTestRequest(bridge, http.MethodPost, "/anthropic/v1/messages",
 		`{"model":"claude-sonnet-4-20250514","stream":true,"messages":[{"role":"user","content":"hi"}]}`, "tok")
@@ -303,6 +305,8 @@ func TestClaudeModelJSONRecordsCacheTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// claude-* models leave the bridge only for a client in auto or cloud mode.
+	setTestRouteMode(t, bridge, "hybrid", routeModeAuto)
 
 	rec := routeTestRequest(bridge, http.MethodPost, "/anthropic/v1/messages",
 		`{"model":"claude-sonnet-4-20250514","messages":[{"role":"user","content":"hi"}]}`, "tok")
