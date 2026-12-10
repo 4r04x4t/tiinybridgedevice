@@ -148,8 +148,8 @@ func TestWebUIRefreshIsIndependentGuardedAndPausable(t *testing.T) {
 		}
 	}
 	run := webuiFunction(t, page, "runRefresh")
-	if !strings.Contains(run, "await Promise.allSettled([") || strings.Contains(run, "await api(") {
-		t.Errorf("runRefresh must start the panel requests together with Promise.allSettled")
+	if !strings.Contains(run, "await runInPairs([") || strings.Contains(run, "await api(") {
+		t.Errorf("runRefresh must start the panel requests through runInPairs, not one bare api call")
 	}
 	refresh := webuiFunction(t, page, "refreshAll")
 	if !strings.Contains(refresh, "if (refreshInFlight) {") {

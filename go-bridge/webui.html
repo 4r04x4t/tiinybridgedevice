@@ -1433,6 +1433,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       setPre('healthOut', h.data);
       reportPanel('healthOut', h); reportPanel('clientConnectOut', h);
       renderHealth(h);
+      return h;
     }
     async function refreshStats() {
       const st = overview.stats = await api('/stats');
@@ -1456,10 +1457,25 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       overview.router = await api('/router/info');
       renderMeters();
     }
+    // The router has one slow core: a refresh sends its panel requests two at a time.
+    const REFRESH_PARALLEL = 2;
+    async function runInPairs(tasks) {
+      for (let i = 0; i < tasks.length; i += REFRESH_PARALLEL) {
+        await Promise.allSettled(tasks.slice(i, i + REFRESH_PARALLEL).map(task => task()));
+      }
+    }
+    // The router clock is set from this browser only when /health says it is not sane,
+    // and at most once per page load.
+    let clockSyncSent = false;
+    function syncRouterClockOnce(h) {
+      if (kioskMode || clockSyncSent || !h || !h.ok || !h.data || h.data.clock_sane !== false) return;
+      clockSyncSent = true;
+      api('/router/time', post({unix: Math.floor(Date.now()/1000)}));
+    }
     async function runRefresh() {
       if (kioskLocked()) return;
-      if (!kioskMode) api('/router/time', post({unix: Math.floor(Date.now()/1000)}));
-      await Promise.allSettled([loadRoutes(), refreshHealth(), refreshStats(), refreshDevice(), refreshNpu(), refreshRouterMemory(), loadLogs()]);
+      syncRouterClockOnce(await refreshHealth().catch(() => null));
+      await runInPairs([loadRoutes, refreshStats, refreshDevice, refreshNpu, refreshRouterMemory, loadLogs]);
     }
     // Only one refresh runs at a time. A call that arrives meanwhile is remembered and runs
     // once afterwards, so the panels still show the state after the action that asked for it.
