@@ -1100,17 +1100,17 @@ func (b *Bridge) resolveInferenceTarget(model, reqPath string) (targetURL, hostH
 	return "", "", "tiiny"
 }
 
-func (b *Bridge) applyTargetAuth(dst *http.Request, src *http.Request, authKind string) {
+// applyTargetAuth signs dst for its upstream. hf.co/ models (authKind
+// "openwebui") get only the OpenWebUI session token: the device token must
+// never reach OpenWebUI, so a failed sign-in returns an *openWebUIAuthError
+// and leaves dst unsigned. A caller that ignores the error still sends no
+// device token; OpenWebUI then refuses the request itself.
+func (b *Bridge) applyTargetAuth(dst *http.Request, src *http.Request, authKind string) error {
 	if authKind == "openwebui" {
-		if base := b.activeDeviceURL(); base != nil {
-			owuiBase := b.openWebUIBase(base)
-			if tok, err := b.openWebUIToken(dst.Context(), owuiBase); err == nil && tok != "" {
-				dst.Header.Set("Authorization", "Bearer "+tok)
-				return
-			}
-		}
+		return b.applyOpenWebUIAuth(dst)
 	}
 	b.applyUpstreamAuth(dst, src)
+	return nil
 }
 
 // peekMultipartModel reads at most 4 KB of a multipart/form-data body to extract the "model" field

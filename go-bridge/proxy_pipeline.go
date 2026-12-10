@@ -191,7 +191,9 @@ func (b *Bridge) runProxyAttempts(
 		request, releaseBody, err := b.newProxyPipelineRequest(r, pipeline)
 		if err != nil {
 			b.circuits.Release(pipeline.targetURL)
-			writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
+			if !writeOpenWebUIAuthError(w, err) {
+				writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
+			}
 			return false
 		}
 		pipeline.response, err = b.httpClient.Do(request)
@@ -283,7 +285,10 @@ func (b *Bridge) newProxyPipelineRequest(r *http.Request, pipeline *proxyPipelin
 		request.ContentLength = r.ContentLength
 	}
 	applyProxyRequestHeaders(request, r)
-	b.applyTargetAuth(request, r, pipeline.authKind)
+	if err := b.applyTargetAuth(request, r, pipeline.authKind); err != nil {
+		release()
+		return nil, nil, err
+	}
 	return request, release, nil
 }
 

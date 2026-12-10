@@ -489,20 +489,40 @@ func (b *Bridge) renewOpenWebUISession(ctx context.Context, resp *http.Response)
 	return err == nil && resp.Request != nil && resp.Request.Header.Get("Authorization") != "Bearer "+token
 }
 
-// applyOpenWebUIAuth signs req with the OpenWebUI session token. Unlike
-// applyTargetAuth it never falls back to the device token: that token must
-// not reach OpenWebUI, so a failed sign-in fails the request instead.
+// applyOpenWebUIAuth signs req with the OpenWebUI session token. Unlike the
+// device-token path of applyTargetAuth it has no fallback: the device token
+// must not reach OpenWebUI, so a failed sign-in fails the request instead.
 func (b *Bridge) applyOpenWebUIAuth(req *http.Request) error {
 	base := b.activeDeviceURL()
 	if base == nil {
-		return &upstreamStatusError{status: http.StatusServiceUnavailable, message: "OpenWebUI requires --device-ip or --wifi-ip"}
+		return &openWebUIAuthError{err: &upstreamStatusError{status: http.StatusServiceUnavailable, message: "OpenWebUI requires --device-ip or --wifi-ip"}}
 	}
 	token, err := b.openWebUIToken(req.Context(), b.openWebUIBase(base))
 	if err != nil {
-		return fmt.Errorf("OpenWebUI sign-in failed: %w", err)
+		return &openWebUIAuthError{err: err}
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	return nil
+}
+
+// openWebUIAuthError says the bridge could not get an OpenWebUI session for a
+// request, so the request was not sent.
+type openWebUIAuthError struct{ err error }
+
+func (e *openWebUIAuthError) Error() string { return "OpenWebUI sign-in failed: " + e.err.Error() }
+
+func (e *openWebUIAuthError) Unwrap() error { return e.err }
+
+// writeOpenWebUIAuthError answers a request that could not be signed for
+// OpenWebUI with a 502 in the OpenAI shape. It reports false, writing
+// nothing, when err is some other failure.
+func writeOpenWebUIAuthError(w http.ResponseWriter, err error) bool {
+	var authErr *openWebUIAuthError
+	if !errors.As(err, &authErr) {
+		return false
+	}
+	writeOpenAIError(w, http.StatusBadGateway, "server_error", "openwebui_auth_failed", authErr.Error())
+	return true
 }
 
 func (b *Bridge) openWebUIRequest(r *http.Request, method, path string, body []byte) (*http.Response, error) {

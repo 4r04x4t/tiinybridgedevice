@@ -43,6 +43,12 @@ func TestOpenCircuitUsesFallbackModel(t *testing.T) {
 		case "/v1/chat/completions":
 			primaryInference.Add(1)
 			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "primary unavailable"})
+		case "/api/v1/auths/signin":
+			// hf.co/ fallbacks need an OpenWebUI session; the device token
+			// is never sent there.
+			_, _ = w.Write([]byte(`{"token":"owui-session"}`))
+		case "/api/v1/auths/admin/config":
+			_, _ = w.Write([]byte(`{}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -57,13 +63,15 @@ func TestOpenCircuitUsesFallbackModel(t *testing.T) {
 	defer fallback.Close()
 	_, fallbackPort, _ := net.SplitHostPort(strings.TrimPrefix(fallback.URL, "http://"))
 	bridge, err := newBridge(Config{
-		DeviceIP:       strings.TrimPrefix(primary.URL, "http://"),
-		OpenAIUpstream: primary.URL + "/v1",
-		AnthropicUp:    primary.URL,
-		OllamaUp:       primary.URL,
-		OllamaPort:     fallbackPort,
-		FallbackChain:  "large>hf.co/owner/small:Q4_K_M",
-		Timeout:        time.Second,
+		DeviceIP:          strings.TrimPrefix(primary.URL, "http://"),
+		OpenAIUpstream:    primary.URL + "/v1",
+		AnthropicUp:       primary.URL,
+		OllamaUp:          primary.URL,
+		OllamaPort:        fallbackPort,
+		FallbackChain:     "large>hf.co/owner/small:Q4_K_M",
+		Timeout:           time.Second,
+		OpenWebUIEmail:    "owui-test@example.invalid",
+		OpenWebUIPassword: "placeholder-password",
 	})
 	if err != nil {
 		t.Fatal(err)
