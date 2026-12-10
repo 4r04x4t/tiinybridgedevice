@@ -1,0 +1,5 @@
+status: 200
+content-type: "application/json"
+content-disposition: ""
+
+{"base_url":"http://192.168.8.1:11435","client":"copilot","config":"{\n  \"github.copilot.chat.byok.ollamaEndpoint\": \"http://192.168.8.1:11435/ollama\",\n  \"model\": \"local-coder\"\n}\n","filename":"vscode-copilot-byok.json","model":"local-coder","profile":{"context_window":16000,"auto_compact_token_limit":10880,"tool_output_token_limit":3500,"reasoning_effort":"medium","reasoning_summary":"concise","max_output_tokens":2048,"thinking_supported":false}}

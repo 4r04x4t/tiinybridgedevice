@@ -1,0 +1,12 @@
+status: 200
+content-type: "text/plain; charset=utf-8"
+content-disposition: "attachment; filename=\"roo-tiiny.json\""
+
+{
+  "apiProvider": "openai",
+  "openAiApiKey": "${TIINY_BRIDGE_TOKEN}",
+  "openAiBaseUrl": "http://192.168.8.1:11435/v1",
+  "openAiModelId": "local-coder",
+  "planActSeparate": true,
+  "recommended_split": "Plan on cloud, Act on local Tiiny"
+}

@@ -1,0 +1,5 @@
+status: 200
+content-type: "application/json"
+content-disposition: ""
+
+{"base_url":"http://192.168.8.1:11435","client":"codex","config":"\n[model_providers.tiiny]\nbase_url = \"http://192.168.8.1:11435/v1\"\nname = \"Tiiny NPU (local-coder)\"\nwire_api = \"responses\"\n\n[mcp_servers.tiiny-bridge]\nurl = \"http://192.168.8.1:11435/mcp\"\n\n# Temporary local profiles (codex --profile tiiny / codex --profile tiiny-fast):\n# Optional shell aliases: alias codex-local='codex --profile tiiny'  alias codex-cloud='codex'\n[profiles.tiiny]\nmodel = \"local-coder\"\nmodel_provider = \"tiiny\"\n\n[profiles.tiiny-fast]\nmodel = \"local-coder\"\nmodel_provider = \"tiiny\"\n","filename":"config.toml","model":"local-coder","profile":{"context_window":131072,"auto_compact_token_limit":89128,"tool_output_token_limit":3500,"reasoning_effort":"medium","reasoning_summary":"concise","max_output_tokens":4096,"thinking_supported":false}}

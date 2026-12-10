@@ -1,0 +1,17 @@
+status: 200
+content-type: "text/plain; charset=utf-8"
+content-disposition: "attachment; filename=\"gemini-cli-mcp.json\""
+
+{
+  "_note": "Use MCP delegation (T-AG-4) with tiiny-bridge --mcp-stdio",
+  "mcpServers": {
+    "tiiny-bridge": {
+      "args": [
+        "--mcp-stdio",
+        "--mcp-url",
+        "http://192.168.8.1:11435/mcp"
+      ],
+      "command": "tiiny-bridge"
+    }
+  }
+}

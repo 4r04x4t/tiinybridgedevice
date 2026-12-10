@@ -1,0 +1,35 @@
+status: 200
+content-type: "text/plain; charset=utf-8"
+content-disposition: "attachment; filename=\"config.toml\""
+
+model = "body-model"
+model_provider = "bodyprov"
+model_context_window = 40000
+model_auto_compact_token_limit = 20000
+tool_output_token_limit = 999
+model_reasoning_effort = "high"
+model_reasoning_summary = "auto"
+approval_policy = "on-request"
+sandbox_mode = "read-only"
+
+[model_providers.bodyprov]
+base_url = "http://192.168.8.1:11435/v1"
+env_key = "BODY_KEY"
+name = "Body Provider"
+wire_api = "chat"
+
+[projects."/srv/body"]
+trust_level = "trusted"
+
+[sandbox_workspace_write]
+network_access = false
+
+# Temporary local profiles (codex --profile tiiny / codex --profile tiiny-fast):
+# Optional shell aliases: alias codex-local='codex --profile tiiny'  alias codex-cloud='codex'
+[profiles.tiiny]
+model = "body-model"
+model_provider = "bodyprov"
+
+[profiles.tiiny-fast]
+model = "body-model"
+model_provider = "bodyprov"

@@ -1,0 +1,9 @@
+status: 200
+content-type: "text/plain; charset=utf-8"
+content-disposition: "attachment; filename=\".aider.conf.yml\""
+
+# Aider config (use --weak-model for local commits/summaries)
+openai-api-base: http://192.168.8.1:11435/v1
+openai-api-key: ${TIINY_BRIDGE_TOKEN}
+model: openai/local-coder
+weak-model: openai/local-coder

@@ -1,0 +1,8 @@
+status: 200
+content-type: "text/plain; charset=utf-8"
+content-disposition: "attachment; filename=\"home-assistant-openai.yaml\""
+
+# Home Assistant Extended OpenAI Conversation / Ollama config
+base_url: http://192.168.8.1:11435/v1
+api_key: tiiny
+model: local-coder

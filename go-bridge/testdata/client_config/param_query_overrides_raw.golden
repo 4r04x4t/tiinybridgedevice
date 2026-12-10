@@ -1,0 +1,38 @@
+status: 200
+content-type: "text/plain; charset=utf-8"
+content-disposition: "attachment; filename=\"config.toml\""
+
+model = "custom-model"
+model_provider = "lab"
+model_context_window = 50000
+model_auto_compact_token_limit = 30000
+tool_output_token_limit = 1234
+model_reasoning_effort = "low"
+model_reasoning_summary = "detailed"
+approval_policy = "never"
+sandbox_mode = "workspace-write"
+
+[model_providers.lab]
+base_url = "http://192.168.8.1:11435/v1"
+env_key = "LAB_KEY"
+name = "Lab Provider"
+wire_api = "chat"
+
+[projects."/srv/one"]
+trust_level = "trusted"
+
+[projects."/srv/two"]
+trust_level = "trusted"
+
+[sandbox_workspace_write]
+network_access = false
+
+# Temporary local profiles (codex --profile tiiny / codex --profile tiiny-fast):
+# Optional shell aliases: alias codex-local='codex --profile tiiny'  alias codex-cloud='codex'
+[profiles.tiiny]
+model = "custom-model"
+model_provider = "lab"
+
+[profiles.tiiny-fast]
+model = "custom-model"
+model_provider = "lab"

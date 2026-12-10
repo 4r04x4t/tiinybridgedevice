@@ -1,0 +1,11 @@
+status: 200
+content-type: "text/plain; charset=utf-8"
+content-disposition: "attachment; filename=\"mcp_config.json\""
+
+{
+  "mcpServers": {
+    "tiiny-bridge": {
+      "serverUrl": "http://LOCAL-ADDR:11435/mcp"
+    }
+  }
+}

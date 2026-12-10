@@ -1,0 +1,20 @@
+status: 200
+content-type: "text/plain; charset=utf-8"
+content-disposition: "attachment; filename=\"config.toml\""
+
+
+[model_providers.lab]
+base_url = "http://192.168.8.1:11435/v1"
+env_key = "LAB_KEY"
+name = "Lab Provider"
+wire_api = "chat"
+
+# Temporary local profiles (codex --profile tiiny / codex --profile tiiny-fast):
+# Optional shell aliases: alias codex-local='codex --profile tiiny'  alias codex-cloud='codex'
+[profiles.tiiny]
+model = "custom-model"
+model_provider = "lab"
+
+[profiles.tiiny-fast]
+model = "custom-model"
+model_provider = "lab"

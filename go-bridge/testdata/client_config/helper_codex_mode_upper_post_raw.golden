@@ -1,0 +1,23 @@
+status: 200
+content-type: "text/plain; charset=utf-8"
+content-disposition: "attachment; filename=\"config.toml\""
+
+
+[model_providers.tiiny]
+base_url = "http://192.168.8.1:11435/v1"
+env_key = "TIINY_API_KEY"
+name = "Tiiny NPU (local-coder)"
+wire_api = "responses"
+
+[mcp_servers.tiiny-bridge]
+url = "http://192.168.8.1:11435/mcp"
+
+# Temporary local profiles (codex --profile tiiny / codex --profile tiiny-fast):
+# Optional shell aliases: alias codex-local='codex --profile tiiny'  alias codex-cloud='codex'
+[profiles.tiiny]
+model = "local-coder"
+model_provider = "tiiny"
+
+[profiles.tiiny-fast]
+model = "local-fast"
+model_provider = "tiiny"

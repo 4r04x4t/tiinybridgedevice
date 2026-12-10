@@ -1,0 +1,5 @@
+status: 400
+content-type: "application/json"
+content-disposition: ""
+
+{"error":"unsupported client (use codex|claude|opencode|aider|cline|roo|continue|zed|copilot|goose|gemini-cli|cursor|mcp|tiiny-desktop|home-assistant|obsidian|kali|blackarch)"}

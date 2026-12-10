@@ -1,0 +1,5 @@
+status: 200
+content-type: "application/json"
+content-disposition: ""
+
+{"base_url":"http://192.168.8.1:11435","client":"home-assistant","config":"# Home Assistant Extended OpenAI Conversation / Ollama config\nbase_url: http://192.168.8.1:11435/v1\napi_key: tiiny\nmodel: local-coder\n","filename":"home-assistant-openai.yaml","model":"local-coder","profile":{"context_window":131072,"auto_compact_token_limit":89128,"tool_output_token_limit":3500,"reasoning_effort":"medium","reasoning_summary":"concise","max_output_tokens":4096,"thinking_supported":false}}

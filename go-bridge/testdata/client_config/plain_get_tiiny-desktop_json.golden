@@ -1,0 +1,5 @@
+status: 200
+content-type: "application/json"
+content-disposition: ""
+
+{"base_url":"http://192.168.8.1:11435","client":"tiiny-desktop","config":"#!/usr/bin/env bash\nset -euo pipefail\n# Run on your remote PC (over WireGuard / Tailscale) so the official Tiiny Desktop app\n# discovers and connects to your remote Tiiny through http://192.168.8.1:11435.\nBIN=\"$(command -v tiiny-bridge || true)\"\nif [ -z \"$BIN\" ]; then\n  echo \"tiiny-bridge not found in PATH for $(uname -s)/$(uname -m)\" \u003e\u00262\n  exit 1\nfi\n# Grant low-port bind capability once instead of running as root:\n#   sudo setcap cap_net_bind_service=+ep \"$BIN\"\nexec \"$BIN\" --tiinyos-compat --device-ip 192.168.8.1 --listen 127.0.0.1:11435 \\\n  --tiinyos-http-addr 127.0.0.1:80 --tiinyos-upgrade-addr 127.0.0.1:5555 --tiinyos-discovery-addr 127.0.0.1:39218\n","filename":"tiiny-desktop-remote.sh","model":"local-coder","profile":{"context_window":131072,"auto_compact_token_limit":89128,"tool_output_token_limit":3500,"reasoning_effort":"medium","reasoning_summary":"concise","max_output_tokens":4096,"thinking_supported":false}}

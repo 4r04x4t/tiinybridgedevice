@@ -1,0 +1,5 @@
+status: 200
+content-type: "application/json"
+content-disposition: ""
+
+{"base_url":"http://192.168.8.1:11435","client":"cline","config":"{\n  \"apiProvider\": \"openai\",\n  \"openAiApiKey\": \"${TIINY_BRIDGE_TOKEN}\",\n  \"openAiBaseUrl\": \"http://192.168.8.1:11435/v1\",\n  \"openAiModelId\": \"local-coder\",\n  \"planActSeparate\": true,\n  \"recommended_split\": \"Plan on cloud, Act on local Tiiny\"\n}\n","filename":"cline-tiiny.json","model":"local-coder","profile":{"context_window":131072,"auto_compact_token_limit":89128,"tool_output_token_limit":3500,"reasoning_effort":"medium","reasoning_summary":"concise","max_output_tokens":4096,"thinking_supported":false}}

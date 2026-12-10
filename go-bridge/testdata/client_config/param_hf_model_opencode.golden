@@ -1,0 +1,5 @@
+status: 200
+content-type: "application/json"
+content-disposition: ""
+
+{"base_url":"http://192.168.8.1:11435","client":"opencode","config":"{\n  \"$schema\": \"https://opencode.ai/config.json\",\n  \"model\": \"tiiny/hf.co/test-org/test-model-GGUF:Q4_K_M\",\n  \"provider\": {\n    \"tiiny\": {\n      \"models\": {\n        \"hf.co/test-org/test-model-GGUF:Q4_K_M\": {\n          \"limit\": {\n            \"context\": 131072,\n            \"output\": 4096\n          },\n          \"name\": \"hf.co/test-org/test-model-GGUF:Q4_K_M\"\n        }\n      },\n      \"name\": \"Tiiny HF-GGUF (test-org/test-model-GGUF:Q4_K_M)\",\n      \"npm\": \"@ai-sdk/openai-compatible\",\n      \"options\": {\n        \"apiKey\": \"tiiny\",\n        \"baseURL\": \"http://192.168.8.1:11435/v1\"\n      }\n    }\n  }\n}\n","filename":"opencode.json","model":"hf.co/test-org/test-model-GGUF:Q4_K_M","profile":{"context_window":131072,"auto_compact_token_limit":89128,"tool_output_token_limit":3500,"reasoning_effort":"medium","reasoning_summary":"concise","max_output_tokens":4096,"thinking_supported":false}}

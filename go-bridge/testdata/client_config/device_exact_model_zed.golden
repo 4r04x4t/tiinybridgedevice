@@ -1,0 +1,20 @@
+status: 200
+content-type: "text/plain; charset=utf-8"
+content-disposition: "attachment; filename=\"zed-settings.json\""
+
+{
+  "language_models": {
+    "ollama": {
+      "api_url": "http://192.168.8.1:11435/ollama"
+    },
+    "openai": {
+      "api_url": "http://192.168.8.1:11435/v1",
+      "available_models": [
+        {
+          "max_tokens": 32768,
+          "name": "test-org/plain-model"
+        }
+      ]
+    }
+  }
+}

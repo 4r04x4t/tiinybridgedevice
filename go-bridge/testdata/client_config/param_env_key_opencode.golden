@@ -1,0 +1,27 @@
+status: 200
+content-type: "text/plain; charset=utf-8"
+content-disposition: "attachment; filename=\"opencode.json\""
+
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "lab/local-coder",
+  "provider": {
+    "lab": {
+      "models": {
+        "local-coder": {
+          "limit": {
+            "context": 131072,
+            "output": 4096
+          },
+          "name": "local-coder"
+        }
+      },
+      "name": "Lab",
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {
+        "apiKey": "{env:LAB_KEY}",
+        "baseURL": "http://192.168.8.1:11435/v1"
+      }
+    }
+  }
+}

@@ -1,0 +1,17 @@
+status: 200
+content-type: "text/plain; charset=utf-8"
+content-disposition: "attachment; filename=\"tiiny-desktop-remote.sh\""
+
+#!/usr/bin/env bash
+set -euo pipefail
+# Run on your remote PC (over WireGuard / Tailscale) so the official Tiiny Desktop app
+# discovers and connects to your remote Tiiny through http://bridge.test.
+BIN="$(command -v tiiny-bridge || true)"
+if [ -z "$BIN" ]; then
+  echo "tiiny-bridge not found in PATH for $(uname -s)/$(uname -m)" >&2
+  exit 1
+fi
+# Grant low-port bind capability once instead of running as root:
+#   sudo setcap cap_net_bind_service=+ep "$BIN"
+exec "$BIN" --tiinyos-compat --device-ip bridge.test --listen 127.0.0.1:11435 \
+  --tiinyos-http-addr 127.0.0.1:80 --tiinyos-upgrade-addr 127.0.0.1:5555 --tiinyos-discovery-addr 127.0.0.1:39218

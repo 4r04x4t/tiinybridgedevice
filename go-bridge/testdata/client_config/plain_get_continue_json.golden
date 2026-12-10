@@ -1,0 +1,5 @@
+status: 200
+content-type: "application/json"
+content-disposition: ""
+
+{"base_url":"http://192.168.8.1:11435","client":"continue","config":"{\n  \"models\": [\n    {\n      \"apiBase\": \"http://192.168.8.1:11435/v1\",\n      \"apiKey\": \"${TIINY_BRIDGE_TOKEN}\",\n      \"model\": \"local-coder\",\n      \"provider\": \"openai\",\n      \"roles\": [\n        \"chat\",\n        \"edit\",\n        \"apply\"\n      ],\n      \"title\": \"Tiiny Local Chat\"\n    }\n  ],\n  \"tabAutocompleteModel\": {\n    \"apiBase\": \"http://192.168.8.1:11435/v1\",\n    \"apiKey\": \"${TIINY_BRIDGE_TOKEN}\",\n    \"model\": \"local-coder\",\n    \"provider\": \"openai\",\n    \"title\": \"Tiiny Local FIM\"\n  }\n}\n","filename":"continue-tiiny.json","model":"local-coder","profile":{"context_window":131072,"auto_compact_token_limit":89128,"tool_output_token_limit":3500,"reasoning_effort":"medium","reasoning_summary":"concise","max_output_tokens":4096,"thinking_supported":false}}

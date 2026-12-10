@@ -1,0 +1,10 @@
+status: 200
+content-type: "text/plain; charset=utf-8"
+content-disposition: "attachment; filename=\"goose-profiles.yaml\""
+
+# Equivalent environment: GOOSE_PROVIDER=openai GOOSE_MODEL=local-coder
+default:
+  provider: openai
+  processor: local-coder
+  openai_host: http://192.168.8.1:11435/v1
+  openai_api_key: ${TIINY_BRIDGE_TOKEN}

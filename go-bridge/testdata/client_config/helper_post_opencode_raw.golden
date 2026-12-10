@@ -1,0 +1,27 @@
+status: 200
+content-type: "text/plain; charset=utf-8"
+content-disposition: "attachment; filename=\"opencode.json\""
+
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "tiiny/local-coder",
+  "provider": {
+    "tiiny": {
+      "models": {
+        "local-coder": {
+          "limit": {
+            "context": 16000,
+            "output": 2048
+          },
+          "name": "local-coder"
+        }
+      },
+      "name": "Tiiny NPU (local-coder)",
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {
+        "apiKey": "{env:TIINY_API_KEY}",
+        "baseURL": "http://192.168.8.1:11435/v1"
+      }
+    }
+  }
+}

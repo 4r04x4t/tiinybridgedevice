@@ -1,0 +1,5 @@
+status: 200
+content-type: "application/json"
+content-disposition: ""
+
+{"base_url":"http://192.168.8.1:11435","client":"gemini-cli","config":"{\n  \"_note\": \"Use MCP delegation (T-AG-4) with tiiny-bridge --mcp-stdio\",\n  \"mcpServers\": {\n    \"tiiny-bridge\": {\n      \"args\": [\n        \"--mcp-stdio\",\n        \"--mcp-url\",\n        \"http://192.168.8.1:11435/mcp\"\n      ],\n      \"command\": \"tiiny-bridge\"\n    }\n  }\n}\n","filename":"gemini-cli-mcp.json","model":"local-coder","profile":{"context_window":131072,"auto_compact_token_limit":89128,"tool_output_token_limit":3500,"reasoning_effort":"medium","reasoning_summary":"concise","max_output_tokens":4096,"thinking_supported":false}}

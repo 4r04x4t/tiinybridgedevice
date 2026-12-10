@@ -1,0 +1,5 @@
+status: 401
+content-type: "application/json"
+content-disposition: ""
+
+{"error":{"code":"unauthorized","message":"Invalid or missing bridge token","type":"authentication_error"}}

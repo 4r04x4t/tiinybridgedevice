@@ -1,0 +1,5 @@
+status: 200
+content-type: "application/json"
+content-disposition: ""
+
+{"base_url":"http://192.168.8.1:11435","client":"mcp","config":"{\n  \"mcpServers\": {\n    \"tiiny-bridge\": {\n      \"serverUrl\": \"http://192.168.8.1:11435/mcp\"\n    }\n  }\n}\n","filename":"mcp_config.json","model":"local-coder","profile":{"context_window":131072,"auto_compact_token_limit":89128,"tool_output_token_limit":3500,"reasoning_effort":"medium","reasoning_summary":"concise","max_output_tokens":4096,"thinking_supported":false}}

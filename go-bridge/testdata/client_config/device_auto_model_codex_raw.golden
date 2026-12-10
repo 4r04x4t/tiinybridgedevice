@@ -1,0 +1,32 @@
+status: 200
+content-type: "text/plain; charset=utf-8"
+content-disposition: "attachment; filename=\"config.toml\""
+
+model = "test-org/thinking-model"
+model_provider = "tiiny"
+model_context_window = 65536
+model_auto_compact_token_limit = 44564
+tool_output_token_limit = 3500
+model_reasoning_effort = "low"
+model_reasoning_summary = "concise"
+
+[model_providers.tiiny]
+base_url = "http://192.168.8.1:11435/v1"
+name = "Tiiny NPU (test-org/thinking-model)"
+wire_api = "responses"
+
+[sandbox_workspace_write]
+network_access = true
+
+[mcp_servers.tiiny-bridge]
+url = "http://192.168.8.1:11435/mcp"
+
+# Temporary local profiles (codex --profile tiiny / codex --profile tiiny-fast):
+# Optional shell aliases: alias codex-local='codex --profile tiiny'  alias codex-cloud='codex'
+[profiles.tiiny]
+model = "test-org/thinking-model"
+model_provider = "tiiny"
+
+[profiles.tiiny-fast]
+model = "test-org/thinking-model"
+model_provider = "tiiny"

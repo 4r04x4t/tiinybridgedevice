@@ -1,0 +1,27 @@
+status: 200
+content-type: "text/plain; charset=utf-8"
+content-disposition: "attachment; filename=\"continue-tiiny.json\""
+
+{
+  "models": [
+    {
+      "apiBase": "http://192.168.8.1:11435/v1",
+      "apiKey": "${TIINY_BRIDGE_TOKEN}",
+      "model": "local-coder",
+      "provider": "openai",
+      "roles": [
+        "chat",
+        "edit",
+        "apply"
+      ],
+      "title": "Tiiny Local Chat"
+    }
+  ],
+  "tabAutocompleteModel": {
+    "apiBase": "http://192.168.8.1:11435/v1",
+    "apiKey": "${TIINY_BRIDGE_TOKEN}",
+    "model": "local-fast",
+    "provider": "openai",
+    "title": "Tiiny Local FIM"
+  }
+}

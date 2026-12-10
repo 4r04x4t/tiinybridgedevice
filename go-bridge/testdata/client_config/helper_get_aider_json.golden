@@ -1,0 +1,5 @@
+status: 200
+content-type: "application/json"
+content-disposition: ""
+
+{"base_url":"http://192.168.8.1:11435","client":"aider","config":"# Aider config (use --weak-model for local commits/summaries)\nopenai-api-base: http://192.168.8.1:11435/v1\nopenai-api-key: ${TIINY_BRIDGE_TOKEN}\nmodel: openai/local-coder\nweak-model: openai/local-fast\n","filename":".aider.conf.yml","model":"local-coder","profile":{"context_window":16000,"auto_compact_token_limit":10880,"tool_output_token_limit":3500,"reasoning_effort":"medium","reasoning_summary":"concise","max_output_tokens":2048,"thinking_supported":false}}
