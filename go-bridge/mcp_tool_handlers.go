@@ -72,8 +72,15 @@ func (b *Bridge) executeMCPRouteSet(_ context.Context, args map[string]any) map[
 	return mcpTextResult(string(out), false)
 }
 
+// executeMCPHealth reports the state the monitor loop last recorded, like
+// /health. On the bridge it must not probe: the tool is open to client tokens,
+// and a probe on demand would let any of them trigger device requests, the
+// LAN discovery broadcast and changes to the failover counters. Only the
+// user's own stdio process probes, because no monitor loop runs there.
 func (b *Bridge) executeMCPHealth(ctx context.Context, _ map[string]any) map[string]any {
-	b.refreshTransport(ctx)
+	if stdio, _ := ctx.Value(localStdioCallerKey{}).(bool); stdio {
+		b.refreshTransport(ctx)
+	}
 	b.state.mu.RLock()
 	payload := map[string]any{
 		"status":           "ok",
