@@ -45,9 +45,19 @@ func hasToolRequest(reqMap map[string]any) bool {
 
 func normalizeToolResponse(raw []byte) ([]byte, bool) {
 	var payload map[string]any
-	if err := json.Unmarshal(raw, &payload); err != nil {
+	if err := json.Unmarshal(raw, &payload); err != nil || !normalizeToolPayload(payload) {
 		return raw, false
 	}
+	normalized, err := json.Marshal(payload)
+	if err != nil {
+		return raw, false
+	}
+	return normalized, true
+}
+
+// normalizeToolPayload turns fallback tool calls in a decoded reply into
+// OpenAI tool calls. It changes payload only when it returns true.
+func normalizeToolPayload(payload map[string]any) bool {
 	choices, _ := payload["choices"].([]any)
 	changed := false
 	for _, choiceValue := range choices {
@@ -63,14 +73,7 @@ func normalizeToolResponse(raw []byte) ([]byte, bool) {
 			changed = true
 		}
 	}
-	if !changed {
-		return raw, false
-	}
-	normalized, err := json.Marshal(payload)
-	if err != nil {
-		return raw, false
-	}
-	return normalized, true
+	return changed
 }
 
 func normalizeMessageToolUse(message map[string]any) bool {
@@ -119,9 +122,12 @@ func normalizeAnthropicToolBlocks(message map[string]any, blocks []any) bool {
 	return true
 }
 
+// parseTextToolCall reads a fallback tool call written as a JSON object. Only
+// an object can be one: checking the first byte spares a copy of every long
+// plain-text answer.
 func parseTextToolCall(content string) (map[string]any, bool) {
 	content = strings.TrimSpace(content)
-	if content == "" {
+	if content == "" || content[0] != '{' {
 		return nil, false
 	}
 	var value map[string]any
@@ -168,6 +174,11 @@ func toolResponseNeedsRepair(raw []byte) bool {
 	if json.Unmarshal(raw, &payload) != nil {
 		return false
 	}
+	return toolPayloadNeedsRepair(payload)
+}
+
+// toolPayloadNeedsRepair is toolResponseNeedsRepair on a decoded reply.
+func toolPayloadNeedsRepair(payload map[string]any) bool {
 	choices, _ := payload["choices"].([]any)
 	if len(choices) == 0 {
 		return false

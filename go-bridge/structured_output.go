@@ -66,6 +66,12 @@ func validateStructuredResponseContext(ctx context.Context, raw []byte, schema m
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return fmt.Errorf("invalid response JSON: %w", err)
 	}
+	return validateStructuredPayload(ctx, payload, schema)
+}
+
+// validateStructuredPayload is validateStructuredResponseContext on a decoded
+// reply. It does not change payload.
+func validateStructuredPayload(ctx context.Context, payload map[string]any, schema map[string]any) error {
 	if replyCarriesToolCalls(payload) {
 		return nil
 	}

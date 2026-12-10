@@ -507,13 +507,14 @@ func (b *Bridge) readAndRepairProxyResponse(
 		streamProxyBody(w, r, pipeline.response, raw, start)
 		return nil, contentType, false
 	}
+	reply := &decodedProxyReply{}
 	if hasToolRequest(pipeline.inferenceRequest) {
-		b.repairProxyToolResponse(r, pipeline, &raw, &contentType)
-		if normalized, changed := normalizeToolResponse(raw); changed {
+		b.repairProxyToolResponse(r, pipeline, reply, &raw, &contentType)
+		if normalized, changed := normalizeToolReply(reply, raw); changed {
 			raw, contentType = normalized, "application/json"
 		}
 	}
-	if !b.repairProxyStructuredResponse(w, r, pipeline, &raw, &contentType) {
+	if !b.repairProxyStructuredResponse(w, r, pipeline, reply, &raw, &contentType) {
 		return nil, contentType, false
 	}
 	return raw, contentType, true
@@ -525,12 +526,14 @@ func (b *Bridge) readAndRepairProxyResponse(
 func (b *Bridge) repairProxyToolResponse(
 	r *http.Request,
 	pipeline *proxyPipeline,
+	reply *decodedProxyReply,
 	raw *[]byte,
 	contentType *string,
 ) {
-	if !toolResponseNeedsRepair(*raw) {
+	if payload, err := reply.get(*raw); err != nil || !toolPayloadNeedsRepair(payload) {
 		return
 	}
+	reply.reset() // the repair replaces the reply; do not hold the old one meanwhile
 	repair, err := b.retryToolCall(r, pipeline.inferenceRequest, pipeline.targetURL,
 		pipeline.hostHeader, pipeline.authKind)
 	if err != nil {
@@ -558,6 +561,7 @@ func (b *Bridge) repairProxyStructuredResponse(
 	w http.ResponseWriter,
 	r *http.Request,
 	pipeline *proxyPipeline,
+	reply *decodedProxyReply,
 	raw *[]byte,
 	contentType *string,
 ) bool {
@@ -565,10 +569,11 @@ func (b *Bridge) repairProxyStructuredResponse(
 	if !structured || pipeline.response.StatusCode >= http.StatusBadRequest {
 		return true
 	}
-	validationErr := validateStructuredResponseContext(r.Context(), *raw, schema)
+	validationErr := validateStructuredReply(r.Context(), reply, *raw, schema)
 	if validationErr == nil {
 		return true
 	}
+	reply.reset()
 	repair, updated, ok := b.fetchStructuredRepair(r, pipeline, validationErr)
 	if !ok {
 		return true
@@ -576,7 +581,7 @@ func (b *Bridge) repairProxyStructuredResponse(
 	pipeline.response = repair
 	*raw = updated
 	*contentType = repair.Header.Get("Content-Type")
-	validationErr = validateStructuredResponseContext(r.Context(), *raw, schema)
+	validationErr = validateStructuredReply(r.Context(), reply, *raw, schema)
 	if validationErr != nil {
 		writeOpenAIError(w, http.StatusUnprocessableEntity, "invalid_request_error",
 			"structured_output_invalid", validationErr.Error())
@@ -609,7 +614,7 @@ func (b *Bridge) fetchStructuredRepair(
 }
 
 func (b *Bridge) recordProxyJSONResponse(r *http.Request, raw []byte) {
-	b.tokens.RecordClientUsageFromBytes(detectClientName(r), raw)
+	recordReplyUsage(b.tokens, detectClientName(r), raw)
 	if strings.HasPrefix(r.URL.Path, "/manage/auth/") {
 		if token := extractTokenFromJSON(raw); token != "" {
 			b.auth.Set(token)
