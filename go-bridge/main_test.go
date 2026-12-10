@@ -2352,7 +2352,7 @@ func TestHybridAnthropicRouter(t *testing.T) {
 	defer cloudSrv.Close()
 
 	t.Setenv("TIINY_ANTHROPIC_CLOUD_URL", cloudSrv.URL)
-	t.Setenv("ANTHROPIC_UPSTREAM_API_KEY", "sk-ant-api03-test-upstream")
+	t.Setenv("ANTHROPIC_UPSTREAM_API_KEY", "test-upstream-anthropic-key")
 	t.Setenv("TIINY_CLOUD_DAILY_TOKEN_BUDGET", "100")
 
 	b, err := newBridge(Config{
@@ -2409,7 +2409,7 @@ func TestHybridAnthropicRouter(t *testing.T) {
 	if rOK.Code != http.StatusOK || !strings.Contains(rOK.Body.String(), "Cloud OK") {
 		t.Fatalf("expected 200 cloud passthrough, got %d %s", rOK.Code, rOK.Body.String())
 	}
-	if sawUpstreamKey != "sk-ant-api03-test-upstream" || sawBeta != "prompt-caching-2024-07-31" || sawVersion != "2023-06-01" {
+	if sawUpstreamKey != "test-upstream-anthropic-key" || sawBeta != "prompt-caching-2024-07-31" || sawVersion != "2023-06-01" {
 		t.Fatalf("upstream headers mismatch: key=%q beta=%q ver=%q", sawUpstreamKey, sawBeta, sawVersion)
 	}
 	if rOK.Header().Get("anthropic-ratelimit-requests-remaining") != "42" {

@@ -14,6 +14,7 @@ if grep -rIl 'python' "$ROOT/scripts" "$ROOT/go-bridge"/*.sh "$ROOT/.github" 2>/
 fi
 
 echo "=== 2. Secret & exploit scan ==="
+sh "$ROOT/scripts/preflight-secrets-selftest.sh"
 sh "$ROOT/scripts/preflight-secrets.sh" --tree
 
 echo "=== 3. Shell syntax checks ==="
