@@ -158,6 +158,8 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - **Prototype:** The Python prototype `bridge.py`. The Go bridge is the only implementation and the repository contains no Python.
 
 ### Fixed
+- **Local models:** A request for a device alias such as `default` starts the model the alias stands for, also for the pinned-model watchdog. A model the device does not know gets a quick `404 model_not_found` and no longer unloads every running model; a start that still fails answers `503 model_start_failed` instead of hanging. Requests on `/ollama/*` are not checked against the Tiiny model lists.
+- **Health:** The memory component and `free_ram_kb` use MemAvailable instead of MemFree (unhealthy below 3 MB), each component's probe and repair has 20 s, the repair started by `/health` never sends `unload_all`, and the clock component shows the synced time after a clock sync.
 - **Tokens:** The `--max-output-tokens` cap holds on the 32-bit router build for `max_tokens`, `max_output_tokens` and `options.num_predict` values beyond 2^31, which used to wrap to a small number and were forwarded uncapped.
 - **Adapters:** On the 32-bit router build, out-of-range JSON numbers (Anthropic `max_tokens`, agent and MCP `max_tokens`, streamed tool-call indexes, model context windows) clamp to 2147483647 instead of wrapping; a tool call with index 2^32 no longer merges into tool call 0, and the default auto-compact limit of a huge context window no longer overflows.
 - **Tokens:** Trimming to `--max-context-chars` takes linear time; a long history of short turns no longer costs O(n^2) JSON encodes while the inference slot is held.
@@ -264,6 +266,7 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - **Local mode (Claude Code):** The bridge's local-session store is capped at 512 KiB and 8 sessions, least recently used evicted first (the 2 h idle expiry stays). Tool results for an expired or evicted session get `409 local_session_expired`, and a chunked body over the cap gets `413`.
 
 ### Security
+- **Observability:** The start log line says only whether the device API key is set (`tiiny_key=set`) instead of printing its first and last characters.
 - **Telegram bot:** Health incidents, auth lockouts and cloud budget alerts go only to the private chats of the bot admins (`TELEGRAM_ADMIN_USERS`, or every allowed user when that list is empty), no longer to every allowed user.
 - **Telegram bot:** `/research` and other in-process requests of a user who is not a bot admin no longer run an agent model with admin privilege, also when the research job continues in the background.
 - **Telegram bot:** A user who is not an admin can no longer select a `tiiny-agent:` model with `/model`, and the bot's chat requests for such a user never run agents with admin privilege.
