@@ -103,7 +103,7 @@ func mcpToolList() []map[string]any {
 				"type": "object",
 				"properties": map[string]any{
 					"prompt":     map[string]any{"type": "string", "description": "User prompt"},
-					"model":      map[string]any{"type": "string", "description": "Optional model ID (auto-detected if omitted)"},
+					"model":      mcpChatModelProperty(),
 					"system":     map[string]any{"type": "string", "description": "Optional system instruction"},
 					"max_tokens": map[string]any{"type": "integer", "description": "Optional max output tokens"},
 				},
@@ -176,7 +176,7 @@ func mcpToolList() []map[string]any {
 				"type": "object",
 				"properties": map[string]any{
 					"suite":  map[string]any{"type": "string"},
-					"models": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"models": mcpChatModelsProperty(),
 				},
 				"required": []string{"models"},
 			},
@@ -189,7 +189,7 @@ func mcpToolList() []map[string]any {
 				"properties": map[string]any{
 					"agent": map[string]any{"type": "string"},
 					"task":  map[string]any{"type": "string"},
-					"model": map[string]any{"type": "string"},
+					"model": mcpChatModelProperty(),
 				},
 				"required": []string{"task"},
 			},

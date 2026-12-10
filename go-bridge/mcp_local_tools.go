@@ -39,7 +39,7 @@ func mcpLocalTokenToolDefs() []map[string]any {
 				"properties": map[string]any{
 					"path":  map[string]any{"type": "string", "description": "Relative path inside project root"},
 					"focus": map[string]any{"type": "string", "description": "Optional focus question or aspect"},
-					"model": map[string]any{"type": "string"},
+					"model": mcpChatModelProperty(),
 				},
 				"required": []string{"path"},
 			},
@@ -52,7 +52,7 @@ func mcpLocalTokenToolDefs() []map[string]any {
 				"properties": map[string]any{
 					"path":  map[string]any{"type": "string", "description": "Relative directory path"},
 					"glob":  map[string]any{"type": "string", "description": "Filename glob (e.g. *.go)"},
-					"model": map[string]any{"type": "string"},
+					"model": mcpChatModelProperty(),
 				},
 				"required": []string{"path"},
 			},
@@ -65,7 +65,7 @@ func mcpLocalTokenToolDefs() []map[string]any {
 				"properties": map[string]any{
 					"pattern": map[string]any{"type": "string"},
 					"path":    map[string]any{"type": "string"},
-					"model":   map[string]any{"type": "string"},
+					"model":   mcpChatModelProperty(),
 				},
 				"required": []string{"pattern", "path"},
 			},
@@ -78,7 +78,7 @@ func mcpLocalTokenToolDefs() []map[string]any {
 				"properties": map[string]any{
 					"path":           map[string]any{"type": "string"},
 					"command_output": map[string]any{"type": "string"},
-					"model":          map[string]any{"type": "string"},
+					"model":          mcpChatModelProperty(),
 				},
 			},
 		},
@@ -90,7 +90,7 @@ func mcpLocalTokenToolDefs() []map[string]any {
 				"properties": map[string]any{
 					"path":        map[string]any{"type": "string"},
 					"json_schema": map[string]any{"type": "string"},
-					"model":       map[string]any{"type": "string"},
+					"model":       mcpChatModelProperty(),
 				},
 				"required": []string{"path", "json_schema"},
 			},
@@ -103,7 +103,7 @@ func mcpLocalTokenToolDefs() []map[string]any {
 				"properties": map[string]any{
 					"task":          map[string]any{"type": "string"},
 					"context_paths": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-					"model":         map[string]any{"type": "string"},
+					"model":         mcpChatModelProperty(),
 				},
 				"required": []string{"task"},
 			},
@@ -115,7 +115,7 @@ func mcpLocalTokenToolDefs() []map[string]any {
 				"type": "object",
 				"properties": map[string]any{
 					"prompt":     map[string]any{"type": "string"},
-					"model":      map[string]any{"type": "string"},
+					"model":      mcpChatModelProperty(),
 					"max_tokens": map[string]any{"type": "integer"},
 				},
 				"required": []string{"prompt"},

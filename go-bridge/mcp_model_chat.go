@@ -67,3 +67,19 @@ func (b *Bridge) unifiedModelsResult(ctx context.Context) map[string]any {
 	}
 	return result
 }
+
+// mcpChatModelHelp tells an MCP client which models a chat tool can run.
+const mcpChatModelHelp = "a Tiiny model ID, or hf.co/<owner>/<repo>:<quant> for a HuggingFace GGUF " +
+	"pulled into the Tiiny's Ollama; tiiny_list_models lists both"
+
+// mcpChatModelProperty is the "model" argument of a tool that runs a chat
+// model (a fresh map per schema).
+func mcpChatModelProperty() map[string]any {
+	return map[string]any{"type": "string", "description": "Optional model: " + mcpChatModelHelp + " (auto-detected if omitted)"}
+}
+
+// mcpChatModelsProperty is the "models" argument of tiiny_model_test.
+func mcpChatModelsProperty() map[string]any {
+	return map[string]any{"type": "array", "items": map[string]any{"type": "string"},
+		"description": "Models to test, each " + mcpChatModelHelp}
+}
