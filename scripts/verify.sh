@@ -29,9 +29,26 @@ done
 echo "=== 3b. Firmware build script tests (offline, stubbed tools) ==="
 sh "$ROOT/scripts/test-build-script.sh"
 
+# The router never runs commands for a client: the PC runner is left out
+# of the MIPS build by build tags, and an unstripped MIPS build must not
+# hold any of its symbols. The stripped size is printed for the flash
+# budget; VERIFY_SIZE_BASELINE may name a file holding an earlier size in
+# bytes, and then the delta against it is printed too.
+ROUTER_BUILD_CHECK='CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -o /tmp/tb-syms . || exit 1
+if go tool nm /tmp/tb-syms | grep -E "main\.(runRunner|runRunnerCommand|executePCRunnerCommand|newRunnerServer|ttyApprove)\$"; then
+    echo "FAIL: the PC runner is linked into the router (MIPS) build" >&2; exit 1
+fi
+size=$(wc -c < /tmp/tb); echo "mips binary size: $size bytes"
+if [ -n "$TB_SIZE_BASELINE" ]; then echo "mips binary size delta: $((size - TB_SIZE_BASELINE)) bytes against $TB_SIZE_BASELINE"; fi'
+TB_SIZE_BASELINE=""
+if [ -n "${VERIFY_SIZE_BASELINE:-}" ] && [ -r "$VERIFY_SIZE_BASELINE" ]; then
+    TB_SIZE_BASELINE="$(tr -dc '0-9' < "$VERIFY_SIZE_BASELINE")"
+fi
+
 echo "=== 4. Go fmt, vet, test, coverage, and MIPS build ==="
-podman run --rm --no-hosts -v "$ROOT:/repo:Z" -w /repo/go-bridge docker.io/library/golang:1.22-alpine \
-  sh -c 'unformatted="$(gofmt -l .)"; if [ -n "$unformatted" ]; then echo "FAIL: gofmt needed for:" >&2; echo "$unformatted" >&2; exit 1; fi; go vet ./... && go test -count=1 -cover ./... && CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -ldflags="-s -w" -o /tmp/tb . && ls -lh /tmp/tb'
+podman run --rm --no-hosts -v "$ROOT:/repo:Z" -w /repo/go-bridge -e ROUTER_BUILD_CHECK="$ROUTER_BUILD_CHECK" -e TB_SIZE_BASELINE="$TB_SIZE_BASELINE" docker.io/library/golang:1.22-alpine \
+  sh -c 'unformatted="$(gofmt -l .)"; if [ -n "$unformatted" ]; then echo "FAIL: gofmt needed for:" >&2; echo "$unformatted" >&2; exit 1; fi; go vet ./... && go test -count=1 -cover ./... && CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -ldflags="-s -w" -o /tmp/tb . && ls -lh /tmp/tb && sh -c "$ROUTER_BUILD_CHECK"'
+
 
 # The router is 32-bit MIPS, where int has 32 bits; on the amd64 host a
 # narrowing int(...) conversion never truncates, so stage 4 cannot catch it.
