@@ -187,6 +187,22 @@ Rules: do not set `GOGC` below 200 or `GOMEMLIMIT` below 14 MiB on this router. 
 
 The 386 and qemu-mips experiments of the same day ran against fake devices with little live heap and measured GC CPU; they could not show the cost of page refaults on a real 400 MHz core with 24.9 MB of RAM.
 
+
+### Live result after the router-load fixes (2026-12-10)
+
+Image without Wi-Fi drivers (`KEEP_WIFI=0`), binary 9.77 MB stripped (PC-only code out, `-gcflags=-l`), `GOGC=400`, `GOMEMLIMIT=14MiB`, fork-free `/router/info`, WebUI refresh two requests at a time:
+
+| Measure | Before (same day) | After |
+|---|---|---|
+| MemAvailable | 6.0 MB | 11.6 MB |
+| Idle 60 s: bridge stime / file refaults | 46 s / 25,000 (scaled from 30 s) | 0.33 s / 78 |
+| 20-request load: wall / stime / refaults | 93 s / 68 s / 29,834 | 1 s / 0.74 s / 156 |
+| GET /health | 55 s | 0.2 s |
+| GET /v1/models | 1 m 44 s - 3 m | 2.4 s (device) |
+| GET /router/info | 60 s timeout | 0.26 s |
+| MCP tools/list | 18 s cold | 0.04 s |
+| chat, Qwen3-4B, 8 tokens | > 5 min | 0.55 s |
+
 ## Limitations and owner checks
 
 - No live router RSS, flash usage, thermal behavior, or model-load memory was measured.
