@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -46,17 +45,4 @@ func writePrivateStateAtomic(name string, data []byte) error {
 		return err
 	}
 	return writeFileAtomic(filepath.Join(dir, name), data, 0600)
-}
-
-func (b *Bridge) saveBridgeState() {
-	st := map[string]any{
-		"pinned_model":  b.getPinnedModel(),
-		"default_model": b.cfg.DefaultModel,
-		"updated_at":    time.Now().UTC().Format(time.RFC3339),
-	}
-	raw, err := json.MarshalIndent(st, "", "  ")
-	if err != nil {
-		return
-	}
-	_ = writePrivateStateAtomic("bridge-state.json", raw)
 }

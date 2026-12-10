@@ -324,46 +324,117 @@ func (b *Bridge) handleRouterConfigExport(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, cfg)
 }
 
-func (b *Bridge) handleRouterConfigImport(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		w.WriteHeader(http.StatusMethodNotAllowed)
-		return
+// configImportRequest is a backup made by GET /router/config/export. The
+// settings it shares with POST /router/settings go through the same save
+// path; the deployment addresses are read only to report them as skipped.
+type configImportRequest struct {
+	routerSettingsRequest
+	ModelMap      *string           `json:"model_map"`
+	FallbackChain *string           `json:"fallback_chain"`
+	PinnedModel   *string           `json:"pinned_model"`
+	Agents        []AgentDefinition `json:"agents"`
+	Listen        json.RawMessage   `json:"listen"`
+	LocalDomain   json.RawMessage   `json:"local_domain"`
+	DeviceIP      json.RawMessage   `json:"device_ip"`
+	WifiIP        json.RawMessage   `json:"wifi_ip"`
+}
+
+// normalize trims the string settings and refuses model IDs that the pin
+// route would refuse, before anything is changed.
+func (in *configImportRequest) normalize() bool {
+	for _, field := range []*string{in.DefaultModel, in.HelperModel, in.PinnedModel} {
+		if field == nil {
+			continue
+		}
+		*field = strings.TrimSpace(*field)
+		if !isValidModelID(*field) {
+			return false
+		}
 	}
-	var in map[string]any
-	if err := json.NewDecoder(io.LimitReader(r.Body, 128*1024)).Decode(&in); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid json"})
-		return
+	for _, field := range []*string{in.ModelMap, in.FallbackChain} {
+		if field != nil {
+			*field = strings.TrimSpace(*field)
+		}
 	}
-	if v, ok := in["default_model"].(string); ok {
-		b.cfg.DefaultModel = v
+	return true
+}
+
+// skippedKeys lists the deployment-specific keys found in the backup. They
+// are never applied: a backup from another router must not move the listen
+// address or the device addresses.
+func (in *configImportRequest) skippedKeys() []string {
+	skipped := []string{}
+	for _, field := range []struct {
+		key string
+		raw json.RawMessage
+	}{{"listen", in.Listen}, {"local_domain", in.LocalDomain}, {"device_ip", in.DeviceIP}, {"wifi_ip", in.WifiIP}} {
+		if len(field.raw) > 0 {
+			skipped = append(skipped, field.key)
+		}
 	}
-	if v, ok := in["helper_model"].(string); ok {
-		b.cfg.HelperModel = v
+	return skipped
+}
+
+// applyConfigImport changes the runtime settings and returns the environment
+// variables to persist for them.
+func (b *Bridge) applyConfigImport(in configImportRequest) map[string]string {
+	b.state.mu.Lock()
+	env := applyRouterSettings(&b.cfg, in.routerSettingsRequest)
+	for _, field := range []struct {
+		value, target *string
+		key           string
+	}{
+		{in.ModelMap, &b.cfg.ModelMap, "TIINY_MODEL_MAP"},
+		{in.FallbackChain, &b.cfg.FallbackChain, "TIINY_FALLBACK_CHAIN"},
+	} {
+		if field.value != nil {
+			*field.target = *field.value
+			env[field.key] = *field.value
+		}
 	}
-	if v, ok := in["model_map"].(string); ok {
-		b.cfg.ModelMap = v
+	b.state.mu.Unlock()
+	if in.PinnedModel != nil {
+		b.SetPinnedModel(*in.PinnedModel) // empty clears the pin
+		env["TIINY_PINNED_MODEL"] = *in.PinnedModel
 	}
-	if v, ok := in["fallback_chain"].(string); ok {
-		b.cfg.FallbackChain = v
-	}
-	if v, ok := in["pinned_model"].(string); ok && v != "" {
-		b.SetPinnedModel(v)
-	}
-	if rawAgents, ok := in["agents"]; ok && b.agents != nil {
-		if ab, err := json.Marshal(rawAgents); err == nil {
-			var list []AgentDefinition
-			if json.Unmarshal(ab, &list) == nil {
-				for _, d := range list {
-					if d.Name != "" {
-						b.agents.Upsert(d)
-					}
-				}
+	if b.agents != nil {
+		for _, d := range in.Agents {
+			if strings.TrimSpace(d.Name) != "" {
+				b.agents.Upsert(d) // the agent store persists itself
 			}
 		}
 	}
-	b.saveBridgeState()
-	recordAudit(r, "config_import", "ok", "")
-	writeJSON(w, http.StatusOK, map[string]any{"imported": true})
+	return env
+}
+
+func (b *Bridge) handleRouterConfigImport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeMethodNotAllowed(w, "POST")
+		return
+	}
+	var in configImportRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 128*1024)).Decode(&in); err != nil {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_json", "Invalid JSON body")
+		return
+	}
+	if !in.normalize() {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_model_id", "Invalid model ID characters")
+		return
+	}
+	env := b.applyConfigImport(in)
+	persisted, note := true, ""
+	if len(env) > 0 {
+		var pErr error
+		if persisted, pErr = persistInitEnvVars(env); pErr != nil {
+			note = pErr.Error()
+		}
+	}
+	if note != "" {
+		recordAudit(r, "config_import", "persist_failed", note)
+	} else {
+		recordAudit(r, "config_import", "ok", "")
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"imported": true, "persisted": persisted, "persist_note": note, "skipped": in.skippedKeys()})
 }
 
 func applySecurityHeaders(w http.ResponseWriter, isHTML bool) {

@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestPrivateStateFilesAreAtomicAndSecretSafe(t *testing.T) {
@@ -14,18 +13,10 @@ func TestPrivateStateFilesAreAtomicAndSecretSafe(t *testing.T) {
 	bridgePrivateStateDir = filepath.Join(t.TempDir(), "state")
 	t.Cleanup(func() { bridgePrivateStateDir = originalDir })
 
-	bridge, err := newBridge(Config{
-		OpenAIUpstream: "http://127.0.0.1:1/v1",
-		AnthropicUp:    "http://127.0.0.1:1",
-		OllamaUp:       "http://127.0.0.1:1",
-		DefaultModel:   "local-model",
-		Timeout:        time.Second,
-	})
-	if err != nil {
+	if err := writePrivateStateAtomic("private-state-test.json", []byte("{}")); err != nil {
 		t.Fatal(err)
 	}
-	bridge.saveBridgeState()
-	statePath := filepath.Join(bridgePrivateStateDir, "bridge-state.json")
+	statePath := filepath.Join(bridgePrivateStateDir, "private-state-test.json")
 	stateInfo, err := os.Stat(statePath)
 	if err != nil {
 		t.Fatal(err)
@@ -57,7 +48,7 @@ func TestPrivateStateUnavailableSkipsTmpFallback(t *testing.T) {
 	originalDir := bridgePrivateStateDir
 	bridgePrivateStateDir = "/dev/null/private-state"
 	t.Cleanup(func() { bridgePrivateStateDir = originalDir })
-	if err := writePrivateStateAtomic("bridge-state.json", []byte("{}")); err == nil {
+	if err := writePrivateStateAtomic("private-state-test.json", []byte("{}")); err == nil {
 		t.Fatal("private state was written without a usable state directory")
 	}
 	recordBridgePanic("unavailable", errors.New("secret"), []byte("stack"))

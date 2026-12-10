@@ -92,6 +92,10 @@
 | — | `TIINY_MCP_ROOT` | unset | Root directory of the read-only `local_*` MCP file tools. With `--mcp-stdio` it defaults to the working directory. On the HTTP server (`POST /mcp`) and in agent runs the file tools are refused until it is set explicitly; `/` is never accepted. |
 | — | `CLAUDE_BIN` | `claude` | Executable used by `claude-tiiny`. |
 
+## Configuration backup and restore
+
+`GET /router/config/export` downloads the settings and the agent definitions as JSON (secrets only as `*_set` flags). `POST /router/config/import` takes that file and saves its settings the same way as `POST /router/settings`: the runtime values change at once and `TIINY_DEFAULT_MODEL`, `TIINY_HELPER_MODEL`, `TIINY_MODEL_MAP`, `TIINY_FALLBACK_CHAIN`, `TIINY_PINNED_MODEL` (an empty value clears the pin), `TIINY_MAX_OUTPUT_TOKENS`, `TIINY_MAX_CONTEXT_CHARS`, `TIINY_IDLE_UNLOAD_MINUTES`, `TIINY_WEB_TOOLS` and `BRIDGE_OFFLINE` are written to `/etc/init.d/tiiny-bridge`; agents go to `agents.json` in the private state directory. The reply is `{"imported":true,"persisted":...,"persist_note":"...","skipped":[...]}`: `persisted` is `false` with a note when the init script could not be written or does not forward a key, and `skipped` lists the deployment addresses found in the file (`listen`, `local_domain`, `device_ip`, `wifi_ip`), which are never applied. An invalid model ID or bad JSON is refused with `400` before anything changes.
+
 ## Saved token counters
 
 The bridge keeps its token counters across restarts in `token-stats.json` in its private state directory (`/etc/tiiny-bridge/state`, mode `0600`). The file holds the totals shown by `/stats`, the per-client usage (the largest clients first, at most 256), today's cloud counters with the "80% / 100% budget alert already sent" flags, the daily windows of `--client-tokens` `tpd=` quotas, and the usage history served by `GET /stats/history` (48 hourly and 35 daily buckets). It stays under 16 KB.
