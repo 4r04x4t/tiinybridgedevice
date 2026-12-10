@@ -134,9 +134,18 @@ func (b *Bridge) hasKnownCredential(r *http.Request) bool {
 	return ok
 }
 
+// countsAsAuthFailure reports whether a refused request is a wrong guess that
+// the auth-failure limiter must count against its address. A request without
+// any token is not: it is refused, but a page that polls a protected route
+// before its token is entered would otherwise throttle the whole address,
+// including the admin on it.
+func (b *Bridge) countsAsAuthFailure(r *http.Request) bool {
+	return extractClientBearerOrKey(r) != "" && !b.hasKnownCredential(r)
+}
+
 func (b *Bridge) rejectBridgeAuthentication(w http.ResponseWriter, r *http.Request, remoteIP string, exempt bool) bool {
 	delay := time.Duration(0)
-	if !exempt && !b.hasKnownCredential(r) {
+	if !exempt && b.countsAsAuthFailure(r) {
 		recorded, newlyLocked := b.authFailures.Record(remoteIP)
 		delay = recorded
 		if newlyLocked {
