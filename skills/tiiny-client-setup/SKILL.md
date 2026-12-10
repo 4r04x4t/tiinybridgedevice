@@ -80,7 +80,10 @@ export OLLAMA_HOST="http://<BRIDGE_HOST>:11435/ollama"
 ---
 
 ## 6. MCP Clients (Antigravity, Cursor, Claude Desktop)
-Use MCP when your AI coding tool wants to invoke Tiiny **as an MCP tool** (`tiiny_chat`, `tiiny_list_models`, `tiiny_model_control`, `tiiny_health`, `tiiny_stats`), rather than replacing its primary LLM provider:
+Use MCP when your AI coding tool wants to invoke Tiiny **as an MCP tool**, rather than replacing its primary LLM provider:
+- **Any client token:** `tiiny_health`, `tiiny_stats`, `tiiny_list_models`, `tiiny_npu_status`, `tiiny_sys_status`, `tiiny_vault_query`, `job_status`, `job_result`, and `tiiny_webapp_control` with `list` or `running`.
+- **Admin token only:** `route_set`, `tiiny_model_control`, `tiiny_chat`, `tiiny_generate_image`, `tiiny_tts`, `tiiny_model_test`, `agent_run`, `tiiny_webapp_control` with `start` or `stop`, and the `local_*` tools (`local_summarize_file`, `local_summarize_dir`, `local_grep_explain`, `local_log_digest`, `local_extract`, `local_draft`, `local_llm`, `local_agent_task`).
+- **`local_*` file tools:** on the bridge they need `TIINY_MCP_ROOT` set to the directory they may read; over `--mcp-stdio` they read the directory the binary was started in.
 - **Stdio (`--mcp-stdio`):** Run `/path/to/tiiny-bridge --mcp-stdio --mcp-url http://<BRIDGE_HOST>:11435` (or `--device-ip 172.29.41.121` for direct USB).
 - **HTTP (`POST /mcp`):** Point to `http://<BRIDGE_HOST>:11435/mcp` (with `Authorization: Bearer <BRIDGE_AUTH_TOKEN>` if enabled).
 See [go-bridge/mcp-setup.md](../../go-bridge/mcp-setup.md) for copy-pasteable `mcpServers` JSON.
