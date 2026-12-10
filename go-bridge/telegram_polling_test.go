@@ -89,17 +89,20 @@ func runTelegramBot(t *testing.T, bridge *Bridge, fake *tgPollFake) (stop func()
 
 func useTelegramUpdateSlots(t *testing.T, handlers int) {
 	t.Helper()
-	previousUpdates, previousBusy := tgUpdateSlots, tgBusySlots
+	previousUpdates, previousControl, previousBusy := tgUpdateSlots, tgControlSlots, tgBusySlots
 	tgUpdateSlots = make(chan struct{}, handlers)
+	// No separate allowance for control commands, so that handlers counts
+	// every handler of the test; useTelegramControlSlots adds one.
+	tgControlSlots = make(chan struct{})
 	tgBusySlots = make(chan struct{}, tgMaxBusyReplies)
-	t.Cleanup(func() { tgUpdateSlots, tgBusySlots = previousUpdates, previousBusy })
+	t.Cleanup(func() { tgUpdateSlots, tgControlSlots, tgBusySlots = previousUpdates, previousControl, previousBusy })
 }
 
 // waitTelegramHandlersIdle waits until every handler and busy reply of the
 // test has ended, so none of them outlives the doubles the test installed.
 func waitTelegramHandlersIdle(t *testing.T) {
 	t.Helper()
-	for _, slots := range []chan struct{}{tgUpdateSlots, tgBusySlots} {
+	for _, slots := range []chan struct{}{tgUpdateSlots, tgControlSlots, tgBusySlots} {
 		for i := 0; i < cap(slots); i++ {
 			select {
 			case slots <- struct{}{}:
