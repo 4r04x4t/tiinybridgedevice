@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 )
 
@@ -43,13 +44,24 @@ func isFallbackResponse(resp *http.Response) (bool, error) {
 	if resp.StatusCode == 529 {
 		return true, nil
 	}
-	message := strings.ToLower(string(raw))
-	for _, marker := range []string{"out of memory", "out_of_memory", "oom", "unloading", "model unloaded", "not enough memory"} {
-		if strings.Contains(message, marker) {
-			return true, nil
+	return mentionsModelMemoryLoss(strings.ToLower(string(raw))), nil
+}
+
+// fallbackPhrases are unambiguous wherever they appear in an error body.
+var fallbackPhrases = []string{"out of memory", "out_of_memory", "unloading", "model unloaded", "not enough memory"}
+
+// oomWord matches the abbreviation only as a word of its own ("OOM",
+// "oom-killer", "oom_killed"), never inside "room", "zoom" or "bloom".
+var oomWord = regexp.MustCompile(`(^|[^a-z0-9])oom([^a-z0-9]|$)`)
+
+// mentionsModelMemoryLoss expects a lower-cased error body.
+func mentionsModelMemoryLoss(message string) bool {
+	for _, phrase := range fallbackPhrases {
+		if strings.Contains(message, phrase) {
+			return true
 		}
 	}
-	return false, nil
+	return oomWord.MatchString(message)
 }
 
 func (b *Bridge) newProxyAttemptRequest(src *http.Request, targetURL, hostHeader, authKind string, body []byte) (*http.Request, error) {
