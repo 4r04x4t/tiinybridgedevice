@@ -169,15 +169,8 @@ func newOpenAIToolCall(idValue any, name string, arguments any) (map[string]any,
 	}, true
 }
 
-func toolResponseNeedsRepair(raw []byte) bool {
-	var payload map[string]any
-	if json.Unmarshal(raw, &payload) != nil {
-		return false
-	}
-	return toolPayloadNeedsRepair(payload)
-}
-
-// toolPayloadNeedsRepair is toolResponseNeedsRepair on a decoded reply.
+// toolPayloadNeedsRepair reports whether a decoded chat reply needs its tool
+// calls repaired.
 func toolPayloadNeedsRepair(payload map[string]any) bool {
 	choices, _ := payload["choices"].([]any)
 	if len(choices) == 0 {
