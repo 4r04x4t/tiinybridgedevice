@@ -123,3 +123,49 @@ func mcpResultText(t *testing.T, result map[string]any) string {
 	text, _ := item["text"].(string)
 	return text
 }
+
+func TestMCPClientTokenIsLimitedToAllowlistedTools(t *testing.T) {
+	bridge := newRouteTestBridge(t, Config{
+		BridgeToken:  "admin-token",
+		ClientTokens: "codex=client-token",
+	})
+	denied := []struct {
+		name string
+		args map[string]any
+	}{
+		{"local_extract", map[string]any{"path": "/proc/self/environ", "json_schema": "{}"}},
+		{"local_summarize_file", map[string]any{"path": "/etc/passwd"}},
+		{"local_summarize_dir", map[string]any{"path": "/"}},
+		{"local_grep_explain", map[string]any{"path": "/", "pattern": "token"}},
+		{"local_log_digest", map[string]any{"command_output": "x"}},
+		{"local_draft", map[string]any{"spec": "x"}},
+		{"local_llm", map[string]any{"prompt": "x"}},
+		{"tool_that_does_not_exist", map[string]any{}},
+	}
+	for _, tc := range denied {
+		t.Run(tc.name, func(t *testing.T) {
+			text := mcpResultText(t, callMCPTool(t, bridge, "client-token", tc.name, tc.args))
+			if !strings.Contains(text, "permission_error") {
+				t.Fatalf("client token was not denied: %s", text)
+			}
+		})
+	}
+
+	listed := make(map[string]bool)
+	for _, tool := range mcpToolList() {
+		name, _ := tool["name"].(string)
+		listed[name] = true
+	}
+	for name := range mcpClientAllowedTools {
+		if !listed[name] {
+			t.Errorf("allowlisted tool %s is not a listed MCP tool", name)
+		}
+		if mcpToolNeedsAdmin(name, nil) {
+			t.Errorf("allowlisted tool %s still needs admin", name)
+		}
+	}
+	text := mcpResultText(t, callMCPTool(t, bridge, "client-token", "tiiny_stats", map[string]any{}))
+	if strings.Contains(text, "permission_error") {
+		t.Fatalf("read-only tool was denied to a client token: %s", text)
+	}
+}

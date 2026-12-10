@@ -221,6 +221,29 @@ func mcpToolSideEffect(name string, args map[string]any) bool {
 	return action != "list" && action != "running"
 }
 
+// mcpClientAllowedTools are the only tools a non-admin token may call over HTTP
+// (tiiny_webapp_control list/running is handled separately). Everything else,
+// including tools added later and unknown names, needs the admin bridge
+// token: the local_* file tools would otherwise read the bridge host's own
+// filesystem for any client.
+var mcpClientAllowedTools = map[string]bool{
+	"tiiny_health":      true,
+	"tiiny_stats":       true,
+	"tiiny_list_models": true,
+	"tiiny_npu_status":  true,
+	"tiiny_sys_status":  true,
+	"tiiny_vault_query": true,
+	"job_status":        true,
+	"job_result":        true,
+}
+
+func mcpToolNeedsAdmin(name string, args map[string]any) bool {
+	if mcpToolSideEffect(name, args) {
+		return true
+	}
+	return name != "tiiny_webapp_control" && !mcpClientAllowedTools[name]
+}
+
 func (b *Bridge) mcpAdminAuthorized(r *http.Request) bool {
 	if b.cfg.BridgeToken == "" {
 		return false
@@ -230,7 +253,7 @@ func (b *Bridge) mcpAdminAuthorized(r *http.Request) bool {
 }
 
 func mcpPermissionDenied(name string) map[string]any {
-	return mcpTextResult("permission_error: admin bridge token is required for side-effecting MCP tool "+name, true)
+	return mcpTextResult("permission_error: admin bridge token is required for MCP tool "+name, true)
 }
 
 func mcpTextResult(text string, isErr bool) map[string]any {
@@ -389,7 +412,7 @@ func (b *Bridge) handleMCPHTTP(w http.ResponseWriter, r *http.Request) {
 	if req.Method == "tools/call" && !b.mcpAdminAuthorized(r) {
 		name, _ := req.Params["name"].(string)
 		args, _ := req.Params["arguments"].(map[string]any)
-		if mcpToolSideEffect(name, args) {
+		if mcpToolNeedsAdmin(name, args) {
 			writeJSON(w, http.StatusOK, mcpResponse{
 				JSONRPC: "2.0",
 				ID:      req.ID,
