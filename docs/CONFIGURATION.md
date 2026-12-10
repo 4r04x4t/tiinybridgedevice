@@ -38,7 +38,7 @@
 | `--pin-interval` | — | `20` | Watchdog interval in seconds. |
 | `--pin-force-reload` | `TIINY_PIN_FORCE_RELOAD` | `false` | Force `unload_all` then `start` after a failed pinned start. |
 | `--web-tools` | `TIINY_WEB_TOOLS` | `false` | Inject bridge-owned `web_search` and `web_fetch` tools. |
-| `--agent-scheduler` | `TIINY_AGENT_SCHEDULER` | `false` | Run the `schedule:*` and `event:*` triggers of agents. Off by default because every scheduled run takes the single inference slot. The WebUI settings save it (`agent_scheduler`). |
+| `--agent-scheduler` | `TIINY_AGENT_SCHEDULER` | `false` | Run the `schedule:*` and `event:*` triggers of agents. Off by default because every scheduled run takes the single inference slot. `POST /router/settings` with `agent_scheduler` switches it at run time and saves it; the WebUI has no field for it yet. An init script from before this setting does not forward it, so the save answers `persisted: false` until `/etc/init.d/tiiny-bridge` is replaced. |
 | `--schedule-utc-offset` | `TIINY_SCHEDULE_UTC_OFFSET` | `+00:00` | Fixed UTC offset (`+HH:MM` or `-HH:MM`, at most 14 hours) for `schedule:daily:HH:MM` times. The router has no time zone data, so daylight saving time is not followed; change the offset by hand. A bad value stops the bridge at start. |
 | `--max-output-tokens` | — | `0` | Output-token cap; `0` is unlimited. |
 | `--max-context-chars` | — | `0` | Context character budget; `0` disables trimming. |

@@ -40,8 +40,9 @@ func parseScheduleUTCOffset(raw string) (*time.Location, error) {
 	return time.FixedZone("UTC"+s, int(offset/time.Second)), nil
 }
 
-// agentSchedulerEnabled reports --agent-scheduler. The WebUI can switch it at
-// run time, so it is read under the state lock.
+// agentSchedulerEnabled reports --agent-scheduler. POST /router/settings
+// (agent_scheduler) can switch it at run time, so it is read under the state
+// lock.
 func (b *Bridge) agentSchedulerEnabled() bool {
 	b.state.mu.RLock()
 	defer b.state.mu.RUnlock()
