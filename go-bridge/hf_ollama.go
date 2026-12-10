@@ -575,19 +575,23 @@ func writeOpenWebUIResponse(w http.ResponseWriter, resp *http.Response) {
 func (b *Bridge) handleOllamaAPIError(w http.ResponseWriter, r *http.Request, method, path string, body []byte) {
 	resp, err := b.openWebUIRequest(r, method, path, body)
 	if err != nil {
-		status := http.StatusBadGateway
-		message := err.Error()
-		var statusErr *upstreamStatusError
-		if errors.As(err, &statusErr) {
-			status = statusErr.status
-			message = statusErr.message
-		}
-		writeJSON(w, status, map[string]any{"error": map[string]any{
-			"message": message, "type": "server_error", "code": "openwebui_unreachable",
-		}})
+		writeOpenWebUIError(w, err)
 		return
 	}
 	writeOpenWebUIResponse(w, resp)
+}
+
+func writeOpenWebUIError(w http.ResponseWriter, err error) {
+	status := http.StatusBadGateway
+	message := err.Error()
+	var statusErr *upstreamStatusError
+	if errors.As(err, &statusErr) {
+		status = statusErr.status
+		message = statusErr.message
+	}
+	writeJSON(w, status, map[string]any{"error": map[string]any{
+		"message": message, "type": "server_error", "code": "openwebui_unreachable",
+	}})
 }
 
 func normalizeOllamaHFModel(payload ollamaModelRequest) (string, error) {
@@ -741,8 +745,11 @@ func (b *Bridge) handleRouterHFOllamaPull(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
+	skipped := ""
 	if strings.HasPrefix(payload.Model, "hf.co/") && !payload.SkipPreflight {
-		if problem := b.hfPullPreflight(r.Context(), payload.Model); problem != nil {
+		var problem *hfPullProblem
+		skipped, problem = b.runHFPullPreflight(r.Context(), payload.Model)
+		if problem != nil {
 			writeOpenAIError(w, problem.status, "invalid_request_error", problem.code, problem.message)
 			return
 		}
@@ -756,6 +763,10 @@ func (b *Bridge) handleRouterHFOllamaPull(w http.ResponseWriter, r *http.Request
 		payload.Stream = &stream
 	}
 	body, _ := json.Marshal(map[string]any{"model": payload.Model, "stream": *payload.Stream})
+	if skipped != "" {
+		b.forwardPullWithPreflightNote(w, r, body, *payload.Stream, skipped)
+		return
+	}
 	b.handleOllamaAPIError(w, r, http.MethodPost, "/ollama/api/pull", body)
 }
 

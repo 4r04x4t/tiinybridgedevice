@@ -94,8 +94,7 @@ func (b *Bridge) resolveHFRepo(ctx context.Context, repo, hfToken string) (hfRes
 		req.Header.Set("Authorization", "Bearer "+hfToken)
 	}
 	hfHost := req.URL.Hostname()
-	allowPrivate := !strings.EqualFold(hfHost, "huggingface.co")
-	resp, err := newPinnedHostHTTPClient(15*time.Second, hfHost, allowPrivate).Do(req)
+	resp, err := hfHTTPClient(15*time.Second, hfHost).Do(req)
 	if err != nil {
 		return hfResolveResult{}, http.StatusBadGateway, err
 	}
@@ -277,6 +276,10 @@ func hfPullCandidates(res hfResolveResult, tag string) []string {
 func (b *Bridge) hfPullPreflight(ctx context.Context, model string) *hfPullProblem {
 	repo, tag, _ := strings.Cut(strings.TrimPrefix(model, "hf.co/"), ":")
 	res, _, err := b.resolveHFRepo(ctx, repo, "")
+	if isRouterOfflineError(err) {
+		logEvent("warn", "hf_preflight_router_offline", "router cannot reach HuggingFace; pull sent to the Tiiny without a size check", map[string]any{"repo": repo, "error": err.Error()})
+		return &hfPullProblem{code: hfCodeRouterOffline}
+	}
 	if err != nil {
 		return unverifiedHFPull("HuggingFace could not be asked about " + repo + " (" + err.Error() + ")")
 	}
