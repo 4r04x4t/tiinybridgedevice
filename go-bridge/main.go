@@ -225,14 +225,19 @@ func randID(prefix string) string {
 	return prefix + "_" + hex.EncodeToString(b)
 }
 
-func maskSecret(s string) string {
-	if s == "" {
-		return ""
+// startupListenLine is the log line written when the server starts.
+// It says only whether the device key is set: a part of a key in a log is a
+// part of a secret in every log copy and bug report.
+func startupListenLine(cfg Config) string {
+	return fmt.Sprintf("tiiny-bridge (Go) listening on %s -> openai=%s responses_mode=%s tiiny_key=%s bridge_auth=%v repo=%s",
+		cfg.ListenAddr, cfg.OpenAIUpstream, cfg.ResponsesMode, setOrUnset(cfg.TiinyAPIKey), cfg.BridgeToken != "", projectRepoURL)
+}
+
+func setOrUnset(secret string) string {
+	if secret == "" {
+		return "unset"
 	}
-	if len(s) <= 10 {
-		return "***"
-	}
-	return s[:6] + "..." + s[len(s)-4:]
+	return "set"
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -1575,8 +1580,7 @@ func main() {
 	}
 
 	b.goSafe("http-server", func() {
-		log.Printf("tiiny-bridge (Go) listening on %s -> openai=%s responses_mode=%s tiiny_key=%s bridge_auth=%v repo=%s",
-			cfg.ListenAddr, cfg.OpenAIUpstream, cfg.ResponsesMode, maskSecret(cfg.TiinyAPIKey), cfg.BridgeToken != "", projectRepoURL)
+		log.Print(startupListenLine(cfg))
 		var serveErr error
 		if cfg.TLSAuto && (cfg.TLSCert == "" || cfg.TLSKey == "") {
 			cfg.TLSCert, cfg.TLSKey = persistentTLSCertPaths()
