@@ -57,9 +57,11 @@ func isDialError(err error) bool {
 }
 
 // classifyOpenWebUIError wraps a failed OpenWebUI sign-in: a backend that
-// does not answer is unavailable, anything else is a sign-in failure.
+// does not answer (or has no address) is unavailable, anything else is a
+// sign-in failure.
 func classifyOpenWebUIError(err error) error {
-	if isDialError(err) {
+	var statusErr *upstreamStatusError
+	if isDialError(err) || (errors.As(err, &statusErr) && statusErr.status == http.StatusServiceUnavailable) {
 		return &openWebUIUnavailableError{err: err}
 	}
 	return &openWebUIAuthError{err: err}

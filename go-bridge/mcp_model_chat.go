@@ -54,9 +54,16 @@ func mcpChatErrorText(prefix string, err error) string {
 	return prefix + err.Error()
 }
 
-// unifiedModelsText is the body of GET /v1/models, served in-process.
-func (b *Bridge) unifiedModelsText(ctx context.Context) string {
+// unifiedModelsResult is GET /v1/models, served in-process, as a tool
+// result. When the hf.co/ models are missing, a second item says why.
+func (b *Bridge) unifiedModelsResult(ctx context.Context) map[string]any {
 	rec := httptest.NewRecorder()
 	b.handleUnifiedModels(rec, newInternalRequest(http.MethodGet, "/v1/models", nil).WithContext(ctx))
-	return rec.Body.String()
+	result := mcpTextResult(rec.Body.String(), false)
+	if reason := rec.Header().Get(openWebUIListErrorHeader); reason != "" {
+		result["content"] = append(result["content"].([]map[string]any), map[string]any{
+			"type": "text", "text": "hf.co/ models are missing from this list: " + reason,
+		})
+	}
+	return result
 }

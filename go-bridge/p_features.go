@@ -58,37 +58,24 @@ func (b *Bridge) handleUnifiedModels(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if resp, err := b.openWebUIRequest(r, http.MethodGet, "/ollama/api/tags", nil); err == nil {
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
-		_ = resp.Body.Close()
-		if resp.StatusCode < 400 {
-			var ol struct {
-				Models []struct {
-					Name string `json:"name"`
-				} `json:"models"`
-			}
-			if json.Unmarshal(raw, &ol) == nil {
-				for _, m := range ol.Models {
-					if m.Name != "" {
-						merged = append(merged, map[string]any{
-							"id":       m.Name,
-							"object":   "model",
-							"owned_by": "ollama",
-						})
-					}
-				}
-			}
-		}
-	}
+	ollamaModels, owuiErr := b.ollamaListedModels(r)
+	merged = append(merged, ollamaModels...)
 
 	out, _ := json.Marshal(map[string]any{"object": "list", "data": merged})
+	w.Header().Set("Content-Type", "application/json")
+	if owuiErr != nil {
+		// Say why the hf.co/ models are missing, and do not cache the list:
+		// they are back as soon as OpenWebUI answers again.
+		w.Header().Set(openWebUIListErrorHeader, owuiErr.Error())
+		_, _ = w.Write(out)
+		return
+	}
 	modelsCacheMu.Lock()
 	modelsCacheBytes = out
 	modelsCacheUntil = time.Now().Add(10 * time.Second)
 	modelsCacheKey = cacheKey
 	modelsCacheMu.Unlock()
 
-	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(out)
 }
 

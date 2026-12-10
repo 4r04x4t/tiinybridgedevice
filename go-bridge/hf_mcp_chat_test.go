@@ -7,11 +7,22 @@ import (
 	"testing"
 )
 
-// hfToolText returns the text of an MCP tool result and its isError flag.
+// hfToolText joins the text items of an MCP tool result and returns its
+// isError flag.
 func hfToolText(t *testing.T, result map[string]any) (string, bool) {
 	t.Helper()
 	isError, _ := result["isError"].(bool)
-	return mcpResultText(t, result), isError
+	items, _ := result["content"].([]any)
+	if len(items) == 0 {
+		t.Fatalf("MCP result has no content: %#v", result)
+	}
+	parts := make([]string, 0, len(items))
+	for _, item := range items {
+		m, _ := item.(map[string]any)
+		text, _ := m["text"].(string)
+		parts = append(parts, text)
+	}
+	return strings.Join(parts, "\n"), isError
 }
 
 // callMCPToolStdio calls a tool the way a local --mcp-stdio client does.
