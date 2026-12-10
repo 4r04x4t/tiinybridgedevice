@@ -26,7 +26,7 @@ Every coding LLM working in this repository MUST write clean, modular, readable 
 - **DON'T:** Use cryptic 1-letter variable names outside tiny loop indices, or write comments that merely restate the syntax.
 
 ### Agile Incremental Changes
-- **DO:** Deliver small, working, verifiable slices (edit one cohesive concern, run `go build` / `bash -n`, update `CHANGELOG.md`).
+- **DO:** Deliver small, working, verifiable slices (edit one cohesive concern, run `go build` / `bash -n`, update `CHANGELOG.md` for a user-facing change).
 - **DON'T:** Mix unrelated refactors, formatting churn, and feature work into one giant unverified diff.
 
 ---

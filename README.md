@@ -30,6 +30,7 @@ Per-client `local`, `cloud`, and `auto` modes are controlled through `POST /rout
 - **[go-bridge/tailscale-setup.md](go-bridge/tailscale-setup.md)** — Optional Tailscale guide (no port-forwarding required)
 - **[tgcloud-bot/README.md](tgcloud-bot/README.md)** — Optional Telegram Serverless (`tgcloud`) bot & Mini App frontend
 - **[skills/](skills/)** — Reusable agent skills (`agile-clean-code`, `tiiny-bridge-ops`, `tiiny-client-setup`, `tiiny-local-delegate`, `tiiny-token-budget`)
+- **[.claude/skills/](.claude/skills/)** — Claude Code project skills for working on this repository: `tiiny-token-saver`, `verify-gate`, `commit-change`, `integrate-branches`, `go-bridge-tests`, `mips-router-budget`, `webui-change`, `add-setting`, `add-route`, `add-telegram-command`, `add-mcp-tool`
 
 ## Capabilities
 
