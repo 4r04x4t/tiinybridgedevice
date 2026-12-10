@@ -104,3 +104,23 @@ func (b *Bridge) handoffHFResponses(w http.ResponseWriter, r *http.Request, raw 
 	b.handleResponsesViaChat(w, r, time.Now())
 	return true
 }
+
+// ollamaNativeInferencePaths are Ollama's own inference endpoints, reached
+// as /ollama/api/... or, on the ollama.* host, as /api/...
+var ollamaNativeInferencePaths = []string{"/api/chat", "/api/generate"}
+
+// inferenceRoutePath is the upstream path of route for a request to
+// reqPath, or "" when the route does not serve that request. Chat and
+// Responses requests use the route's chat path; Ollama's own API keeps its
+// path under OpenWebUI's /ollama prefix.
+func inferenceRoutePath(route inferencePrefixRoute, reqPath string) string {
+	if strings.Contains(reqPath, "chat/completions") || strings.Contains(reqPath, "/responses") {
+		return route.path
+	}
+	for _, native := range ollamaNativeInferencePaths {
+		if reqPath == native || reqPath == "/ollama"+native {
+			return "/ollama" + native
+		}
+	}
+	return ""
+}

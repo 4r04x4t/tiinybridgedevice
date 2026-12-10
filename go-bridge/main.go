@@ -1126,10 +1126,11 @@ func (b *Bridge) resolveInferenceTarget(model, reqPath string) (targetURL, hostH
 		return len(routes[i].prefix) > len(routes[j].prefix)
 	})
 	for _, route := range routes {
-		if strings.HasPrefix(trimmed, route.prefix) && (strings.Contains(reqPath, "chat/completions") || strings.Contains(reqPath, "/responses")) {
+		path := inferenceRoutePath(route, reqPath)
+		if strings.HasPrefix(trimmed, route.prefix) && path != "" {
 			if base := b.activeDeviceURL(); base != nil {
 				hostPort := net.JoinHostPort(base.Hostname(), b.ollamaPort())
-				return "http://" + hostPort + route.path, hostPort, route.authKind
+				return "http://" + hostPort + path, hostPort, route.authKind
 			}
 		}
 	}

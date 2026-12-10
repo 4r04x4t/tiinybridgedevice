@@ -60,6 +60,8 @@ func (f *fakeHFDevice) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.serveStatus(w, f.startStatus, `{"code":0}`)
 	case "/ollama/v1/chat/completions":
 		f.serveChat(w, r, string(raw))
+	case "/ollama/api/chat", "/ollama/api/generate":
+		f.serveOllamaNative(w, r)
 	case "/v1/chat/completions":
 		// The native model has run out of memory: the fallback chain moves on.
 		w.WriteHeader(http.StatusInternalServerError)
@@ -222,4 +224,15 @@ func (f *fakeHFDevice) pathsAfter(path string) []string {
 		found = found || req.path == path
 	}
 	return out
+}
+
+// serveOllamaNative answers Ollama's own /api/chat and /api/generate.
+func (f *fakeHFDevice) serveOllamaNative(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Authorization") != "Bearer owui-session" {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"detail":"Not authenticated"}`))
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	_, _ = w.Write([]byte(`{"model":"` + hfTestModel + `","message":{"role":"assistant","content":"HFOK"},"response":"HFOK","done":true}` + "\n"))
 }
