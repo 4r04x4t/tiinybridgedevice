@@ -2,7 +2,13 @@
 
 package main
 
-import "os/exec"
+import (
+	"context"
+	"os/exec"
+)
+
+// Without a Unix terminal there is no one to ask: refuse.
+func ttyApprove(context.Context, runnerCommand, string) bool { return false }
 
 // Without process groups only the command itself can be killed.
 func startInProcessGroup(c *exec.Cmd) {}

@@ -148,6 +148,8 @@ func runCLISpecialCommand(baseURL, token, command string, args []string) (int, b
 		return runLocalSessionStart(os.Stdout), true
 	case "local":
 		return runLocalControl(args), true
+	case "runner":
+		return runRunnerCLI(args), true
 	case "hf-upload":
 		fmt.Fprintln(os.Stderr, hfUploadUnavailableMessage)
 		return 1, true

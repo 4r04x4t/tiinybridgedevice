@@ -215,3 +215,20 @@ func processGone(pid string) bool {
 	fields := strings.Fields(string(raw[strings.LastIndexByte(string(raw), ')')+1:]))
 	return len(fields) > 0 && (fields[0] == "Z" || fields[0] == "X")
 }
+
+// The old intent of the PC runner tests, now through the runner's MCP
+// endpoint: a command that is not in the config is refused without
+// starting anything, and a configured one runs.
+func TestPCRunnerRunsOnlyConfiguredCommands(t *testing.T) {
+	s := newTestRunnerServer(t, "bridge")
+	log := useRunnerStubs(t, s.env.stubs)
+	if text, isErr := s.call(t, "cmd_touch_pc_runner_not_allowed", nil); !isErr || !strings.Contains(text, "unknown tool") {
+		t.Fatalf("unconfigured command: text %q isError %v", text, isErr)
+	}
+	if calls := log.calls(); len(calls) != 0 {
+		t.Fatalf("an unconfigured command started %q", calls)
+	}
+	if text, isErr := s.call(t, "cmd_go_test", nil); isErr || text != "go-stub\n\nexit: 0" {
+		t.Fatalf("configured command: text %q isError %v", text, isErr)
+	}
+}
