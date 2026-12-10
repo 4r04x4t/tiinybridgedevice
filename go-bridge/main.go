@@ -997,7 +997,7 @@ func (b *Bridge) prepareInferenceMapWithWriter(w http.ResponseWriter, r *http.Re
 		changed = true
 	}
 	if (b.cfg.MaxOutputTokens > 0 || b.cfg.MaxContextChars > 0) && isGuardrailPath(r.URL.Path) {
-		if b.applyRequestGuardrails(reqMap) {
+		if b.applyRequestGuardrails(r.Context(), reqMap) {
 			changed = true
 		}
 	}

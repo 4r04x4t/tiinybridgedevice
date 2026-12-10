@@ -1,6 +1,9 @@
 package main
 
-import "reflect"
+import (
+	"context"
+	"reflect"
+)
 
 // absentField marks a request field that is not present.
 type absentField struct{}
@@ -8,9 +11,9 @@ type absentField struct{}
 // applyRequestGuardrails runs applyTokenGuardrails and reports whether it
 // changed the request map, so that a request it left alone is forwarded as
 // sent instead of being decoded and encoded again. A trim is counted in /stats.
-func (b *Bridge) applyRequestGuardrails(reqMap map[string]any) bool {
+func (b *Bridge) applyRequestGuardrails(ctx context.Context, reqMap map[string]any) bool {
 	before := guardrailFields(reqMap)
-	trimmed := applyTokenGuardrails(reqMap, b.cfg.MaxOutputTokens, b.cfg.MaxContextChars)
+	trimmed := applyTokenGuardrailsContext(ctx, reqMap, b.cfg.MaxOutputTokens, b.cfg.MaxContextChars)
 	if trimmed {
 		b.tokens.RecordTrim()
 		return true

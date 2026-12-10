@@ -146,21 +146,25 @@ func (b *Bridge) prepareProxyPipeline(w http.ResponseWriter, r *http.Request, pi
 			return false
 		}
 	}
-	b.applyProxyInferenceTransforms(w, r, pipeline)
-	return true
+	return b.applyProxyInferenceTransforms(w, r, pipeline)
 }
 
 func (b *Bridge) applyProxyInferenceTransforms(
 	w http.ResponseWriter,
 	r *http.Request,
 	pipeline *proxyPipeline,
-) {
+) bool {
 	request := pipeline.inferenceRequest
 	// The tool instruction is part of the prompt: it goes in before the
 	// context guardrail so that the guardrail counts it.
 	changed := prepareToolCallingProtocol(request)
 	if b.prepareInferenceMapWithWriter(w, r, request) {
 		changed = true
+	}
+	if r.Context().Err() != nil {
+		// The client has gone away (the context trim stopped early for it):
+		// nothing is re-encoded or sent for it.
+		return false
 	}
 	// Smart routing sets the served-by header while resolving the model; it is
 	// set again by markServed, once a model reply is actually being written.
@@ -181,6 +185,7 @@ func (b *Bridge) applyProxyInferenceTransforms(
 			pipeline.targetURL, pipeline.hostHeader, pipeline.authKind = target, host, auth
 		}
 	}
+	return true
 }
 
 func (b *Bridge) runProxyAttempts(

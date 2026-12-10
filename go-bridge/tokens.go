@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -400,6 +401,12 @@ func tokenValueOutsideCap(v any, maxOutputTokens int) bool {
 
 // applyTokenGuardrails caps output tokens and trims oldest non-system turns when maxContextChars > 0.
 func applyTokenGuardrails(reqMap map[string]any, maxOutputTokens, maxContextChars int) bool {
+	return applyTokenGuardrailsContext(context.Background(), reqMap, maxOutputTokens, maxContextChars)
+}
+
+// applyTokenGuardrailsContext is applyTokenGuardrails for a request whose
+// client may go away: the context trim stops early once ctx is done.
+func applyTokenGuardrailsContext(ctx context.Context, reqMap map[string]any, maxOutputTokens, maxContextChars int) bool {
 	changed := false
 	trimmed := false
 
@@ -431,7 +438,7 @@ func applyTokenGuardrails(reqMap map[string]any, maxOutputTokens, maxContextChar
 		}
 	}
 
-	if maxContextChars > 0 && trimContextMessages(reqMap, maxContextChars) {
+	if maxContextChars > 0 && trimContextMessagesContext(ctx, reqMap, maxContextChars) {
 		trimmed = true
 		changed = true
 	}
@@ -445,17 +452,19 @@ func applyTokenGuardrails(reqMap map[string]any, maxOutputTokens, maxContextChar
 // is dropped: measuring all remaining messages again on every step was
 // quadratic and held the single NPU slot for minutes on the router.
 func trimContextMessages(reqMap map[string]any, maxContextChars int) bool {
+	return trimContextMessagesContext(context.Background(), reqMap, maxContextChars)
+}
+
+// trimContextMessagesContext is trimContextMessages that leaves the messages
+// as they are once ctx is done: measuring a long history costs one marshal per
+// message, which is wasted on a client that has gone away.
+func trimContextMessagesContext(ctx context.Context, reqMap map[string]any, maxContextChars int) bool {
 	msgs, ok := reqMap["messages"].([]any)
 	if !ok || len(msgs) <= 2 {
 		return false
 	}
-	sizes := make([]int, len(msgs))
-	total := 0
-	for i, m := range msgs {
-		sizes[i] = messageChars(m)
-		total += sizes[i]
-	}
-	if total <= maxContextChars {
+	sizes, total, ok := messageSizes(ctx, msgs)
+	if !ok || total <= maxContextChars {
 		return false
 	}
 	start := leadingInstructionCount(msgs)
@@ -471,6 +480,25 @@ func trimContextMessages(reqMap map[string]any, maxContextChars int) bool {
 	kept = append(kept, msgs[:start]...)
 	reqMap["messages"] = append(kept, msgs[first:]...)
 	return true
+}
+
+// trimCancelCheckEvery is how many messages are measured between two checks
+// of the request context.
+const trimCancelCheckEvery = 64
+
+// messageSizes measures each message and their total. It returns false as
+// soon as ctx is done.
+func messageSizes(ctx context.Context, msgs []any) ([]int, int, bool) {
+	sizes := make([]int, len(msgs))
+	total := 0
+	for i, m := range msgs {
+		if i%trimCancelCheckEvery == 0 && ctx.Err() != nil {
+			return nil, 0, false
+		}
+		sizes[i] = messageChars(m)
+		total += sizes[i]
+	}
+	return sizes, total, true
 }
 
 // leadingInstructionCount counts the system and developer messages at the
