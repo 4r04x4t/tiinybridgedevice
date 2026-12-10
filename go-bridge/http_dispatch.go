@@ -54,12 +54,13 @@ func (b *Bridge) handleBridgeMetadataRoute(w http.ResponseWriter, r *http.Reques
 	return true
 }
 
+// isLargeUploadPath lists the only routes exempt from the 4 MiB request body
+// limit. It must stay in step with the routes that really stream their body:
+// everything else is read into memory.
 func isLargeUploadPath(path string) bool {
-	return strings.HasPrefix(path, "/v1/files") ||
-		strings.HasPrefix(path, "/v1/audio/") ||
-		strings.HasPrefix(path, "/manage/vault/") ||
-		strings.HasPrefix(path, "/router/upload-") ||
-		strings.HasPrefix(path, "/router/hf/ollama/upload")
+	return proxyLargeUploadPath(path) ||
+		path == "/router/upload-sysupgrade" ||
+		path == "/router/upload-tplink"
 }
 
 func (b *Bridge) handleBridgePreAuthPolicy(w http.ResponseWriter, r *http.Request) bool {
@@ -107,9 +108,28 @@ func (b *Bridge) handleBridgeAuthentication(w http.ResponseWriter, r *http.Reque
 	return false
 }
 
+// hasKnownCredential reports whether the request carries a valid token that
+// merely lacks permission for this route. Such a request is refused, but it is
+// not a guessing attempt and must not feed the auth-failure limiter: otherwise
+// a WebUI opened with a client token locks the admin out of the same address.
+func (b *Bridge) hasKnownCredential(r *http.Request) bool {
+	if b.isKioskCredential(r) {
+		return true
+	}
+	tok := extractClientBearerOrKey(r)
+	if tok == "" {
+		return false
+	}
+	if _, ok := matchClientTokenInList(b.cfg.ClientTokens, tok); ok {
+		return true
+	}
+	_, ok := matchEphemeralToken(tok)
+	return ok
+}
+
 func (b *Bridge) rejectBridgeAuthentication(w http.ResponseWriter, r *http.Request, remoteIP string, exempt bool) bool {
 	delay := time.Duration(0)
-	if !exempt {
+	if !exempt && !b.hasKnownCredential(r) {
 		recorded, newlyLocked := b.authFailures.Record(remoteIP)
 		delay = recorded
 		if newlyLocked {

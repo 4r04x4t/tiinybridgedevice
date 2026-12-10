@@ -60,6 +60,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added read-only router firewall check [preflight.sh](scripts/preflight.sh) (`G-BLOCK 7`) and removed Python from all scripts (`G-BLOCK 8`).
 
 ### Fixed
+- The auth-failure backoff now ends after its delay instead of blocking the address (including a correct admin token) for the whole 5-minute window, and a valid client, kiosk or ephemeral token refused on an admin route no longer counts as a failed login.
+- Only routes that really stream their body skip the 4 MiB request limit; `/v1/audio/speech` and unrouted upload paths were read into memory without any limit.
 - Anthropic prompt-cache tokens (`cache_creation_input_tokens`, `cache_read_input_tokens`) now count against the daily cloud budget.
 - Streamed OpenAI cloud calls are now counted against the daily cloud budget: the bridge adds `stream_options.include_usage` to streaming chat/completions requests, reads usage from Responses `response.completed` events, and keeps the tail of over-long event lines so their usage is not lost.
 - Streamed cloud responses now count both input and output tokens against the daily cloud budget (Anthropic `message_start` + `message_delta`), and streamed `claude-*` passthrough responses are counted at all; that path also refuses redirects away from the configured cloud origin.

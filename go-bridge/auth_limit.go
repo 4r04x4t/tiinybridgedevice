@@ -87,7 +87,9 @@ func (l *AuthFailureLimiter) RetryAfter(ip string) time.Duration {
 		return 0
 	}
 	if state.failures >= authFailureLimit {
-		return exponentialBackoff(state.failures)
+		if wait := state.lastAt.Add(exponentialBackoff(state.failures)).Sub(now); wait > 0 {
+			return wait
+		}
 	}
 	return 0
 }
