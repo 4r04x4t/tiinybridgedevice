@@ -1828,6 +1828,7 @@ func (b *Bridge) handleRouterTime(w http.ResponseWriter, r *http.Request) {
 	if time.Now().Year() < 2025 {
 		if err := systemCommand("date", "-s", fmt.Sprintf("@%d", req.Unix)).Run(); err == nil {
 			synced = true
+			b.noteClockSynced(r.Context())
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"synced": synced, "utc": time.Now().UTC().Format(time.RFC3339)})

@@ -19,6 +19,10 @@ const componentRepairLimit = 3
 // (about an eighth) leaves room for a request burst before the OOM killer.
 const memoryLowWaterKB = 3072
 
+// healthClock is the registry's clock; a variable so tests can make it jump
+// the way a clock sync does.
+var healthClock = time.Now
+
 type componentHealth struct {
 	Name          string `json:"name"`
 	Healthy       bool   `json:"healthy"`
@@ -124,7 +128,7 @@ func (h *HealthRegistry) definitions() []componentDefinition {
 		{
 			name: "clock",
 			probe: func(context.Context) (bool, string, error) {
-				return isClockSane(), time.Now().UTC().Format(time.RFC3339), nil
+				return isClockSane(), healthClock().UTC().Format(time.RFC3339), nil
 			},
 			repair: func(ctx context.Context) error {
 				h.bridge.syncClockFromDevice(ctx)
@@ -201,7 +205,7 @@ func (h *HealthRegistry) start(ctx context.Context) {
 }
 
 func (h *HealthRegistry) checkComponent(ctx context.Context, component componentDefinition) {
-	now := time.Now()
+	now := healthClock()
 	ok, detail, err := component.probe(ctx)
 	state := h.state(component.name)
 	h.mu.Lock()
@@ -244,7 +248,8 @@ func (h *HealthRegistry) tryRepair(ctx context.Context, component componentDefin
 	}
 	repairErr := component.repair(ctx)
 	h.mu.Lock()
-	state.LastRepair = now.UTC().Format(time.RFC3339)
+	// Read the clock again: the repair may have synced it (the clock component).
+	state.LastRepair = healthClock().UTC().Format(time.RFC3339)
 	if repairErr != nil {
 		state.LastResult = repairErr.Error()
 		recordAudit(nil, "component_repair", "failed", component.name+": "+repairErr.Error())
@@ -253,9 +258,18 @@ func (h *HealthRegistry) tryRepair(ctx context.Context, component componentDefin
 		recordAudit(nil, "component_repair", "ok", component.name)
 	}
 	h.mu.Unlock()
-	healthy, _, probeErr := component.probe(ctx)
+	h.reprobe(ctx, component, state)
+}
+
+// reprobe records a fresh probe result and check time without opening or
+// closing an incident: the next scheduled check does that.
+func (h *HealthRegistry) reprobe(ctx context.Context, component componentDefinition, state *componentHealth) {
+	healthy, detail, probeErr := component.probe(ctx)
+	checked := healthClock()
 	h.mu.Lock()
 	state.Healthy = healthy && probeErr == nil
+	state.Detail = detail
+	state.LastChecked = checked.UTC().Format(time.RFC3339)
 	h.mu.Unlock()
 }
 
@@ -321,4 +335,18 @@ func (b *Bridge) alertComponentIncident(name, detail string) {
 
 func (b *Bridge) alertComponentRecovered(name, detail string) {
 	b.sendBridgeAlert("health-"+name+"-recovered", trCtx(context.Background(), "telegram.alert.component_recovered", "name", name, "detail", detail))
+}
+
+// noteClockSynced records the synced time on the clock component at once,
+// after a sync that happened outside the registry (boot, POST /router/time).
+func (b *Bridge) noteClockSynced(ctx context.Context) {
+	if b.healthRegistry == nil {
+		return
+	}
+	for _, component := range b.healthRegistry.definitions() {
+		if component.name == "clock" {
+			b.healthRegistry.reprobe(ctx, component, b.healthRegistry.state(component.name))
+			return
+		}
+	}
 }
