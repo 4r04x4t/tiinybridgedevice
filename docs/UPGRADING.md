@@ -45,6 +45,12 @@ The bridge no longer switches to a device just because a host answered the LAN d
 - **Admin commands:** they are accepted only in the admin's private chat with the bot, not in groups. Set `TELEGRAM_ADMIN_USERS` (or the "Admin User IDs" field in the WebUI) to limit admin commands to named users; without it every allowed user remains an admin.
 - **Confirmations:** `/hf_del` now asks for confirmation, and a Confirm button only works for the user who requested the action.
 
+## WebUI
+
+- **Kiosk view (`?kiosk=1`):** it no longer uses a bridge token saved in the normal view. Type the kiosk token (`BRIDGE_KIOSK_TOKEN`) into the kiosk view itself; it is kept only for that browser tab, so it must be entered again after the tab is closed. The page sends only GET and HEAD requests there.
+- **Confirmations:** Vault and fallback model delete, Unload All, Clear Logs, router Wi-Fi off and the "Save & Restart" buttons ask before they act.
+- **Content-Security-Policy:** inline scripts and inline event handlers are blocked. A browser extension or a custom snippet that injected inline code into the page will stop working.
+
 ## Credentials sent upstream
 
 Once the bridge has any bridge, client or kiosk token configured, a caller's own `Authorization` / `x-api-key` is never forwarded to the device. If the bridge has no device token or password yet, upstream requests then carry no credential.

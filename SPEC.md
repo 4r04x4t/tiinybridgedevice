@@ -181,7 +181,7 @@ Ideas distilled from community Tiiny tools (`0xStian/tiiny-control-panel`, `thez
 16. **Structured Output (`Q4` / `X-JSON`)** — JSON Schema prompting, Ollama grammar forwarding, recursive validation, one repair retry, and normalized failure for invalid model output.
 17. **Model-Test Comparison Reporting (`M4`)** — sortable best-value leaderboards, JSON/Markdown/CSV export, saved-suite reruns, and regression comparisons with new-failure detection.
 18. **Deterministic Mock Runtime (`X-MOCK`)** — opt-in `tiiny-mock` OpenAI/Anthropic/Ollama responses for offline CI and app tests, including streams, tools, and JSON-schema requests.
-19. **Read-Only Kiosk Mode (`X-KIOSK`)** — `BRIDGE_KIOSK_TOKEN` / `--kiosk-token` grants only explicit GET/HEAD status routes; `?kiosk=1` hides mutating WebUI controls and auto-refreshes telemetry.
+19. **Read-Only Kiosk Mode (`X-KIOSK`)** — `BRIDGE_KIOSK_TOKEN` / `--kiosk-token` grants only explicit GET/HEAD status routes; `?kiosk=1` hides mutating WebUI controls, auto-refreshes telemetry, sends only GET/HEAD requests, and uses only a kiosk token entered in that view (never a stored admin token).
 20. **Telegram Live Status (`L-TG-2`)** — one pinned, change-aware status message per allowed admin chat with model/transport/queue/usage/error fields and inline action buttons.
 21. **Telegram Forward-to-Process (`L-TG-5`)** — bounded forwarded text/media extraction with summarize, translate, task extraction, explain, Vault upload, and reply-draft actions.
 22. **Serverless Telegram Reliability (`SV3`)** — Telegram update dedupe, durable pending requests, bounded task retries, offline/final-failure notices, and detached bridge-to-Telegram delivery.

@@ -48,6 +48,8 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - `X-Tiiny-Served-By` always uses `local:<model>` or `cloud:<provider>`.
 
 ### Security
+- The WebUI Content-Security-Policy no longer allows inline scripts or event handlers; the page's own scripts are allowed by hash, and `object-src` and `base-uri` are closed.
+- WebUI: the kiosk view no longer uses a stored admin token; enter the kiosk token in the kiosk view (kept for the browser tab only), and the page refuses anything but GET/HEAD there.
 - A request with WebSocket upgrade headers no longer bypasses the proxy pipeline: only GET upgrades are tunnelled, to the rewritten upstream path, and the caller's bridge credentials are never forwarded to the device.
 - The TiinyOS UDP discovery relay handles at most 8 packets at a time and drops the rest.
 - Telegram: destructive commands are matched in canonical form before they run, so extra spaces no longer skip the confirmation (`/router_wifi  off`, `/power   off`); deleting a model (`/hf_del`) now asks for confirmation too; and a confirmation can only be pressed by the user who requested the action, not by another member of the same chat.
@@ -84,6 +86,11 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - Added read-only router firewall check [preflight.sh](scripts/preflight.sh) (`G-BLOCK 7`) and removed Python from all scripts (`G-BLOCK 8`).
 
 ### Fixed
+- WebUI: destructive actions (Vault and fallback model delete, Unload All, Clear Logs, router Wi-Fi off, Save & Restart) now ask for confirmation, and confirmations work in browsers without `<dialog>`.
+- WebUI: a failed or unreachable request is shown in the panel instead of leaving it on "Loading..."; overview panels load independently; the kiosk auto-refresh no longer stacks requests and pauses in a hidden tab.
+- WebUI: Telegram, bridge settings and DynDNS forms can no longer overwrite stored settings with blanks when the current values could not be loaded.
+- WebUI: "AC Power ON" sends its request body; the "Read-only kiosk" badge is shown only in kiosk mode; generated speech plays again (`media-src` allows `blob:`).
+- WebUI: every label is tied to its control, every control has an accessible name, and the best leaderboard cells are marked in text.
 - Client disconnects no longer count as upstream failures for the circuit breaker (on the proxy and on the Responses translation path), and a half-open probe that never reports back is released after one minute.
 - A client that disconnects while the proxy waits to retry a 529 is now recorded as a 503 with a disconnect log entry instead of an empty 200.
 - A streamed upload that hits an expired device token is no longer retried with an empty body; the bridge renews the token and answers a retryable 503 asking the client to send the upload again.
