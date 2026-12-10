@@ -181,13 +181,15 @@ func (b *Bridge) runProxyAttempts(
 		if !b.ensureProxyCircuit(w, r, pipeline) {
 			return false
 		}
-		request, err := b.newProxyPipelineRequest(r, pipeline)
+		request, releaseBody, err := b.newProxyPipelineRequest(r, pipeline)
 		if err != nil {
 			b.circuits.Release(pipeline.targetURL)
 			writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
 			return false
 		}
 		pipeline.response, err = b.httpClient.Do(request)
+		// Redirects and transport retries resend the body inside Do only.
+		releaseBody()
 		if err != nil {
 			b.circuits.RecordError(r.Context(), pipeline.targetURL, err)
 			logDisconnect(r, start, "upstream_do", err)
@@ -257,16 +259,17 @@ func (b *Bridge) ensureProxyCircuit(w http.ResponseWriter, r *http.Request, pipe
 	return false
 }
 
-func (b *Bridge) newProxyPipelineRequest(r *http.Request, pipeline *proxyPipeline) (*http.Request, error) {
+func (b *Bridge) newProxyPipelineRequest(r *http.Request, pipeline *proxyPipeline) (*http.Request, func(), error) {
 	var request *http.Request
+	release := func() {}
 	var err error
 	if pipeline.isLargeUpload {
 		request, err = http.NewRequestWithContext(r.Context(), r.Method, pipeline.targetURL, r.Body)
 	} else {
-		request, err = newBufferedUpstreamRequest(r, r.Method, pipeline.targetURL, pipeline.rawRequest)
+		request, release, err = newBufferedUpstreamRequest(r, r.Method, pipeline.targetURL, pipeline.rawRequest)
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	request.Host = pipeline.hostHeader
 	if pipeline.isLargeUpload && r.ContentLength > 0 {
@@ -274,7 +277,7 @@ func (b *Bridge) newProxyPipelineRequest(r *http.Request, pipeline *proxyPipelin
 	}
 	applyProxyRequestHeaders(request, r)
 	b.applyTargetAuth(request, r, pipeline.authKind)
-	return request, nil
+	return request, release, nil
 }
 
 func applyProxyRequestHeaders(target, source *http.Request) {

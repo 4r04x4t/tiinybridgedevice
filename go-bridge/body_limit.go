@@ -92,58 +92,97 @@ func (pipeline *proxyPipeline) releaseRequest() {
 
 var errRequestBodyReleased = errors.New("request body was already sent and released")
 
-// releasingBuffer holds a buffered upstream request body until one copy of it
-// has been read to the end. The transport keeps the *http.Request (and so its
-// Body and GetBody) reachable until the reply has been read; without this the
-// whole request would stay in memory for that long.
+// releasingBuffer holds a buffered upstream request body for as long as
+// http.Client.Do may still send it: a 307 or 308 redirect and a retry on a
+// reused connection read it again through GetBody. The transport keeps the
+// *http.Request (and so its Body and GetBody) reachable until the reply has
+// been read, so the caller releases the buffer once Do has returned; a copy
+// the transport is still writing keeps it until that copy ends.
 type releasingBuffer struct {
-	mu   sync.Mutex
-	data []byte
+	mu       sync.Mutex
+	data     []byte
+	open     int
+	released bool
 }
 
-// releasingBody is one read of a releasingBuffer.
+// releasingBody is one copy of a releasingBuffer being sent.
 type releasingBody struct {
 	shared *releasingBuffer
 	off    int
-	done   bool
+	eof    bool
+	closed bool
 }
 
-func newReleasingBody(data []byte) *releasingBody {
-	return &releasingBody{shared: &releasingBuffer{data: data}}
+// openLocked starts a new copy, or returns nil when the buffer is gone.
+func (q *releasingBuffer) openLocked() *releasingBody {
+	if q.data == nil {
+		return nil
+	}
+	q.open++
+	return &releasingBody{shared: q}
+}
+
+func (q *releasingBuffer) dropIfIdleLocked() {
+	if q.released && q.open == 0 {
+		q.data = nil
+	}
+}
+
+// release drops the buffer as soon as no copy is being sent any more.
+func (q *releasingBuffer) release() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.released = true
+	q.dropIfIdleLocked()
+}
+
+// finishLocked ends this copy once, at its last byte or at Close.
+func (body *releasingBody) finishLocked() {
+	if body.eof || body.closed {
+		return
+	}
+	body.shared.open--
+	body.shared.dropIfIdleLocked()
 }
 
 func (body *releasingBody) Read(p []byte) (int, error) {
 	body.shared.mu.Lock()
 	defer body.shared.mu.Unlock()
-	if body.done {
+	if body.eof {
 		return 0, io.EOF
 	}
-	data := body.shared.data
-	if data == nil {
+	if body.closed {
 		return 0, errRequestBodyReleased
 	}
+	data := body.shared.data
 	n := copy(p, data[body.off:])
 	body.off += n
 	if body.off < len(data) {
 		return n, nil
 	}
-	body.done = true
-	body.shared.data = nil
+	body.finishLocked()
+	body.eof = true
 	return n, io.EOF
 }
 
-func (body *releasingBody) Close() error { return nil }
+func (body *releasingBody) Close() error {
+	body.shared.mu.Lock()
+	defer body.shared.mu.Unlock()
+	body.finishLocked()
+	body.closed = true
+	return nil
+}
 
-// getBody serves http.Request.GetBody: a fresh read of the same buffer, for a
-// transport retry before anything was sent. After release it fails rather
-// than send a short body.
+// getBody serves http.Request.GetBody: a fresh copy of the same buffer, for a
+// redirect or a transport retry. After release it fails rather than send a
+// short body.
 func (body *releasingBody) getBody() (io.ReadCloser, error) {
 	body.shared.mu.Lock()
 	defer body.shared.mu.Unlock()
-	if body.shared.data == nil {
-		return nil, errRequestBodyReleased
+	if next := body.shared.openLocked(); next != nil {
+		return next, nil
 	}
-	return &releasingBody{shared: body.shared}, nil
+	return nil, errRequestBodyReleased
 }
 
 func (body *releasingBody) buffered() bool {
@@ -152,22 +191,24 @@ func (body *releasingBody) buffered() bool {
 	return body.shared.data != nil
 }
 
-// newBufferedUpstreamRequest builds an upstream request whose buffered body is
-// released once it has been sent.
-func newBufferedUpstreamRequest(r *http.Request, method, target string, data []byte) (*http.Request, error) {
+// newBufferedUpstreamRequest builds an upstream request with a buffered body.
+// The caller runs the returned release once http.Client.Do has returned.
+func newBufferedUpstreamRequest(r *http.Request, method, target string, data []byte) (*http.Request, func(), error) {
 	if len(data) == 0 {
 		var body io.Reader
 		if data != nil {
 			body = http.NoBody
 		}
-		return http.NewRequestWithContext(r.Context(), method, target, body)
+		request, err := http.NewRequestWithContext(r.Context(), method, target, body)
+		return request, func() {}, err
 	}
-	body := newReleasingBody(data)
+	shared := &releasingBuffer{data: data}
+	body := shared.openLocked()
 	request, err := http.NewRequestWithContext(r.Context(), method, target, body)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	request.ContentLength = int64(len(data))
 	request.GetBody = body.getBody
-	return request, nil
+	return request, shared.release, nil
 }

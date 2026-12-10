@@ -246,24 +246,3 @@ func TestReleaseRequestKeepsOnlyWhatARepairNeeds(t *testing.T) {
 		t.Fatal("a tool request must keep its decoded form for a repair call, and drop the raw body")
 	}
 }
-
-func TestReleasingBodyForgetsItsBufferAfterTheLastByte(t *testing.T) {
-	body := newReleasingBody([]byte("hello"))
-	retry, err := body.getBody()
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := io.ReadAll(body)
-	if err != nil || string(raw) != "hello" {
-		t.Fatalf("body = %q, %v", raw, err)
-	}
-	if body.buffered() {
-		t.Fatal("the buffer is still referenced after the whole body was read")
-	}
-	if _, err := body.getBody(); err == nil {
-		t.Fatal("GetBody after release must fail instead of sending an empty body")
-	}
-	if _, err := io.ReadAll(retry); err == nil {
-		t.Fatal("a second copy read after release must fail instead of sending a short body")
-	}
-}
