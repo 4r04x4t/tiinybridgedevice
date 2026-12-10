@@ -91,25 +91,44 @@ func (b *Bridge) beginAdminAudit(w http.ResponseWriter, r *http.Request) (http.R
 	r = r.WithContext(context.WithValue(r.Context(), auditRequestKey{}, state))
 	sw := &auditStatusWriter{ResponseWriter: w}
 	actor := b.auditActor(r)
-	return sw, r, func() { finishAdminAudit(sw, r, state, actor) }
+	return sw, r, func() {
+		// A panicking handler is recorded as failed, then the panic goes on
+		// to recoverHTTPPanic (or, for http.ErrAbortHandler, to the server).
+		if value := recover(); value != nil {
+			finishAdminAudit(r, state, actor, auditPanicResult(value))
+			panic(value)
+		}
+		finishAdminAudit(r, state, actor, auditStatusResult(sw.status))
+	}
 }
 
-func finishAdminAudit(sw *auditStatusWriter, r *http.Request, state *auditRequestState, actor string) {
+// finishAdminAudit adds the one record of the request. result comes from the
+// reply status, or says the handler panicked; a handler's own detail only
+// refines a successful result.
+func finishAdminAudit(r *http.Request, state *auditRequestState, actor, result string) {
 	state.mu.Lock()
 	state.finished = true
-	action, result, reason := state.action, state.result, state.reason
+	action, detail, reason := state.action, state.result, state.reason
 	state.mu.Unlock()
 	rec := AuditRecord{
 		Actor: actor, Label: detectClientName(r), IP: requestRemoteIP(r.RemoteAddr),
-		Action: "admin_change", Method: r.Method, Path: r.URL.Path, Result: auditStatusResult(sw.status),
+		Action: "admin_change", Method: r.Method, Path: r.URL.Path, Result: result,
 	}
 	if action != "" {
 		rec.Action, rec.Reason = action, reason
-		if rec.Result == "ok" && result != "" {
-			rec.Result = result
+		if rec.Result == "ok" && detail != "" {
+			rec.Result = detail
 		}
 	}
 	addAuditRecord(rec)
+}
+
+// auditPanicResult is the result of a request whose handler panicked.
+func auditPanicResult(value any) string {
+	if value == http.ErrAbortHandler {
+		return "error aborted"
+	}
+	return "error panic"
 }
 
 func auditStatusResult(status int) string {
