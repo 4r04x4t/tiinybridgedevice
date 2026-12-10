@@ -309,6 +309,10 @@ func (b *Bridge) dispatchMCP(ctx context.Context, req mcpRequest) *mcpResponse {
 			ID:      req.ID,
 			Result:  map[string]any{"prompts": b.mcpAgentPrompts()},
 		}
+	case "resources/read":
+		return b.mcpReadResource(req)
+	case "prompts/get":
+		return b.mcpGetPrompt(req)
 	case "tools/list":
 		return &mcpResponse{
 			JSONRPC: "2.0",
@@ -462,6 +466,10 @@ func (b *Bridge) handleMCPHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.isNotification() {
 		w.WriteHeader(http.StatusAccepted) // a notification never gets a reply
+		return
+	}
+	if mcpAgentMethods[req.Method] && !b.callerIsAdmin(r) {
+		writeJSON(w, http.StatusOK, mcpMethodDenied(req))
 		return
 	}
 	if req.Method == "tools/call" && !b.callerIsAdmin(r) {

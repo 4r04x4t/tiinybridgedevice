@@ -81,9 +81,9 @@ func (b *Bridge) mcpAgentResources() []map[string]any {
 	var out []map[string]any
 	for _, a := range b.agents.List() {
 		out = append(out, map[string]any{
-			"uri":         "agent://" + a.Name,
+			"uri":         mcpAgentResourceScheme + a.Name,
 			"name":        a.Name,
-			"description": a.Description,
+			"description": truncateForRecord(a.Description, maxMCPDescriptionBytes),
 			"mimeType":    "application/json",
 		})
 	}
@@ -96,8 +96,9 @@ func (b *Bridge) mcpAgentPrompts() []map[string]any {
 	var out []map[string]any
 	for _, a := range b.agents.List() {
 		out = append(out, map[string]any{
-			"name":        "agent_" + a.Name,
-			"description": a.Description,
+			"name":        mcpAgentPromptPrefix + a.Name,
+			"description": truncateForRecord(a.Description, maxMCPDescriptionBytes),
+			"arguments":   mcpAgentPromptArguments(),
 		})
 	}
 	return out
