@@ -230,3 +230,20 @@ func TestWebUIACPowerOnSendsItsBody(t *testing.T) {
 		t.Error("AC Power ON does not pass {ac_power:true, enabled:true}")
 	}
 }
+
+// Finding 6: the hidden attribute must win over component display rules, so
+// the kiosk badge only shows in kiosk mode.
+func TestWebUIHiddenAttributeHidesTheKioskBadge(t *testing.T) {
+	page := servedWebUI(t)
+	style := page[strings.Index(page, "<style>"):strings.Index(page, "</style>")]
+	if !strings.Contains(style, "[hidden] { display:none !important; }") {
+		t.Error("the stylesheet lets a display rule override the hidden attribute")
+	}
+	badge := regexp.MustCompile(`<span id="kioskBadge"[^>]*>`).FindString(page)
+	if !strings.Contains(badge, " hidden") {
+		t.Errorf("the kiosk badge is not hidden by default: %s", badge)
+	}
+	if !strings.Contains(page, "if (kioskMode) document.getElementById('kioskBadge').hidden = false;") {
+		t.Error("the kiosk badge is not revealed in kiosk mode only")
+	}
+}

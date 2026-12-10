@@ -13,6 +13,7 @@
     :root { color-scheme:dark; --bg:#0f172a; --card:#1e293b; --muted:#94a3b8; --text:#f1f5f9; --accent:#38bdf8; --accent-gradient:#38bdf8; --on-accent:#082f49; --ok:#22c55e; --warn:#f59e0b; --err:#ef4444; --border:#334155; }
     [data-theme="pastel-night"] { --bg:#000000; --card:#0d0d10; --border:#24242b; --text:#f5f5f7; --muted:#a1a1aa; --baby-blue:#89cff0; --pastel-pink:#f8c8dc; --accent:#b9c8ee; --accent-gradient:linear-gradient(135deg, var(--baby-blue), var(--pastel-pink)); --on-accent:#0a0a0c; --ok:#86efac; --warn:#fcd34d; --err:#fca5a5; }
     * { box-sizing:border-box; }
+    [hidden] { display:none !important; }
     body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); line-height:1.45; }
     header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; padding:14px 20px; border-bottom:1px solid var(--border); background:var(--card); }
     [data-theme="pastel-night"] header { border-top:2px solid transparent; border-image:var(--accent-gradient) 1; }
