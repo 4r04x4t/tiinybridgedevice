@@ -164,3 +164,16 @@ func TestStreamedRunCarriesTheNoticeWithoutHidingAFailure(t *testing.T) {
 		t.Fatalf("a failed streamed run = %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestAnthropicFormatRunCarriesTheUnavailableTools(t *testing.T) {
+	bridge, _ := newScriptedAgentBridge(t, Config{}) // open mode: the helper sends no token
+	bridge.agents.Upsert(AgentDefinition{Name: "localweb", Model: "m", Egress: "local", Tools: []string{"web_search"}})
+	rec := postAnthropicAgentChat(bridge, `{"model":"tiiny-agent:localweb","messages":[{"role":"user","content":"hi"}]}`)
+	var reply unavailableReply
+	if err := json.Unmarshal(rec.Body.Bytes(), &reply); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("anthropic agent chat = %d %s", rec.Code, rec.Body.String())
+	}
+	if unavailableReason(reply.ToolsUnavailable, "web_search") == "" {
+		t.Fatalf("the Anthropic-format reply has no tools_unavailable entry: %s", rec.Body.String())
+	}
+}

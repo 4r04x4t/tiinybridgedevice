@@ -1330,7 +1330,7 @@ func (b *Bridge) handleAnthropicAgentChat(w http.ResponseWriter, r *http.Request
 	if trace.Status == "incomplete" {
 		stopReason = "max_tokens"
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	writeJSON(w, http.StatusOK, addToolsUnavailable(map[string]any{
 		"id":          trace.ID,
 		"type":        "message",
 		"role":        "assistant",
@@ -1338,7 +1338,7 @@ func (b *Bridge) handleAnthropicAgentChat(w http.ResponseWriter, r *http.Request
 		"content":     []map[string]any{{"type": "text", "text": trace.Result}},
 		"stop_reason": stopReason,
 		"usage":       map[string]any{"input_tokens": 1, "output_tokens": trace.TotalTokens},
-	})
+	}, trace))
 }
 
 // anthropicAgentChatBody turns an Anthropic request into the chat form the
