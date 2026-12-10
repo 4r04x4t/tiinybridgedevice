@@ -77,13 +77,19 @@ The runner writes one line per call to its stderr: the time, the command id, who
 
 External MCP servers must be enabled on the bridge first: `TIINY_EXT_MCP=lan` (or `all`); the default `off` keeps them away. The bridge also needs `BRIDGE_AUTH_TOKEN`; without it the bridge refuses to start with external MCP on. See [CONFIGURATION.md](CONFIGURATION.md).
 
-Then, as an admin:
+Then, as an admin, from the PC (the bridge at `192.168.1.1:11435` in this example, the runner at `192.168.1.50:9895` as in the config above). `BRIDGE_AUTH_TOKEN` is the bridge's admin token; the `--token-file` after the command name is the runner's token, which is never taken from the command line:
 
 ```sh
-tiiny-bridge cli ext-mcp-add pc http://192.168.1.50:9895/mcp --network lan --token-file ~/.config/tiiny-bridge/runner.token
+BRIDGE_AUTH_TOKEN=... tiiny-bridge --cli --url http://192.168.1.1:11435 \
+  ext-mcp-add pc http://192.168.1.50:9895/mcp --network lan --timeout 360 \
+  --pin cmd_git_status:noapprove,cmd_go_test \
+  --token-file ~/.config/tiiny-bridge/runner.token
 ```
 
-The reply lists every offered tool with its definition hash. Pin the tools you want, for example `cmd_git_status` with no job approval (noapprove) and `cmd_go_test` with approval. They then show up for admin callers as `ext_pc__cmd_git_status` and `ext_pc__cmd_go_test`.
+- `--timeout 360` is the bridge's limit for one call, in seconds (5 to 660, default 30). Give it the longest command's `timeout_sec` (300 for `go test` above) plus 60 s for the approval on the runner's terminal.
+- `--pin` pins the tools in the same step, with the hash the bridge has just fetched. `cmd_git_status:noapprove` lets an agent's durable job run it without an admin approval; keep `:noapprove` for read-only commands. `cmd_go_test` runs repository code, so it waits for an approved job. `--pin-all` pins every offered tool instead.
+
+The reply lists every offered tool with its definition hash. The pinned tools then show up for admin callers as `ext_pc__cmd_git_status` and `ext_pc__cmd_go_test`. To pin later, use `ext-mcp-pin pc cmd_git_status:<sha256>:noapprove`.
 
 The bridge connects to exactly the registered `IP:port`, without a proxy and without following redirects.
 

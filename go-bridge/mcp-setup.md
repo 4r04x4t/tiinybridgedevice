@@ -79,11 +79,11 @@ The bridge can re-export tools of other MCP servers (Streamable HTTP only) as `e
 
    ```sh
    BRIDGE_AUTH_TOKEN=... tiiny-bridge --cli --url http://<bridge-host>:11435 \
-     ext-mcp-add pc http://192.168.1.50:8765/mcp --network lan --token-file ~/.config/tiiny/pc-runner.token
+     ext-mcp-add pc http://192.168.1.50:9895/mcp --network lan --timeout 360 --token-file ~/.config/tiiny-bridge/runner.token
    ```
 
    The reply lists every offered tool with its `sha256` (and `runner_safe` when the server marks it read-only). Nothing is pinned yet.
-3. Pin the tools you want, in the same step with `--pin-all` or `--pin cmd_git_status,cmd_go_test:noapprove`, or later with `ext-mcp-pin pc cmd_git_status:<sha256>`. `:noapprove` lets an agent's durable job use the tool without an admin approval; it changes nothing else.
+3. Pin the tools you want, in the same step with `--pin-all` or `--pin cmd_git_status:noapprove,cmd_go_test`, or later with `ext-mcp-pin pc cmd_git_status:<sha256>:noapprove`. `--timeout` is the limit for one call in seconds (5 to 660, default 30); for the PC runner give it the longest command plus 60 s for its terminal approval. `:noapprove` lets an agent's durable job use the tool without an admin approval; it changes nothing else.
 4. `ext-mcp-list` shows the servers and their state, `ext-mcp-refresh pc` fetches the offered tools again (a tool whose definition changed stays unusable until you pin it again), `ext-mcp-rm pc` removes the server and its token. The same actions are `GET`, `POST` and `DELETE` on `/router/ext-mcp`.
 
 Claude Code and other MCP clients then see the pinned tools through the bridge, for example with `tiiny-bridge --mcp-stdio --mcp-url http://<bridge-host>:11435` and the admin token in `BRIDGE_AUTH_TOKEN`. Only an admin caller sees or calls `ext_` tools; client and ephemeral tokens get `permission_error`. Every `ext_` tool is marked `destructiveHint: true`, so a client that asks before such tools asks every time. The `tools/list` count above does not include them.

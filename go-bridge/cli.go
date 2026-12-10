@@ -316,7 +316,9 @@ Commands:
   use <local|cloud|auto> --tools <name[,name...]> [--for 2h]
   local on [--for 2h] | local off | local-install | local-status | local-hook
   claude-tiiny [claude args...]
-  power [on|off] | apps | webapp-start <name> | webapp-stop <name>`)
+  power [on|off] | apps | webapp-start <name> | webapp-stop <name>
+  ext-mcp-list | ext-mcp-add <name> <url> --network lan|public [--timeout N] [--pin-all | --pin tool[:noapprove],...] [--token-file f | --token-stdin] | ext-mcp-refresh <name> | ext-mcp-pin <name> tool:sha256[:noapprove]... | ext-mcp-rm <name>
+  runner --config <file> [--listen ip:port] [--allow-from ips] [--token-file f] [--approve tty|deny|bridge]   (PC only)`)
 }
 
 func parseCLIUseArgs(args []string) (mode string, clients []string, duration string, err error) {
