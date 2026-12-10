@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -47,22 +48,60 @@ func prepareStructuredOutput(reqMap map[string]any, requestPath string) bool {
 	return true
 }
 
+// validateStructuredResponse checks an upstream reply against the requested
+// JSON schema. It returns nil for replies it must not or cannot judge: a tool
+// call is not the final answer, and a schema outside the supported subset
+// must never cost a repair inference and a 422 for a correct answer.
 func validateStructuredResponse(raw []byte, schema map[string]any) error {
-	value, err := extractStructuredValue(raw)
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return fmt.Errorf("invalid response JSON: %w", err)
+	}
+	if replyCarriesToolCalls(payload) {
+		return nil
+	}
+	value, err := extractStructuredValue(payload)
 	if err != nil {
 		return err
 	}
-	return validateJSONSchema(schema, value, "$")
+	validator := &schemaValidator{root: schema}
+	if !validator.supports(schema, 0) {
+		return nil
+	}
+	if err := validator.validate(schema, value, "$", 0); !errors.Is(err, errSchemaNotValidatable) {
+		return err
+	}
+	return nil
 }
 
-func extractStructuredValue(raw []byte) (any, error) {
-	var payload map[string]any
-	if err := json.Unmarshal(raw, &payload); err != nil {
-		return nil, fmt.Errorf("invalid response JSON: %w", err)
+func firstChoiceMessage(payload map[string]any) (map[string]any, bool) {
+	choices, ok := payload["choices"].([]any)
+	if !ok || len(choices) == 0 {
+		return nil, false
 	}
-	if choices, ok := payload["choices"].([]any); ok && len(choices) > 0 {
-		choice, _ := choices[0].(map[string]any)
-		message, _ := choice["message"].(map[string]any)
+	choice, _ := choices[0].(map[string]any)
+	message, _ := choice["message"].(map[string]any)
+	return message, true
+}
+
+// replyCarriesToolCalls recognises a tool call in the OpenAI shape
+// (message.tool_calls) and in the Anthropic shape (a tool_use block).
+func replyCarriesToolCalls(payload map[string]any) bool {
+	if message, ok := firstChoiceMessage(payload); ok {
+		calls, _ := message["tool_calls"].([]any)
+		return len(calls) > 0
+	}
+	blocks, _ := payload["content"].([]any)
+	for _, blockValue := range blocks {
+		if block, _ := blockValue.(map[string]any); block["type"] == "tool_use" {
+			return true
+		}
+	}
+	return false
+}
+
+func extractStructuredValue(payload map[string]any) (any, error) {
+	if message, ok := firstChoiceMessage(payload); ok {
 		return decodeStructuredContent(message["content"])
 	}
 	if content, ok := payload["content"].([]any); ok {
@@ -90,35 +129,136 @@ func decodeStructuredContent(content any) (any, error) {
 	return value, nil
 }
 
-func validateJSONSchema(schema map[string]any, value any, path string) error {
-	if ref, ok := schema["$ref"].(string); ok && ref != "" {
-		return fmt.Errorf("%s uses unsupported schema $ref %q", path, ref)
+// maxSchemaDepth bounds both the schema walk and the validation recursion
+// ($ref hops and value nesting alike), so a reference cycle cannot spin.
+const maxSchemaDepth = 64
+
+// errSchemaNotValidatable marks a schema (or a value nested too deeply) that
+// the validator cannot judge. It is never reported to a client.
+var errSchemaNotValidatable = errors.New("schema is outside the supported subset")
+
+// schemaAnnotationKeywords describe a schema without constraining the value.
+var schemaAnnotationKeywords = map[string]bool{
+	"$schema": true, "$id": true, "$comment": true, "title": true, "description": true,
+	"default": true, "examples": true, "deprecated": true, "readOnly": true,
+	"writeOnly": true, "format": true,
+}
+
+var schemaPointerUnescaper = strings.NewReplacer("~1", "/", "~0", "~")
+
+type schemaValidator struct {
+	root map[string]any
+}
+
+// resolveRef follows a reference into the root schema's own definitions.
+// Anything else (remote documents, anchors, deeper pointers) is unsupported.
+func (v *schemaValidator) resolveRef(ref string) (map[string]any, bool) {
+	if ref == "#" {
+		return v.root, true
 	}
-	if all, ok := schema["allOf"].([]any); ok {
-		for _, candidate := range all {
-			subSchema, ok := candidate.(map[string]any)
-			if !ok {
-				return fmt.Errorf("%s has invalid allOf schema", path)
-			}
-			if err := validateJSONSchema(subSchema, value, path); err != nil {
-				return err
-			}
+	for _, container := range []string{"$defs", "definitions"} {
+		name, isLocal := strings.CutPrefix(ref, "#/"+container+"/")
+		if !isLocal {
+			continue
+		}
+		definitions, _ := v.root[container].(map[string]any)
+		target, ok := definitions[schemaPointerUnescaper.Replace(name)].(map[string]any)
+		return target, ok
+	}
+	return nil, false
+}
+
+// supports reports whether every keyword in the schema tree is one the
+// validator implements (or an annotation it may ignore).
+func (v *schemaValidator) supports(node any, depth int) bool {
+	schema, ok := node.(map[string]any)
+	if !ok || depth > maxSchemaDepth {
+		return false
+	}
+	for key, raw := range schema {
+		if schemaAnnotationKeywords[key] || strings.HasPrefix(key, "x-") {
+			continue
+		}
+		if !v.supportsKeyword(key, raw, depth+1) {
+			return false
 		}
 	}
-	if err := validateSchemaAlternatives(schema, value, path); err != nil {
+	return true
+}
+
+func (v *schemaValidator) supportsKeyword(key string, raw any, depth int) bool {
+	switch key {
+	case "const":
+		return true
+	case "type":
+		return schemaTypeNames(raw) != nil
+	case "enum", "required":
+		_, ok := raw.([]any)
+		return ok
+	case "minItems", "maxItems", "minLength", "maxLength", "minimum", "maximum":
+		_, ok := schemaNumber(map[string]any{key: raw}, key)
+		return ok
+	case "pattern":
+		pattern, ok := raw.(string)
+		_, err := regexp.Compile(pattern)
+		return ok && err == nil
+	case "$ref":
+		ref, _ := raw.(string)
+		_, ok := v.resolveRef(ref)
+		return ok
+	case "additionalProperties":
+		_, isBool := raw.(bool)
+		return isBool || v.supports(raw, depth)
+	case "items":
+		return v.supports(raw, depth)
+	case "properties", "$defs", "definitions":
+		children, ok := raw.(map[string]any)
+		return ok && v.supportsEach(mapValues(children), depth)
+	case "anyOf", "oneOf", "allOf":
+		children, ok := raw.([]any)
+		return ok && v.supportsEach(children, depth)
+	}
+	return false
+}
+
+func (v *schemaValidator) supportsEach(children []any, depth int) bool {
+	for _, child := range children {
+		if !v.supports(child, depth) {
+			return false
+		}
+	}
+	return true
+}
+
+func mapValues(source map[string]any) []any {
+	values := make([]any, 0, len(source))
+	for _, value := range source {
+		values = append(values, value)
+	}
+	return values
+}
+
+func (v *schemaValidator) validate(schema map[string]any, value any, path string, depth int) error {
+	if depth > maxSchemaDepth {
+		return errSchemaNotValidatable
+	}
+	if err := v.validateComposition(schema, value, path, depth+1); err != nil {
 		return err
 	}
 	if enum, ok := schema["enum"].([]any); ok && !containsJSONValue(enum, value) {
 		return fmt.Errorf("%s is not in enum", path)
 	}
-	if kind, ok := schema["type"].(string); ok && !jsonTypeMatches(kind, value) {
-		return fmt.Errorf("%s must be %s", path, kind)
+	if constant, ok := schema["const"]; ok && !containsJSONValue([]any{constant}, value) {
+		return fmt.Errorf("%s does not equal the required constant", path)
+	}
+	if kinds := schemaTypeNames(schema["type"]); len(kinds) > 0 && !jsonTypeMatchesAny(kinds, value) {
+		return fmt.Errorf("%s must be %s", path, strings.Join(kinds, " or "))
 	}
 	switch typed := value.(type) {
 	case map[string]any:
-		return validateJSONObject(schema, typed, path)
+		return v.validateObject(schema, typed, path, depth+1)
 	case []any:
-		return validateJSONArray(schema, typed, path)
+		return v.validateArray(schema, typed, path, depth+1)
 	case string:
 		return validateJSONString(schema, typed, path)
 	case json.Number:
@@ -127,18 +267,33 @@ func validateJSONSchema(schema map[string]any, value any, path string) error {
 	return nil
 }
 
-func validateSchemaAlternatives(schema map[string]any, value any, path string) error {
+// validateComposition applies $ref, allOf, anyOf and oneOf. A candidate that
+// cannot be judged makes the whole result unjudgeable rather than a mismatch.
+func (v *schemaValidator) validateComposition(schema map[string]any, value any, path string, depth int) error {
+	if ref, ok := schema["$ref"].(string); ok {
+		target, found := v.resolveRef(ref)
+		if !found {
+			return errSchemaNotValidatable
+		}
+		if err := v.validate(target, value, path, depth); err != nil {
+			return err
+		}
+	}
+	all, _ := schema["allOf"].([]any)
+	for _, candidate := range all {
+		subSchema, _ := candidate.(map[string]any)
+		if err := v.validate(subSchema, value, path, depth); err != nil {
+			return err
+		}
+	}
 	for _, key := range []string{"anyOf", "oneOf"} {
-		raw, ok := schema[key].([]any)
+		candidates, ok := schema[key].([]any)
 		if !ok {
 			continue
 		}
-		matches := 0
-		for _, candidate := range raw {
-			subSchema, ok := candidate.(map[string]any)
-			if ok && validateJSONSchema(subSchema, value, path) == nil {
-				matches++
-			}
+		matches, err := v.countMatches(candidates, value, path, depth)
+		if err != nil {
+			return err
 		}
 		if matches == 0 || (key == "oneOf" && matches != 1) {
 			return fmt.Errorf("%s does not satisfy %s", path, key)
@@ -147,7 +302,22 @@ func validateSchemaAlternatives(schema map[string]any, value any, path string) e
 	return nil
 }
 
-func validateJSONObject(schema, object map[string]any, path string) error {
+func (v *schemaValidator) countMatches(candidates []any, value any, path string, depth int) (int, error) {
+	matches := 0
+	for _, candidate := range candidates {
+		subSchema, _ := candidate.(map[string]any)
+		err := v.validate(subSchema, value, path, depth)
+		if errors.Is(err, errSchemaNotValidatable) {
+			return 0, err
+		}
+		if err == nil {
+			matches++
+		}
+	}
+	return matches, nil
+}
+
+func (v *schemaValidator) validateObject(schema, object map[string]any, path string, depth int) error {
 	required, _ := schema["required"].([]any)
 	for _, raw := range required {
 		name, _ := raw.(string)
@@ -156,26 +326,26 @@ func validateJSONObject(schema, object map[string]any, path string) error {
 		}
 	}
 	properties, _ := schema["properties"].(map[string]any)
-	additionalAllowed := schema["additionalProperties"] != false
+	extraSchema, _ := schema["additionalProperties"].(map[string]any)
 	for name, value := range object {
-		rawSchema, known := properties[name]
+		subSchema, known := properties[name].(map[string]any)
 		if !known {
-			if !additionalAllowed {
-				return fmt.Errorf("%s has unexpected property %q", path, name)
-			}
+			subSchema = extraSchema
+		}
+		if _, declared := properties[name]; !declared && schema["additionalProperties"] == false {
+			return fmt.Errorf("%s has unexpected property %q", path, name)
+		}
+		if subSchema == nil {
 			continue
 		}
-		subSchema, ok := rawSchema.(map[string]any)
-		if ok {
-			if err := validateJSONSchema(subSchema, value, path+"."+name); err != nil {
-				return err
-			}
+		if err := v.validate(subSchema, value, path+"."+name, depth); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func validateJSONArray(schema map[string]any, values []any, path string) error {
+func (v *schemaValidator) validateArray(schema map[string]any, values []any, path string, depth int) error {
 	if min, ok := schemaNumber(schema, "minItems"); ok && float64(len(values)) < min {
 		return fmt.Errorf("%s has too few items", path)
 	}
@@ -183,11 +353,12 @@ func validateJSONArray(schema map[string]any, values []any, path string) error {
 		return fmt.Errorf("%s has too many items", path)
 	}
 	itemSchema, _ := schema["items"].(map[string]any)
+	if itemSchema == nil {
+		return nil
+	}
 	for index, value := range values {
-		if itemSchema != nil {
-			if err := validateJSONSchema(itemSchema, value, fmt.Sprintf("%s[%d]", path, index)); err != nil {
-				return err
-			}
+		if err := v.validate(itemSchema, value, fmt.Sprintf("%s[%d]", path, index), depth); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -203,7 +374,7 @@ func validateJSONString(schema map[string]any, value, path string) error {
 	if pattern, ok := schema["pattern"].(string); ok {
 		compiled, err := regexp.Compile(pattern)
 		if err != nil {
-			return fmt.Errorf("%s has invalid schema pattern", path)
+			return errSchemaNotValidatable
 		}
 		if !compiled.MatchString(value) {
 			return fmt.Errorf("%s does not match pattern", path)
@@ -236,6 +407,35 @@ func schemaNumber(schema map[string]any, key string) (float64, bool) {
 	default:
 		return 0, false
 	}
+}
+
+// schemaTypeNames returns the declared type names: "type" may be one name or
+// a list of names. It returns nil for any other form.
+func schemaTypeNames(declared any) []string {
+	switch typed := declared.(type) {
+	case string:
+		return []string{typed}
+	case []any:
+		names := make([]string, 0, len(typed))
+		for _, raw := range typed {
+			name, ok := raw.(string)
+			if !ok {
+				return nil
+			}
+			names = append(names, name)
+		}
+		return names
+	}
+	return nil
+}
+
+func jsonTypeMatchesAny(kinds []string, value any) bool {
+	for _, kind := range kinds {
+		if jsonTypeMatches(kind, value) {
+			return true
+		}
+	}
+	return false
 }
 
 func jsonTypeMatches(kind string, value any) bool {
