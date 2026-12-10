@@ -17,12 +17,6 @@ const tiinyAPIHost = "api.tiiny"
 // maxImportErrorBytes bounds how much of a device error reply is read.
 const maxImportErrorBytes = 256 * 1024
 
-func isTiinyImportPath(path string) bool {
-	return path == "/api/v1/models/import/toolkits" ||
-		path == "/api/v1/models/import/inspect" ||
-		strings.HasPrefix(path, "/api/v1/models/import")
-}
-
 func normalizeHFURL(raw string) (string, error) {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
