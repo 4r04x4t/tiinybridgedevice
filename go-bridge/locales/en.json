@@ -141,6 +141,8 @@
   "telegram.unknown_setting": "Unknown setting: {key}",
   "telegram.usage": "Usage: {usage}",
   "telegram.usage_stats_title": "Token usage:",
+  "telegram.usage_week_title": "Last 7 days (UTC):",
+  "telegram.usage_week_line": "{date}: {requests} requests, {local} local tokens, {cloud} cloud tokens",
   "telegram.vault_error": "Vault error (http={code} err={error}): {detail}",
   "telegram.web_prompt": "Question: {query}\n\nFresh web results:\n{results}\n\nAnswer briefly and accurately based on the results above (cite the URL when needed):",
   "telegram.web_search_error": "Web search error: {error}",

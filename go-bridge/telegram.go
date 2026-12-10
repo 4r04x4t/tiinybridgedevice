@@ -292,6 +292,9 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 			snap["requests_total"], snap["prompt_tokens"], snap["completion_tokens"], snap["total_tokens"], snap["trimmed_requests"],
 		))
 
+	case tgIsUsageWeek(text):
+		b.tgSendMessage(ctx, tgClient, chatID, b.tgUsageWeekText(ctx))
+
 	case strings.HasPrefix(text, "/load "):
 		modelID := strings.TrimSpace(strings.TrimPrefix(text, "/load "))
 		b.tgReply(ctx, tgClient, chatID, b.tgLoadModel(ctx, modelID))
