@@ -550,12 +550,19 @@ func (r *extRegistry) Upsert(ctx context.Context, in extServerInput) (extServerV
 	if err != nil {
 		return extServerView{}, err
 	}
+	// The token is checked first and the entry is rolled back when the token
+	// file cannot be written: a server must never be saved without its token.
+	if err := r.store.checkToken(entry.Name, in.Token); err != nil {
+		return extServerView{}, err
+	}
+	previous, existed := r.store.get(entry.Name)
 	if err := r.store.put(entry); err != nil {
 		return extServerView{}, err
 	}
 	tokenChanged, err := r.store.setToken(entry.Name, in.Token)
 	if err != nil {
-		return r.view(entry), err
+		r.store.restore(entry.Name, previous, existed)
+		return extServerView{}, err
 	}
 	if reset || tokenChanged {
 		r.dropRuntime(entry.Name)

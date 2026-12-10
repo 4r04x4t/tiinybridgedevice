@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -17,16 +18,20 @@ import (
 // entries and their tokens are kept in two files, so the registry file never
 // holds a credential.
 const (
-	extMCPStateFile   = "external_mcp.json"
-	extMCPTokensFile  = "external_mcp_tokens.json"
-	maxExtServers     = 8
-	maxExtPins        = 16
-	maxExtEntryBytes  = 4 * 1024
-	maxExtFileBytes   = 16 * 1024
-	maxExtTokensBytes = 2 * 1024
-	maxExtTokenBytes  = 512
-	extTimeoutDefault = 30
-	extTimeoutMin     = 5
+	extMCPStateFile  = "external_mcp.json"
+	extMCPTokensFile = "external_mcp_tokens.json"
+	maxExtServers    = 8
+	maxExtPins       = 16
+	maxExtEntryBytes = 4 * 1024
+	maxExtFileBytes  = 16 * 1024
+	maxExtTokenBytes = 512
+	// maxExtTokensBytes fits a token of the largest size for every server in
+	// its worst JSON form (each byte escaped to two, the name and the
+	// punctuation): 8 x (2 x 512 + 12 + 6) + 2 = 8338 bytes.
+	maxExtTokensBytes  = maxExtServers*(2*maxExtTokenBytes+extTokenEntryExtra) + 2
+	extTokenEntryExtra = 12 + 6
+	extTimeoutDefault  = 30
+	extTimeoutMin      = 5
 	// extTimeoutMax fits the PC runner: its longest command (600 s) plus the
 	// 60 s it waits for an approval on its terminal.
 	extTimeoutMax = 660
@@ -167,6 +172,19 @@ func (s *extStore) put(e extServerEntry) error {
 	})
 }
 
+// restore puts back the entry saved before a failed change, or removes the
+// new one. It is best effort: the change already failed.
+func (s *extStore) restore(name string, previous extServerEntry, existed bool) {
+	if existed {
+		_ = s.put(previous)
+		return
+	}
+	_ = commitAutomationChange(&s.mu, &s.servers, extMCPFile, func(next map[string]extServerEntry) error {
+		delete(next, name)
+		return nil
+	})
+}
+
 // remove deletes a server and its token.
 func (s *extStore) remove(name string) error {
 	err := commitAutomationChange(&s.mu, &s.servers, extMCPFile, func(next map[string]extServerEntry) error {
@@ -193,16 +211,39 @@ func (s *extStore) token(name string) string {
 // it. The token file is written only when the value changes. Errors never
 // contain the token.
 func (s *extStore) setToken(name string, token *string) (bool, error) {
-	if token == nil {
-		return false, nil
-	}
-	if !validExtToken(*token) {
-		return false, extInvalid("token must be at most %d bytes of visible ASCII", maxExtTokenBytes)
-	}
 	s.tokenMu.Lock()
 	defer s.tokenMu.Unlock()
+	next, raw, changed, err := s.nextTokens(name, token)
+	if err != nil || !changed {
+		return false, err
+	}
+	if err := writePrivateStateAtomic(extMCPTokensFile, raw); err != nil {
+		return false, errors.New("the token file could not be saved")
+	}
+	s.tokens = next
+	return true, nil
+}
+
+// checkToken reports whether setToken would accept token, without saving,
+// so a server is never saved when its token cannot be.
+func (s *extStore) checkToken(name string, token *string) error {
+	s.tokenMu.Lock()
+	defer s.tokenMu.Unlock()
+	_, _, _, err := s.nextTokens(name, token)
+	return err
+}
+
+// nextTokens builds the token map with name's new token and its file form.
+// The caller holds tokenMu.
+func (s *extStore) nextTokens(name string, token *string) (map[string]string, []byte, bool, error) {
+	if token == nil {
+		return nil, nil, false, nil
+	}
+	if !validExtToken(*token) {
+		return nil, nil, false, extInvalid("token must be at most %d bytes of visible ASCII", maxExtTokenBytes)
+	}
 	if s.tokens[name] == *token {
-		return false, nil
+		return nil, nil, false, nil
 	}
 	next := make(map[string]string, len(s.tokens)+1)
 	for key, value := range s.tokens {
@@ -213,18 +254,26 @@ func (s *extStore) setToken(name string, token *string) (bool, error) {
 	} else {
 		next[name] = *token
 	}
-	raw, err := json.Marshal(next)
+	raw, err := encodeExtTokens(next)
 	if err != nil {
-		return false, err
+		return nil, nil, false, err
 	}
 	if len(raw) > maxExtTokensBytes {
-		return false, errAutomationStateTooLarge
+		return nil, nil, false, errAutomationStateTooLarge
 	}
-	if err := writePrivateStateAtomic(extMCPTokensFile, raw); err != nil {
-		return false, errors.New("the token file could not be saved")
+	return next, raw, true, nil
+}
+
+// encodeExtTokens writes the token map without HTML escaping, so a token
+// byte takes at most two bytes in the file.
+func encodeExtTokens(tokens map[string]string) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(tokens); err != nil {
+		return nil, err
 	}
-	s.tokens = next
-	return true, nil
+	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
 // loadExtStore restores the registry and the tokens. Every entry is checked

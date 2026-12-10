@@ -19,8 +19,11 @@ import (
 // cliExtMCPStdin is where --token-stdin reads; tests replace it.
 var cliExtMCPStdin io.Reader = os.Stdin
 
-// cliExtMCPMaxToken matches the bridge's 2 KiB token file.
-const cliExtMCPMaxToken = 2 << 10
+// cliExtMCPMaxToken matches the bridge's limit of 512 bytes per server token
+// (maxExtTokenBytes); a few more bytes of surrounding white space are read.
+const cliExtMCPMaxToken = 512
+
+const cliExtMCPTokenSpace = 64
 
 const cliExtMCPAddUsage = "ext-mcp-add <name> <url> --network lan|public [--timeout N] [--pin-all | --pin tool[:noapprove],...] [--token-file f | --token-stdin]"
 
@@ -135,13 +138,13 @@ func readCLIExtMCPToken(opts cliExtMCPAddOptions) (*string, error) {
 	default:
 		return nil, nil
 	}
-	raw, err := io.ReadAll(io.LimitReader(src, cliExtMCPMaxToken+1))
+	raw, err := io.ReadAll(io.LimitReader(src, cliExtMCPMaxToken+cliExtMCPTokenSpace+1))
 	if err != nil {
 		return nil, fmt.Errorf("read token: %w", err)
 	}
 	token := strings.TrimSpace(string(raw))
-	if len(raw) > cliExtMCPMaxToken || token == "" {
-		return nil, errors.New("the token must be 1 byte to 2 KiB")
+	if len(raw) > cliExtMCPMaxToken+cliExtMCPTokenSpace || len(token) > cliExtMCPMaxToken || token == "" {
+		return nil, errors.New("the token must be 1 to 512 bytes")
 	}
 	return &token, nil
 }
