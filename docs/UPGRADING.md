@@ -29,6 +29,17 @@ The bridge refuses to start on a non-loopback listen address without `BRIDGE_AUT
 ### Client tokens are limited in MCP and agents
 Over HTTP, a client or ephemeral token may only call the read-only MCP tools. The `local_*` file tools and every unknown tool need the admin token. An agent started with a client token cannot use admin-only tools, and tools listed in an agent's `approvals` only run inside a durable job that an admin approved.
 
+### Agents follow the caller's route mode
+An agent run started over HTTP (`tiiny-agent:<name>` models, `/a2a/tasks`, MCP `agent_run`, `/router/agents/*`) inherits the strictest network policy of `--offline`, the calling client's route mode and its parent agent. Because every client starts in `local` mode, such runs have no web tools (`web_search`, `web_fetch`, `http_request`) until that client's route is `auto` or `cloud`. Telegram and scheduled jobs are not affected.
+
+- **Do this:** set the route of the client that runs web-using agents to `auto`.
+
+### Local file tools need an explicit root on the bridge
+On the HTTP MCP endpoint and inside agent runs, the `local_*` tools that read files are refused unless `TIINY_MCP_ROOT` names the directory they may read; `/` is never accepted. The stdio MCP server on a PC keeps using its working directory.
+
+### Durable agent jobs
+Job ids are random strings, a non-admin token can read only the jobs it created, a job task longer than 8 KiB is rejected, and at most 20 finished jobs are kept. A job found running or queued on disk after a restart is reported as failed.
+
 ### Device system paths are admin-only on every spelling
 `/manage/auth/sys/...` and `/manage/wifi/sys/...` are treated like `/api/v1/sys/...`, and control-plane paths with empty or dot segments are rejected with `400`.
 
