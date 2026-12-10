@@ -62,6 +62,12 @@ func recordAudit(r *http.Request, action, result, reason string) {
 	addAuditRecord(rec)
 }
 
+// recordAuditAs adds a record for an actor the caller already knows (a
+// Telegram user, an MCP caller, an address that got locked out).
+func recordAuditAs(actor, ip, action, result, reason string) {
+	addAuditRecord(AuditRecord{Actor: actor, IP: ip, Action: action, Result: result, Reason: reason})
+}
+
 func addAuditRecord(rec AuditRecord) {
 	rec = sanitizeAuditRecord(rec)
 	if rec.TS == "" {
@@ -110,10 +116,22 @@ func appendAuditLocked(rec AuditRecord) bool {
 	return true
 }
 
-// auditMergeable reports whether rec repeats prev. Only denials merge: the
-// same refusal of the same address, whatever User-Agent it sends.
+// auditMergeAcrossAddresses are admin actions that anyone can cause from
+// many addresses (an auth lockout needs only wrong tokens). A run of them is
+// one record with a count and the newest address, so they cannot push the
+// other admin records out.
+var auditMergeAcrossAddresses = map[string]bool{"auth_lockout": true}
+
+// auditMergeable reports whether rec repeats prev: the same refusal of the
+// same address, whatever User-Agent it sends, or a run of lockouts.
 func auditMergeable(prev, rec AuditRecord) bool {
-	if rec.Class != auditClassDenial || prev.Action != rec.Action || prev.Result != rec.Result {
+	if prev.Action != rec.Action || prev.Result != rec.Result || prev.Class != rec.Class {
+		return false
+	}
+	if auditMergeAcrossAddresses[rec.Action] {
+		return true
+	}
+	if rec.Class != auditClassDenial {
 		return false
 	}
 	return prev.Actor == rec.Actor && prev.Reason == rec.Reason && prev.IP == rec.IP &&

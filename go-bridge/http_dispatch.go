@@ -150,6 +150,7 @@ func (b *Bridge) rejectBridgeAuthentication(w http.ResponseWriter, r *http.Reque
 		recorded, newlyLocked := b.authFailures.Record(remoteIP)
 		delay = recorded
 		if newlyLocked {
+			recordAuditAs("unverified", remoteIP, "auth_lockout", "locked", "")
 			b.alertAuthLockout(r.Context(), remoteIP)
 		}
 	}

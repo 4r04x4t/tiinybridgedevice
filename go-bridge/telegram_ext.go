@@ -153,6 +153,7 @@ func (b *Bridge) handleTGCallbackQuery(ctx context.Context, tgClient *http.Clien
 	chatID := cq.Message.Chat.ID
 	ctx = b.tgUpdateContext(ctx, cq.From, chatID)
 	data := strings.TrimSpace(cq.Data)
+	b.auditTGButton(ctx, chatID, data)
 	if tgAdminCallbacks[data] && !b.tgAdminAllowed(ctx, chatID) {
 		b.tgAnswerCallbackQuery(ctx, tgClient, cq.ID, "OK")
 		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.admin_only"))
@@ -191,6 +192,7 @@ func (b *Bridge) handleTGCallbackQuery(ctx context.Context, tgClient *http.Clien
 			b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.confirm.expired"))
 			return
 		}
+		auditTGConfirmed(ctx, pend.Command)
 		b.tgExecuteConfirmed(ctx, tgClient, chatID, pend.Command)
 	}
 }

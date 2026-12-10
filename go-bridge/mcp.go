@@ -362,7 +362,9 @@ func (b *Bridge) executeMCPTool(ctx context.Context, name string, args map[strin
 		b.executeMCPAgentRun,
 		b.executeMCPLocalAgentTask,
 	}
-	return handlers[kind](ctx, args)
+	result := handlers[kind](ctx, args)
+	auditMCPTool(name, args, result)
+	return result
 }
 
 func (b *Bridge) executeMCPChat(ctx context.Context, args map[string]any) map[string]any {

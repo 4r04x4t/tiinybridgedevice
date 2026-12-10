@@ -258,6 +258,7 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 	// The command word is normalised once ("/Menu@my_bot" is "/menu"), so the
 	// permission check and every handler below see the same command.
 	text := tgNormalizeCommand(msg.Text)
+	b.auditTGCommand(ctx, chatID, text)
 	if tgIsAdminCommand(text) && !b.tgAdminAllowed(ctx, chatID) {
 		b.tgRefuseAdminCommand(ctx, tgClient, msg)
 		return
