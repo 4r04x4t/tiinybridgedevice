@@ -415,7 +415,8 @@ func (b *Bridge) handleTGAgentCommand(ctx context.Context, argument string) stri
 	if len(parts) < 2 || strings.TrimSpace(parts[1]) == "" {
 		return "Usage: /agent <name> <task>"
 	}
-	trace, _ := b.runAgentLoop(ctx, parts[0], parts[1], "", "", nil)
+	// The bot only answers whitelisted users, who already hold admin commands.
+	trace, _ := b.runAgentLoop(withAgentAdmin(ctx), parts[0], parts[1], "", "", nil)
 	return fmt.Sprintf("[agent:%s | %s | %d tok]\n%s", trace.Agent, trace.Status, trace.TotalTokens, trace.Result)
 }
 

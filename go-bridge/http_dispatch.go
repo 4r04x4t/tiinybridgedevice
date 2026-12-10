@@ -101,6 +101,7 @@ func (b *Bridge) handleBridgeAuthentication(w http.ResponseWriter, r *http.Reque
 		return b.rejectBridgeAuthentication(w, r, remoteIP, exemptThrottle)
 	}
 	b.authFailures.Clear(remoteIP)
+	b.markAgentPrivilege(r)
 	if ok, message := b.checkClientQuota(r); !ok {
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": map[string]any{
 			"message": message,

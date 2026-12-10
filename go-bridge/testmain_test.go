@@ -16,6 +16,7 @@ func TestMain(m *testing.M) {
 	}
 	bridgePrivateStateDir = filepath.Join(dir, "state")
 	openWebUICredDir = filepath.Join(dir, "state")
+	agentJobsDir = filepath.Join(dir, "state", "jobs")
 	initScriptPath = filepath.Join(dir, "init.d", "tiiny-bridge")
 	secretsEnvPath = filepath.Join(dir, "etc", "secrets.env")
 	code := m.Run()

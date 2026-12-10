@@ -421,6 +421,9 @@ func (b *Bridge) executeAgentTool(ctx context.Context, def AgentDefinition, name
 	if !b.agentToolAllowed(def, name) {
 		return wrapToolOutputAsData(name, "error: tool not permitted by agent allowlist or egress policy")
 	}
+	if toolNeedsApproval(def, name) && !agentPrivilegeFrom(ctx).approved {
+		return wrapToolOutputAsData(name, "error: approval_required: this tool only runs inside a durable job that an admin approved")
+	}
 	if name == "web_search" || name == "web_fetch" {
 		return wrapToolOutputAsData(name, executeBridgeWebTool(ctx, name, argsJSON))
 	}
@@ -429,6 +432,9 @@ func (b *Bridge) executeAgentTool(ctx context.Context, def AgentDefinition, name
 	}
 	var args map[string]any
 	_ = json.Unmarshal([]byte(argsJSON), &args)
+	if denial := agentToolDenial(ctx, def, name, args); denial != "" {
+		return wrapToolOutputAsData(name, "error: "+denial)
+	}
 	res := b.executeMCPTool(ctx, name, args)
 	if content, ok := res["content"].([]map[string]any); ok && len(content) > 0 {
 		if txt, _ := content[0]["text"].(string); txt != "" {

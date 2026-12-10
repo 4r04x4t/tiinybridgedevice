@@ -483,7 +483,8 @@ func runMCPStdio(b *Bridge, remoteURL, bridgeToken string) {
 			fmt.Println(string(errResp))
 			continue
 		}
-		resp := b.dispatchMCP(context.Background(), req)
+		// Local stdio: the caller is the user who started the process.
+		resp := b.dispatchMCP(withAgentAdmin(context.Background()), req)
 		if resp != nil {
 			out, _ := json.Marshal(resp)
 			fmt.Println(string(out))

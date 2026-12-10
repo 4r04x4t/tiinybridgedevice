@@ -114,21 +114,23 @@ func (b *Bridge) executeDurableAgentJob(j *AgentJob, approvedPending bool) {
 	j.cancel = cancel
 	j.Status = "running"
 	pendingTool := j.PendingTool
-	pendingArgs := j.PendingArgs
 	j.PendingTool = ""
 	j.PendingArgs = ""
 	j.mu.Unlock()
 	saveAgentJobCheckpoint(j)
 
+	// Jobs are created through the admin-only job route. Tools listed in the
+	// agent's approvals stay blocked until an admin approves the job.
+	ctx = withAgentPrivilege(ctx, agentPrivilege{admin: true, approved: approvedPending})
 	def, ok := b.agents.Get(j.Agent)
 	if !ok {
 		def = AgentDefinition{Name: j.Agent, MaxSteps: defaultAgentSteps, Egress: "local"}
 	}
 	if !approvedPending && len(def.Approvals) > 0 && pendingTool == "" {
-		// Pause before executing approval-gated tool if task mentions it or first approval gate
+		// Pause before the run: the approval covers the gated tools of this job.
 		j.mu.Lock()
 		j.Status = "waiting_approval"
-		j.PendingTool = def.Approvals[0]
+		j.PendingTool = strings.Join(def.Approvals, ", ")
 		j.PendingArgs = j.Task
 		j.Step++
 		j.mu.Unlock()
@@ -136,10 +138,9 @@ func (b *Bridge) executeDurableAgentJob(j *AgentJob, approvedPending bool) {
 		return
 	}
 	if approvedPending && pendingTool != "" {
-		out := b.executeAgentTool(ctx, def, pendingTool, pendingArgs)
 		j.mu.Lock()
 		j.Step++
-		j.Steps = append(j.Steps, AgentStep{Step: j.Step, Kind: "approval", Tool: pendingTool, Output: out})
+		j.Steps = append(j.Steps, AgentStep{Step: j.Step, Kind: "approval", Tool: pendingTool, Output: "approved by admin"})
 		j.mu.Unlock()
 		saveAgentJobCheckpoint(j)
 	}
@@ -208,6 +209,16 @@ func (b *Bridge) handleRouterAgentJobs(w http.ResponseWriter, r *http.Request, r
 	if len(parts) == 2 && r.Method == http.MethodPost {
 		switch parts[1] {
 		case "approve", "resume":
+			j.mu.Lock()
+			waiting := j.Status == "waiting_approval"
+			if waiting {
+				j.Status = "resuming"
+			}
+			j.mu.Unlock()
+			if !waiting {
+				writeOpenAIError(w, http.StatusConflict, "invalid_request_error", "job_not_waiting", "only a job that is waiting for approval can be approved")
+				return
+			}
 			b.goSafe("resume_"+j.ID, func() { b.executeDurableAgentJob(j, true) })
 			writeJSON(w, http.StatusOK, map[string]any{"id": j.ID, "status": "resuming"})
 			return
