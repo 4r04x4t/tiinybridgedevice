@@ -34,8 +34,13 @@ type usageHistory struct {
 	days  [usageDayBuckets]usageCounts
 }
 
-// add counts delta in the hour and the day that hold now.
+// add counts delta in the hour and the day that hold now. Usage while the
+// clock is unset (1970 on a router without a battery clock) is not filed, so
+// it cannot overwrite a saved hour or day.
 func (h *usageHistory) add(now time.Time, delta usageCounts) {
+	if !statsClockSet(now) {
+		return
+	}
 	unix := now.Unix()
 	addToUsageRing(h.hours[:], unix, usageHourSeconds, delta)
 	addToUsageRing(h.days[:], unix, usageDaySeconds, delta)

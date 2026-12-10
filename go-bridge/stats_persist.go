@@ -247,11 +247,17 @@ func (s *TokenStats) persistOnHourRollover(now time.Time) {
 	s.saveLocked(now, "hourly")
 }
 
+// statsClockSet reports whether the clock has been set. A router without a
+// battery clock starts in 1970 until NTP sets the time; until then the day
+// counters keep their day and nothing is filed under a 1970 day or hour.
+func statsClockSet(now time.Time) bool {
+	return now.Year() >= 2025
+}
+
 // saveLocked writes the file. s.persist.mu must be held. Before the clock is
-// set (a router without a battery clock starts in 1970) nothing is saved, as
-// the day counters would be filed under the wrong day.
+// set nothing is saved, as the day counters would be filed under the wrong day.
 func (s *TokenStats) saveLocked(now time.Time, reason string) {
-	if now.Year() < 2025 {
+	if !statsClockSet(now) {
 		return
 	}
 	raw, err := s.encodePersisted(now)

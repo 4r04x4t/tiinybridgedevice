@@ -267,7 +267,7 @@ func (s *TokenStats) clock() time.Time {
 
 func (s *TokenStats) resetCloudDayLocked(now time.Time) {
 	day := now.UTC().Format("2006-01-02")
-	if s.cloudDay == day {
+	if s.cloudDay == day || !statsClockSet(now) {
 		return
 	}
 	s.cloudDay = day
@@ -297,7 +297,7 @@ func (s *TokenStats) cloudBudgetThresholds(limit int64) []int {
 	now := s.clock()
 	s.resetCloudDayLocked(now)
 	day := now.UTC().Format("2006-01-02")
-	if s.cloudAlertDay != day {
+	if s.cloudAlertDay != day && statsClockSet(now) {
 		s.cloudAlertDay = day
 		s.cloudAlert80 = false
 		s.cloudAlert100 = false
