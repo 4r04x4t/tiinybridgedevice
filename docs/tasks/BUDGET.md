@@ -28,6 +28,7 @@ Measured on 2026-12-10 on the development host for the TL-WR1043ND v1 (MIPS 32-b
 |---|---:|
 | Stripped MIPS soft-float binary, code of 2026-12-10 | 9,633,975 bytes (9.19 MiB) |
 | Stripped MIPS soft-float binary, base `fd018f7` plus the router-readiness fixes of this batch | 9,699,511 bytes (9.25 MiB) |
+| Stripped MIPS soft-float binary, main at `6e5ba46` (with the external MCP gateway and the `hf.co/` route fixes; the PC runner is not in this build) | about 10.35 MB |
 | Same binary in an XZ SquashFS (code of 2026-12-10) | 2,398,646 bytes (2.29 MiB) |
 | Binary running on the router (build of 2026-12-08/09), stripped / in SquashFS | 7,798,967 / 1,970,818 bytes |
 | `-gcflags=-l` (no inlining in the main package only), stripped / in SquashFS | 9,240,759 / 2,311,458 bytes (−87,188 bytes of SquashFS) |
@@ -130,6 +131,20 @@ Each bound is a constant in the code; the last column names the test that exerci
 | Local MCP tool input | file 256 KiB, directory 512 KiB, inline text 64 KiB | `TestLocalToolInlineInputsAreBounded` |
 
 Jobs that wait for an approval are not counted by the limit for finished jobs; no separate bound for them exists in the code.
+
+### External MCP servers (`TIINY_EXT_MCP`)
+
+Nothing below is allocated or read while `TIINY_EXT_MCP` is `off` (the default).
+
+| State | Bound | Coverage |
+| --- | --- | --- |
+| Registry (`external_mcp.json` on flash) | 8 servers, 4 KiB per entry, 16 KiB file; 16 pins per server | `TestExtMCPStoreCaps`, `TestExtMCPStoreLoadDropsBadEntriesByIndex` |
+| Token file (`external_mcp_tokens.json`, mode `0600`) | 512 bytes per token, 8338 bytes per file (a largest token for every server); a server is never saved without its token | `TestExtMCPTokenFileFitsEveryServerWithALargestToken`, `TestExtMCPUpsertSavesNothingWhenTheTokenFails`, `TestCLIExtMCPTokenCapMatchesTheBridge` |
+| Tool cache | 24 KiB and 32 tools per server (4 list pages, descriptions 512 bytes); refreshed every 60 s for a server that was down at start | `TestExtMCPRegistryCapsArgumentsAndTheCache`, `TestExtMCPRewarmsAServerThatWasDownAtStart` |
+| Replies from a server | 128 KiB per reply or event stream, 64 KiB per SSE event | `TestExtMCPClientBoundsReplies`, `TestExtMCPClientRefusesBadReplies` |
+| One tool call | arguments 64 KiB; result text handed to the caller 32 KiB; timeout 5 to 660 s per server (default 30) | `TestExtMCPRegistryCapsArgumentsAndTheCache`, `TestExtMCPTimeoutLimitCoversARunnerCommand`, `TestExtMCPClientTimesOut` |
+| Calls and fetches at once | 2 calls over all servers, 1 per server; 1 tool-list fetch over all servers | `TestExtMCPRegistryBoundsConcurrentCalls`, `TestExtMCPFetchesOneToolListAtATime` |
+| PC runner (on the PC, not in the router build) | config file 16 KiB; one command at a time; output 16 KiB | `TestRunnerConfigFileChecks`, `TestRunnerRunsOneCommandAtATime`, `TestRunnerCommandOutputIsCapped` |
 
 ### Telegram
 
