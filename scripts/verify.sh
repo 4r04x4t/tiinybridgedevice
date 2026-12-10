@@ -29,6 +29,9 @@ done
 echo "=== 3b. Firmware build script tests (offline, stubbed tools) ==="
 sh "$ROOT/scripts/test-build-script.sh"
 
+echo "=== 3c. PC install script tests (offline, stubbed tools) ==="
+sh "$ROOT/scripts/test-install-pc.sh"
+
 # The router never runs commands for a client: the PC runner is left out
 # of the MIPS build by build tags, and an unstripped MIPS build must not
 # hold any of its symbols (the runnerServer methods and the runner

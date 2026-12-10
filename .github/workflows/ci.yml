@@ -27,6 +27,9 @@ jobs:
       - name: Test the firmware build script offline
         run: sh scripts/test-build-script.sh
 
+      - name: Test the PC install script offline
+        run: sh scripts/test-install-pc.sh
+
       - name: Check interpreter policy (shell, Go and existing JavaScript only)
         run: sh scripts/check-no-python.sh
 
