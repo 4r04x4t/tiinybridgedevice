@@ -97,6 +97,8 @@ func adminRoutesUnderTest() []string {
 		"/router/research",
 		"/router/agents",
 		"/router/agents/reviewer",
+		"/router/ext-mcp",
+		"/router/ext-mcp/pc/pin",
 		"/api/v1/sys",
 		"/api/v1/sys/status",
 		"/api/v1/sys/reboot/",

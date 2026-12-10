@@ -244,6 +244,8 @@ func (b *Bridge) handleSpecialBridgeRoute(w http.ResponseWriter, r *http.Request
 		b.handleRouterResearch(w, r)
 	case strings.HasPrefix(r.URL.Path, "/router/agents"):
 		b.handleRouterAgents(w, r)
+	case isExtMCPRoute(r.URL.Path):
+		b.handleRouterExtMCP(w, r)
 	case r.URL.Path == "/.well-known/agent.json":
 		b.handleA2AAgentCard(w, r)
 	case r.URL.Path == "/a2a/tasks":

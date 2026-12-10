@@ -31,8 +31,9 @@ var auditedChangePaths = map[string]bool{
 }
 
 // auditedChangePrefixes are route trees where every changing method is a
-// change (approving agent actions, agent definitions and runs).
-var auditedChangePrefixes = []string{"/router/telegram/approvals", "/router/agents"}
+// change (approving agent actions, agent definitions and runs, the external
+// MCP registry).
+var auditedChangePrefixes = []string{"/router/telegram/approvals", "/router/agents", "/router/ext-mcp"}
 
 func isAuditedChange(method, path string) bool {
 	switch method {
