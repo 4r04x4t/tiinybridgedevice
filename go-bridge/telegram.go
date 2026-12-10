@@ -594,7 +594,7 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 		return b.tgLocalJSON(ctx, http.MethodGet, "/router/hf/ollama/models", nil), true
 	case strings.HasPrefix(text, "/hf_del "):
 		m := strings.TrimSpace(strings.TrimPrefix(text, "/hf_del "))
-		return b.tgLocalJSON(ctx, http.MethodDelete, "/router/hf/ollama/delete", map[string]string{"name": m}), true
+		return b.tgLocalJSON(ctx, http.MethodDelete, "/router/hf/ollama/delete", map[string]string{"model": m}), true
 	case strings.HasPrefix(text, "/hf_ask "):
 		parts := strings.Fields(strings.TrimSpace(strings.TrimPrefix(text, "/hf_ask ")))
 		if len(parts) < 2 {

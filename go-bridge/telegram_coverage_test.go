@@ -275,7 +275,7 @@ func tgAdminCommandCases() []tgReplyCase {
 		deviceGet("/npu", "/api/v1/npu/status"),
 		deviceGet("/sysstatus", "/api/v1/sys/status"),
 		bridgeGet("/hf_models", "/router/hf/ollama/models"),
-		bridgeSend("/hf_del hf.co/org/model:tag", "DELETE", "/router/hf/ollama/delete", `{"name":"hf.co/org/model:tag"}`),
+		bridgeSend("/hf_del hf.co/org/model:tag", "DELETE", "/router/hf/ollama/delete", `{"model":"hf.co/org/model:tag"}`),
 		bridgeSend("/hf_ask hf.co/org/model explain this", "POST", "/router/hf/ollama/chat",
 			`{"messages":[{"content":"explain this","role":"user"}],"model":"hf.co/org/model","stream":false}`),
 		{command: "/hf_ask hf.co/org/model", reply: "Usage: /hf_ask <hf.co/model> <prompt>"},
