@@ -139,3 +139,16 @@ func TestInlineScriptHashes(t *testing.T) {
 		t.Errorf("inlineScriptHashes = %v, want %v", got, want)
 	}
 }
+
+// The text-to-speech player gets its audio as a blob: URL. Without a
+// media-src directive the browser falls back to default-src 'self' and
+// refuses to play it.
+func TestWebUIPolicyAllowsTheGeneratedSpeechPlayer(t *testing.T) {
+	page, directives := servedWebUIWithPolicy(t, "/")
+	if !strings.Contains(page, "const url = URL.createObjectURL(blob);") || !strings.Contains(page, "au.src = url;") {
+		t.Fatal("the speech player no longer uses a blob: URL; adjust this test and the policy together")
+	}
+	if directives["media-src"] != "'self' blob:" {
+		t.Errorf("media-src = %q, want 'self' blob:", directives["media-src"])
+	}
+}

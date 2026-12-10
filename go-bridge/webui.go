@@ -21,7 +21,7 @@ var webUIContentSecurityPolicy = buildWebUIPolicy(webUIHTML)
 func buildWebUIPolicy(page []byte) string {
 	scriptSources := append([]string{"'self'"}, inlineScriptHashes(page)...)
 	return "default-src 'self'; script-src " + strings.Join(scriptSources, " ") +
-		"; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'" +
+		"; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'" +
 		"; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
 }
 
