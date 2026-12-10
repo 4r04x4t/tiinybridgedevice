@@ -596,33 +596,25 @@ func writeOpenWebUIError(w http.ResponseWriter, err error) {
 
 func normalizeOllamaHFModel(payload ollamaModelRequest) (string, error) {
 	model := strings.TrimSpace(payload.Model)
-	if model == "" && payload.HFURL != "" {
-		normalized, err := normalizeHFURL(payload.HFURL)
-		if err != nil {
-			return "", err
-		}
-		parsed, err := url.Parse(normalized)
-		if err != nil {
-			return "", err
-		}
-		model = "hf.co/" + strings.Trim(parsed.Path, "/")
+	fromURL := model == ""
+	if fromURL {
+		model = strings.TrimSpace(payload.HFURL)
 	}
-	if strings.Contains(model, "huggingface.co/") || strings.HasPrefix(model, "hf.co/") {
-		model = strings.TrimPrefix(model, "https://")
-		model = strings.TrimPrefix(model, "hf.co/")
-		model = strings.TrimPrefix(model, "huggingface.co/")
-		if !strings.Contains(model, "/") {
-			return "", errInvalidHFURL
-		}
-		model = "hf.co/" + strings.Trim(model, "/")
-	}
-	if strings.HasPrefix(model, "hf.co/") && !strings.Contains(model, ":") {
-		if payload.Quant != "" {
-			model += ":" + strings.TrimSpace(payload.Quant)
-		}
-	}
-	if model == "" {
+	repo, quant, ok := parseHFReference(model)
+	switch {
+	case model == "":
 		return "", errInvalidHFURL
+	case !ok && (fromURL || looksLikeHFReference(model)):
+		return "", errInvalidHFURL
+	case !ok:
+		return model, nil
+	}
+	model = "hf.co/" + repo
+	if quant == "" {
+		quant = strings.TrimSpace(payload.Quant)
+	}
+	if !strings.Contains(repo, ":") && quant != "" {
+		model += ":" + quant
 	}
 	return model, nil
 }

@@ -1520,7 +1520,7 @@ func (b *Bridge) handleRouterHFSearch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": "Bridge is in --offline mode; disable offline mode in Settings to search HuggingFace.", "type": "invalid_request_error", "code": "offline_mode"}})
 		return
 	}
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	q := hfSearchQuery(strings.TrimSpace(r.URL.Query().Get("q")))
 	if q == "" {
 		q = "tiiny"
 	}
