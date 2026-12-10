@@ -228,9 +228,14 @@ func persistLocalHookAnswer(root, answer string) (string, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
-	name := time.Now().UTC().Format("20060102T150405Z") + ".md"
-	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, []byte(answer), 0600); err != nil {
+	stamp := localModeNow().UTC().Format("20060102T150405Z")
+	path, err := createLocalArtifact(dir, []byte(answer), 0, func(n int) string {
+		if n == 0 {
+			return stamp + ".md"
+		}
+		return fmt.Sprintf("%s-%d.md", stamp, n+1)
+	})
+	if err != nil {
 		return "", err
 	}
 	preview := answer
@@ -249,9 +254,10 @@ func withLocalPatchNote(root, answer string) (string, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
-	matches, _ := filepath.Glob(filepath.Join(dir, "*.diff"))
-	path := filepath.Join(dir, fmt.Sprintf("%03d.diff", len(matches)+1))
-	if err := os.WriteFile(path, []byte(patch), 0600); err != nil {
+	path, err := createLocalArtifact(dir, []byte(patch), highestPatchNumber(dir)+1, func(n int) string {
+		return fmt.Sprintf("%03d.diff", n)
+	})
+	if err != nil {
 		return "", err
 	}
 	return answer + fmt.Sprintf("\n\nProposed patch saved to %s. Review it, then apply explicitly with `git apply %s`.", filepath.ToSlash(path), filepath.ToSlash(path)), nil
@@ -568,4 +574,41 @@ func truncateLocalToolOutput(output string, limit int) string {
 		keep--
 	}
 	return output[:keep] + marker
+}
+
+// highestPatchNumber returns the largest n of the saved n.diff patches, so a
+// new patch never takes the number of one that is still there. Absurd numbers
+// are ignored so that n+1 cannot overflow a 32-bit int.
+func highestPatchNumber(dir string) int {
+	matches, _ := filepath.Glob(filepath.Join(dir, "*.diff"))
+	highest := 0
+	for _, match := range matches {
+		n, err := strconv.Atoi(strings.TrimSuffix(filepath.Base(match), ".diff"))
+		if err == nil && n > highest && n < 1000000 {
+			highest = n
+		}
+	}
+	return highest
+}
+
+// createLocalArtifact writes data to a new file in dir named by name(n),
+// starting at first. It creates with O_EXCL and moves on to the next n when
+// the name is taken, so it never overwrites a saved answer or patch.
+func createLocalArtifact(dir string, data []byte, first int, name func(int) string) (string, error) {
+	for n := first; n < first+1000; n++ {
+		path := filepath.Join(dir, name(n))
+		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		_, err = file.Write(data)
+		if closeErr := file.Close(); err == nil {
+			err = closeErr
+		}
+		return path, err
+	}
+	return "", fmt.Errorf("no free file name in %s", dir)
 }
