@@ -365,8 +365,8 @@ func assertRVCCircuitFailures(t *testing.T, bridge *Bridge, up *rvcUpstream, wan
 type rvcCase struct {
 	name string
 	cfg  Config
-	// noDeviceToken leaves the bridge without a Tiiny token, so the client
-	// credential is what reaches the upstream.
+	// noDeviceToken leaves the bridge without a Tiiny token; upstream.auth
+	// then states which credential, if any, must reach the upstream.
 	noDeviceToken   bool
 	setup           func(t *testing.T, bridge *Bridge)
 	header          map[string]string
@@ -796,7 +796,8 @@ func rvcClientCases() []rvcCase {
 		{"role":"user","content":"second question with some length"}`
 	return []rvcCase{
 		{
-			// Without a device token the client credential is forwarded upstream.
+			// The client token authenticates against the bridge only; with no
+			// device token the upstream request carries no credential at all.
 			name:          "scoped client token alias",
 			cfg:           Config{ClientTokens: "codex=client-token"},
 			noDeviceToken: true,
@@ -804,10 +805,9 @@ func rvcClientCases() []rvcCase {
 			header:        map[string]string{"Authorization": "Bearer client-token"},
 			body:          `{"model":"sonnet-4","input":"Hello"}`,
 			replies:       []rvcReply{{body: rvcReplyHi}},
-			upstream: rvcWantUpstream{auth: "Bearer client-token",
-				bodies: rvcChatFor("local-coder").bodies},
-			want:  rvcWantHi("local:local-coder"),
-			usage: rvcUsageHi,
+			upstream:      rvcChatFor("local-coder"),
+			want:          rvcWantHi("local:local-coder"),
+			usage:         rvcUsageHi,
 		},
 		{
 			// Smart routing and the handler agree on one served-by value, for a
@@ -833,7 +833,7 @@ func rvcClientCases() []rvcCase {
 			usage:    rvcUsageHi,
 		},
 		{
-			name:          "x-api-key forwarded without a device token",
+			name:          "x-api-key forwarded as device key in open mode",
 			noDeviceToken: true,
 			header:        map[string]string{"x-api-key": "client-key"},
 			body:          `{"model":"test-model","input":"Hello"}`,

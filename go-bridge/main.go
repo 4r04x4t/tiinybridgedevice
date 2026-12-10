@@ -442,7 +442,7 @@ func (b *Bridge) checkBridgeAuth(r *http.Request) bool {
 	if b.isKioskCredential(r) {
 		return b.kioskRequestAllowed(r)
 	}
-	if b.cfg.BridgeToken == "" && b.cfg.ClientTokens == "" && b.cfg.KioskToken == "" {
+	if !b.bridgeAuthConfigured() {
 		return true
 	}
 	tok := extractClientBearerOrKey(r)
@@ -540,20 +540,43 @@ func isLANOrLoopback(remoteAddr string) bool {
 	return false
 }
 
+// applyUpstreamAuth authenticates a request to the device. The device token
+// the bridge holds is authoritative. Without one, the caller's own key is
+// passed on only when it can be a device key (see forwardableDeviceKey).
 func (b *Bridge) applyUpstreamAuth(dst *http.Request, src *http.Request) {
-	tiinyTok := b.auth.Get()
-	// A captured/configured Tiiny token is authoritative; never forward a client credential as device auth.
-	if tiinyTok != "" {
+	if tiinyTok := b.auth.Get(); tiinyTok != "" {
 		dst.Header.Set("Authorization", "Bearer "+tiinyTok)
 		return
 	}
-	if auth := src.Header.Get("Authorization"); auth != "" {
-		dst.Header.Set("Authorization", auth)
-	} else if key := src.Header.Get("x-api-key"); key != "" {
-		dst.Header.Set("Authorization", "Bearer "+key)
-	} else if tiinyTok != "" {
-		dst.Header.Set("Authorization", "Bearer "+tiinyTok)
+	if credential := b.forwardableDeviceKey(src); credential != "" {
+		dst.Header.Set("Authorization", credential)
 	}
+}
+
+// bridgeAuthConfigured reports whether callers must authenticate to the
+// bridge; without any bridge credential it runs in open mode.
+func (b *Bridge) bridgeAuthConfigured() bool {
+	return b.cfg.BridgeToken != "" || b.cfg.ClientTokens != "" || b.cfg.KioskToken != ""
+}
+
+// forwardableDeviceKey returns the Authorization value to pass upstream from
+// the caller's request, or "". Once the bridge has credentials of its own,
+// what the caller sent is a bridge credential and must never reach the
+// device. A claude.ai subscription OAuth token is never forwarded at all.
+func (b *Bridge) forwardableDeviceKey(src *http.Request) string {
+	if b.bridgeAuthConfigured() || hasSubscriptionOAuthToken(src) {
+		return ""
+	}
+	if _, minted := matchEphemeralToken(extractClientBearerOrKey(src)); minted {
+		return ""
+	}
+	if auth := src.Header.Get("Authorization"); auth != "" {
+		return auth
+	}
+	if key := src.Header.Get("x-api-key"); key != "" {
+		return "Bearer " + key
+	}
+	return ""
 }
 
 func joinUpstreamURL(base *url.URL, reqPath string, rawQuery string) string {
