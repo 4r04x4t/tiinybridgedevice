@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -179,20 +180,7 @@ func (b *Bridge) resolveHFRepo(ctx context.Context, repo, hfToken string) (hfRes
 		res.Reason = "Matches Tiiny NPU toolkit " + res.ToolkitMatch
 	case singleGGUFCount > 0:
 		res.Format = "gguf"
-		fitsAny := false
-		for _, sz := range res.Quants {
-			if sz == 0 || sz <= maxBytes {
-				fitsAny = true
-				break
-			}
-		}
-		if fitsAny {
-			res.Verdict = "ollama_runnable"
-			res.Reason = "Single-file GGUF fits host RAM ceiling"
-		} else {
-			res.Verdict = "unsupported"
-			res.Reason = fmt.Sprintf("All GGUF variants exceed %d GB host RAM limit", maxBytes/(1024*1024*1024))
-		}
+		res.Verdict, res.Reason = ggufFitVerdict(res.Quants, maxBytes)
 	case len(res.ShardedGroups) > 0:
 		res.Format = "gguf-sharded"
 		res.Verdict = "needs_merge"
@@ -217,6 +205,117 @@ func (b *Bridge) resolveHFRepo(ctx context.Context, repo, hfToken string) (hfRes
 		hfOracleMu.Unlock()
 	}
 	return res, http.StatusOK, nil
+}
+
+// ggufFitVerdict judges the GGUF variants against the RAM ceiling. A size of
+// 0 means HuggingFace published none; that is "unknown", never "fits".
+func ggufFitVerdict(quants map[string]int64, maxBytes int64) (verdict, reason string) {
+	unknown := false
+	for _, size := range quants {
+		if size > 0 && size <= maxBytes {
+			return "ollama_runnable", "Single-file GGUF fits host RAM ceiling"
+		}
+		unknown = unknown || size <= 0
+	}
+	if unknown {
+		return "unverified", "HuggingFace publishes no size for the GGUF files; the host RAM limit cannot be verified"
+	}
+	return "unsupported", fmt.Sprintf("All GGUF variants exceed %d GB host RAM limit", maxBytes/(1024*1024*1024))
+}
+
+// hfPullProblem says why a pull must not start. A 409 means the check could
+// not be completed and the caller may override it; a 400 is a definite no.
+type hfPullProblem struct {
+	status  int
+	code    string
+	message string
+}
+
+func unverifiedHFPull(reason string) *hfPullProblem {
+	return &hfPullProblem{http.StatusConflict, "hf_preflight_unverified",
+		"Could not verify that the model fits: " + reason + `. Pass "skip_preflight": true to pull anyway.`}
+}
+
+// hfQuantLabel returns the quantisation part of a GGUF file or shard group
+// name in lower case: "Llama-3.2-1B-Instruct-Q4_K_M.gguf" gives "q4_k_m".
+func hfQuantLabel(name string) string {
+	base := strings.TrimSuffix(strings.ToLower(name), ".gguf")
+	return base[strings.LastIndexAny(base, "-./")+1:]
+}
+
+// hfPullCandidates lists the entries of res.Quants that pulling the given
+// tag may fetch. Without a tag Ollama takes Q4_K_M when the repository has
+// it and otherwise chooses a file itself, so every file is a candidate then.
+func hfPullCandidates(res hfResolveResult, tag string) []string {
+	tag = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(tag)), ".gguf")
+	explicit := tag != "" && tag != "latest"
+	if !explicit {
+		tag = "q4_k_m"
+	}
+	var exact, loose, all []string
+	for name := range res.Quants {
+		low := strings.TrimSuffix(strings.ToLower(name), ".gguf")
+		all = append(all, name)
+		if hfQuantLabel(name) == tag || low == tag {
+			exact = append(exact, name)
+		} else if strings.Contains(low, tag) {
+			loose = append(loose, name)
+		}
+	}
+	picked := all
+	switch {
+	case len(exact) > 0:
+		picked = exact
+	case len(loose) > 0:
+		picked = loose
+	case explicit:
+		picked = nil
+	}
+	sort.Strings(picked)
+	return picked
+}
+
+// hfPullPreflight checks the file that the pull of model ("hf.co/owner/repo"
+// with an optional ":tag") will fetch, not just any file of the repository.
+func (b *Bridge) hfPullPreflight(ctx context.Context, model string) *hfPullProblem {
+	repo, tag, _ := strings.Cut(strings.TrimPrefix(model, "hf.co/"), ":")
+	res, _, err := b.resolveHFRepo(ctx, repo, "")
+	if err != nil {
+		return unverifiedHFPull("HuggingFace could not be asked about " + repo + " (" + err.Error() + ")")
+	}
+	candidates := hfPullCandidates(res, tag)
+	if len(candidates) == 0 {
+		return unverifiedHFPull(fmt.Sprintf("%s has no GGUF file for the tag %q", repo, tag))
+	}
+	return judgeHFPullCandidates(res, candidates, b.ollamaMaxModelBytes())
+}
+
+func judgeHFPullCandidates(res hfResolveResult, candidates []string, maxBytes int64) *hfPullProblem {
+	var sharded, unknown, tooLarge []string
+	for _, name := range candidates {
+		switch size := res.Quants[name]; {
+		case res.ShardedGroups[name] > 0:
+			sharded = append(sharded, name)
+		case size <= 0:
+			unknown = append(unknown, name)
+		case size > maxBytes:
+			tooLarge = append(tooLarge, name)
+		}
+	}
+	const gib = 1024 * 1024 * 1024
+	switch {
+	case len(sharded)+len(unknown)+len(tooLarge) == 0:
+		return nil
+	case len(sharded) == len(candidates):
+		return &hfPullProblem{http.StatusBadRequest, "sharded_gguf_unsupported",
+			fmt.Sprintf("%s is split into shards; merge it on a host before registering it with Ollama (see ./scripts/gguf-merge-import.sh %s)", sharded[0], res.Repo)}
+	case len(tooLarge) == len(candidates):
+		return &hfPullProblem{http.StatusBadRequest, "model_too_large",
+			fmt.Sprintf("%s (%.1f GB) exceeds the %d GB host RAM limit", tooLarge[0], float64(res.Quants[tooLarge[0]])/gib, maxBytes/gib)}
+	case len(candidates) == 1:
+		return unverifiedHFPull("HuggingFace publishes no size for " + candidates[0])
+	}
+	return unverifiedHFPull("the request does not single out one file and not every candidate is known to fit; name a quantisation such as :Q4_K_M")
 }
 
 func (b *Bridge) handleRouterHFResolve(w http.ResponseWriter, r *http.Request) {
@@ -401,17 +500,27 @@ func (b *Bridge) handleRouterHFOllamaSharded(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	maxBytes := b.ollamaMaxModelBytes()
+	sizeUnknown := []string{}
 	for grp, sz := range res.Quants {
-		if (body.Quant == "" || strings.Contains(strings.ToLower(grp), strings.ToLower(body.Quant))) && sz > maxBytes {
+		if body.Quant != "" && !strings.Contains(strings.ToLower(grp), strings.ToLower(body.Quant)) {
+			continue
+		}
+		if sz <= 0 {
+			sizeUnknown = append(sizeUnknown, grp)
+		}
+		if sz > maxBytes {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": fmt.Sprintf("sharded quant %s (%d GB) exceeds %d GB host RAM limit", grp, sz/(1024*1024*1024), maxBytes/(1024*1024*1024)), "type": "invalid_request_error", "code": "model_too_large"}})
 			return
 		}
 	}
+	sort.Strings(sizeUnknown)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"repo":           res.Repo,
 		"sharded_groups": res.ShardedGroups,
 		"quants":         res.Quants,
-		"host_script":    fmt.Sprintf("./scripts/gguf-merge-import.sh %s %s", res.Repo, body.Quant),
+		// Groups without a published size: the RAM limit was not checked for them.
+		"size_unverified": sizeUnknown,
+		"host_script":     fmt.Sprintf("./scripts/gguf-merge-import.sh %s %s", res.Repo, body.Quant),
 	})
 }
 

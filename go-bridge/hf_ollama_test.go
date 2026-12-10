@@ -56,12 +56,13 @@ func TestOpenWebUIBaseURL(t *testing.T) {
 }
 
 func TestRouterHFOllamaFallback(t *testing.T) {
-	// The pull resolves the repository on the hub first; keep that lookup on
-	// a local fake so the test never contacts the real hub.
+	// The pull is checked against HuggingFace first and no longer starts when
+	// that check cannot run. Keep that lookup on a local fake hub, so the test
+	// never contacts the real one, and record what was asked.
 	var hubPaths []string
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hubPaths = append(hubPaths, r.URL.Path)
-		http.NotFound(w, r)
+		_, _ = w.Write([]byte(`{"siblings":[{"rfilename":"repo-Q4_K_M.gguf","size":1000}]}`))
 	}))
 	defer hub.Close()
 	previousHub := hfBaseURL

@@ -39,6 +39,8 @@ type ollamaModelRequest struct {
 	HFURL  string `json:"hf_url"`
 	Quant  string `json:"quantization"`
 	Stream *bool  `json:"stream"`
+	// SkipPreflight starts the pull even when the size check could not run.
+	SkipPreflight bool `json:"skip_preflight"`
 }
 
 type ollamaChatRequest struct {
@@ -603,22 +605,10 @@ func (b *Bridge) handleRouterHFOllamaPull(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	if strings.HasPrefix(payload.Model, "hf.co/") {
-		if res, _, err := b.resolveHFRepo(r.Context(), payload.Model, ""); err == nil {
-			if res.Verdict == "needs_merge" {
-				writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{
-					"message": res.Reason + " — run: " + res.RecommendedCmd,
-					"type":    "invalid_request_error", "code": "sharded_gguf_unsupported",
-				}})
-				return
-			}
-			if res.Verdict == "unsupported" && strings.Contains(res.Reason, "exceed") {
-				writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{
-					"message": res.Reason,
-					"type":    "invalid_request_error", "code": "model_too_large",
-				}})
-				return
-			}
+	if strings.HasPrefix(payload.Model, "hf.co/") && !payload.SkipPreflight {
+		if problem := b.hfPullPreflight(r.Context(), payload.Model); problem != nil {
+			writeOpenAIError(w, problem.status, "invalid_request_error", problem.code, problem.message)
+			return
 		}
 	}
 	if err := b.ensureOpenWebUIRunning(r.Context()); err != nil {
