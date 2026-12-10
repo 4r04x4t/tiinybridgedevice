@@ -551,6 +551,7 @@ func (b *Bridge) handleRouterTelegramCommand(w http.ResponseWriter, r *http.Requ
 	text := tgNormalizeCommand(body.Text)
 	// The reply goes back to this HTTP client, so its Accept-Language decides.
 	ctx := withLang(r.Context(), i18n.langForRequest(r))
+	ctx = tgWithCallerEgress(ctx, r)
 	if usage, bare := tgCommandUsage[text]; bare {
 		writeJSON(w, http.StatusOK, map[string]any{"reply": tgUsage(ctx, usage)})
 		return

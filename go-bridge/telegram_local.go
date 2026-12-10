@@ -54,10 +54,16 @@ func (b *Bridge) tgLocalJSON(ctx context.Context, method, path string, payload a
 }
 
 // tgLocalJSONAs is tgLocalJSON for a request named as client (X-Tiiny-Client),
-// so that it follows that client's route mode; "" leaves it the admin client.
+// so that it follows that client's route mode, not the one of the outer
+// caller; it keeps an X-EGRESS: local the outer HTTP request sent. ""
+// leaves it the admin client.
 func (b *Bridge) tgLocalJSONAs(ctx context.Context, client, method, path string, payload any) string {
 	if tgSenderIsNonAdmin(ctx) {
 		ctx = withoutAgentAdmin(ctx)
+	}
+	explicitLocal := false
+	if client != "" {
+		ctx, explicitLocal = tgNamedClientContext(ctx)
 	}
 	var body io.Reader = http.NoBody
 	if payload != nil {
@@ -81,6 +87,9 @@ func (b *Bridge) tgLocalJSONAs(ctx context.Context, client, method, path string,
 	}
 	if client != "" {
 		req.Header.Set("X-Tiiny-Client", client)
+	}
+	if explicitLocal {
+		req.Header.Set("X-EGRESS", "local")
 	}
 	recorder := &tgLocalRecorder{header: make(http.Header), body: tgHeadBuffer{max: tgMaxLocalReplyBytes}}
 	if tgServeLocalOverride != nil {
@@ -110,4 +119,27 @@ func (b *Bridge) tgChatCompletion(ctx context.Context, payload map[string]any) *
 	rec := httptest.NewRecorder()
 	b.ServeHTTP(rec, req)
 	return rec
+}
+
+// tgCallerEgressKey marks a command context whose HTTP request (POST
+// /router/telegram/command) itself sent X-EGRESS: local.
+type tgCallerEgressKey struct{}
+
+// tgWithCallerEgress records an explicit X-EGRESS: local of the HTTP request
+// behind a command, so that a request named as a client keeps it.
+func tgWithCallerEgress(ctx context.Context, r *http.Request) context.Context {
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-EGRESS")), "local") {
+		return context.WithValue(ctx, tgCallerEgressKey{}, true)
+	}
+	return ctx
+}
+
+// tgNamedClientContext is the context of an in-process request named as a
+// client. It drops the local-route mark the outer caller's own route mode put
+// on ctx, so the request follows the named client's route mode alone; it
+// keeps the language and the non-admin mark. It reports whether the outer
+// request sent X-EGRESS: local, which the request must carry on.
+func tgNamedClientContext(ctx context.Context) (context.Context, bool) {
+	explicit, _ := ctx.Value(tgCallerEgressKey{}).(bool)
+	return context.WithValue(ctx, agentEgressKey{}, false), explicit
 }
