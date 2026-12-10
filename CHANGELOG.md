@@ -121,6 +121,8 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - **Development:** `scripts/verify.sh` fails when any PC runner symbol is in the MIPS router build, and `VERIFY_SIZE_BASELINE=<file>` prints the binary size change against an earlier size.
 
 ### Changed
+- **Router build:** The router (MIPS) binary leaves out the PC-only `--cli` client, the Claude Code local-mode hook and the local PC tools, and is built with `-gcflags=-l` for the main package: 10.35 MB → 9.77 MB stripped, so fewer code pages are re-read from flash.
+- **WebUI:** The refresh waits for `/health`, then sends its panel requests two at a time, and sets the router clock only when `/health` reports `clock_sane: false`, once per page load. `GET /router/info` reads `/proc` and system calls instead of starting five programs.
 - **Proxy:** The request body cap is configurable with `--max-body-bytes` / `TIINY_MAX_BODY_BYTES` (default 4 MiB, 1 MiB in the OpenWrt init script). A larger body answers `413 request_too_large`, also on the cloud routes and before any queue when `Content-Length` already says so. In route mode `cloud`, bodies streamed to the cloud unread keep a 4 MiB cap.
 - **Proxy:** A request the guardrails leave unchanged is forwarded byte for byte, a changed one is encoded once, the request copies are released before the reply is read, and a buffered JSON reply is decoded once.
 - **Inference queue:** `/v1/responses` in translate mode and `--web-tools` chats wait for the inference slot before they read the request body, and `/anthropic/v1/messages` bodies share an in-flight budget the size of the body cap, so queued requests no longer hold their bodies in memory.
@@ -163,6 +165,8 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - **Agents and MCP:** The unwired in-memory external MCP registry stubs (`registerExternalMCP`, `listExternalMCP`); the external MCP gateway and `tiiny-bridge cli runner` (see Added) replace them.
 
 ### Fixed
+- **HuggingFace:** Pulling an `hf.co/` model works on a router without internet: the size check is skipped, the Tiiny downloads the model and the reply says `"preflight":"skipped_router_offline"` (`skipped_offline_mode` with `--offline`). Search, files and resolve answer `503 router_offline` instead of the raw DNS error, and pasted huggingface.co links become `hf.co/owner/repo[:quant]`.
+- **Device link:** The bridge no longer logs "auto-selected Tiiny" on every monitor tick when it finds the device it already uses.
 - **OpenWrt:** The init script runs the bridge with `GOGC=400` (was `50`) and keeps `GOMEMLIMIT=14MiB`: on the router every GC cycle re-read megabytes of the binary from compressed flash, which kept the single core in the kernel; the same 20-request load now costs 0.13 s of kernel time instead of 3.7 s (68 s on a long-running bridge).
 - **Models:** `GET /v1/models` (and `tiiny_list_models`) lists the installed chat models when no model is running, since the device lists only running ones; it answers an empty array instead of `null`.
 - **Router admin:** At start the bridge also sets a sane but drifted system clock from the Tiiny Date header when it is more than two minutes off. A router without a battery clock or working NTP restarted from the time of its last saved file and stayed up to hours behind.
