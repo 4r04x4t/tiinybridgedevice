@@ -14,12 +14,37 @@ Every client starts in `local` route mode, and in that mode nothing is sent to a
 ### Cloud budget counts more
 Streamed cloud responses, Anthropic prompt-cache tokens and streamed OpenAI calls now count against `TIINY_CLOUD_DAILY_TOKEN_BUDGET`. The budget is reached sooner than before for the same traffic.
 
+### `X-Tiiny-Served-By` has one format
+The reply header `X-Tiiny-Served-By` is always `local:<model>` or `cloud:<provider>`. Earlier unreleased builds sent a bare model name for `tiiny-auto` requests.
+
+- **If a script reads the header:** compare the part after the colon, or the whole value including the prefix.
+
 ## Access control
+
+### Admin routes only from the local network
+Requests to `/router/*` (except `/router/about`), to the device's system paths (`/api/v1/sys/...`, also through `/manage/auth/` and `/manage/wifi/`) and to `unload_all` are answered with `403` (`admin_lan_only`) unless they come from loopback, a private or link-local address, or the `100.64.0.0/10` range that Tailscale uses. No setting turns this off.
+
+- **Do this:** administer the bridge from the LAN or through WireGuard or Tailscale. A port forward from the internet reaches the inference routes only.
 
 ### Admin routes need the admin bridge token
 With client tokens configured but no `BRIDGE_AUTH_TOKEN`, client tokens used to be accepted on `/router/*`. They are now refused with `401`.
 
 - **Do this:** set `BRIDGE_AUTH_TOKEN` and use it in the WebUI and the CLI.
+
+### Wrong tokens are throttled
+After ten failed authentications within five minutes from one address the bridge answers `429` (`auth_throttled`) with a `Retry-After` header and a growing delay. After fifty failures the address is locked out for 15 minutes. Loopback is exempt, and a valid client, kiosk or ephemeral token that is refused on an admin route does not count as a failure.
+
+- **Do this:** correct the token in a misconfigured client instead of letting it retry, and wait for the `Retry-After` time after a lockout.
+
+### `X-Tiiny-Client` needs the admin token
+The header that names the client a request is routed and counted as is honoured only on requests that carry the admin bridge token. With a client token the client is the name of that token; without a token it is an anonymous name derived from the address and the user agent.
+
+- **Do this:** give each tool its own entry in `BRIDGE_CLIENT_TOKENS` instead of sending the header.
+
+### `/v1/batch` runs as the caller
+The items of a batch are executed with the token that submitted the batch, not with the admin token. The caller's quota, its `cloud` scope and its usage accounting apply to every item.
+
+- **If a batch relied on admin rights:** submit it with a token that has the rights its items need.
 
 ### No open bridge on the network
 The bridge refuses to start on a non-loopback listen address without `BRIDGE_AUTH_TOKEN`. The shipped systemd unit listens on `127.0.0.1` by default.
@@ -56,7 +81,13 @@ The bridge no longer switches to a device just because a host answered the LAN d
 - **Admin commands:** they are accepted only in the admin's private chat with the bot, not in groups. Set `TELEGRAM_ADMIN_USERS` (or the "Admin User IDs" field in the WebUI) to limit admin commands to named users; without it every allowed user remains an admin.
 - **Confirmations:** `/hf_del` now asks for confirmation, and a Confirm button only works for the user who requested the action.
 - **`/use_device`:** it accepts only a bare IP address from a private, link-local or CGNAT range. A host name, an address with a port, a public address or loopback is refused.
+- **`/route`:** a change needs a client name and a mode (`/route <client> <local|cloud|auto> [duration]`), it is an admin command, and every change asks for confirmation. `/route` alone shows the bot's own mode and `/route <client>` shows that client's mode.
 - **Size limits:** photos above 2 MiB, audio above 8 MiB and forwarded text documents above 128 KiB are refused or cut with a message. Detached Telegram jobs (`X-Tiiny-Telegram-Chat-ID`) are limited to two at a time and a 512 KiB request body.
+
+### Telegram Serverless (`tgcloud-bot`)
+The serverless bot no longer reads the bridge address and token from placeholders in its code. Until both are stored, every bridge call answers with a set-up message.
+
+- **Do this:** send `/setup <https-url> <token>` to the bot once from an allowed account. The address must be HTTPS; the bot deletes the message that carried the token, and the chat that sent it receives the bridge outage notices.
 
 ## WebUI
 
@@ -76,7 +107,29 @@ Once the bridge has any bridge, client or kiosk token configured, a caller's own
 - **Settings:** `POST /router/settings` changes only the fields in the request. A script that relied on omitted fields being reset must now send them explicitly.
 - **Model pulls:** a pull is refused with `409 hf_preflight_unverified` when the size of the file cannot be checked on HuggingFace (unknown size, unknown tag, hub unreachable). Send `"skip_preflight": true` to pull anyway.
 - **Local GGUF upload:** `pull-url` answers 501 and the `hf-upload` CLI command is disabled, because the bridge has no upload path for local files. Publish a merged file as a single-file repository and use `hf-pull`.
+- **Pull progress:** `POST /router/hf/ollama/pull` streams Ollama's progress lines unless the request carries `"stream": false`. A script that expects a single JSON reply must send `"stream": false` (the `hf-pull` CLI command does) or read the stream.
+- **OpenWebUI is private:** `/webapp/9891/...` answers `403` (`openwebui_private`); the same holds for the port set with `--ollama-port`. Use `/router/hf/ollama/*` and `hf.co/` model names on `/v1` instead; a client configuration that pointed at `/webapp/9891/ollama/v1` must point at `/v1`.
+- **OpenWebUI admin password:** on first use the bridge signs in with the bootstrap account (`OPENWEBUI_BOOTSTRAP_EMAIL` / `OPENWEBUI_BOOTSTRAP_PASSWORD`), replaces its password and keeps the new one in `/etc/tiiny-bridge/state/openwebui.cred` (mode `0600`). The bootstrap password stops working once the change has gone through. **Do this:** put the bootstrap account, or an account you rotated yourself (`OPENWEBUI_EMAIL` / `OPENWEBUI_PASSWORD`), into `secrets.env`.
 
 ## Settings saved from the WebUI
 
 Saved settings now survive a restart, and a setting the init script cannot carry is reported as not saved. If you run an older copy of `/etc/init.d/tiiny-bridge`, replace it with the shipped `go-bridge/tiiny-bridge.openwrt` so the new settings (`TELEGRAM_ADMIN_USERS`, kiosk token, cloud keys, OpenWebUI credentials) are forwarded to the service.
+
+## Files on the router
+
+- **Secrets file:** tokens, passwords and API keys are read from `/etc/tiiny-bridge/secrets.env` (mode `0600`), which the shipped init script loads at start, and no longer from variables in `/etc/init.d/tiiny-bridge`. Settings saved through the bridge write their secrets there. **Do this:** move `BRIDGE_AUTH_TOKEN`, `BRIDGE_CLIENT_TOKENS`, `BRIDGE_KIOSK_TOKEN`, `TIINY_API_KEY`, `TIINY_PASSWORD`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `DYNDNS_TOKEN`, `OPENWEBUI_EMAIL`, `OPENWEBUI_PASSWORD`, `CLOUD_OPENAI_API_KEY` and `CLOUD_ANTHROPIC_API_KEY` from your old init script into that file, one `NAME="value"` per line, and run `chmod 600` on it.
+- **Listen address:** the shipped init script listens on `127.0.0.1:11435` and refuses to start on another address without `BRIDGE_AUTH_TOKEN`. **Do this:** after the token is in `secrets.env`, set `LISTEN_ADDR` in the init script (for example `0.0.0.0:11435`) to serve the LAN.
+- **State directory:** the bridge state, the crash record, route modes, agent jobs and the OpenWebUI credential live in `/etc/tiiny-bridge/state` (mode `0700`, files `0600`). When that directory cannot be used the bridge writes nothing and keeps the state in memory; it no longer falls back to `/tmp`. **Do this:** make sure `/etc/tiiny-bridge` exists and is writable for the bridge.
+- **Binary path:** the init script starts `/usr/bin/tiiny-bridge` (or the path in `TIINY_BRIDGE_BIN`) and no longer prefers a binary in `/tmp/tiiny-bridge`. **Do this:** install the binary to `/usr/bin/tiiny-bridge`.
+
+## Local mode (Claude Code hook)
+
+When `.tiiny/local-mode` exists but cannot be read or parsed, the hook blocks the prompt with a message instead of letting it go to the cloud.
+
+- **Do this:** run `tiiny-bridge cli local off` or `tiiny-bridge cli local on` in the project to write the file again. `TIINY_LOCAL_ON_FAIL=cloud` lets prompts through when local mode fails.
+
+## Removed
+
+The first, single-file prototype `bridge.py` is gone; the Go binary `tiiny-bridge` is the only implementation.
+
+- **If a service or script still starts `bridge.py`:** start `tiiny-bridge` instead; its flags and environment variables are listed in [CONFIGURATION.md](CONFIGURATION.md).
