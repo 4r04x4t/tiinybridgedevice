@@ -535,36 +535,79 @@ func (b *Bridge) handleTGRouteCommand(ctx context.Context, tgClient *http.Client
 	b.tgRequestConfirm(ctx, tgClient, chatID, strings.Join(fields, " "))
 }
 
+// tgCommandRequest is the body of POST /router/telegram/command.
+type tgCommandRequest struct {
+	ChatID int64  `json:"chat_id"`
+	Text   string `json:"text"`
+	// SenderAdmin false says that the caller relays a sender without admin
+	// rights (tgcloud for a user). It can only lower privilege: true and a
+	// missing field both keep the admin context the token gives.
+	SenderAdmin *bool `json:"sender_admin"`
+}
+
+func (req tgCommandRequest) lowersPrivilege() bool {
+	return req.SenderAdmin != nil && !*req.SenderAdmin
+}
+
 func (b *Bridge) handleRouterTelegramCommand(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	var body struct {
-		ChatID int64  `json:"chat_id"`
-		Text   string `json:"text"`
+	var body tgCommandRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 32*1024)).Decode(&body); err != nil {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_json", "invalid JSON")
+		return
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 32*1024)).Decode(&body); err != nil || strings.TrimSpace(body.Text) == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "text is required"})
+	if strings.TrimSpace(body.Text) == "" {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "missing_text", "text is required")
 		return
 	}
 	text := tgNormalizeCommand(body.Text)
 	// The reply goes back to this HTTP client, so its Accept-Language decides.
 	ctx := withLang(r.Context(), i18n.langForRequest(r))
 	ctx = tgWithCallerEgress(ctx, r)
-	if usage, bare := tgCommandUsage[text]; bare {
-		writeJSON(w, http.StatusOK, map[string]any{"reply": tgUsage(ctx, usage)})
-		return
+	reply := map[string]any{}
+	if body.lowersPrivilege() {
+		// Handled as from a non-admin sender of the Go bot: admin commands
+		// are refused, and tgLocalJSON and tgChatCompletion withhold agent
+		// admin. The echo lets the caller tell this bridge from an older one
+		// that ignores the field.
+		if tgIsAdminCommand(text) {
+			writeOpenAIError(w, http.StatusForbidden, "permission_error", "admin_only", trCtx(ctx, "telegram.admin_only"))
+			return
+		}
+		ctx = tgNonAdminCommandContext(ctx)
+		reply["sender_admin"] = false
 	}
-	if reply, handled := b.handleTGExtendedCommand(ctx, b.httpClient, body.ChatID, text); handled {
-		writeJSON(w, http.StatusOK, map[string]any{"reply": reply})
-		return
+	reply["reply"] = b.tgRunCommandText(ctx, body.ChatID, text)
+	writeJSON(w, http.StatusOK, reply)
+}
+
+// tgNonAdminCommandContext turns the admin context of the command API into the
+// one the Go bot gives a sender without admin rights. The admin token already
+// marked the outer request as admin, so that mark is cleared too, and no
+// later grant may restore it (withoutAgentAdmin).
+func tgNonAdminCommandContext(ctx context.Context) context.Context {
+	privilege := agentPrivilegeFrom(ctx)
+	privilege.admin = false
+	ctx = withoutAgentAdmin(withAgentPrivilege(ctx, privilege))
+	return context.WithValue(ctx, tgNonAdminKey{}, true)
+}
+
+// tgRunCommandText runs one command or chat message for the HTTP command API
+// and returns the reply text.
+func (b *Bridge) tgRunCommandText(ctx context.Context, chatID int64, text string) string {
+	if usage, bare := tgCommandUsage[text]; bare {
+		return tgUsage(ctx, usage)
+	}
+	if reply, handled := b.handleTGExtendedCommand(ctx, b.httpClient, chatID, text); handled {
+		return reply
 	}
 	if reply, handled := b.handleTGAdminCommand(ctx, text); handled {
-		writeJSON(w, http.StatusOK, map[string]any{"reply": reply})
-		return
+		return reply
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"reply": b.tgChatWithMemory(ctx, body.ChatID, text)})
+	return b.tgChatWithMemory(ctx, chatID, text)
 }
 
 // tgDeleteMessage deletes a message from a chat and reports whether Telegram
