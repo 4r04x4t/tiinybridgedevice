@@ -308,6 +308,7 @@ func (b *Bridge) startMonitorLoop(ctx context.Context) {
 		case <-ticker.C:
 			b.agentSchedulerTick(time.Now()) // never waits; a minute is checked once
 			b.refreshTransport(ctx)
+			renewAutoTLSIfDue(time.Now())
 			if b.getPinnedModel() != "" {
 				b.checkAndPinModel(ctx)
 			} else {

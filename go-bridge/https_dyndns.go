@@ -5,10 +5,12 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -16,9 +18,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -71,16 +73,69 @@ func (b *Bridge) setDynDNSSettings(provider, domain, token string) {
 	}
 }
 
-// ensureSelfSignedCert generates a 1-year ECDSA P-256 certificate if certPath or keyPath does not exist.
+// selfSignedRenewBefore is how long before its end the certificate is made
+// anew, so clients that trust it never meet an expired one.
+const selfSignedRenewBefore = 30 * 24 * time.Hour
+
+// ensureSelfSignedCert makes a 1-year ECDSA P-256 certificate when there is
+// none, when it does not match its key, ends within selfSignedRenewBefore
+// or does not cover every name in extraHosts (a DynDNS domain set later).
 func ensureSelfSignedCert(certPath, keyPath string, extraHosts ...string) error {
-	if _, err := os.Stat(certPath); err == nil {
-		if _, kErr := os.Stat(keyPath); kErr == nil {
-			return nil
-		}
+	reason := selfSignedCertRenewalReason(certPath, keyPath, extraHosts)
+	if reason == "" {
+		return nil
 	}
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	log.Printf("[tls] making a new self-signed certificate: %s", reason)
+	certPEM, keyPEM, err := newSelfSignedCert(extraHosts)
 	if err != nil {
 		return err
+	}
+	return writeCertPair(certPath, keyPath, certPEM, keyPEM)
+}
+
+// selfSignedCertRenewalReason says why the certificate must be made anew,
+// or "" when it can stay.
+func selfSignedCertRenewalReason(certPath, keyPath string, extraHosts []string) string {
+	pair, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil {
+		return "no usable certificate and key"
+	}
+	cert, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		return "certificate cannot be parsed"
+	}
+	// Without a set clock (no RTC, before NTP) the end date says nothing.
+	if isClockSane() && time.Now().Add(selfSignedRenewBefore).After(cert.NotAfter) {
+		return "it ends " + cert.NotAfter.Format(time.RFC3339)
+	}
+	for _, host := range selfSignedCertHosts(extraHosts) {
+		if cert.VerifyHostname(host) != nil {
+			return "it does not name " + host
+		}
+	}
+	return ""
+}
+
+// selfSignedCertHosts lists the names and addresses the certificate must
+// cover. A name a certificate cannot carry is left out (and logged when the
+// certificate is made); failing on it stopped the bridge at start.
+func selfSignedCertHosts(extraHosts []string) []string {
+	hosts := []string{"localhost", "tiiny-bridge.local"}
+	for _, h := range extraHosts {
+		h = strings.TrimSpace(h)
+		if net.ParseIP(h) != nil || isASCIIHostName(h) {
+			hosts = append(hosts, strings.TrimSuffix(h, "."))
+		} else if h != "" {
+			log.Printf("[tls] %q left out of the certificate: not an ASCII host name", h)
+		}
+	}
+	return hosts
+}
+
+func newSelfSignedCert(extraHosts []string) (certPEM, keyPEM []byte, err error) {
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, nil, err
 	}
 	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 62))
 	tmpl := x509.Certificate{
@@ -90,45 +145,113 @@ func ensureSelfSignedCert(certPath, keyPath string, extraHosts ...string) error 
 		NotAfter:     time.Now().Add(365 * 24 * time.Hour),
 		KeyUsage:     x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		DNSNames:     []string{"localhost", "tiiny-bridge.local"},
 		IPAddresses:  localCertIPs(),
 	}
-	for _, h := range extraHosts {
-		h = strings.TrimSpace(h)
-		if h == "" {
-			continue
-		}
+	for _, h := range selfSignedCertHosts(extraHosts) {
 		if ip := net.ParseIP(h); ip != nil {
 			tmpl.IPAddresses = append(tmpl.IPAddresses, ip)
-		} else if isASCIIHostName(h) {
-			tmpl.DNSNames = append(tmpl.DNSNames, strings.TrimSuffix(h, "."))
 		} else {
-			// A certificate cannot carry it; failing here stopped the bridge.
-			log.Printf("[tls] %q left out of the certificate: not an ASCII host name", h)
+			tmpl.DNSNames = append(tmpl.DNSNames, h)
 		}
 	}
 	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
 	if err != nil {
-		return err
-	}
-	certOut, err := os.OpenFile(certPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
-	if err != nil {
-		return err
-	}
-	defer certOut.Close()
-	if err := pem.Encode(certOut, &pem.Block{Type: "CERTIFICATE", Bytes: der}); err != nil {
-		return err
+		return nil, nil, err
 	}
 	keyBytes, err := x509.MarshalECPrivateKey(priv)
 	if err != nil {
+		return nil, nil, err
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyBytes}), nil
+}
+
+// writeCertPair writes both files through writeFileAtomic (temporary file,
+// fsync, rename), so a crash never leaves a half-written file. A crash between
+// the two renames leaves a pair that does not match, which the next check
+// replaces.
+func writeCertPair(certPath, keyPath string, certPEM, keyPEM []byte) error {
+	if err := writeFileAtomic(keyPath, keyPEM, 0600); err != nil {
 		return err
 	}
-	keyOut, err := os.OpenFile(keyPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	return writeFileAtomic(certPath, certPEM, 0644)
+}
+
+// autoTLSCheckInterval is how often the running bridge checks its
+// self-signed certificate.
+const autoTLSCheckInterval = 24 * time.Hour
+
+// autoTLSCert serves the self-signed certificate of --tls-auto and swaps in
+// a new one when the daily check makes it, so no restart is needed.
+type autoTLSCert struct {
+	certPath, keyPath string
+	hosts             func() []string
+	mu                sync.Mutex
+	checked           time.Time
+	cert              *tls.Certificate
+}
+
+// activeAutoTLS is the certificate the server uses, if --tls-auto made it.
+// The monitor loop checks it once a day (renewAutoTLSIfDue).
+var activeAutoTLS atomic.Pointer[autoTLSCert]
+
+// startAutoTLS makes or checks the certificate and returns the TLS settings
+// that serve it.
+func (b *Bridge) startAutoTLS(certPath, keyPath string) (*tls.Config, error) {
+	a := &autoTLSCert{certPath: certPath, keyPath: keyPath, hosts: b.autoTLSHosts, checked: time.Now()}
+	if err := a.refresh(); err != nil {
+		return nil, err
+	}
+	activeAutoTLS.Store(a)
+	return &tls.Config{GetCertificate: a.getCertificate}, nil
+}
+
+func (b *Bridge) autoTLSHosts() []string {
+	return []string{b.cfg.LocalDomain, b.dynDNSSettings().domain}
+}
+
+func (a *autoTLSCert) refresh() error {
+	if err := ensureSelfSignedCert(a.certPath, a.keyPath, a.hosts()...); err != nil {
+		return err
+	}
+	pair, err := tls.LoadX509KeyPair(a.certPath, a.keyPath)
 	if err != nil {
 		return err
 	}
-	defer keyOut.Close()
-	return pem.Encode(keyOut, &pem.Block{Type: "EC PRIVATE KEY", Bytes: keyBytes})
+	a.mu.Lock()
+	a.cert = &pair
+	a.mu.Unlock()
+	return nil
+}
+
+func (a *autoTLSCert) getCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.cert == nil {
+		return nil, errors.New("tls-auto certificate not loaded")
+	}
+	return a.cert, nil
+}
+
+// renewAutoTLSIfDue checks the served certificate when autoTLSCheckInterval
+// has passed since the last check. A failed check keeps the old certificate.
+func renewAutoTLSIfDue(now time.Time) {
+	a := activeAutoTLS.Load()
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	due := now.Sub(a.checked) >= autoTLSCheckInterval || now.Before(a.checked)
+	if due {
+		a.checked = now
+	}
+	a.mu.Unlock()
+	if !due {
+		return
+	}
+	if err := a.refresh(); err != nil {
+		log.Printf("[tls] certificate check failed, keeping the current one: %v", err)
+	}
 }
 
 func localCertIPs() []net.IP {

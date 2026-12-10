@@ -1552,12 +1552,18 @@ func main() {
 		var serveErr error
 		if cfg.TLSAuto && (cfg.TLSCert == "" || cfg.TLSKey == "") {
 			cfg.TLSCert, cfg.TLSKey = persistentTLSCertPaths()
-			if cErr := ensureSelfSignedCert(cfg.TLSCert, cfg.TLSKey, cfg.LocalDomain, cfg.DynDNSDomain); cErr != nil {
+			// Checked again once a day by the monitor loop and swapped in
+			// without a restart (renewAutoTLSIfDue).
+			tlsCfg, cErr := b.startAutoTLS(cfg.TLSCert, cfg.TLSKey)
+			if cErr != nil {
 				log.Fatalf("tls-auto cert error: %v", cErr)
 			}
+			srv.TLSConfig = tlsCfg
 			log.Printf("[tls] auto-generated self-signed HTTPS cert (%s)", cfg.TLSCert)
 		}
-		if cfg.TLSCert != "" && cfg.TLSKey != "" {
+		if srv.TLSConfig != nil {
+			serveErr = srv.ListenAndServeTLS("", "")
+		} else if cfg.TLSCert != "" && cfg.TLSKey != "" {
 			serveErr = srv.ListenAndServeTLS(cfg.TLSCert, cfg.TLSKey)
 		} else {
 			serveErr = srv.ListenAndServe()
