@@ -186,14 +186,21 @@ func (b *Bridge) doResponsesChatAttempt(w http.ResponseWriter, r *http.Request, 
 	if egress := r.Header.Get("X-EGRESS"); egress != "" {
 		upReq.Header.Set("X-EGRESS", egress)
 	}
-	b.applyTargetAuth(upReq, r, call.authKind)
+	if err := b.applyTargetAuth(upReq, r, call.authKind); err != nil {
+		if !writeHFSendError(w, err) {
+			writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
+		}
+		return nil, false
+	}
 
 	resp, err := b.httpClient.Do(upReq)
 	if err != nil {
 		// A client that left says nothing about the upstream's health.
 		b.circuits.RecordError(r.Context(), call.targetURL, err)
 		logDisconnect(r, start, "upstream_do", err)
-		writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
+		if !writeHFSendError(w, openWebUITransportError(call.authKind, err)) {
+			writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
+		}
 		return nil, false
 	}
 	b.circuits.Record(call.targetURL, circuitResponseHealthy(resp.StatusCode))

@@ -132,14 +132,18 @@ func errorValueText(value any) string {
 // knows in the OpenAI shape. Any other reply is left for the normal error
 // path, with its body put back unread.
 func (b *Bridge) writeHFProxyError(w http.ResponseWriter, pipeline *proxyPipeline) bool {
-	resp := pipeline.response
-	if pipeline.authKind != "openwebui" || resp.StatusCode < http.StatusBadRequest {
+	return b.writeHFUpstreamError(w, pipeline.response, pipeline.authKind, pipeline.localModel)
+}
+
+// writeHFUpstreamError is writeHFProxyError for one upstream reply.
+func (b *Bridge) writeHFUpstreamError(w http.ResponseWriter, resp *http.Response, authKind, model string) bool {
+	if authKind != "openwebui" || resp.StatusCode < http.StatusBadRequest {
 		return false
 	}
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxProxyErrorResponseBytes))
 	_ = resp.Body.Close()
 	resp.Body = io.NopCloser(bytes.NewReader(raw))
-	problem, ok := hfUpstreamProblem(pipeline.localModel, resp.StatusCode, raw)
+	problem, ok := hfUpstreamProblem(model, resp.StatusCode, raw)
 	if !ok {
 		return false
 	}

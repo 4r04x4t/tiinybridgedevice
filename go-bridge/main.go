@@ -1236,6 +1236,9 @@ func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	defer resp.Body.Close()
+	if b.writeHFUpstreamError(w, resp, call.authKind, call.model()) {
+		return
+	}
 	if resp.StatusCode >= 400 {
 		rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, maxProxyErrorResponseBytes))
 		writeProxyNormalizedError(w, resp.StatusCode, string(rawErr))
