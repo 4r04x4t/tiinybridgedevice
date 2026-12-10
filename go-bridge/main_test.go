@@ -2720,7 +2720,7 @@ func TestAgentExternalToolsAndRunner(t *testing.T) {
 	}
 
 	// 3. PC runner allows only allowlisted commands
-	if _, err := executePCRunnerCommand(context.Background(), t.TempDir(), []string{"echo ok"}, "rm -rf /"); err == nil {
+	if _, err := executePCRunnerCommand(context.Background(), t.TempDir(), []string{"echo ok"}, "touch pc-runner-not-allowed"); err == nil {
 		t.Fatalf("expected PC runner to reject non-allowlisted command")
 	}
 	out, err := executePCRunnerCommand(context.Background(), t.TempDir(), []string{"echo ok"}, "echo ok")
