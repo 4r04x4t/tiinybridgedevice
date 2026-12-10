@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -51,8 +52,8 @@ func TestLocalSessionTrimKeepsTheTaskAndWholeToolGroups(t *testing.T) {
 	assertLocalSessionIsCoherent(t, trimmed, "call_29")
 
 	trimmed = trimLocalSessionMessages(localSessionTurns(10, 30*1024))
-	if size := localSessionBytes(trimmed); size > maxLocalSessionBytes {
-		t.Fatalf("kept %d bytes, limit %d", size, maxLocalSessionBytes)
+	if raw, _ := json.Marshal(trimmed); len(raw) > maxLocalSessionBytes {
+		t.Fatalf("kept %d bytes, limit %d", len(raw), maxLocalSessionBytes)
 	}
 	assertLocalSessionIsCoherent(t, trimmed, "call_9")
 }

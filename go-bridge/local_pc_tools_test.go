@@ -46,9 +46,6 @@ func TestLocalPCToolDispatchValidationAndBoundaries(t *testing.T) {
 	if err != nil || !strings.Contains(grep, "main.go") {
 		t.Fatalf("grep = %q, %v", grep, err)
 	}
-	if strings.TrimSpace(marshalToolCall(LocalToolCall{Name: "read_file"})) == "" {
-		t.Fatal("tool call did not marshal")
-	}
 }
 
 // newLocalGitTestRepo creates a real git repository with three commits and
@@ -161,9 +158,9 @@ func TestFilterSecretGitDiffAndToolCallEncoding(t *testing.T) {
 	}
 
 	call := LocalToolCall{Name: "read_file", Arguments: map[string]any{"path": "main.go"}}
-	raw := marshalToolCall(call)
+	raw, _ := json.Marshal(call)
 	var decoded LocalToolCall
-	if err := json.Unmarshal([]byte(raw), &decoded); err != nil || decoded.Name != call.Name || decoded.Arguments["path"] != "main.go" {
+	if err := json.Unmarshal(raw, &decoded); err != nil || decoded.Name != call.Name || decoded.Arguments["path"] != "main.go" {
 		t.Fatalf("decoded tool call = %#v, %v", decoded, err)
 	}
 }

@@ -386,8 +386,6 @@ func (b *Bridge) handleRouterAgentRuns(w http.ResponseWriter, r *http.Request, r
 	writeJSON(w, http.StatusOK, tr)
 }
 
-func (b *Bridge) handleRouterAgentRunsEndPlaceholder() {}
-
 func (s *AgentStore) RecordTrace(tr AgentRunTrace) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -918,16 +916,6 @@ func (b *Bridge) streamAgentChat(w http.ResponseWriter, r *http.Request, agentNa
 	if flusher != nil {
 		flusher.Flush()
 	}
-}
-
-// extractLastUserMessage returns the text of the newest user message, also
-// when its content is an array of parts.
-func extractLastUserMessage(reqMap map[string]any) string {
-	messages, _ := reqMap["messages"].([]any)
-	if last := lastUserMessageIndex(messages); last >= 0 {
-		return chatMessageText(messages[last])
-	}
-	return ""
 }
 
 type agentToolCall struct {

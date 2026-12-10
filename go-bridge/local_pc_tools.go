@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os/exec"
 	"path/filepath"
@@ -138,9 +137,4 @@ func filterSecretGitDiff(root, diff string) string {
 		}
 	}
 	return output.String()
-}
-
-func marshalToolCall(call LocalToolCall) string {
-	raw, _ := json.Marshal(call)
-	return string(raw)
 }

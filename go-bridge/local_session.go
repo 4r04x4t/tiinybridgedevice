@@ -207,11 +207,6 @@ func localSessionGroupEnd(messages []map[string]any, start int) int {
 	return end
 }
 
-func localSessionBytes(messages []map[string]any) int {
-	raw, _ := json.Marshal(messages)
-	return len(raw)
-}
-
 func (b *Bridge) handleRouterLocalSession(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method_not_allowed", "method not allowed")
