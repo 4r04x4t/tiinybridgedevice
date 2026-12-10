@@ -46,11 +46,11 @@ func TestNormalizeOllamaHFModel(t *testing.T) {
 
 func TestOpenWebUIBaseURL(t *testing.T) {
 	device, _ := url.Parse("http://172.27.3.45")
-	if got := openWebUIBaseURL(device).Host; got != "172.27.3.45:9891" {
+	if got := (&Bridge{}).openWebUIBase(device).Host; got != "172.27.3.45:9891" {
 		t.Fatalf("default host = %q, want %q", got, "172.27.3.45:9891")
 	}
 	device, _ = url.Parse("http://127.0.0.1:8443")
-	if got := openWebUIBaseURL(device).Host; got != "127.0.0.1:8443" {
+	if got := (&Bridge{}).openWebUIBase(device).Host; got != "127.0.0.1:8443" {
 		t.Fatalf("test host = %q, want %q", got, "127.0.0.1:8443")
 	}
 }

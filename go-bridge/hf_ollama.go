@@ -20,10 +20,6 @@ import (
 
 const openWebUIPort = "9891"
 
-func openWebUIBaseURL(device *url.URL) *url.URL {
-	return (&Bridge{}).openWebUIBase(device)
-}
-
 func (b *Bridge) openWebUIBase(device *url.URL) *url.URL {
 	if device.Port() != "" && device.Port() != "80" {
 		return device
