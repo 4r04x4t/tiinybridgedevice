@@ -1,0 +1,1356 @@
+package main
+
+// Characterization tests for the Responses-to-chat translation served by
+// handleResponsesViaChat (ResponsesMode "translate"). Each case pins the
+// chat-completions request the upstream receives and the status, headers and
+// body the client gets back, so the handler can be restructured safely.
+//
+// Normalisation applied to client bodies before comparing:
+//   - generated ids (resp_/msg_/fc_/call_ followed by 24 hex digits) become
+//     "<prefix>_GEN<n>", numbered per prefix in order of first appearance, so
+//     reuse of one id across fields and SSE events stays pinned;
+//   - "created_at" becomes 0 (after checking it is a current Unix time);
+//   - the httptest upstream address becomes "UPSTREAM".
+//
+// Client bodies are compared byte for byte after normalisation. Expected JSON
+// literals are re-encoded with sorted keys first, so their key order and
+// whitespace are free. Upstream requests are compared as decoded values.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+const (
+	rvcDeviceToken = "test-token"
+	rvcChatPath    = "/v1/chat/completions"
+	// rvcNoEgress marks an upstream request that must carry no X-EGRESS header.
+	// The default route mode is "local", which forces "X-EGRESS: local".
+	rvcNoEgress = "<absent>"
+	// rvcEscapedLT is "<" as encoding/json writes it inside a string.
+	rvcEscapedLT = "\\" + "u003c"
+)
+
+// --- upstream double --------------------------------------------------------
+
+type rvcReply struct {
+	status int // 0 means 200
+	header map[string]string
+	body   string
+}
+
+type rvcSeen struct {
+	method string
+	path   string
+	host   string
+	header http.Header
+	body   []byte
+}
+
+// rvcUpstream records every chat-completions request and answers with the
+// canned replies in order; the last reply repeats.
+type rvcUpstream struct {
+	t       *testing.T
+	mu      sync.Mutex
+	seen    []rvcSeen
+	replies []rvcReply
+	// side serves non-chat device paths (login, running models) when set.
+	side   func(w http.ResponseWriter, r *http.Request) bool
+	server *httptest.Server
+}
+
+func newRVCUpstream(t *testing.T, replies ...rvcReply) *rvcUpstream {
+	t.Helper()
+	up := &rvcUpstream{t: t, replies: replies}
+	up.server = httptest.NewServer(http.HandlerFunc(up.serve))
+	t.Cleanup(up.server.Close)
+	return up
+}
+
+func (up *rvcUpstream) addr() string {
+	return up.server.Listener.Addr().String()
+}
+
+func (up *rvcUpstream) serve(w http.ResponseWriter, r *http.Request) {
+	if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
+		if up.side == nil || !up.side(w, r) {
+			up.t.Errorf("unexpected upstream request: %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+		return
+	}
+	raw, _ := io.ReadAll(r.Body)
+	up.mu.Lock()
+	index := len(up.seen)
+	up.seen = append(up.seen, rvcSeen{r.Method, r.URL.Path, r.Host, r.Header.Clone(), raw})
+	up.mu.Unlock()
+	if len(up.replies) == 0 {
+		up.t.Errorf("upstream was called but the case has no canned reply")
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	if index >= len(up.replies) {
+		index = len(up.replies) - 1
+	}
+	writeRVCReply(w, up.replies[index])
+}
+
+func writeRVCReply(w http.ResponseWriter, reply rvcReply) {
+	w.Header().Set("Content-Type", "application/json")
+	for name, value := range reply.header {
+		w.Header().Set(name, value)
+	}
+	status := reply.status
+	if status == 0 {
+		status = http.StatusOK
+	}
+	w.WriteHeader(status)
+	_, _ = io.WriteString(w, reply.body)
+}
+
+func (up *rvcUpstream) requests() []rvcSeen {
+	up.mu.Lock()
+	defer up.mu.Unlock()
+	return append([]rvcSeen(nil), up.seen...)
+}
+
+// --- bridge and request helpers ---------------------------------------------
+
+func newRVCBridge(t *testing.T, up *rvcUpstream, cfg Config) *Bridge {
+	t.Helper()
+	cfg.ResponsesMode = "translate"
+	cfg.OpenAIUpstream = up.server.URL + "/v1"
+	return newRouteTestBridge(t, cfg)
+}
+
+func rvcRequest(body string, header map[string]string) *http.Request {
+	req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body))
+	for name, value := range header {
+		req.Header.Set(name, value)
+	}
+	return req
+}
+
+func rvcServe(bridge *Bridge, req *http.Request) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	bridge.ServeHTTP(rec, req)
+	return rec
+}
+
+func rvcSSEBody(lines ...string) string {
+	return strings.Join(lines, "\n") + "\n"
+}
+
+// --- normalisation and JSON helpers -----------------------------------------
+
+var (
+	rvcGeneratedID = regexp.MustCompile(`(resp|msg|fc|call)_[0-9a-f]{24}`)
+	rvcCreatedAt   = regexp.MustCompile(`"created_at":([0-9]+)`)
+)
+
+func rvcNormalise(body, upstreamAddr string) string {
+	aliases := map[string]string{}
+	counts := map[string]int{}
+	body = rvcGeneratedID.ReplaceAllStringFunc(body, func(id string) string {
+		if alias, ok := aliases[id]; ok {
+			return alias
+		}
+		prefix := id[:strings.IndexByte(id, '_')]
+		counts[prefix]++
+		aliases[id] = fmt.Sprintf("%s_GEN%d", prefix, counts[prefix])
+		return aliases[id]
+	})
+	body = rvcCreatedAt.ReplaceAllString(body, `"created_at":0`)
+	return strings.ReplaceAll(body, upstreamAddr, "UPSTREAM")
+}
+
+func rvcDecode(t *testing.T, label, raw string) any {
+	t.Helper()
+	var value any
+	if err := json.Unmarshal([]byte(raw), &value); err != nil {
+		t.Fatalf("%s is not valid JSON: %v\n%s", label, err, raw)
+	}
+	return value
+}
+
+// rvcCanonical re-encodes a JSON literal the way encoding/json writes a
+// map[string]any: sorted keys, no insignificant whitespace, HTML escaping.
+func rvcCanonical(t *testing.T, raw string) string {
+	t.Helper()
+	out, err := json.Marshal(rvcDecode(t, "expected JSON", raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+// --- expectations -----------------------------------------------------------
+
+type rvcWantUpstream struct {
+	bodies []string // expected chat-completions requests, in order
+	path   string   // default rvcChatPath
+	auth   string   // expected Authorization on every request
+	auths  []string // per-request Authorization; overrides auth
+	egress string   // expected X-EGRESS; "" means "local", see rvcNoEgress
+}
+
+func (up *rvcUpstream) assertRequests(t *testing.T, want rvcWantUpstream) {
+	t.Helper()
+	seen := up.requests()
+	if len(seen) != len(want.bodies) {
+		t.Fatalf("upstream got %d chat requests, want %d", len(seen), len(want.bodies))
+	}
+	if want.path == "" {
+		want.path = rvcChatPath
+	}
+	if want.egress == "" {
+		want.egress = "local"
+	}
+	want.egress = strings.TrimPrefix(want.egress, rvcNoEgress)
+	for i, got := range seen {
+		auth := want.auth
+		if want.auths != nil {
+			auth = want.auths[i]
+		}
+		wantMeta := []string{http.MethodPost, want.path, up.addr(), "application/json", auth, want.egress}
+		gotMeta := []string{got.method, got.path, got.host, got.header.Get("Content-Type"),
+			got.header.Get("Authorization"), got.header.Get("X-EGRESS")}
+		if !reflect.DeepEqual(gotMeta, wantMeta) {
+			t.Errorf("upstream request %d [method path host content-type authorization x-egress]\n got: %q\nwant: %q", i, gotMeta, wantMeta)
+		}
+		gotBody := rvcDecode(t, "upstream request body", string(got.body))
+		if !reflect.DeepEqual(gotBody, rvcDecode(t, "expected upstream body", want.bodies[i])) {
+			t.Errorf("upstream request %d body\n got: %s\nwant: %s", i, got.body, rvcCanonical(t, want.bodies[i]))
+		}
+	}
+}
+
+type rvcEvent struct {
+	name string
+	data string
+}
+
+// rvcWant describes the client-visible reply. Exactly one of events, json and
+// raw applies: events for SSE, json for writeJSON output (canonical JSON plus
+// a newline), raw for any other exact body (including an empty one).
+type rvcWant struct {
+	status int
+	header map[string]string // "" means the header must be absent
+	json   string
+	raw    string
+	events []rvcEvent
+}
+
+func assertRVCResponse(t *testing.T, rec *httptest.ResponseRecorder, up *rvcUpstream, want rvcWant) {
+	t.Helper()
+	if rec.Code != want.status {
+		t.Errorf("status = %d, want %d", rec.Code, want.status)
+	}
+	for name, value := range want.header {
+		if got := rec.Header().Get(name); got != value {
+			t.Errorf("header %s = %q, want %q", name, got, value)
+		}
+	}
+	body := rvcNormalise(rec.Body.String(), up.addr())
+	switch {
+	case want.events != nil:
+		if !rec.Flushed {
+			t.Errorf("SSE events were not flushed")
+		}
+		assertRVCEvents(t, body, want.events)
+	case want.json != "":
+		assertRVCCreatedAt(t, rec.Body.String())
+		assertRVCBody(t, body, rvcCanonical(t, want.json)+"\n")
+	default:
+		assertRVCBody(t, body, want.raw)
+	}
+}
+
+func assertRVCBody(t *testing.T, got, want string) {
+	t.Helper()
+	if got != want {
+		t.Errorf("response body\n got: %q\nwant: %q", got, want)
+	}
+}
+
+// assertRVCCreatedAt checks the timestamp that rvcNormalise replaces by 0.
+func assertRVCCreatedAt(t *testing.T, rawBody string) {
+	t.Helper()
+	match := rvcCreatedAt.FindStringSubmatch(rawBody)
+	if match == nil {
+		return
+	}
+	created, _ := strconv.ParseInt(match[1], 10, 64)
+	if delta := time.Now().Unix() - created; delta < 0 || delta > 60 {
+		t.Errorf("created_at = %d is not the current Unix time", created)
+	}
+}
+
+// parseRVCEvents accepts only the exact framing "event: <name>\ndata: <json>\n\n".
+func parseRVCEvents(t *testing.T, body string) []rvcEvent {
+	t.Helper()
+	var events []rvcEvent
+	for body != "" {
+		frame, rest, ok := strings.Cut(body, "\n\n")
+		if !ok {
+			t.Fatalf("SSE body does not end with a blank line: %q", body)
+		}
+		body = rest
+		nameLine, dataLine, ok := strings.Cut(frame, "\n")
+		if !ok || !strings.HasPrefix(nameLine, "event: ") || !strings.HasPrefix(dataLine, "data: ") || strings.Contains(dataLine, "\n") {
+			t.Fatalf("malformed SSE frame: %q", frame)
+		}
+		events = append(events, rvcEvent{strings.TrimPrefix(nameLine, "event: "), strings.TrimPrefix(dataLine, "data: ")})
+	}
+	return events
+}
+
+func assertRVCEvents(t *testing.T, body string, want []rvcEvent) {
+	t.Helper()
+	got := parseRVCEvents(t, body)
+	for i := 0; i < len(got) || i < len(want); i++ {
+		switch {
+		case i >= len(got):
+			t.Errorf("event %d missing, want %s", i, want[i].name)
+		case i >= len(want):
+			t.Errorf("unexpected extra event %d: %s %s", i, got[i].name, got[i].data)
+		case got[i].name != want[i].name || got[i].data != rvcCanonical(t, want[i].data):
+			t.Errorf("event %d\n got: %s %s\nwant: %s %s", i, got[i].name, got[i].data, want[i].name, rvcCanonical(t, want[i].data))
+		}
+	}
+}
+
+// rvcUsage is what the bridge token counter recorded for the request.
+type rvcUsage struct {
+	requests, prompt, completion, total int64
+}
+
+func assertRVCUsage(t *testing.T, bridge *Bridge, want rvcUsage) {
+	t.Helper()
+	stats := bridge.tokens.Snapshot()
+	got := rvcUsage{stats["requests_total"], stats["prompt_tokens"], stats["completion_tokens"], stats["total_tokens"]}
+	if got != want {
+		t.Errorf("recorded usage = %+v, want %+v", got, want)
+	}
+}
+
+func assertRVCCircuitFailures(t *testing.T, bridge *Bridge, up *rvcUpstream, want int) {
+	t.Helper()
+	if got := bridge.circuits.Snapshot()["http://"+up.addr()].Failures; got != want {
+		t.Errorf("circuit failures = %d, want %d", got, want)
+	}
+}
+
+// --- table runner -----------------------------------------------------------
+
+type rvcCase struct {
+	name string
+	cfg  Config
+	// noDeviceToken leaves the bridge without a Tiiny token, so the client
+	// credential is what reaches the upstream.
+	noDeviceToken   bool
+	setup           func(t *testing.T, bridge *Bridge)
+	header          map[string]string
+	body            string
+	replies         []rvcReply
+	upstream        rvcWantUpstream
+	want            rvcWant
+	usage           rvcUsage
+	circuitFailures int
+}
+
+func runRVCCases(t *testing.T, cases []rvcCase) {
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) { runRVCCase(t, tc) })
+	}
+}
+
+func runRVCCase(t *testing.T, tc rvcCase) {
+	up := newRVCUpstream(t, tc.replies...)
+	cfg := tc.cfg
+	wantUpstream := tc.upstream
+	if !tc.noDeviceToken {
+		cfg.TiinyAPIKey = rvcDeviceToken
+		wantUpstream.auth = "Bearer " + rvcDeviceToken
+	}
+	bridge := newRVCBridge(t, up, cfg)
+	if tc.setup != nil {
+		tc.setup(t, bridge)
+	}
+	rec := rvcServe(bridge, rvcRequest(tc.body, tc.header))
+	up.assertRequests(t, wantUpstream)
+	assertRVCResponse(t, rec, up, tc.want)
+	assertRVCUsage(t, bridge, tc.usage)
+	assertRVCCircuitFailures(t, bridge, up, tc.circuitFailures)
+}
+
+// --- shared golden data -----------------------------------------------------
+
+const (
+	rvcReplyHi = `{"id":"chatcmpl-1","object":"chat.completion","model":"upstream-model",
+		"choices":[{"index":0,"message":{"role":"assistant","content":"Hi there"},"finish_reason":"stop"}],
+		"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}`
+	rvcResponseHi = `{"id":"resp_GEN1","object":"response","created_at":0,"status":"completed","model":"upstream-model",
+		"output":[{"id":"msg_GEN1","type":"message","status":"completed","role":"assistant",
+			"content":[{"type":"output_text","text":"Hi there","annotations":[]}]}],
+		"output_text":"Hi there",
+		"usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}}`
+	rvcReplyOK = `{"choices":[{"index":0,"message":{"role":"assistant","content":"ok"}}]}`
+	// rvcResponseOKFmt takes the model, which falls back to the request model
+	// because rvcReplyOK carries none; usage is null because the reply has none.
+	rvcResponseOKFmt = `{"id":"resp_GEN1","object":"response","created_at":0,"status":"completed","model":%q,
+		"output":[{"id":"msg_GEN1","type":"message","status":"completed","role":"assistant",
+			"content":[{"type":"output_text","text":"ok","annotations":[]}]}],
+		"output_text":"ok",
+		"usage":{"input_tokens":null,"output_tokens":null,"total_tokens":null}}`
+	rvcHelloChat = `{"model":"test-model","messages":[{"role":"user","content":"Hello"}],"stream":false}`
+)
+
+var (
+	rvcUsageHi    = rvcUsage{requests: 1, prompt: 3, completion: 2, total: 5}
+	rvcJSONHeader = map[string]string{
+		"Content-Type":      "application/json",
+		"X-Tiiny-Served-By": "local:test-model",
+		"X-Tiiny-Degraded":  "",
+	}
+)
+
+func rvcWantHi(servedBy string) rvcWant {
+	return rvcWant{
+		status: http.StatusOK,
+		header: map[string]string{"Content-Type": "application/json", "X-Tiiny-Served-By": servedBy, "X-Tiiny-Degraded": ""},
+		json:   rvcResponseHi,
+	}
+}
+
+// --- non-streaming request and reply translation ------------------------------
+
+func rvcInputCases() []rvcCase {
+	return []rvcCase{
+		{
+			name:     "plain string input with upstream usage",
+			cfg:      Config{Debug: true},
+			body:     `{"model":"test-model","input":"Hello"}`,
+			replies:  []rvcReply{{body: rvcReplyHi}},
+			upstream: rvcWantUpstream{bodies: []string{rvcHelloChat}},
+			want:     rvcWantHi("local:test-model"),
+			usage:    rvcUsageHi,
+		},
+		{
+			// Bare strings become user turns, "developer" maps to "system", a
+			// missing role defaults to "user", text parts are joined with "\n",
+			// parts without text are dropped, non-object items are skipped.
+			name: "array input with message items and content parts",
+			body: `{"model":"test-model","input":[
+				"bare string item",
+				{"role":"developer","content":"Be brief."},
+				{"type":"message","role":"user","content":[
+					{"type":"input_text","text":"part one"},
+					{"type":"input_image","image_url":"data:image/png;base64,AAAA"},
+					"bare part",
+					{"type":"input_text","text":"part two"}]},
+				{"role":"assistant","content":[{"type":"output_text","text":"earlier answer"}]},
+				{"content":"no role"},
+				{"role":"user","content":[]},
+				42]}`,
+			replies: []rvcReply{{body: rvcReplyOK}},
+			upstream: rvcWantUpstream{bodies: []string{`{"model":"test-model","stream":false,"messages":[
+				{"role":"user","content":"bare string item"},
+				{"role":"system","content":"Be brief."},
+				{"role":"user","content":"part one\nbare part\npart two"},
+				{"role":"assistant","content":"earlier answer"},
+				{"role":"user","content":"no role"},
+				{"role":"user","content":""}]}`}},
+			want: rvcWant{status: http.StatusOK, header: rvcJSONHeader, json: fmt.Sprintf(rvcResponseOKFmt, "test-model")},
+		},
+		{
+			name:    "instructions become a leading system message",
+			body:    `{"model":"test-model","instructions":"You are terse.","input":"Hello"}`,
+			replies: []rvcReply{{body: rvcReplyHi}},
+			upstream: rvcWantUpstream{bodies: []string{`{"model":"test-model","stream":false,"messages":[
+				{"role":"system","content":"You are terse."},
+				{"role":"user","content":"Hello"}]}`}},
+			want:  rvcWantHi("local:test-model"),
+			usage: rvcUsageHi,
+		},
+		{
+			// Current behaviour: with no input the upstream gets "messages": null.
+			name:     "blank instructions and missing input",
+			body:     `{"model":"test-model","instructions":"   "}`,
+			replies:  []rvcReply{{body: rvcReplyHi}},
+			upstream: rvcWantUpstream{bodies: []string{`{"model":"test-model","messages":null,"stream":false}`}},
+			want:     rvcWantHi("local:test-model"),
+			usage:    rvcUsageHi,
+		},
+		{
+			// Current behaviour: a prior function_call item is forwarded as a user
+			// turn with null content; only its function_call_output becomes a
+			// "tool" message.
+			name: "function call output item",
+			body: `{"model":"test-model","input":[
+				{"role":"user","content":"Weather?"},
+				{"type":"function_call","call_id":"call_abc","name":"get_weather","arguments":"{\"city\":\"Paris\"}"},
+				{"type":"function_call_output","call_id":"call_abc","output":"{\"temp_c\":21}"}]}`,
+			replies: []rvcReply{{body: rvcReplyHi}},
+			upstream: rvcWantUpstream{bodies: []string{`{"model":"test-model","stream":false,"messages":[
+				{"role":"user","content":"Weather?"},
+				{"role":"user","content":null},
+				{"role":"tool","tool_call_id":"call_abc","content":"{\"temp_c\":21}"}]}`}},
+			want:  rvcWantHi("local:test-model"),
+			usage: rvcUsageHi,
+		},
+	}
+}
+
+func rvcParameterCases() []rvcCase {
+	return []rvcCase{
+		{
+			// Flat Responses tools are wrapped, nested ones pass through, other
+			// tool types and non-objects are dropped, tool_choice is not forwarded.
+			// A tool call without an id gets a generated one; the reply has no
+			// text, so there is no message item.
+			name: "tools and tool call reply",
+			body: `{"model":"test-model","input":"What is the weather in Paris?","tool_choice":"auto","tools":[
+				{"type":"function","name":"get_weather","description":"Look up weather",
+					"parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}},
+				{"type":"function","function":{"name":"get_time","parameters":{"type":"object"}}},
+				{"type":"function","name":"bare"},
+				{"type":"web_search"},
+				"not-a-tool"]}`,
+			replies: []rvcReply{{body: `{"model":"test-model","choices":[{"finish_reason":"tool_calls","message":{
+				"role":"assistant","content":null,"tool_calls":[
+					{"id":"call_abc","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Paris\"}"}},
+					{"type":"function","function":{"name":"get_time","arguments":"{}"}},
+					"junk",
+					{"id":"call_nofn"}]}}],
+				"usage":{"prompt_tokens":10,"completion_tokens":7}}`}},
+			upstream: rvcWantUpstream{bodies: []string{`{"model":"test-model","stream":false,
+				"messages":[{"role":"user","content":"What is the weather in Paris?"}],
+				"tools":[
+					{"type":"function","function":{"name":"get_weather","description":"Look up weather",
+						"parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}},
+					{"type":"function","function":{"name":"get_time","parameters":{"type":"object"}}},
+					{"type":"function","function":{"name":"bare","description":null,"parameters":null}}]}`}},
+			want: rvcWant{status: http.StatusOK, header: rvcJSONHeader, json: `{
+				"id":"resp_GEN1","object":"response","created_at":0,"status":"completed","model":"test-model",
+				"output":[
+					{"id":"call_abc","type":"function_call","call_id":"call_abc","name":"get_weather","arguments":"{\"city\":\"Paris\"}","status":"completed"},
+					{"id":"call_GEN1","type":"function_call","call_id":"call_GEN1","name":"get_time","arguments":"{}","status":"completed"},
+					{"id":"call_nofn","type":"function_call","call_id":"call_nofn","name":null,"arguments":null,"status":"completed"}],
+				"output_text":"",
+				"usage":{"input_tokens":10,"output_tokens":7,"total_tokens":null}}`},
+			usage: rvcUsage{requests: 1, prompt: 10, completion: 7, total: 17},
+		},
+		{
+			// max_output_tokens is renamed to max_tokens; top_p and other fields
+			// are not forwarded; a non-boolean stream counts as false; a tools
+			// list with no function tools is omitted. Empty choices give a null
+			// output list.
+			name:     "temperature and max_output_tokens passthrough",
+			body:     `{"model":"test-model","input":"Hi","temperature":0.2,"max_output_tokens":256,"top_p":0.9,"stream":"true","tools":[{"type":"web_search"}]}`,
+			replies:  []rvcReply{{body: `{"choices":[]}`}},
+			upstream: rvcWantUpstream{bodies: []string{`{"model":"test-model","messages":[{"role":"user","content":"Hi"}],"stream":false,"temperature":0.2,"max_tokens":256}`}},
+			want: rvcWant{status: http.StatusOK, header: rvcJSONHeader, json: `{
+				"id":"resp_GEN1","object":"response","created_at":0,"status":"completed","model":"test-model",
+				"output":null,"output_text":"",
+				"usage":{"input_tokens":null,"output_tokens":null,"total_tokens":null}}`},
+		},
+		{
+			name:     "null temperature and max_output_tokens are omitted",
+			body:     `{"model":"test-model","input":"Hello","temperature":null,"max_output_tokens":null,"stream":false}`,
+			replies:  []rvcReply{{body: rvcReplyHi}},
+			upstream: rvcWantUpstream{bodies: []string{rvcHelloChat}},
+			want:     rvcWantHi("local:test-model"),
+			usage:    rvcUsageHi,
+		},
+	}
+}
+
+func TestResponsesViaChatNonStreaming(t *testing.T) {
+	runRVCCases(t, rvcInputCases())
+	runRVCCases(t, rvcParameterCases())
+}
+
+// --- model, alias, auth and guardrail handling --------------------------------
+
+func rvcSetAliases(client string, aliases map[string]string) func(*testing.T, *Bridge) {
+	return func(t *testing.T, bridge *Bridge) {
+		t.Helper()
+		if err := bridge.routes.SetAliases(client, aliases); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func rvcSetAutoRoute(client string) func(*testing.T, *Bridge) {
+	return func(t *testing.T, bridge *Bridge) {
+		t.Helper()
+		setTestRouteMode(t, bridge, client, routeModeAuto)
+	}
+}
+
+func rvcChatFor(model string) rvcWantUpstream {
+	return rvcWantUpstream{bodies: []string{fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"Hello"}],"stream":false}`, model)}}
+}
+
+func rvcModelCases() []rvcCase {
+	return []rvcCase{
+		{
+			name:     "missing model uses the default model",
+			cfg:      Config{DefaultModel: "default-model"},
+			body:     `{"input":"Hello"}`,
+			replies:  []rvcReply{{body: rvcReplyHi}},
+			upstream: rvcChatFor("default-model"),
+			want:     rvcWantHi("local:default-model"),
+			usage:    rvcUsageHi,
+		},
+		{
+			// Current behaviour: the upstream gets "model": null, no served-by
+			// header is set and the reply model falls back to "".
+			name:     "missing model without a default",
+			body:     `{"input":"Hello"}`,
+			replies:  []rvcReply{{body: rvcReplyOK}},
+			upstream: rvcWantUpstream{bodies: []string{`{"model":null,"messages":[{"role":"user","content":"Hello"}],"stream":false}`}},
+			want: rvcWant{status: http.StatusOK, json: fmt.Sprintf(rvcResponseOKFmt, ""),
+				header: map[string]string{"Content-Type": "application/json", "X-Tiiny-Served-By": ""}},
+		},
+		{
+			name:     "helper keyword selects the helper model",
+			cfg:      Config{HelperModel: "helper-model"},
+			body:     `{"model":"helper","input":"Hello"}`,
+			replies:  []rvcReply{{body: rvcReplyHi}},
+			upstream: rvcChatFor("helper-model"),
+			want:     rvcWantHi("local:helper-model"),
+			usage:    rvcUsageHi,
+		},
+		{
+			name:     "model map rewrites the model",
+			cfg:      Config{ModelMap: "gpt-*=mapped-model"},
+			body:     `{"model":"gpt-5","input":"Hello"}`,
+			replies:  []rvcReply{{body: rvcReplyHi}},
+			upstream: rvcChatFor("mapped-model"),
+			want:     rvcWantHi("local:mapped-model"),
+			usage:    rvcUsageHi,
+		},
+		{
+			// Current behaviour: a short tiiny-auto prompt resolves to the default
+			// model, not the helper model, on this path.
+			name:     "tiiny-auto resolves to the default model",
+			cfg:      Config{DefaultModel: "big-model", HelperModel: "fast-helper"},
+			body:     `{"model":"tiiny-auto","input":"Hello"}`,
+			replies:  []rvcReply{{body: rvcReplyHi}},
+			upstream: rvcChatFor("big-model"),
+			want: rvcWant{status: http.StatusOK, json: rvcResponseHi,
+				header: map[string]string{"X-Tiiny-Served-By": "local:big-model", "X-Tiiny-Quality-Guard": ""}},
+			usage: rvcUsageHi,
+		},
+	}
+}
+
+func rvcClientCases() []rvcCase {
+	longTurns := `{"role":"system","content":"You are terse."},
+		{"role":"user","content":"first question with some length"},
+		{"role":"assistant","content":"first answer with some length"},
+		{"role":"user","content":"second question with some length"}`
+	return []rvcCase{
+		{
+			// Without a device token the client credential is forwarded upstream.
+			name:          "scoped client token alias",
+			cfg:           Config{ClientTokens: "codex=client-token"},
+			noDeviceToken: true,
+			setup:         rvcSetAliases("codex", map[string]string{"sonnet*": "local-coder"}),
+			header:        map[string]string{"Authorization": "Bearer client-token"},
+			body:          `{"model":"sonnet-4","input":"Hello"}`,
+			replies:       []rvcReply{{body: rvcReplyHi}},
+			upstream: rvcWantUpstream{auth: "Bearer client-token",
+				bodies: rvcChatFor("local-coder").bodies},
+			want:  rvcWantHi("local:local-coder"),
+			usage: rvcUsageHi,
+		},
+		{
+			name:     "admin X-Tiiny-Client alias",
+			cfg:      Config{BridgeToken: "admin-token"},
+			setup:    rvcSetAliases("codex-laptop", map[string]string{"sonnet*": "local-coder"}),
+			header:   map[string]string{"Authorization": "Bearer admin-token", "X-Tiiny-Client": "codex-laptop"},
+			body:     `{"model":"sonnet-4","input":"Hello"}`,
+			replies:  []rvcReply{{body: rvcReplyHi}},
+			upstream: rvcChatFor("local-coder"),
+			want:     rvcWantHi("local:local-coder"),
+			usage:    rvcUsageHi,
+		},
+		{
+			name:          "x-api-key forwarded without a device token",
+			noDeviceToken: true,
+			header:        map[string]string{"x-api-key": "client-key"},
+			body:          `{"model":"test-model","input":"Hello"}`,
+			replies:       []rvcReply{{body: rvcReplyHi}},
+			upstream:      rvcWantUpstream{auth: "Bearer client-key", bodies: []string{rvcHelloChat}},
+			want:          rvcWantHi("local:test-model"),
+			usage:         rvcUsageHi,
+		},
+		{
+			// Outside the default "local" route mode the bridge does not force
+			// X-EGRESS, so the upstream sees the client's header or none.
+			name:     "X-EGRESS header is forwarded in auto route mode",
+			cfg:      Config{ClientTokens: "codex=client-token"},
+			setup:    rvcSetAutoRoute("codex"),
+			header:   map[string]string{"Authorization": "Bearer client-token", "X-EGRESS": "wan"},
+			body:     `{"model":"test-model","input":"Hello"}`,
+			replies:  []rvcReply{{body: rvcReplyHi}},
+			upstream: rvcWantUpstream{egress: "wan", bodies: []string{rvcHelloChat}},
+			want:     rvcWantHi("local:test-model"),
+			usage:    rvcUsageHi,
+		},
+		{
+			name:     "no X-EGRESS header in auto route mode",
+			cfg:      Config{ClientTokens: "codex=client-token"},
+			setup:    rvcSetAutoRoute("codex"),
+			header:   map[string]string{"Authorization": "Bearer client-token"},
+			body:     `{"model":"test-model","input":"Hello"}`,
+			replies:  []rvcReply{{body: rvcReplyHi}},
+			upstream: rvcWantUpstream{egress: rvcNoEgress, bodies: []string{rvcHelloChat}},
+			want:     rvcWantHi("local:test-model"),
+			usage:    rvcUsageHi,
+		},
+		{
+			// Current behaviour: the output cap applies, but the context trim
+			// does not (all turns are forwarded despite MaxContextChars).
+			name:    "output token guardrail caps max_tokens",
+			cfg:     Config{MaxOutputTokens: 100, MaxContextChars: 10},
+			body:    `{"model":"test-model","max_output_tokens":500,"input":[` + longTurns + `]}`,
+			replies: []rvcReply{{body: rvcReplyHi}},
+			upstream: rvcWantUpstream{bodies: []string{
+				`{"model":"test-model","stream":false,"max_tokens":100,"messages":[` + longTurns + `]}`}},
+			want:  rvcWantHi("local:test-model"),
+			usage: rvcUsageHi,
+		},
+		{
+			name:    "output token guardrail adds max_tokens",
+			cfg:     Config{MaxOutputTokens: 100},
+			body:    `{"model":"test-model","input":"Hello"}`,
+			replies: []rvcReply{{body: rvcReplyHi}},
+			upstream: rvcWantUpstream{bodies: []string{
+				`{"model":"test-model","messages":[{"role":"user","content":"Hello"}],"stream":false,"max_tokens":100}`}},
+			want:  rvcWantHi("local:test-model"),
+			usage: rvcUsageHi,
+		},
+	}
+}
+
+func TestResponsesViaChatModelAndClientHandling(t *testing.T) {
+	runRVCCases(t, rvcModelCases())
+	runRVCCases(t, rvcClientCases())
+}
+
+// --- error mapping ----------------------------------------------------------
+
+func rvcErrorWant(status int, servedBy, body string) rvcWant {
+	return rvcWant{
+		status: status,
+		header: map[string]string{"Content-Type": "application/json", "X-Tiiny-Served-By": servedBy},
+		raw:    body,
+	}
+}
+
+func rvcErrorCases() []rvcCase {
+	hello := `{"model":"test-model","input":"Hello"}`
+	sent := rvcWantUpstream{bodies: []string{rvcHelloChat}}
+	return []rvcCase{
+		{
+			name: "invalid JSON request body",
+			body: `{"model":`,
+			want: rvcErrorWant(http.StatusBadRequest, "",
+				`{"error":{"code":"http_400","message":"Invalid JSON: unexpected end of JSON input","type":"invalid_request_error"}}`),
+		},
+		{
+			// An upstream error already in OpenAI shape is relayed byte for byte.
+			name:     "upstream 400 in OpenAI error shape",
+			body:     hello,
+			replies:  []rvcReply{{status: http.StatusBadRequest, body: `{ "error": { "message": "tools are not supported", "type": "invalid_request_error", "code": "unsupported" } }`}},
+			upstream: sent,
+			want: rvcErrorWant(http.StatusBadRequest, "local:test-model",
+				`{ "error": { "message": "tools are not supported", "type": "invalid_request_error", "code": "unsupported" } }`),
+		},
+		{
+			// No device password is configured, so a 401 is not retried.
+			name:     "upstream 401 without a device password",
+			body:     hello,
+			replies:  []rvcReply{{status: http.StatusUnauthorized, body: `{"error":"expired"}`}},
+			upstream: sent,
+			want: rvcErrorWant(http.StatusUnauthorized, "local:test-model",
+				`{"error":{"code":"expired","message":"expired","type":"authentication_error"}}`),
+		},
+		{
+			name:     "upstream 429 plain text",
+			body:     hello,
+			replies:  []rvcReply{{status: http.StatusTooManyRequests, header: map[string]string{"Content-Type": "text/plain"}, body: "slow down\n"}},
+			upstream: sent,
+			want: rvcErrorWant(http.StatusTooManyRequests, "local:test-model",
+				`{"error":{"code":"http_429","message":"slow down","type":"rate_limit_error"}}`),
+		},
+		{
+			name:     "upstream 500 with detail",
+			body:     hello,
+			replies:  []rvcReply{{status: http.StatusInternalServerError, body: `{"detail":"model crashed"}`}},
+			upstream: sent,
+			want: rvcErrorWant(http.StatusInternalServerError, "local:test-model",
+				`{"error":{"code":"http_500","message":"model crashed","type":"server_error"}}`),
+			circuitFailures: 1,
+		},
+		{
+			name:     "upstream 503 with empty body",
+			body:     hello,
+			replies:  []rvcReply{{status: http.StatusServiceUnavailable}},
+			upstream: sent,
+			want: rvcErrorWant(http.StatusServiceUnavailable, "local:test-model",
+				`{"error":{"code":"http_503","message":"Upstream HTTP 503","type":"server_error"}}`),
+			circuitFailures: 1,
+		},
+		{
+			// A failed streaming request is answered as JSON, not as SSE.
+			name:    "upstream 500 for a streaming request",
+			body:    `{"model":"test-model","input":"Hello","stream":true}`,
+			replies: []rvcReply{{status: http.StatusInternalServerError, body: `{"message":"overheated","reason":"npu_fault"}`}},
+			upstream: rvcWantUpstream{bodies: []string{
+				`{"model":"test-model","messages":[{"role":"user","content":"Hello"}],"stream":true}`}},
+			want: rvcErrorWant(http.StatusInternalServerError, "local:test-model",
+				`{"error":{"code":"npu_fault","message":"overheated","type":"server_error"}}`),
+			circuitFailures: 1,
+		},
+		{
+			name:     "upstream 200 that is not JSON",
+			body:     hello,
+			replies:  []rvcReply{{header: map[string]string{"Content-Type": "text/html"}, body: `<html>busy</html>`}},
+			upstream: sent,
+			want: rvcErrorWant(http.StatusBadGateway, "local:test-model",
+				`{"error":{"code":"http_502","message":"invalid character '`+rvcEscapedLT+`' looking for beginning of value","type":"server_error"}}`),
+		},
+	}
+}
+
+func TestResponsesViaChatErrors(t *testing.T) {
+	runRVCCases(t, rvcErrorCases())
+}
+
+type rvcFailingBody struct{}
+
+func (rvcFailingBody) Read([]byte) (int, error) {
+	return 0, errors.New("simulated body read failure")
+}
+
+func TestResponsesViaChatBodyReadError(t *testing.T) {
+	up := newRVCUpstream(t)
+	bridge := newRVCBridge(t, up, Config{TiinyAPIKey: rvcDeviceToken})
+	req := rvcRequest("", nil)
+	req.Body = io.NopCloser(rvcFailingBody{})
+
+	rec := rvcServe(bridge, req)
+
+	up.assertRequests(t, rvcWantUpstream{})
+	assertRVCResponse(t, rec, up, rvcErrorWant(http.StatusBadRequest, "",
+		`{"error":{"code":"http_400","message":"simulated body read failure","type":"invalid_request_error"}}`))
+}
+
+func TestResponsesViaChatUpstreamUnreachable(t *testing.T) {
+	up := newRVCUpstream(t)
+	bridge := newRVCBridge(t, up, Config{TiinyAPIKey: rvcDeviceToken})
+	up.server.Close()
+
+	rec := rvcServe(bridge, rvcRequest(`{"model":"test-model","input":"Hello"}`, nil))
+
+	assertRVCResponse(t, rec, up, rvcErrorWant(http.StatusBadGateway, "local:test-model",
+		`{"error":{"code":"http_502","message":"Post \"http://UPSTREAM/v1/chat/completions\": dial tcp UPSTREAM: connect: connection refused","type":"server_error"}}`))
+	assertRVCCircuitFailures(t, bridge, up, 1)
+}
+
+func TestResponsesViaChatQueueWaitCancelled(t *testing.T) {
+	up := newRVCUpstream(t)
+	bridge := newRVCBridge(t, up, Config{TiinyAPIKey: rvcDeviceToken})
+	bridge.npuSem <- struct{}{} // another inference holds the NPU slot
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	rec := rvcServe(bridge, rvcRequest(`{"model":"test-model","input":"Hello"}`, nil).WithContext(ctx))
+
+	up.assertRequests(t, rvcWantUpstream{})
+	assertRVCResponse(t, rec, up, rvcErrorWant(http.StatusServiceUnavailable, "",
+		`{"error":{"code":"request_cancelled","message":"Request cancelled while waiting in NPU queue","type":"server_error"}}`))
+}
+
+// --- retries: 529 and device auth refresh -------------------------------------
+
+func TestResponsesViaChatRetriesAfter529(t *testing.T) {
+	overloaded := rvcReply{status: 529, header: map[string]string{"Retry-After": "1"}, body: "overloaded"}
+	up := newRVCUpstream(t, overloaded, rvcReply{body: rvcReplyHi})
+	bridge := newRVCBridge(t, up, Config{TiinyAPIKey: rvcDeviceToken})
+
+	rec := rvcServe(bridge, rvcRequest(`{"model":"test-model","input":"Hello"}`, nil))
+
+	up.assertRequests(t, rvcWantUpstream{auth: "Bearer " + rvcDeviceToken, bodies: []string{rvcHelloChat, rvcHelloChat}})
+	assertRVCResponse(t, rec, up, rvcWantHi("local:test-model"))
+	assertRVCUsage(t, bridge, rvcUsageHi)
+	assertRVCCircuitFailures(t, bridge, up, 0)
+}
+
+func TestResponsesViaChatGivesUpAfterThree529(t *testing.T) {
+	up := newRVCUpstream(t, rvcReply{status: 529, header: map[string]string{"Retry-After": "1"}, body: "overloaded"})
+	bridge := newRVCBridge(t, up, Config{TiinyAPIKey: rvcDeviceToken})
+
+	rec := rvcServe(bridge, rvcRequest(`{"model":"test-model","input":"Hello"}`, nil))
+
+	up.assertRequests(t, rvcWantUpstream{auth: "Bearer " + rvcDeviceToken, bodies: []string{rvcHelloChat, rvcHelloChat, rvcHelloChat}})
+	assertRVCResponse(t, rec, up, rvcErrorWant(529, "local:test-model",
+		`{"error":{"code":"http_529","message":"overloaded","type":"server_error"}}`))
+	assertRVCCircuitFailures(t, bridge, up, 0)
+}
+
+// rvcCancelAfterRoundTrip cancels the client request once the upstream reply
+// headers are in, so the handler deterministically sees a gone client while
+// it waits to retry a 529.
+type rvcCancelAfterRoundTrip struct {
+	inner  http.RoundTripper
+	cancel context.CancelFunc
+}
+
+func (rt rvcCancelAfterRoundTrip) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := rt.inner.RoundTrip(req)
+	rt.cancel()
+	return resp, err
+}
+
+// Current behaviour: when the client goes away during the 529 back-off the
+// handler returns without writing a status or body.
+func TestResponsesViaChatClientGoneDuring529Wait(t *testing.T) {
+	up := newRVCUpstream(t, rvcReply{status: 529, header: map[string]string{"Retry-After": "15"}, body: "overloaded"})
+	bridge := newRVCBridge(t, up, Config{TiinyAPIKey: rvcDeviceToken})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	bridge.httpClient.Transport = rvcCancelAfterRoundTrip{inner: bridge.httpClient.Transport, cancel: cancel}
+
+	rec := rvcServe(bridge, rvcRequest(`{"model":"test-model","input":"Hello"}`, nil).WithContext(ctx))
+
+	up.assertRequests(t, rvcWantUpstream{auth: "Bearer " + rvcDeviceToken, bodies: []string{rvcHelloChat}})
+	if rec.Flushed || rec.Body.Len() != 0 || rec.Header().Get("Content-Type") != "" {
+		t.Errorf("handler wrote a reply: flushed=%v content-type=%q body=%q", rec.Flushed, rec.Header().Get("Content-Type"), rec.Body.String())
+	}
+}
+
+const (
+	rvcLoginPath     = "/v1/api/v1/account/auth"
+	rvcExpiredReply  = `{"error":"expired"}`
+	rvcExpiredClient = `{"error":{"code":"expired","message":"expired","type":"authentication_error"}}`
+)
+
+// rvcLoginSide answers device logins with a fresh token and counts them.
+func rvcLoginSide(logins *atomic.Int32) func(http.ResponseWriter, *http.Request) bool {
+	return func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != rvcLoginPath {
+			return false
+		}
+		logins.Add(1)
+		_, _ = io.WriteString(w, `{"token":"fresh-test-token"}`)
+		return true
+	}
+}
+
+func assertRVCLogins(t *testing.T, logins *atomic.Int32, want int32) {
+	t.Helper()
+	if got := logins.Load(); got != want {
+		t.Errorf("device logins = %d, want %d", got, want)
+	}
+}
+
+func TestResponsesViaChatRefreshesDeviceAuthOn401(t *testing.T) {
+	up := newRVCUpstream(t, rvcReply{status: http.StatusUnauthorized, body: rvcExpiredReply}, rvcReply{body: rvcReplyHi})
+	var logins atomic.Int32
+	up.side = rvcLoginSide(&logins)
+	bridge := newRVCBridge(t, up, Config{TiinyAPIKey: "stale-test-token", TiinyPassword: "test-password"})
+
+	rec := rvcServe(bridge, rvcRequest(`{"model":"test-model","input":"Hello"}`, nil))
+
+	up.assertRequests(t, rvcWantUpstream{
+		auths:  []string{"Bearer stale-test-token", "Bearer fresh-test-token"},
+		bodies: []string{rvcHelloChat, rvcHelloChat},
+	})
+	assertRVCResponse(t, rec, up, rvcWantHi("local:test-model"))
+	assertRVCLogins(t, &logins, 1)
+}
+
+// The retry after an auth refresh does not count as one of the three
+// attempts: two 529 back-offs still fit after it.
+func TestResponsesViaChatAuthRefreshDoesNotUseAnAttempt(t *testing.T) {
+	overloaded := rvcReply{status: 529, header: map[string]string{"Retry-After": "1"}, body: "overloaded"}
+	up := newRVCUpstream(t, rvcReply{status: http.StatusUnauthorized, body: rvcExpiredReply}, overloaded, overloaded, rvcReply{body: rvcReplyHi})
+	var logins atomic.Int32
+	up.side = rvcLoginSide(&logins)
+	bridge := newRVCBridge(t, up, Config{TiinyAPIKey: "stale-test-token", TiinyPassword: "test-password"})
+
+	rec := rvcServe(bridge, rvcRequest(`{"model":"test-model","input":"Hello"}`, nil))
+
+	up.assertRequests(t, rvcWantUpstream{
+		auths:  []string{"Bearer stale-test-token", "Bearer fresh-test-token", "Bearer fresh-test-token", "Bearer fresh-test-token"},
+		bodies: []string{rvcHelloChat, rvcHelloChat, rvcHelloChat, rvcHelloChat},
+	})
+	assertRVCResponse(t, rec, up, rvcWantHi("local:test-model"))
+	assertRVCLogins(t, &logins, 1)
+}
+
+func TestResponsesViaChatSecond401AfterRefreshIsReturned(t *testing.T) {
+	up := newRVCUpstream(t, rvcReply{status: http.StatusUnauthorized, body: rvcExpiredReply})
+	var logins atomic.Int32
+	up.side = rvcLoginSide(&logins)
+	bridge := newRVCBridge(t, up, Config{TiinyAPIKey: "stale-test-token", TiinyPassword: "test-password"})
+
+	rec := rvcServe(bridge, rvcRequest(`{"model":"test-model","input":"Hello"}`, nil))
+
+	up.assertRequests(t, rvcWantUpstream{
+		auths:  []string{"Bearer stale-test-token", "Bearer fresh-test-token"},
+		bodies: []string{rvcHelloChat, rvcHelloChat},
+	})
+	assertRVCResponse(t, rec, up, rvcErrorWant(http.StatusUnauthorized, "local:test-model", rvcExpiredClient))
+	assertRVCLogins(t, &logins, 1)
+}
+
+// With a device password but no token yet, the bridge logs in before the
+// first upstream call.
+func TestResponsesViaChatLogsInBeforeFirstCall(t *testing.T) {
+	up := newRVCUpstream(t, rvcReply{body: rvcReplyHi})
+	var logins atomic.Int32
+	up.side = rvcLoginSide(&logins)
+	bridge := newRVCBridge(t, up, Config{TiinyPassword: "test-password"})
+
+	rec := rvcServe(bridge, rvcRequest(`{"model":"test-model","input":"Hello"}`, nil))
+
+	up.assertRequests(t, rvcWantUpstream{auth: "Bearer fresh-test-token", bodies: []string{rvcHelloChat}})
+	assertRVCResponse(t, rec, up, rvcWantHi("local:test-model"))
+	assertRVCLogins(t, &logins, 1)
+}
+
+func TestResponsesViaChatDeviceAuthRefreshFailure(t *testing.T) {
+	up := newRVCUpstream(t, rvcReply{status: http.StatusUnauthorized, body: `{"error":"expired"}`})
+	up.side = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != rvcLoginPath {
+			return false
+		}
+		// Drop the connection without answering so the login call fails.
+		_, _ = io.Copy(io.Discard, r.Body)
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err == nil {
+			_ = conn.Close()
+		}
+		return true
+	}
+	bridge := newRVCBridge(t, up, Config{TiinyAPIKey: "stale-test-token", TiinyPassword: "test-password"})
+
+	rec := rvcServe(bridge, rvcRequest(`{"model":"test-model","input":"Hello"}`, nil))
+
+	up.assertRequests(t, rvcWantUpstream{auth: "Bearer stale-test-token", bodies: []string{rvcHelloChat}})
+	assertRVCResponse(t, rec, up, rvcErrorWant(http.StatusBadGateway, "local:test-model",
+		`{"error":{"code":"http_502","message":"Post \"http://UPSTREAM/v1/api/v1/account/auth\": EOF","type":"server_error"}}`))
+}
+
+// --- circuit breaker, degraded fallback and hf.co routing ---------------------
+
+func rvcOpenCircuit(bridge *Bridge, target string) {
+	for i := 0; i < circuitFailureThreshold; i++ {
+		bridge.circuits.Record(target, false)
+	}
+}
+
+const rvcCircuitOpenBody = `{"error":{"code":"circuit_open","message":"upstream circuit is open: http://UPSTREAM","type":"server_error"}}` + "\n"
+
+func TestResponsesViaChatCircuitOpen(t *testing.T) {
+	up := newRVCUpstream(t)
+	bridge := newRVCBridge(t, up, Config{TiinyAPIKey: rvcDeviceToken})
+	rvcOpenCircuit(bridge, up.server.URL+rvcChatPath)
+
+	rec := rvcServe(bridge, rvcRequest(`{"model":"test-model","input":"Hello"}`, nil))
+
+	up.assertRequests(t, rvcWantUpstream{})
+	want := rvcErrorWant(http.StatusServiceUnavailable, "local:test-model", rvcCircuitOpenBody)
+	want.header["X-Tiiny-Degraded"] = ""
+	assertRVCResponse(t, rec, up, want)
+}
+
+// Current behaviour: the fallback model shares the open upstream, so the
+// request still fails, but the degraded headers are already set.
+func TestResponsesViaChatCircuitOpenFallbackOnSameUpstream(t *testing.T) {
+	up := newRVCUpstream(t)
+	bridge := newRVCBridge(t, up, Config{TiinyAPIKey: rvcDeviceToken, FallbackChain: "test-model > backup-model"})
+	rvcOpenCircuit(bridge, up.server.URL+rvcChatPath)
+
+	rec := rvcServe(bridge, rvcRequest(`{"model":"test-model","input":"Hello"}`, nil))
+
+	up.assertRequests(t, rvcWantUpstream{})
+	want := rvcErrorWant(http.StatusServiceUnavailable, "local:backup-model", rvcCircuitOpenBody)
+	want.header["X-Tiiny-Degraded"] = "true"
+	assertRVCResponse(t, rec, up, want)
+}
+
+const rvcHFModel = "hf.co/acme/tiny-GGUF:Q4"
+
+func TestResponsesViaChatRoutesHFModelToOllama(t *testing.T) {
+	up := newRVCUpstream(t, rvcReply{body: rvcReplyHi})
+	_, port, _ := net.SplitHostPort(up.addr())
+	bridge := newRVCBridge(t, up, Config{TiinyAPIKey: rvcDeviceToken, DeviceIP: up.addr(), OllamaPort: port})
+	bridge.owuiSessionToken = "test-owui-token"
+
+	rec := rvcServe(bridge, rvcRequest(`{"model":"`+rvcHFModel+`","input":"Hello"}`, nil))
+
+	up.assertRequests(t, rvcWantUpstream{
+		path:   "/ollama/v1/chat/completions",
+		auth:   "Bearer test-owui-token",
+		bodies: rvcChatFor(rvcHFModel).bodies,
+	})
+	assertRVCResponse(t, rec, up, rvcWantHi("local:"+rvcHFModel))
+}
+
+// A 401 from the OpenWebUI-authenticated hf.co route does not trigger a Tiiny
+// login (the upstream double fails the test on any login request).
+func TestResponsesViaChatNoAuthRefreshOnHFRoute(t *testing.T) {
+	up := newRVCUpstream(t, rvcReply{status: http.StatusUnauthorized, body: rvcExpiredReply})
+	_, port, _ := net.SplitHostPort(up.addr())
+	bridge := newRVCBridge(t, up, Config{TiinyAPIKey: "stale-test-token", TiinyPassword: "test-password", DeviceIP: up.addr(), OllamaPort: port})
+	bridge.owuiSessionToken = "test-owui-token"
+
+	rec := rvcServe(bridge, rvcRequest(`{"model":"`+rvcHFModel+`","input":"Hello"}`, nil))
+
+	up.assertRequests(t, rvcWantUpstream{
+		path:   "/ollama/v1/chat/completions",
+		auth:   "Bearer test-owui-token",
+		bodies: rvcChatFor(rvcHFModel).bodies,
+	})
+	assertRVCResponse(t, rec, up, rvcErrorWant(http.StatusUnauthorized, "local:"+rvcHFModel, rvcExpiredClient))
+}
+
+func TestResponsesViaChatDegradedFallbackToLocalModel(t *testing.T) {
+	up := newRVCUpstream(t, rvcReply{body: rvcReplyOK})
+	up.side = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != "/api/v1/models/running" {
+			return false
+		}
+		_, _ = io.WriteString(w, `{"running":["backup-model"]}`)
+		return true
+	}
+	host, _, _ := net.SplitHostPort(up.addr())
+	// Port 1 is never contacted: its circuit is open before the request.
+	bridge := newRVCBridge(t, up, Config{
+		TiinyAPIKey: rvcDeviceToken, DeviceIP: up.addr(), OllamaPort: "1",
+		FallbackChain: rvcHFModel + " > backup-model",
+	})
+	rvcOpenCircuit(bridge, "http://"+net.JoinHostPort(host, "1")+"/ollama/v1/chat/completions")
+
+	rec := rvcServe(bridge, rvcRequest(`{"model":"`+rvcHFModel+`","input":"Hello"}`, nil))
+
+	up.assertRequests(t, rvcWantUpstream{auth: "Bearer " + rvcDeviceToken, bodies: rvcChatFor("backup-model").bodies})
+	assertRVCResponse(t, rec, up, rvcWant{
+		status: http.StatusOK,
+		header: map[string]string{"X-Tiiny-Served-By": "local:backup-model", "X-Tiiny-Degraded": "true"},
+		json:   fmt.Sprintf(rvcResponseOKFmt, "backup-model"),
+	})
+}
+
+// --- streaming --------------------------------------------------------------
+
+const (
+	rvcEventCreated      = `{"type":"response.created","response":{"id":"resp_GEN1","object":"response","status":"in_progress","model":"test-model"}}`
+	rvcEventMessageAdded = `{"type":"response.output_item.added","output_index":0,
+		"item":{"id":"msg_GEN1","type":"message","status":"in_progress","role":"assistant","content":[]}}`
+	rvcStreamChat = `{"model":"test-model","messages":[{"role":"user","content":"Hello"}],"stream":true}`
+)
+
+var (
+	rvcSSEReplyHeader = map[string]string{"Content-Type": "text/event-stream"}
+	rvcSSEWantHeader  = map[string]string{
+		"Content-Type":      "text/event-stream; charset=utf-8",
+		"Cache-Control":     "no-cache",
+		"X-Tiiny-Served-By": "local:test-model",
+	}
+)
+
+func rvcStreamCase(name, upstreamSSE string, usage rvcUsage, events []rvcEvent) rvcCase {
+	return rvcCase{
+		name:     name,
+		body:     `{"model":"test-model","input":"Hello","stream":true}`,
+		replies:  []rvcReply{{header: rvcSSEReplyHeader, body: upstreamSSE}},
+		upstream: rvcWantUpstream{bodies: []string{rvcStreamChat}},
+		want:     rvcWant{status: http.StatusOK, header: rvcSSEWantHeader, events: events},
+		usage:    usage,
+	}
+}
+
+// Comment lines, other SSE fields, CRLF endings, "data:" without a space,
+// invalid JSON, role-only or empty deltas and usage-only chunks produce no
+// event; everything after [DONE] is ignored. Text is HTML-escaped by
+// encoding/json. The message item gets no output_item.done event and the
+// completed response carries no usage: both are current behaviour.
+func rvcTextStreamCase() rvcCase {
+	upstream := rvcSSEBody(
+		`: keepalive`,
+		``,
+		`data: {"id":"c1","choices":[{"index":0,"delta":{"role":"assistant","content":""}}]}`+"\r",
+		"\r",
+		`data:{"id":"c1","choices":[{"index":0,"delta":{"content":"Hél"}}]}`,
+		``,
+		`event: ping`,
+		`data: not-json`,
+		``,
+		`data: {"id":"c1","choices":["junk"]}`,
+		``,
+		`data: {"id":"c1","choices":[{"index":0,"delta":{"content":"lo <b>"}}]}`,
+		``,
+		`data: {"id":"c1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
+		``,
+		`data: {"id":"c1","choices":[],"usage":{"prompt_tokens":4,"completion_tokens":3,"total_tokens":7}}`,
+		``,
+		`data: [DONE]`,
+		``,
+		`data: {"id":"c1","choices":[{"index":0,"delta":{"content":"ignored after DONE"}}]}`,
+		``,
+	)
+	tc := rvcStreamCase("text deltas", upstream, rvcUsage{requests: 1, prompt: 4, completion: 3, total: 7}, []rvcEvent{
+		{"response.created", rvcEventCreated},
+		{"response.output_item.added", rvcEventMessageAdded},
+		{"response.output_text.delta", `{"type":"response.output_text.delta","item_id":"msg_GEN1","output_index":0,"content_index":0,"delta":"Hél"}`},
+		{"response.output_text.delta", `{"type":"response.output_text.delta","item_id":"msg_GEN1","output_index":0,"content_index":0,"delta":"lo <b>"}`},
+		{"response.output_text.done", `{"type":"response.output_text.done","item_id":"msg_GEN1","output_index":0,"content_index":0,"text":"Héllo <b>"}`},
+		{"response.completed", `{"type":"response.completed","response":{"id":"resp_GEN1","object":"response","status":"completed","model":"test-model",
+			"output":[{"id":"msg_GEN1","type":"message","status":"completed","role":"assistant",
+				"content":[{"type":"output_text","text":"Héllo <b>","annotations":[]}]}]}}`},
+	})
+	tc.cfg = Config{Debug: true}
+	return tc
+}
+
+// Each tool call index opens a function_call item (output_index counts from 1
+// in order of first appearance). A missing id is generated, a missing function
+// gives an empty name, non-object entries are skipped. The message item is
+// still emitted with empty text.
+func rvcToolStreamCase() rvcCase {
+	upstream := rvcSSEBody(
+		`data: {"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_abc","type":"function","function":{"name":"get_weather","arguments":""}}]}}]}`,
+		``,
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"city\":"}}]}}]}`,
+		``,
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"Paris\"}"}},"junk",{"index":1,"type":"function","function":{"name":"get_time","arguments":"{}"}}]}}]}`,
+		``,
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":2}]}}]}`,
+		``,
+		`data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+		``,
+		`data: [DONE]`,
+		``,
+	)
+	weather := `"id":"fc_GEN1","type":"function_call","call_id":"call_abc","name":"get_weather"`
+	clock := `"id":"fc_GEN2","type":"function_call","call_id":"call_GEN1","name":"get_time"`
+	unnamed := `"id":"fc_GEN3","type":"function_call","call_id":"call_GEN2","name":""`
+	return rvcStreamCase("tool calls", upstream, rvcUsage{}, []rvcEvent{
+		{"response.created", rvcEventCreated},
+		{"response.output_item.added", rvcEventMessageAdded},
+		{"response.output_item.added", `{"type":"response.output_item.added","output_index":1,"item":{` + weather + `,"status":"in_progress","arguments":""}}`},
+		{"response.function_call_arguments.delta", `{"type":"response.function_call_arguments.delta","item_id":"fc_GEN1","output_index":1,"delta":"{\"city\":"}`},
+		{"response.function_call_arguments.delta", `{"type":"response.function_call_arguments.delta","item_id":"fc_GEN1","output_index":1,"delta":"\"Paris\"}"}`},
+		{"response.output_item.added", `{"type":"response.output_item.added","output_index":2,"item":{` + clock + `,"status":"in_progress","arguments":""}}`},
+		{"response.function_call_arguments.delta", `{"type":"response.function_call_arguments.delta","item_id":"fc_GEN2","output_index":2,"delta":"{}"}`},
+		{"response.output_item.added", `{"type":"response.output_item.added","output_index":3,"item":{` + unnamed + `,"status":"in_progress","arguments":""}}`},
+		{"response.output_text.done", `{"type":"response.output_text.done","item_id":"msg_GEN1","output_index":0,"content_index":0,"text":""}`},
+		{"response.function_call_arguments.done", `{"type":"response.function_call_arguments.done","item_id":"fc_GEN1","output_index":1,"arguments":"{\"city\":\"Paris\"}"}`},
+		{"response.output_item.done", `{"type":"response.output_item.done","output_index":1,"item":{` + weather + `,"status":"completed","arguments":"{\"city\":\"Paris\"}"}}`},
+		{"response.function_call_arguments.done", `{"type":"response.function_call_arguments.done","item_id":"fc_GEN2","output_index":2,"arguments":"{}"}`},
+		{"response.output_item.done", `{"type":"response.output_item.done","output_index":2,"item":{` + clock + `,"status":"completed","arguments":"{}"}}`},
+		{"response.function_call_arguments.done", `{"type":"response.function_call_arguments.done","item_id":"fc_GEN3","output_index":3,"arguments":""}`},
+		{"response.output_item.done", `{"type":"response.output_item.done","output_index":3,"item":{` + unnamed + `,"status":"completed","arguments":""}}`},
+		{"response.completed", `{"type":"response.completed","response":{"id":"resp_GEN1","object":"response","status":"completed","model":"test-model","output":[
+			{"id":"msg_GEN1","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"","annotations":[]}]},
+			{` + weather + `,"status":"completed","arguments":"{\"city\":\"Paris\"}"},
+			{` + clock + `,"status":"completed","arguments":"{}"},
+			{` + unnamed + `,"status":"completed","arguments":""}]}}`},
+	})
+}
+
+// Text and tool calls interleave in upstream order; within one chunk the text
+// delta comes first. Output indexes follow first appearance, not the upstream
+// tool index (a missing index counts as 0). The stream ends at EOF without
+// [DONE].
+func rvcMixedStreamCase() rvcCase {
+	upstream := rvcSSEBody(
+		`data: {"choices":[{"delta":{"content":"Let me check. ","tool_calls":[{"index":1,"id":"call_second","function":{"name":"get_time","arguments":"{"}}]}}]}`,
+		``,
+		`data: {"choices":[{"delta":{"tool_calls":[{"id":"call_first","function":{"name":"get_weather"}}]}}]}`,
+		``,
+		`data: {"choices":[{"delta":{"tool_calls":[{"index":1,"function":{"arguments":"}"}},{"index":0,"function":{"arguments":"{\"city\":\"Paris\"}"}}]}}]}`,
+		``,
+		`data: {"choices":[{"delta":{"content":"Done."}}]}`,
+	)
+	clock := `"id":"fc_GEN1","type":"function_call","call_id":"call_second","name":"get_time"`
+	weather := `"id":"fc_GEN2","type":"function_call","call_id":"call_first","name":"get_weather"`
+	return rvcStreamCase("text and tool calls interleaved", upstream, rvcUsage{}, []rvcEvent{
+		{"response.created", rvcEventCreated},
+		{"response.output_item.added", rvcEventMessageAdded},
+		{"response.output_text.delta", `{"type":"response.output_text.delta","item_id":"msg_GEN1","output_index":0,"content_index":0,"delta":"Let me check. "}`},
+		{"response.output_item.added", `{"type":"response.output_item.added","output_index":1,"item":{` + clock + `,"status":"in_progress","arguments":""}}`},
+		{"response.function_call_arguments.delta", `{"type":"response.function_call_arguments.delta","item_id":"fc_GEN1","output_index":1,"delta":"{"}`},
+		{"response.output_item.added", `{"type":"response.output_item.added","output_index":2,"item":{` + weather + `,"status":"in_progress","arguments":""}}`},
+		{"response.function_call_arguments.delta", `{"type":"response.function_call_arguments.delta","item_id":"fc_GEN1","output_index":1,"delta":"}"}`},
+		{"response.function_call_arguments.delta", `{"type":"response.function_call_arguments.delta","item_id":"fc_GEN2","output_index":2,"delta":"{\"city\":\"Paris\"}"}`},
+		{"response.output_text.delta", `{"type":"response.output_text.delta","item_id":"msg_GEN1","output_index":0,"content_index":0,"delta":"Done."}`},
+		{"response.output_text.done", `{"type":"response.output_text.done","item_id":"msg_GEN1","output_index":0,"content_index":0,"text":"Let me check. Done."}`},
+		{"response.function_call_arguments.done", `{"type":"response.function_call_arguments.done","item_id":"fc_GEN1","output_index":1,"arguments":"{}"}`},
+		{"response.output_item.done", `{"type":"response.output_item.done","output_index":1,"item":{` + clock + `,"status":"completed","arguments":"{}"}}`},
+		{"response.function_call_arguments.done", `{"type":"response.function_call_arguments.done","item_id":"fc_GEN2","output_index":2,"arguments":"{\"city\":\"Paris\"}"}`},
+		{"response.output_item.done", `{"type":"response.output_item.done","output_index":2,"item":{` + weather + `,"status":"completed","arguments":"{\"city\":\"Paris\"}"}}`},
+		{"response.completed", `{"type":"response.completed","response":{"id":"resp_GEN1","object":"response","status":"completed","model":"test-model","output":[
+			{"id":"msg_GEN1","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"Let me check. Done.","annotations":[]}]},
+			{` + clock + `,"status":"completed","arguments":"{}"},
+			{` + weather + `,"status":"completed","arguments":"{\"city\":\"Paris\"}"}]}}`},
+	})
+}
+
+// Current behaviour: when the upstream answers a streaming request with plain
+// JSON, its usage is still counted but its text is lost; the client gets an
+// empty completed response. The event model is the resolved request model.
+func rvcNonSSEStreamCase() rvcCase {
+	created := strings.Replace(rvcEventCreated, "test-model", "default-model", 1)
+	return rvcCase{
+		name:     "upstream answers a streaming request with plain JSON",
+		cfg:      Config{DefaultModel: "default-model"},
+		body:     `{"input":"Hello","stream":true}`,
+		replies:  []rvcReply{{body: `{"model":"upstream-model","choices":[{"message":{"content":"not a stream"}}],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}` + "\n"}},
+		upstream: rvcWantUpstream{bodies: []string{`{"model":"default-model","messages":[{"role":"user","content":"Hello"}],"stream":true}`}},
+		want: rvcWant{
+			status: http.StatusOK,
+			header: map[string]string{"Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache", "X-Tiiny-Served-By": "local:default-model"},
+			events: []rvcEvent{
+				{"response.created", created},
+				{"response.output_item.added", rvcEventMessageAdded},
+				{"response.output_text.done", `{"type":"response.output_text.done","item_id":"msg_GEN1","output_index":0,"content_index":0,"text":""}`},
+				{"response.completed", `{"type":"response.completed","response":{"id":"resp_GEN1","object":"response","status":"completed","model":"default-model",
+					"output":[{"id":"msg_GEN1","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"","annotations":[]}]}]}}`},
+			},
+		},
+		usage: rvcUsage{requests: 1, prompt: 2, completion: 1, total: 3},
+	}
+}
+
+func TestResponsesViaChatStreaming(t *testing.T) {
+	runRVCCases(t, []rvcCase{
+		rvcTextStreamCase(),
+		rvcToolStreamCase(),
+		rvcMixedStreamCase(),
+		rvcNonSSEStreamCase(),
+	})
+}

@@ -1,0 +1,440 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// Helpers behind handleResponsesViaChat: the OpenAI Responses API served by
+// translating to and from the local chat-completions upstream.
+
+const responsesChatMaxAttempts = 3
+
+// responsesChatCall is the translated chat-completions request plus the
+// upstream it is currently aimed at; a degraded fallback re-aims it.
+type responsesChatCall struct {
+	chatReq        map[string]any
+	chatBytes      []byte
+	targetURL      string
+	hostHeader     string
+	baseTargetURL  string
+	baseHostHeader string
+	authKind       string
+	authRefreshed  bool
+	degraded       bool
+}
+
+func readResponsesRequest(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
+	rawReq, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeProxyNormalizedError(w, http.StatusBadRequest, err.Error())
+		return nil, false
+	}
+	var reqMap map[string]any
+	if err := json.Unmarshal(rawReq, &reqMap); err != nil {
+		writeProxyNormalizedError(w, http.StatusBadRequest, "Invalid JSON: "+err.Error())
+		return nil, false
+	}
+	return reqMap, true
+}
+
+func (b *Bridge) newResponsesChatCall(w http.ResponseWriter, r *http.Request, reqMap map[string]any) *responsesChatCall {
+	chatReq := responsesToChatRequest(reqMap)
+	b.prepareInferenceMapWithWriter(w, r, chatReq)
+	model, _ := chatReq["model"].(string)
+	b.setResponsesServedBy(w, r, model)
+	targetURL, hostHeader := b.effectiveTarget(b.openaiURL, "/v1/chat/completions", "")
+	call := &responsesChatCall{
+		chatReq:        chatReq,
+		targetURL:      targetURL,
+		hostHeader:     hostHeader,
+		baseTargetURL:  targetURL,
+		baseHostHeader: hostHeader,
+		authKind:       "tiiny",
+	}
+	if model != "" {
+		if routedURL, routedHost, routedAuth := b.resolveInferenceTarget(model, "/v1/responses"); routedURL != "" {
+			call.targetURL, call.hostHeader, call.authKind = routedURL, routedHost, routedAuth
+		}
+	}
+	call.chatBytes, _ = json.Marshal(chatReq)
+	return call
+}
+
+// setResponsesServedBy keeps a served-by header already set by smart routing
+// unless the request names its client explicitly (scoped token or admin
+// X-Tiiny-Client).
+func (b *Bridge) setResponsesServedBy(w http.ResponseWriter, r *http.Request, model string) {
+	_, scopedClient := b.bClientTokenFromReq(r)
+	explicitClientRoute := (b.isAdminRequest(r) && strings.TrimSpace(r.Header.Get("X-Tiiny-Client")) != "") || scopedClient
+	if model != "" && (w.Header().Get("X-Tiiny-Served-By") == "" || explicitClientRoute) {
+		w.Header().Set("X-Tiiny-Served-By", "local:"+model)
+	}
+}
+
+// sendResponsesChatCall returns the final upstream reply (any status). It
+// returns false when the request ended here: either an error reply has been
+// written or the client went away while waiting to retry.
+func (b *Bridge) sendResponsesChatCall(w http.ResponseWriter, r *http.Request, call *responsesChatCall, start time.Time) (*http.Response, bool) {
+	for attempt := 1; attempt <= responsesChatMaxAttempts; attempt++ {
+		if !b.allowResponsesChatTarget(w, r, call) {
+			return nil, false
+		}
+		resp, ok := b.doResponsesChatAttempt(w, r, call, start)
+		if !ok {
+			return nil, false
+		}
+		retry, ok := b.refreshResponsesChatAuth(w, r, call, resp)
+		if !ok {
+			return nil, false
+		}
+		if retry {
+			attempt-- // the auth refresh does not use up an attempt
+			continue
+		}
+		if resp.StatusCode != 529 || attempt >= responsesChatMaxAttempts {
+			return resp, true
+		}
+		if !waitResponsesChatRetry(r, resp) {
+			return nil, false
+		}
+	}
+	return nil, false // unreachable: the last attempt always returns above
+}
+
+// allowResponsesChatTarget checks the circuit breaker and, once per request,
+// moves to the next fallback model when the target's circuit is open.
+func (b *Bridge) allowResponsesChatTarget(w http.ResponseWriter, r *http.Request, call *responsesChatCall) bool {
+	allowed, circuitName := b.circuits.Allow(call.targetURL)
+	if !allowed && !call.degraded && b.degradeResponsesChatCall(w, r, call) {
+		allowed, circuitName = b.circuits.Allow(call.targetURL)
+	}
+	if !allowed {
+		writeOpenAIError(w, http.StatusServiceUnavailable, "server_error", "circuit_open", "upstream circuit is open: "+circuitName)
+		return false
+	}
+	return true
+}
+
+func (b *Bridge) degradeResponsesChatCall(w http.ResponseWriter, r *http.Request, call *responsesChatCall) bool {
+	targetURL, hostHeader, authKind, model, chatBytes, ok :=
+		b.switchToDegradedModel(r.Context(), r, call.chatReq, call.baseTargetURL, call.baseHostHeader)
+	if !ok {
+		return false
+	}
+	call.targetURL, call.hostHeader, call.authKind, call.chatBytes = targetURL, hostHeader, authKind, chatBytes
+	call.degraded = true
+	w.Header().Set("X-Tiiny-Served-By", "local:"+model)
+	w.Header().Set("X-Tiiny-Degraded", "true")
+	return true
+}
+
+func (b *Bridge) doResponsesChatAttempt(w http.ResponseWriter, r *http.Request, call *responsesChatCall, start time.Time) (*http.Response, bool) {
+	upReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, call.targetURL, bytes.NewReader(call.chatBytes))
+	if err != nil {
+		writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
+		return nil, false
+	}
+	upReq.Host = call.hostHeader
+	upReq.Header.Set("Content-Type", "application/json")
+	if egress := r.Header.Get("X-EGRESS"); egress != "" {
+		upReq.Header.Set("X-EGRESS", egress)
+	}
+	b.applyTargetAuth(upReq, r, call.authKind)
+
+	resp, err := b.httpClient.Do(upReq)
+	if err != nil {
+		b.circuits.Record(call.targetURL, false)
+		logDisconnect(r, start, "upstream_do", err)
+		writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
+		return nil, false
+	}
+	b.circuits.Record(call.targetURL, circuitResponseHealthy(resp.StatusCode))
+	return resp, true
+}
+
+// refreshResponsesChatAuth handles a 401 from the Tiiny upstream by logging in
+// again, at most once per request. retry means resp was closed and the call
+// should be re-sent; ok is false when an error reply has been written.
+func (b *Bridge) refreshResponsesChatAuth(w http.ResponseWriter, r *http.Request, call *responsesChatCall, resp *http.Response) (retry, ok bool) {
+	if resp.StatusCode != http.StatusUnauthorized || call.authKind != "tiiny" || call.authRefreshed {
+		return false, true
+	}
+	refreshed, err := b.refreshTiinyAuth(r.Context(), b.auth.Get())
+	if err != nil {
+		_ = resp.Body.Close()
+		writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
+		return false, false
+	}
+	if !refreshed {
+		return false, true
+	}
+	_ = resp.Body.Close()
+	call.authRefreshed = true
+	return true, true
+}
+
+// waitResponsesChatRetry closes an overloaded (529) reply and waits for its
+// Retry-After. It returns false when the client went away first; nothing is
+// written in that case.
+func waitResponsesChatRetry(r *http.Request, resp *http.Response) bool {
+	delay := parseRetryAfter(resp.Header.Get("Retry-After"))
+	_ = resp.Body.Close()
+	select {
+	case <-r.Context().Done():
+		return false
+	case <-time.After(delay):
+		return true
+	}
+}
+
+func (b *Bridge) writeResponsesJSONReply(w http.ResponseWriter, r *http.Request, resp *http.Response, model string, start time.Time) {
+	rawResp, _ := io.ReadAll(resp.Body)
+	var chatResp map[string]any
+	if err := json.Unmarshal(rawResp, &chatResp); err != nil {
+		writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	b.tokens.RecordClientUsageFromBytes(detectClientName(r), rawResp)
+	writeJSON(w, http.StatusOK, chatToResponsesResponse(chatResp, model))
+	if b.cfg.Debug {
+		log.Printf("POST /v1/responses(->chat) -> 200 (%s)", time.Since(start).Round(time.Millisecond))
+	}
+}
+
+func (b *Bridge) streamResponsesReply(w http.ResponseWriter, r *http.Request, resp *http.Response, model string, start time.Time) {
+	stream := newResponsesStream(w, model)
+	stream.sendOpening()
+	clientName := detectClientName(r)
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		b.tokens.RecordStreamLineUsage(clientName, []byte(line))
+		if !stream.handleLine(line) {
+			break
+		}
+	}
+	stream.sendClosing()
+	if b.cfg.Debug {
+		log.Printf("POST /v1/responses(->chat) SSE -> 200 (%s)", time.Since(start).Round(time.Millisecond))
+	}
+}
+
+// responsesStreamToolCall accumulates one streamed function call.
+type responsesStreamToolCall struct {
+	outIdx int
+	itemID string
+	callID string
+	name   string
+	args   strings.Builder
+}
+
+// responsesStream turns chat-completions SSE chunks into Responses events.
+// Output index 0 is the assistant message; tool calls follow in the order
+// their upstream index first appears.
+type responsesStream struct {
+	w         http.ResponseWriter
+	flusher   http.Flusher
+	respID    string
+	msgID     string
+	model     string
+	text      strings.Builder
+	toolCalls map[int]*responsesStreamToolCall
+	toolOrder []int
+}
+
+// newResponsesStream commits the 200 SSE response; errors can no longer be
+// reported as a status after this.
+func newResponsesStream(w http.ResponseWriter, model string) *responsesStream {
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	flusher, _ := w.(http.Flusher)
+	return &responsesStream{
+		w:         w,
+		flusher:   flusher,
+		respID:    randID("resp"),
+		msgID:     randID("msg"),
+		model:     model,
+		toolCalls: map[int]*responsesStreamToolCall{},
+	}
+}
+
+func (s *responsesStream) send(event string, data any) {
+	payload, _ := json.Marshal(data)
+	_, _ = fmt.Fprintf(s.w, "event: %s\ndata: %s\n\n", event, payload)
+	if s.flusher != nil {
+		s.flusher.Flush()
+	}
+}
+
+func (s *responsesStream) sendOpening() {
+	s.send("response.created", map[string]any{
+		"type":     "response.created",
+		"response": map[string]any{"id": s.respID, "object": "response", "status": "in_progress", "model": s.model},
+	})
+	s.send("response.output_item.added", map[string]any{
+		"type":         "response.output_item.added",
+		"output_index": 0,
+		"item":         map[string]any{"id": s.msgID, "type": "message", "status": "in_progress", "role": "assistant", "content": []any{}},
+	})
+}
+
+// handleLine consumes one upstream SSE line. It returns false at [DONE];
+// lines that are not a usable data chunk are skipped.
+func (s *responsesStream) handleLine(line string) bool {
+	if !strings.HasPrefix(line, "data:") {
+		return true
+	}
+	dataStr := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+	if dataStr == "[DONE]" {
+		return false
+	}
+	var chunk map[string]any
+	if err := json.Unmarshal([]byte(dataStr), &chunk); err != nil {
+		return true
+	}
+	choices, _ := chunk["choices"].([]any)
+	if len(choices) == 0 {
+		return true
+	}
+	c0, _ := choices[0].(map[string]any)
+	delta, _ := c0["delta"].(map[string]any)
+	s.handleDelta(delta)
+	return true
+}
+
+func (s *responsesStream) handleDelta(delta map[string]any) {
+	if textDelta, ok := delta["content"].(string); ok && textDelta != "" {
+		s.text.WriteString(textDelta)
+		s.send("response.output_text.delta", map[string]any{
+			"type":          "response.output_text.delta",
+			"item_id":       s.msgID,
+			"output_index":  0,
+			"content_index": 0,
+			"delta":         textDelta,
+		})
+	}
+	toolCalls, _ := delta["tool_calls"].([]any)
+	for _, rawToolCall := range toolCalls {
+		if toolCall, ok := rawToolCall.(map[string]any); ok {
+			s.handleToolCallDelta(toolCall)
+		}
+	}
+}
+
+func (s *responsesStream) handleToolCallDelta(toolCall map[string]any) {
+	idx := int(int64FromAny(toolCall["index"]))
+	st, exists := s.toolCalls[idx]
+	if !exists {
+		st = s.openToolCall(idx, toolCall)
+	}
+	fn, _ := toolCall["function"].(map[string]any)
+	argDelta, _ := fn["arguments"].(string)
+	if argDelta == "" {
+		return
+	}
+	st.args.WriteString(argDelta)
+	s.send("response.function_call_arguments.delta", map[string]any{
+		"type":         "response.function_call_arguments.delta",
+		"item_id":      st.itemID,
+		"output_index": st.outIdx,
+		"delta":        argDelta,
+	})
+}
+
+func (s *responsesStream) openToolCall(idx int, toolCall map[string]any) *responsesStreamToolCall {
+	callID, _ := toolCall["id"].(string)
+	if callID == "" {
+		callID = randID("call")
+	}
+	fn, _ := toolCall["function"].(map[string]any)
+	fnName, _ := fn["name"].(string)
+	st := &responsesStreamToolCall{
+		outIdx: 1 + len(s.toolOrder),
+		itemID: randID("fc"),
+		callID: callID,
+		name:   fnName,
+	}
+	s.toolCalls[idx] = st
+	s.toolOrder = append(s.toolOrder, idx)
+	s.send("response.output_item.added", map[string]any{
+		"type":         "response.output_item.added",
+		"output_index": st.outIdx,
+		"item":         st.item("in_progress", ""),
+	})
+	return st
+}
+
+func (st *responsesStreamToolCall) item(status, arguments string) map[string]any {
+	return map[string]any{
+		"id":        st.itemID,
+		"type":      "function_call",
+		"status":    status,
+		"call_id":   st.callID,
+		"name":      st.name,
+		"arguments": arguments,
+	}
+}
+
+func (s *responsesStream) sendClosing() {
+	joined := s.text.String()
+	s.send("response.output_text.done", map[string]any{
+		"type":          "response.output_text.done",
+		"item_id":       s.msgID,
+		"output_index":  0,
+		"content_index": 0,
+		"text":          joined,
+	})
+	outputItems := []any{
+		map[string]any{
+			"id":     s.msgID,
+			"type":   "message",
+			"status": "completed",
+			"role":   "assistant",
+			"content": []any{
+				map[string]any{"type": "output_text", "text": joined, "annotations": []any{}},
+			},
+		},
+	}
+	for _, idx := range s.toolOrder {
+		outputItems = append(outputItems, s.sendToolCallDone(s.toolCalls[idx]))
+	}
+	s.send("response.completed", map[string]any{
+		"type": "response.completed",
+		"response": map[string]any{
+			"id":     s.respID,
+			"object": "response",
+			"status": "completed",
+			"model":  s.model,
+			"output": outputItems,
+		},
+	})
+}
+
+// sendToolCallDone emits the two closing events of a function call and
+// returns its completed output item.
+func (s *responsesStream) sendToolCallDone(st *responsesStreamToolCall) map[string]any {
+	argStr := st.args.String()
+	s.send("response.function_call_arguments.done", map[string]any{
+		"type":         "response.function_call_arguments.done",
+		"item_id":      st.itemID,
+		"output_index": st.outIdx,
+		"arguments":    argStr,
+	})
+	fcItem := st.item("completed", argStr)
+	s.send("response.output_item.done", map[string]any{
+		"type":         "response.output_item.done",
+		"output_index": st.outIdx,
+		"item":         fcItem,
+	})
+	return fcItem
+}

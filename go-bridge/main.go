@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -1071,332 +1070,41 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 	b.writeProxyPipelineResponse(w, r, pipeline, start)
 }
 
+// handleResponsesViaChat serves POST /v1/responses by translating it to a
+// chat-completions call on the local upstream and translating the reply back.
+// Its steps live in responses_via_chat.go.
 func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, start time.Time) {
-	rawReq, err := io.ReadAll(r.Body)
-	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(err.Error())))
+	reqMap, ok := readResponsesRequest(w, r)
+	if !ok {
 		return
 	}
-
-	var reqMap map[string]any
-	if err := json.Unmarshal(rawReq, &reqMap); err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte("Invalid JSON: "+err.Error())))
-		return
-	}
-
 	release, ok := b.acquireInferenceSlot(r.Context())
 	if !ok {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = w.Write(normalizeErrorBytes(http.StatusServiceUnavailable, []byte(`{"error":"request_cancelled","message":"Request cancelled while waiting in NPU queue"}`)))
+		writeProxyNormalizedError(w, http.StatusServiceUnavailable, `{"error":"request_cancelled","message":"Request cancelled while waiting in NPU queue"}`)
 		return
 	}
 	defer release()
 	b.ensureAuthFromRequest(r.Context(), r)
 
-	chatReq := responsesToChatRequest(reqMap)
-	b.prepareInferenceMapWithWriter(w, r, chatReq)
-	localModel, _ := chatReq["model"].(string)
-	_, scopedClient := b.bClientTokenFromReq(r)
-	explicitClientRoute := (b.isAdminRequest(r) && strings.TrimSpace(r.Header.Get("X-Tiiny-Client")) != "") || scopedClient
-	if localModel != "" && (w.Header().Get("X-Tiiny-Served-By") == "" || explicitClientRoute) {
-		w.Header().Set("X-Tiiny-Served-By", "local:"+localModel)
-	}
-	targetURL, hostHeader := b.effectiveTarget(b.openaiURL, "/v1/chat/completions", "")
-	baseTargetURL, baseHostHeader := targetURL, hostHeader
-	authKind := "tiiny"
-	if m, _ := chatReq["model"].(string); m != "" {
-		if tURL, tHost, ak := b.resolveInferenceTarget(m, "/v1/responses"); tURL != "" {
-			targetURL = tURL
-			hostHeader = tHost
-			authKind = ak
-		}
-	}
-	chatBytes, _ := json.Marshal(chatReq)
-
-	var resp *http.Response
-	authRefreshed := false
-	degradedFallbackUsed := false
-	for attempt := 1; attempt <= 3; attempt++ {
-		allowed, circuitName := b.circuits.Allow(targetURL)
-		if !allowed && !degradedFallbackUsed {
-			targetURL, hostHeader, authKind, localModel, chatBytes, degradedFallbackUsed =
-				b.switchToDegradedModel(r.Context(), r, chatReq, baseTargetURL, baseHostHeader)
-			if degradedFallbackUsed {
-				w.Header().Set("X-Tiiny-Served-By", "local:"+localModel)
-				w.Header().Set("X-Tiiny-Degraded", "true")
-				allowed, circuitName = b.circuits.Allow(targetURL)
-			}
-		}
-		if !allowed {
-			writeOpenAIError(w, http.StatusServiceUnavailable, "server_error", "circuit_open", "upstream circuit is open: "+circuitName)
-			return
-		}
-		upReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(chatBytes))
-		if err != nil {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusBadGateway)
-			_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
-			return
-		}
-		upReq.Host = hostHeader
-		upReq.Header.Set("Content-Type", "application/json")
-		if egress := r.Header.Get("X-EGRESS"); egress != "" {
-			upReq.Header.Set("X-EGRESS", egress)
-		}
-		b.applyTargetAuth(upReq, r, authKind)
-
-		resp, err = b.httpClient.Do(upReq)
-		if err != nil {
-			b.circuits.Record(targetURL, false)
-			logDisconnect(r, start, "upstream_do", err)
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusBadGateway)
-			_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
-			return
-		}
-		b.circuits.Record(targetURL, circuitResponseHealthy(resp.StatusCode))
-		if resp.StatusCode == http.StatusUnauthorized && authKind == "tiiny" && !authRefreshed {
-			staleToken := b.auth.Get()
-			refreshed, refreshErr := b.refreshTiinyAuth(r.Context(), staleToken)
-			if refreshErr != nil {
-				_ = resp.Body.Close()
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusBadGateway)
-				_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(refreshErr.Error())))
-				return
-			}
-			if refreshed {
-				_ = resp.Body.Close()
-				authRefreshed = true
-				attempt--
-				continue
-			}
-		}
-		if resp.StatusCode == 529 && attempt < 3 {
-			delay := parseRetryAfter(resp.Header.Get("Retry-After"))
-			_ = resp.Body.Close()
-			select {
-			case <-r.Context().Done():
-				return
-			case <-time.After(delay):
-			}
-			continue
-		}
-		break
+	call := b.newResponsesChatCall(w, r, reqMap)
+	resp, ok := b.sendResponsesChatCall(w, r, call, start)
+	if !ok {
+		return
 	}
 	defer resp.Body.Close()
-
 	if resp.StatusCode >= 400 {
 		rawErr, _ := io.ReadAll(resp.Body)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(resp.StatusCode)
-		_, _ = w.Write(normalizeErrorBytes(resp.StatusCode, rawErr))
+		writeProxyNormalizedError(w, resp.StatusCode, string(rawErr))
 		return
 	}
 
-	stream, _ := chatReq["stream"].(bool)
-	model, _ := chatReq["model"].(string)
-
+	stream, _ := call.chatReq["stream"].(bool)
+	model, _ := call.chatReq["model"].(string)
 	if !stream {
-		rawResp, _ := io.ReadAll(resp.Body)
-		var chatResp map[string]any
-		if err := json.Unmarshal(rawResp, &chatResp); err != nil {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusBadGateway)
-			_, _ = w.Write(normalizeErrorBytes(http.StatusBadGateway, []byte(err.Error())))
-			return
-		}
-		b.tokens.RecordClientUsageFromBytes(detectClientName(r), rawResp)
-		writeJSON(w, http.StatusOK, chatToResponsesResponse(chatResp, model))
-		if b.cfg.Debug {
-			log.Printf("POST /v1/responses(->chat) -> 200 (%s)", time.Since(start).Round(time.Millisecond))
-		}
+		b.writeResponsesJSONReply(w, r, resp, model, start)
 		return
 	}
-
-	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.WriteHeader(http.StatusOK)
-	flusher, _ := w.(http.Flusher)
-
-	respID := randID("resp")
-	msgID := randID("msg")
-	sendSSE := func(event string, data any) {
-		payload, _ := json.Marshal(data)
-		_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, payload)
-		if flusher != nil {
-			flusher.Flush()
-		}
-	}
-
-	sendSSE("response.created", map[string]any{
-		"type":     "response.created",
-		"response": map[string]any{"id": respID, "object": "response", "status": "in_progress", "model": model},
-	})
-	sendSSE("response.output_item.added", map[string]any{
-		"type":         "response.output_item.added",
-		"output_index": 0,
-		"item":         map[string]any{"id": msgID, "type": "message", "status": "in_progress", "role": "assistant", "content": []any{}},
-	})
-
-	type streamTC struct {
-		outIdx int
-		itemID string
-		callID string
-		name   string
-		args   strings.Builder
-	}
-	tcMap := map[int]*streamTC{}
-	var tcOrder []int
-
-	var fullText strings.Builder
-	clientName := detectClientName(r)
-	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		b.tokens.RecordStreamLineUsage(clientName, []byte(line))
-		if !strings.HasPrefix(line, "data:") {
-			continue
-		}
-		dataStr := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		if dataStr == "[DONE]" {
-			break
-		}
-		var chunk map[string]any
-		if err := json.Unmarshal([]byte(dataStr), &chunk); err != nil {
-			continue
-		}
-		choices, _ := chunk["choices"].([]any)
-		if len(choices) == 0 {
-			continue
-		}
-		c0, _ := choices[0].(map[string]any)
-		delta, _ := c0["delta"].(map[string]any)
-		if textDelta, ok := delta["content"].(string); ok && textDelta != "" {
-			fullText.WriteString(textDelta)
-			sendSSE("response.output_text.delta", map[string]any{
-				"type":          "response.output_text.delta",
-				"item_id":       msgID,
-				"output_index":  0,
-				"content_index": 0,
-				"delta":         textDelta,
-			})
-		}
-		if tcs, ok := delta["tool_calls"].([]any); ok {
-			for _, rawTC := range tcs {
-				tcm, ok := rawTC.(map[string]any)
-				if !ok {
-					continue
-				}
-				idx := int(int64FromAny(tcm["index"]))
-				st, exists := tcMap[idx]
-				if !exists {
-					callID, _ := tcm["id"].(string)
-					if callID == "" {
-						callID = randID("call")
-					}
-					fnName := ""
-					if fn, ok := tcm["function"].(map[string]any); ok {
-						fnName, _ = fn["name"].(string)
-					}
-					st = &streamTC{
-						outIdx: 1 + len(tcOrder),
-						itemID: randID("fc"),
-						callID: callID,
-						name:   fnName,
-					}
-					tcMap[idx] = st
-					tcOrder = append(tcOrder, idx)
-					sendSSE("response.output_item.added", map[string]any{
-						"type":         "response.output_item.added",
-						"output_index": st.outIdx,
-						"item": map[string]any{
-							"id":        st.itemID,
-							"type":      "function_call",
-							"status":    "in_progress",
-							"call_id":   st.callID,
-							"name":      st.name,
-							"arguments": "",
-						},
-					})
-				}
-				if fn, ok := tcm["function"].(map[string]any); ok {
-					if argDelta, ok := fn["arguments"].(string); ok && argDelta != "" {
-						st.args.WriteString(argDelta)
-						sendSSE("response.function_call_arguments.delta", map[string]any{
-							"type":         "response.function_call_arguments.delta",
-							"item_id":      st.itemID,
-							"output_index": st.outIdx,
-							"delta":        argDelta,
-						})
-					}
-				}
-			}
-		}
-	}
-
-	joined := fullText.String()
-	sendSSE("response.output_text.done", map[string]any{
-		"type":          "response.output_text.done",
-		"item_id":       msgID,
-		"output_index":  0,
-		"content_index": 0,
-		"text":          joined,
-	})
-	outputItems := []any{
-		map[string]any{
-			"id":     msgID,
-			"type":   "message",
-			"status": "completed",
-			"role":   "assistant",
-			"content": []any{
-				map[string]any{"type": "output_text", "text": joined, "annotations": []any{}},
-			},
-		},
-	}
-	for _, idx := range tcOrder {
-		st := tcMap[idx]
-		argStr := st.args.String()
-		sendSSE("response.function_call_arguments.done", map[string]any{
-			"type":         "response.function_call_arguments.done",
-			"item_id":      st.itemID,
-			"output_index": st.outIdx,
-			"arguments":    argStr,
-		})
-		fcItem := map[string]any{
-			"id":        st.itemID,
-			"type":      "function_call",
-			"status":    "completed",
-			"call_id":   st.callID,
-			"name":      st.name,
-			"arguments": argStr,
-		}
-		sendSSE("response.output_item.done", map[string]any{
-			"type":         "response.output_item.done",
-			"output_index": st.outIdx,
-			"item":         fcItem,
-		})
-		outputItems = append(outputItems, fcItem)
-	}
-	sendSSE("response.completed", map[string]any{
-		"type": "response.completed",
-		"response": map[string]any{
-			"id":     respID,
-			"object": "response",
-			"status": "completed",
-			"model":  model,
-			"output": outputItems,
-		},
-	})
-	if b.cfg.Debug {
-		log.Printf("POST /v1/responses(->chat) SSE -> 200 (%s)", time.Since(start).Round(time.Millisecond))
-	}
+	b.streamResponsesReply(w, r, resp, model, start)
 }
 
 func responsesToChatRequest(req map[string]any) map[string]any {
