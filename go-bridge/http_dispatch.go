@@ -14,6 +14,8 @@ func (b *Bridge) handlePublicHTTPRoute(w http.ResponseWriter, r *http.Request) b
 		b.handlePWAManifest(w, r)
 	case r.URL.Path == "/sw.js":
 		b.handlePWAServiceWorker(w, r)
+	case r.URL.Path == "/i18n" || strings.HasPrefix(r.URL.Path, "/i18n/"):
+		b.handleI18n(w, r)
 	case strings.HasPrefix(r.URL.Path, "/cgi-bin/luci"):
 		http.Redirect(w, r, "/", http.StatusFound)
 	case r.URL.Path == "/health":

@@ -28,6 +28,7 @@ import (
 type Config struct {
 	ListenAddr                 string
 	LocalDomain                string
+	Lang                       string // default UI language; applied process-wide by newBridge
 	OfflineMode                bool
 	LanPassthrough             bool
 	TailscaleOnly              bool
@@ -163,6 +164,7 @@ func newBridge(cfg Config) (*Bridge, error) {
 		ResponseHeaderTimeout: cfg.Timeout, // No total Client.Timeout so SSE streams are never killed mid-flight
 	}
 
+	applyDefaultLanguage(cfg.Lang)
 	routes := newClientRouteStore()
 	routePath := cfg.routeStatePath
 	if routePath == "" {
@@ -1345,6 +1347,7 @@ func main() {
 
 	flag.StringVar(&cfg.ListenAddr, "listen", envOr("BRIDGE_LISTEN", "127.0.0.1:11435"), "Listen address (use 0.0.0.0:11435 on router)")
 	flag.StringVar(&cfg.LocalDomain, "local-domain", envOr("BRIDGE_LOCAL_DOMAIN", "tiiny-bridge.local"), "Local mDNS/LAN domain name advertised in /health")
+	flag.StringVar(&cfg.Lang, "lang", envOr("TIINY_LANG", "en"), "Default UI language for the WebUI and Telegram replies (a tag from go-bridge/locales, e.g. en or hu)")
 	flag.BoolVar(&cfg.OfflineMode, "offline", os.Getenv("BRIDGE_OFFLINE") == "true", "Direct PC-to-Router offline LAN mode (disables outbound Telegram polling and web tools)")
 	flag.BoolVar(&cfg.LanPassthrough, "lan-passthrough", os.Getenv("BRIDGE_LAN_PASSTHROUGH") == "true", "Transparent L7 passthrough on :11435 (skips JSON rewriting/normalization)")
 	flag.BoolVar(&cfg.TailscaleOnly, "tailscale-only", os.Getenv("BRIDGE_TAILSCALE_ONLY") == "true", "Bind only to tailscale0 IPv4 address (port from --listen)")

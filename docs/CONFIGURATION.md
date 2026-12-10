@@ -7,6 +7,7 @@
 | `--listen` | `BRIDGE_LISTEN` | `127.0.0.1:11435` | HTTP listen address. A non-loopback address requires `BRIDGE_AUTH_TOKEN`; otherwise the bridge refuses to start. |
 | none | `TIINY_INSECURE_NO_AUTH` | unset | Set to `true` to allow a non-loopback listen address without a bridge token. For isolated test networks only. |
 | `--local-domain` | `BRIDGE_LOCAL_DOMAIN` | `tiiny-bridge.local` | Local domain reported by the bridge. |
+| `--lang` | `TIINY_LANG` | `en` | Default language for WebUI and Telegram texts; an unknown value falls back to `en`. See [TRANSLATING.md](TRANSLATING.md). |
 | `--offline` | `BRIDGE_OFFLINE` | `false` | Disable outbound Telegram polling and web tools. |
 | `--lan-passthrough` | `BRIDGE_LAN_PASSTHROUGH` | `false` | Enable transparent L7 passthrough. |
 | `--tailscale-only` | `BRIDGE_TAILSCALE_ONLY` | `false` | Bind the listening port to the `tailscale0` IPv4 address. |
