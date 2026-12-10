@@ -99,7 +99,7 @@ Symbols, not line numbers: line numbers drift. Find a symbol with
 | `maxLocalFileBytes` | 256 KiB | mcp_local_tools.go | one file read by a `local_*` tool |
 | `maxLocalDirBytes` | 512 KiB | mcp_local_tools.go | directory read and grep output |
 | `maxLocalInlineInputBytes` | 64 KiB | mcp_local_tools.go | `local_llm` prompt, `local_log_digest` `command_output` (keeps the last part) |
-| `local_draft` context | 64 KiB per path | `executeLocalMCPTool` | each `context_paths` file |
+| `maxLocalDraftPaths`, `maxLocalDraftFileBytes`, `maxLocalDraftContextBytes` | 16 paths, 64 KiB per path, 256 KiB in all | mcp_local_tools.go (`readLocalDraftContext`) | `local_draft` `context_paths` (more paths or bytes is refused; a repeated path is read once); `task` is held to `maxLocalInlineInputBytes` |
 | `tgMaxChatReplyBytes` | 1 MiB | telegram_media.go | chat reply kept by `executeMCPChat` and `runBridgeChatForLocalMCP` |
 | `maxMCPResourcePromptBytes` and others | 16 KiB etc. | mcp_resources.go | `resources/*`, `prompts/*` replies |
 | remote chat reply | 4 MiB | `runRemoteChatCompletions` | stdio proxy chat reply |

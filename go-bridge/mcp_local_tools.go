@@ -20,6 +20,11 @@ const (
 	// (local_llm prompt, local_log_digest command_output): the request body
 	// may be 4 MiB, far more than the model context or the router can hold.
 	maxLocalInlineInputBytes = 64 * 1024
+	// local_draft reads at most maxLocalDraftPaths context files of at most
+	// maxLocalDraftFileBytes each, and at most maxLocalDraftContextBytes in all.
+	maxLocalDraftPaths        = 16
+	maxLocalDraftFileBytes    = 64 * 1024
+	maxLocalDraftContextBytes = 256 * 1024
 )
 
 type localChatFunc func(ctx context.Context, model, system, prompt string, maxTokens int) (string, error)
@@ -590,17 +595,14 @@ func executeLocalMCPTool(ctx context.Context, root, name string, args map[string
 		if strings.TrimSpace(task) == "" {
 			return mcpTextResult("task is required", true)
 		}
-		var ctxBuf strings.Builder
-		if paths, ok := args["context_paths"].([]any); ok {
-			for _, p := range paths {
-				if ps, ok := p.(string); ok && ps != "" {
-					if data, err := readProjectFileBounded(root, ps, 64*1024); err == nil {
-						ctxBuf.WriteString("=== " + ps + " ===\n" + data + "\n")
-					}
-				}
-			}
+		if len(task) > maxLocalInlineInputBytes {
+			return mcpTextResult(fmt.Sprintf("task is too large: %d bytes, at most %d are accepted", len(task), maxLocalInlineInputBytes), true)
 		}
-		rawInput = ctxBuf.String()
+		contextText, err := readLocalDraftContext(root, args["context_paths"])
+		if err != nil {
+			return mcpTextResult(err.Error(), true)
+		}
+		rawInput = contextText
 		system = "Produce a clean first draft for the requested task using only the provided context."
 		prompt = fmt.Sprintf("Task: %s\n\nContext:\n%s", task, rawInput)
 
@@ -702,4 +704,34 @@ func lastLogBytes(log string, limit int) string {
 	}
 	tail := strings.ToValidUTF8(log[len(log)-limit:], "")
 	return fmt.Sprintf("[log cut to its last %d bytes]\n%s", limit, tail)
+}
+
+// readLocalDraftContext reads the context_paths of local_draft. It refuses a
+// list longer than maxLocalDraftPaths and a context larger than
+// maxLocalDraftContextBytes instead of building a prompt the router cannot
+// hold; a path listed twice is read once. Unreadable paths are skipped, as
+// before.
+func readLocalDraftContext(root string, raw any) (string, error) {
+	paths, _ := raw.([]any)
+	if len(paths) > maxLocalDraftPaths {
+		return "", fmt.Errorf("context_paths lists %d entries, at most %d are accepted", len(paths), maxLocalDraftPaths)
+	}
+	seen := make(map[string]bool, len(paths))
+	var ctxBuf strings.Builder
+	for _, p := range paths {
+		ps, _ := p.(string)
+		if ps == "" || seen[ps] {
+			continue
+		}
+		seen[ps] = true
+		data, err := readProjectFileBounded(root, ps, maxLocalDraftFileBytes)
+		if err != nil {
+			continue
+		}
+		if ctxBuf.Len()+len(ps)+len(data)+9 > maxLocalDraftContextBytes {
+			return "", fmt.Errorf("the context_paths files are too large: at most %d bytes of context are accepted; list fewer or smaller files", maxLocalDraftContextBytes)
+		}
+		ctxBuf.WriteString("=== " + ps + " ===\n" + data + "\n")
+	}
+	return ctxBuf.String(), nil
 }
