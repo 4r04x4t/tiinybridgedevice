@@ -102,8 +102,10 @@ PACKAGES="-ppp -ppp-mod-pppoe -dnsmasq -odhcpd-ipv6only -odhcp6c -nftables -fire
 PACKAGES="$(echo "${PACKAGES}" | xargs)"
 
 # GO_MIPS_BUILD is the build command inside the container; the host build
-# below runs the same command.
-GO_MIPS_BUILD='CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -ldflags="-s -w"'
+# below runs the same command. -gcflags=-l turns off inlining in the main
+# package only (not all=-l): about 450 KB less code to page in from SquashFS
+# on the router, see docs/tasks/BUDGET.md.
+GO_MIPS_BUILD='CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -gcflags=-l -ldflags="-s -w"'
 
 # container_engine prints podman or docker, whichever is installed first.
 container_engine() {
@@ -127,7 +129,7 @@ build_bridge_binary() {
   if [[ "${GO_BUILD}" == "host" ]]; then
     command -v go >/dev/null 2>&1 || { echo "Error: GO_BUILD=host, but go is not on PATH." >&2; exit 1; }
     echo "==> Go toolchain (host): $(go version)"
-    (cd "${SCRIPT_DIR}" && CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -ldflags="-s -w" -o "${out_dir}/tiiny-bridge" .)
+    (cd "${SCRIPT_DIR}" && CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -gcflags=-l -ldflags="-s -w" -o "${out_dir}/tiiny-bridge" .)
     return
   fi
   engine="$(container_engine)" || exit 1

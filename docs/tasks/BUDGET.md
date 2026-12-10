@@ -32,6 +32,10 @@ Measured on 2026-12-10 on the development host for the TL-WR1043ND v1 (MIPS 32-b
 | Same binary in an XZ SquashFS (code of 2026-12-10) | 2,398,646 bytes (2.29 MiB) |
 | Binary running on the router (build of 2026-12-08/09), stripped / in SquashFS | 7,798,967 / 1,970,818 bytes |
 | `-gcflags=-l` (no inlining in the main package only), stripped / in SquashFS | 9,240,759 / 2,311,458 bytes (−87,188 bytes of SquashFS) |
+| Stripped MIPS binary at `770ea96` (fix/router-load base) | 10,354,871 bytes |
+| Same, with the --cli client, the local-mode hook and the local PC tools left out by build tags (`!mips && !mipsle`) | 10,223,799 bytes (−131,072) |
+| Same, plus `-gcflags=-l` for the main package (now the default in the gate, CI and the firmware build) | 9,765,047 bytes (−458,752; −589,824 in all) |
+| For comparison only: `-gcflags=all=-l` (not used: it also turns off inlining in the runtime and the standard library) | 9,044,151 bytes |
 | UPX 5.2.0 `--best --lzma`, file / anonymous RAM filled at every start | 2,196,316 bytes / 9,824,012 bytes (RW segment `MemSiz`); does not fit |
 | `RssAnon` idle (30 s) | 840 KiB |
 | `RssAnon` after loading the WebUI | 1,084 KiB |
@@ -179,7 +183,7 @@ The same load on a bridge that had run for an hour with `GOGC=50` under WebUI po
 
 `GOMEMLIMIT=8MiB` (tried the same day) made it worse still: stime 69,902 ticks against utime 1,012, 93% sys, 0% idle, requests of minutes. The soft limit is the backstop for the heap (normal use needs 1-3.5 MB of anonymous memory), not a tool for keeping the heap small: a smaller heap only means more GC cycles and more code refaults.
 
-Rules: do not set `GOGC` below 200 or `GOMEMLIMIT` below 14 MiB on this router. A change needs a live measurement of `stime`, `%sys` and `workingset_refault_file` under the load above (see docs/tasks/LIVE-CHECKS.md). The request caps (`--max-body-bytes` 1 MiB and `--max-json-values` on the router) bound the heap against the OOM killer. Shrinking the binary's code (build tags for PC-only code, `-gcflags=-l` for the main package) lowers the refault pressure directly and is the next lever.
+Rules: do not set `GOGC` below 200 or `GOMEMLIMIT` below 14 MiB on this router. A change needs a live measurement of `stime`, `%sys` and `workingset_refault_file` under the load above (see docs/tasks/LIVE-CHECKS.md). The request caps (`--max-body-bytes` 1 MiB and `--max-json-values` on the router) bound the heap against the OOM killer. Shrinking the binary's code lowers the refault pressure directly: since the fix/router-load branch the router build leaves out the PC-only CLI, local-mode hook and local PC tools and is built with `-gcflags=-l` for the main package, 9.77 MB stripped instead of 10.35 MB (see the table above). The rest of the size is the runtime and the standard library (net/http, crypto/tls, x509: about 2.5 MB of symbols) and about 1.7 MB of main-package code that the router serves.
 
 The 386 and qemu-mips experiments of the same day ran against fake devices with little live heap and measured GC CPU; they could not show the cost of page refaults on a real 400 MHz core with 24.9 MB of RAM.
 

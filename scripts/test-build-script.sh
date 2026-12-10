@@ -188,6 +188,8 @@ test_go_build_uses_pinned_container_by_default() {
     expect_grep "the container image is golang 1.22" "docker.io/library/golang:1.22-alpine" "$log"
     if grep -q "^go " "$log"; then fail "default build ran the host go"; else pass "default build ignores the host go"; fi
     expect_grep "the Go version is printed" "go version go0.0-stub-container" "$TMP/gocontainer/out"
+    expect_grep "the container build turns off inlining in the main package" "go build -gcflags=-l " "$log"
+    expect_no_grep "the container build keeps inlining in the standard library" "all=-l" "$log"
     [ -s "$TMP/gocontainer/work/files/usr/bin/tiiny-bridge" ] && pass "the container build writes into WORK_DIR" \
         || fail "the container build wrote no binary into WORK_DIR"
 }
@@ -198,6 +200,7 @@ test_go_build_host_needs_opt_in() {
     T_GO_BUILD=
     log="$TMP/gohost/stub.log"
     expect_grep "GO_BUILD=host uses the host go" "go build" "$log"
+    expect_grep "GO_BUILD=host turns off inlining in the main package" "go build -gcflags=-l " "$log"
     expect_no_grep "GO_BUILD=host starts no container" "podman" "$log"
     expect_grep "GO_BUILD=host prints the Go version" "go version go0.0-stub linux/amd64" "$TMP/gohost/out"
     T_GO_BUILD=bogus

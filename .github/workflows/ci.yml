@@ -73,8 +73,8 @@ jobs:
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o dist/tiiny-bridge-linux-amd64 .
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o dist/tiiny-bridge-linux-arm64 .
           CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -ldflags="-s -w" -o dist/tiiny-bridge-linux-armv7 .
-          CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -ldflags="-s -w" -o dist/tiiny-bridge-linux-mips .
-          CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat go build -ldflags="-s -w" -o dist/tiiny-bridge-linux-mipsle .
+          CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -gcflags=-l -ldflags="-s -w" -o dist/tiiny-bridge-linux-mips .
+          CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat go build -gcflags=-l -ldflags="-s -w" -o dist/tiiny-bridge-linux-mipsle .
           cp dist/tiiny-bridge-linux-mips dist/tiiny-bridge-linux-mips-upx
           upx -q --best --lzma dist/tiiny-bridge-linux-mips-upx
           cp dist/tiiny-bridge-linux-mipsle dist/tiiny-bridge-linux-mipsle-upx

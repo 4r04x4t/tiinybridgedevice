@@ -20,7 +20,7 @@ Pitfall catalogue with repo examples: [reference.md](reference.md).
 
 | Setting | Value | Source |
 |---|---|---|
-| Build | `CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -ldflags="-s -w"` | `scripts/verify.sh`, `go-bridge/build-openwrt-wr1043nd-v1.sh` (`GO_MIPS_BUILD`) |
+| Build | `CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -gcflags=-l -ldflags="-s -w"` | `scripts/verify.sh`, `go-bridge/build-openwrt-wr1043nd-v1.sh` (`GO_MIPS_BUILD`) |
 | Toolchain | `docker.io/library/golang:1.22-alpine`, `go 1.22` | `go-bridge/go.mod` (go 1.22); `scripts/verify.sh`, `GO_IMAGE` in the build script (image) |
 | Runtime | `GOMEMLIMIT=14MiB GOGC=400` | `go-bridge/tiiny-bridge.openwrt` (procd env) |
 | Body cap | `--max-body-bytes` / `TIINY_MAX_BODY_BYTES`: 4 MiB by default, 1 MiB in the init script, every route except streamed uploads; route mode `cloud` keeps 4 MiB for bodies streamed to the cloud unread | `go-bridge/body_limit.go` (`requestBodyCap`), `go-bridge/http_dispatch.go` (`isLargeUploadPath`) |
