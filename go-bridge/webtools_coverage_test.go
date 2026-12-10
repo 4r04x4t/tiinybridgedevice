@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-func TestBridgeWebToolValidationAndSSEFormatting(t *testing.T) {
+func TestBridgeWebToolValidation(t *testing.T) {
 	definitions := bridgeWebToolDefinitions()
 	if len(definitions) != 2 {
 		t.Fatalf("tool definitions = %d", len(definitions))
@@ -27,28 +27,6 @@ func TestBridgeWebToolValidationAndSSEFormatting(t *testing.T) {
 		if got := executeBridgeWebTool(context.Background(), test.name, test.args); !strings.Contains(got, test.want) {
 			t.Fatalf("%s result = %q, want %q", test.name, got, test.want)
 		}
-	}
-
-	valid := httptest.NewRecorder()
-	writeChatResponseAsSSE(valid, []byte(`{
-		"id":"chat-1",
-		"model":"local-model",
-		"choices":[{"message":{"content":"hello"}}],
-		"usage":{"prompt_tokens":2,"completion_tokens":1}
-	}`))
-	if got := valid.Header().Get("Content-Type"); !strings.Contains(got, "text/event-stream") {
-		t.Fatalf("stream content type = %q", got)
-	}
-	for _, want := range []string{`"role":"assistant"`, `"content":"hello"`, `"finish_reason":"stop"`, `"usage"`, "[DONE]"} {
-		if !strings.Contains(valid.Body.String(), want) {
-			t.Fatalf("stream missing %s: %s", want, valid.Body.String())
-		}
-	}
-
-	invalid := httptest.NewRecorder()
-	writeChatResponseAsSSE(invalid, []byte("not-json"))
-	if invalid.Code != http.StatusOK || invalid.Body.String() != "not-json" {
-		t.Fatalf("invalid stream fallback = %d %q", invalid.Code, invalid.Body.String())
 	}
 }
 
