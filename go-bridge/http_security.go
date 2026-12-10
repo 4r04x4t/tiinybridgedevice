@@ -126,12 +126,3 @@ func lookupHostAddresses(ctx context.Context, host string, lookup safeIPLookup) 
 	}
 	return addresses, nil
 }
-
-func isPrivateOrLocalIP(ip net.IP) bool {
-	return ip.IsLoopback() ||
-		ip.IsPrivate() ||
-		ip.IsLinkLocalUnicast() ||
-		ip.IsLinkLocalMulticast() ||
-		ip.IsMulticast() ||
-		ip.IsUnspecified()
-}
