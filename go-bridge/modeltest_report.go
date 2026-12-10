@@ -58,7 +58,7 @@ func (b *Bridge) rerunModelTestRun(w http.ResponseWriter, r *http.Request, previ
 	}
 	run, err := b.beginModelTestRun(snapshot.Models, snapshot.Suite, prompts, timeout)
 	if err != nil {
-		writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error()})
+		writeOpenAIError(w, http.StatusConflict, "invalid_request_error", "modeltest_busy", err.Error())
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{
@@ -74,7 +74,7 @@ func (b *Bridge) writeModelTestRegression(w http.ResponseWriter, r *http.Request
 	baseline, ok := modelTestRuns[baselineID]
 	modelTestMu.Unlock()
 	if baselineID == "" || !ok {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "baseline query parameter must name an existing run"})
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "baseline_not_found", "baseline query parameter must name an existing run")
 		return
 	}
 	current := snapshotModelTestRun(currentRun)
