@@ -1,5 +1,6 @@
 {
   "telegram.about_support": "Support the project:",
+  "telegram.busy": "The bot is busy with other requests. Please try again in a moment.",
   "telegram.async.device_error": "Tiiny error: {error}",
   "telegram.async.empty_response": "(Empty model response)",
   "telegram.async.internal_error": "Internal error: {error}",

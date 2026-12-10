@@ -1,5 +1,6 @@
 {
   "telegram.about_support": "Támogasd a projektet:",
+  "telegram.busy": "A bot most más kérésekkel van elfoglalva. Próbáld újra egy kis idő múlva.",
   "telegram.async.device_error": "Tiiny hiba: {error}",
   "telegram.async.empty_response": "(Üres modellválasz)",
   "telegram.async.internal_error": "Belső hiba: {error}",

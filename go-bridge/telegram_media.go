@@ -132,6 +132,16 @@ func (b *Bridge) tgFilePath(ctx context.Context, tgClient *http.Client, fileID s
 	return info.Result.FilePath, info.Result.FileSize, nil
 }
 
+// tgStreamingClient returns the client without its overall timeout. A streamed
+// transfer lasts as long as its source or its receiver needs, so it is bounded
+// by the deadline of the update being handled and not by the short timeout
+// meant for ordinary Bot API calls.
+func tgStreamingClient(client *http.Client) *http.Client {
+	streaming := *client
+	streaming.Timeout = 0
+	return &streaming
+}
+
 // tgOpenFile opens a Telegram file for streaming and returns its size (-1
 // when unknown). A file over limit is refused: at once when Telegram reports
 // its size, otherwise while it is read. The caller closes the stream.
@@ -147,7 +157,7 @@ func (b *Bridge) tgOpenFile(ctx context.Context, tgClient *http.Client, fileID s
 	if err != nil {
 		return nil, 0, err
 	}
-	resp, err := tgClient.Do(req)
+	resp, err := tgStreamingClient(tgClient).Do(req)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -366,7 +376,7 @@ func (b *Bridge) tgSendMedia(ctx context.Context, tgClient *http.Client, method 
 		req.ContentLength = body.length
 	}
 	req.Header.Set("Content-Type", body.contentType)
-	resp, err := tgClient.Do(req)
+	resp, err := tgStreamingClient(tgClient).Do(req)
 	streamErr := tgStreamError(body.finish(), nil)
 	if err != nil {
 		return tgStreamError(streamErr, err)

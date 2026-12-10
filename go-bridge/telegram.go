@@ -107,59 +107,10 @@ func (b *Bridge) handleTelegramWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if u.CallbackQuery != nil {
-		b.dispatchWebhookCallback(u.CallbackQuery)
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-		return
-	}
-	if u.Message == nil || !hasTGMessageContent(u.Message) {
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-		return
-	}
-
-	userID := int64(0)
-	if u.Message.From != nil {
-		userID = u.Message.From.ID
-	}
-	allowed := parseAllowedUsers(b.cfg.TGAllowedUsers)
-	if !allowed[userID] {
-		if b.cfg.Debug {
-			log.Printf("[telegram] webhook blocked unauthorized user_id=%d", userID)
-		}
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-		return
-	}
-
-	msg := u.Message
-	b.goSafe("telegram-webhook-message", func() {
-		ctx, cancel := context.WithTimeout(context.Background(), b.cfg.Timeout)
-		defer cancel()
-		tgClient := newTelegramHTTPClient()
-		b.handleTGMessage(ctx, tgClient, msg)
-	})
-
+	// The handler outlives this request, so it gets a detached context; the
+	// sender whitelist and the handler cap are the same as in polling mode.
+	b.tgDispatchUpdate(context.Background(), newTelegramHTTPClient(), u)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-}
-
-// dispatchWebhookCallback handles inline-button presses in webhook mode with
-// the same sender whitelist as the polling loop. Without it every Confirm,
-// Cancel and menu button was silently dropped when the bot ran on a webhook.
-func (b *Bridge) dispatchWebhookCallback(query *tgCallbackQuery) {
-	sender := int64(0)
-	if query.From != nil {
-		sender = query.From.ID
-	}
-	if !parseAllowedUsers(b.cfg.TGAllowedUsers)[sender] {
-		if b.cfg.Debug {
-			log.Printf("[telegram] webhook blocked unauthorized callback user_id=%d", sender)
-		}
-		return
-	}
-	b.goSafe("telegram-webhook-callback", func() {
-		ctx, cancel := context.WithTimeout(context.Background(), b.cfg.Timeout)
-		defer cancel()
-		b.handleTGCallbackQuery(ctx, newTelegramHTTPClient(), query)
-	})
 }
 
 func (b *Bridge) startTelegramBot(ctx context.Context) {
@@ -173,7 +124,7 @@ func (b *Bridge) startTelegramBot(ctx context.Context) {
 		log.Printf("[telegram] bot started (allowed_users=%d, default_model=%q)", len(allowed), b.cfg.TGModel)
 	}
 
-	tgClient := &http.Client{Timeout: 45 * time.Second}
+	tgClient := newTelegramHTTPClient()
 	b.tgSetMyCommands(ctx, tgClient)
 	var offset int64
 
@@ -205,36 +156,7 @@ func (b *Bridge) startTelegramBot(ctx context.Context) {
 			if u.UpdateID >= offset {
 				offset = u.UpdateID + 1
 			}
-			if u.CallbackQuery != nil {
-				uid := int64(0)
-				if u.CallbackQuery.From != nil {
-					uid = u.CallbackQuery.From.ID
-				}
-				if allowed[uid] {
-					query := u.CallbackQuery
-					b.goSafe("telegram-callback", func() {
-						b.handleTGCallbackQuery(ctx, tgClient, query)
-					})
-				}
-				continue
-			}
-			if u.Message == nil || !hasTGMessageContent(u.Message) {
-				continue
-			}
-			userID := int64(0)
-			if u.Message.From != nil {
-				userID = u.Message.From.ID
-			}
-			if !allowed[userID] {
-				if b.cfg.Debug {
-					log.Printf("[telegram] blocked unauthorized user_id=%d", userID)
-				}
-				continue
-			}
-			message := u.Message
-			b.goSafe("telegram-message", func() {
-				b.handleTGMessage(ctx, tgClient, message)
-			})
+			b.tgDispatchUpdate(ctx, tgClient, u)
 		}
 	}
 }
