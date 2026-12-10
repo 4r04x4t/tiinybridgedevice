@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log"
@@ -261,7 +262,7 @@ func (b *Bridge) newTiinyOSDiscoveryHandler(upstreamDiscoveryPort string) http.H
 			routerHost := extractHostname(r.Host)
 			boxIP := active.Hostname()
 			if routerHost != "" && routerHost != boxIP {
-				raw = []byte(strings.ReplaceAll(string(raw), boxIP, routerHost))
+				raw = replaceWholeAddress(raw, boxIP, routerHost)
 			}
 		}
 		if ct := resp.Header.Get("Content-Type"); ct != "" {
@@ -468,4 +469,51 @@ func (c *limitedConn) Close() error {
 	err := c.Conn.Close()
 	c.once.Do(c.release)
 	return err
+}
+
+// replaceWholeAddress replaces old in raw only where it stands as a whole
+// address: the bytes on either side must not continue it, so the box IP
+// 172.29.41.12 is not rewritten inside 172.29.41.121.
+func replaceWholeAddress(raw []byte, old, repl string) []byte {
+	needle := []byte(old)
+	if len(needle) == 0 {
+		return raw
+	}
+	colonContinues := strings.Contains(old, ":")
+	var out []byte
+	copied := 0
+	for search := 0; search <= len(raw); {
+		i := bytes.Index(raw[search:], needle)
+		if i < 0 {
+			break
+		}
+		start, end := search+i, search+i+len(needle)
+		search = start + 1
+		if isAddressBoundary(raw, start-1, colonContinues) && isAddressBoundary(raw, end, colonContinues) {
+			out = append(append(out, raw[copied:start]...), repl...)
+			copied, search = end, end
+		}
+	}
+	if out == nil {
+		return raw
+	}
+	return append(out, raw[copied:]...)
+}
+
+// isAddressBoundary reports whether raw[i] ends an address or host name
+// (positions outside raw do). For an IPv6 address a colon continues it.
+func isAddressBoundary(raw []byte, i int, colonContinues bool) bool {
+	if i < 0 || i >= len(raw) {
+		return true
+	}
+	c := raw[i]
+	switch {
+	case c >= '0' && c <= '9', c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z':
+		return false
+	case c == '.' || c == '-' || c == '_':
+		return false
+	case c == ':':
+		return !colonContinues
+	}
+	return true
 }
