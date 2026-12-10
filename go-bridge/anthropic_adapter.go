@@ -236,8 +236,8 @@ func (r *cloudUsageLineRecorder) consumeLine() {
 	if !r.discardLine {
 		if inTok, outTok, ok := parseCloudUsage(r.line); ok {
 			r.found = true
-			r.inputTokens = inTok
-			r.outputTokens = outTok
+			r.inputTokens = max(r.inputTokens, inTok)
+			r.outputTokens = max(r.outputTokens, outTok)
 		}
 	}
 	r.line = r.line[:0]
@@ -998,7 +998,7 @@ func (b *Bridge) handleAnthropicCloudPassthrough(w http.ResponseWriter, r *http.
 	for _, beta := range r.Header.Values("anthropic-beta") {
 		upReq.Header.Add("anthropic-beta", beta)
 	}
-	resp, err := b.httpClient.Do(upReq)
+	resp, err := b.cloudHTTPClient(upReq.URL).Do(upReq)
 	if err != nil {
 		writeAnthropicError(w, http.StatusBadGateway, "api_error", err.Error(), 2)
 		return
@@ -1014,21 +1014,8 @@ func (b *Bridge) handleAnthropicCloudPassthrough(w http.ResponseWriter, r *http.
 		}
 	}
 	w.WriteHeader(resp.StatusCode)
-	if strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") {
-		flusher, _ := w.(http.Flusher)
-		buf := make([]byte, 4096)
-		for {
-			n, rErr := resp.Body.Read(buf)
-			if n > 0 {
-				_, _ = w.Write(buf[:n])
-				if flusher != nil {
-					flusher.Flush()
-				}
-			}
-			if rErr != nil {
-				break
-			}
-		}
+	if isStreamingContentType(resp.Header.Get("Content-Type")) {
+		b.copyCloudStream(w, r, resp.Body, time.Now())
 		return
 	}
 	rawResp, _ := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
