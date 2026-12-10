@@ -192,21 +192,40 @@ func (b *Bridge) runProxyAttempts(
 			attempt--
 			continue
 		}
-		if pipeline.response.StatusCode == 529 && attempt < pipeline.maxAttempts {
-			wait := parseRetryAfter(pipeline.response.Header.Get("Retry-After"))
-			_ = pipeline.response.Body.Close()
-			if b.cfg.Debug {
-				log.Printf("%s %s -> 529 (model loading), retrying in %s (attempt %d/%d)",
-					r.Method, r.URL.Path, wait, attempt, pipeline.maxAttempts)
-			}
-			if !waitForProxyRetry(r, wait) {
-				return false
-			}
-			continue
+		if pipeline.response.StatusCode != 529 || attempt >= pipeline.maxAttempts {
+			return true
 		}
-		return true
+		if !b.waitOutProxyOverload(w, r, pipeline, attempt, start) {
+			return false
+		}
 	}
 	return pipeline.response != nil
+}
+
+// waitOutProxyOverload closes a 529 reply and waits for its Retry-After
+// before the next attempt. It returns false when the client went away while
+// waiting; a normalized 503 has then been written and the disconnect logged,
+// so the recorded status is never an empty 200.
+func (b *Bridge) waitOutProxyOverload(
+	w http.ResponseWriter,
+	r *http.Request,
+	pipeline *proxyPipeline,
+	attempt int,
+	start time.Time,
+) bool {
+	wait := parseRetryAfter(pipeline.response.Header.Get("Retry-After"))
+	_ = pipeline.response.Body.Close()
+	if b.cfg.Debug {
+		log.Printf("%s %s -> 529 (model loading), retrying in %s (attempt %d/%d)",
+			r.Method, r.URL.Path, wait, attempt, pipeline.maxAttempts)
+	}
+	if waitForProxyRetry(r, wait) {
+		return true
+	}
+	logDisconnect(r, start, "retry_backoff", r.Context().Err())
+	writeProxyNormalizedError(w, http.StatusServiceUnavailable,
+		`{"error":"request_cancelled","message":"Request cancelled while waiting to retry an overloaded upstream"}`)
+	return false
 }
 
 func (b *Bridge) ensureProxyCircuit(w http.ResponseWriter, r *http.Request, pipeline *proxyPipeline) bool {
