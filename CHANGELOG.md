@@ -39,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `X-Tiiny-Served-By` always uses `local:<model>` or `cloud:<provider>`.
 
 ### Security
+- The bridge refuses to listen on a non-loopback address without an admin bridge token (opt-out: `TIINY_INSECURE_NO_AUTH=true`), and the shipped systemd unit now listens on loopback by default instead of `0.0.0.0` with no token.
 - The bridge no longer adopts a device automatically just because a host answered the LAN discovery broadcast: only the configured address or the peer of a directly connected USB link can be auto-selected (other hosts are listed for the admin to choose), so the device token is not sent to an arbitrary LAN machine. The unauthenticated `/health` no longer probes the device or starts discovery; it reports the state recorded by the monitor loop.
 - Admin routes are now closed to client, kiosk and ephemeral tokens even when no admin bridge token is configured; previously every client token became an admin in that setup (router token, route changes, cloud-scoped ephemeral tokens, factory reset). The bridge logs a warning at start in that configuration.
 - `/v1/batch` items now run with the caller's own token instead of the admin token, so the caller's quota, cloud scope and usage accounting apply to every item.
@@ -68,6 +69,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added read-only router firewall check [preflight.sh](scripts/preflight.sh) (`G-BLOCK 7`) and removed Python from all scripts (`G-BLOCK 8`).
 
 ### Fixed
+- Settings saved from the WebUI, CLI or Telegram now survive a restart: the OpenWrt init script defines every setting the bridge saves (Telegram allowed users, model and mode, DynDNS provider and domain, TLS, helper model) and forwards the kiosk token, cloud API keys and OpenWebUI credentials from `secrets.env`. A setting the init script cannot carry is reported as not saved instead of silently lost.
+- The test suite no longer touches `/etc` (state directory, credentials, init script, secrets file) when run as root.
 - Telegram inline buttons (Confirm, Cancel, menu) now work in webhook mode; the webhook handler dropped every `callback_query`. The sender whitelist applies as in polling mode.
 - OpenWebUI sign-in and first-use credential rotation are serialized: two concurrent first requests each rotated the bootstrap password, and the loser's rollback overwrote the stored copy of the password that had taken effect (lockout after the next restart).
 - A client that disconnects from a reverse-proxied stream is no longer recorded as a bridge panic (crash log write, stack in the log buffer, 500 body appended to the half-sent response).

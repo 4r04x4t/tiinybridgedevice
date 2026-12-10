@@ -1528,6 +1528,10 @@ func main() {
 		extraSrvs = b.startTiinyOSCompat(botCtx)
 	}
 
+	if err := checkListenAuth(cfg); err != nil {
+		log.Fatal(err)
+	}
+
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           b,

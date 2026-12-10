@@ -5,8 +5,10 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+# Loopback by default. To serve the LAN, put BRIDGE_AUTH_TOKEN (and optionally
+# BRIDGE_LISTEN=0.0.0.0:11435) into /etc/tiiny-bridge.env with mode 0600; the
+# bridge refuses a non-loopback address without a bridge token.
 ExecStart=/usr/local/bin/tiiny-bridge \
-  --listen 0.0.0.0:11435 \
   --openai-upstream http://openai.api.tiiny/v1 \
   --responses-mode translate \
   --debug

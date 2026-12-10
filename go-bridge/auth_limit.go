@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"strings"
 	"context"
 	"fmt"
 	"net"
@@ -164,4 +166,25 @@ func warnIfAdminRoutesDisabled(cfg Config) {
 	if cfg.BridgeToken == "" && (cfg.ClientTokens != "" || cfg.KioskToken != "") {
 		logEvent("warn", "auth", "admin routes are disabled: client or kiosk tokens are set but no bridge token; set BRIDGE_AUTH_TOKEN to administer the bridge", nil)
 	}
+}
+
+// checkListenAuth refuses to serve a non-loopback address without an admin
+// bridge token. The OpenWrt init script already does this; the binary enforces
+// it too so that a systemd unit or a manual start cannot expose an open
+// bridge. TIINY_INSECURE_NO_AUTH=true is the explicit opt-out.
+func checkListenAuth(cfg Config) error {
+	host, _, err := net.SplitHostPort(cfg.ListenAddr)
+	if err != nil {
+		return nil // the listener reports a malformed address itself
+	}
+	if strings.EqualFold(host, "localhost") {
+		return nil
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return nil
+	}
+	if cfg.BridgeToken != "" || strings.EqualFold(os.Getenv("TIINY_INSECURE_NO_AUTH"), "true") {
+		return nil
+	}
+	return fmt.Errorf("refusing to listen on %s without a bridge token: set BRIDGE_AUTH_TOKEN, listen on 127.0.0.1, or set TIINY_INSECURE_NO_AUTH=true", cfg.ListenAddr)
 }
