@@ -11,7 +11,8 @@ unset GO_BUILD GO_IMAGE WORK_DIR FIRMWARE_PARTITION_SIZE UCI_HOSTNAME KEEP_WIFI 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD="$ROOT/go-bridge/build-openwrt-wr1043nd-v1.sh"
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT INT TERM
+trap 'rm -rf "$TMP"' EXIT
+trap 'exit 130' INT TERM
 FAILS=0
 
 fail() { echo "FAIL: $*" >&2; FAILS=$((FAILS + 1)); }
