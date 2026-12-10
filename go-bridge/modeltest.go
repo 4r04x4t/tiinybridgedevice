@@ -151,13 +151,7 @@ func (b *Bridge) handleRouterModelTest(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, snapshotModelTestRun(run))
 	case http.MethodDelete:
-		modelTestMu.Lock()
-		if run.cancel != nil {
-			run.cancel()
-		}
-		run.Status = "canceled"
-		modelTestMu.Unlock()
-		writeJSON(w, http.StatusOK, map[string]any{"run_id": runID, "status": "canceled"})
+		cancelModelTestRun(w, run)
 	default:
 		writeMethodNotAllowed(w, "GET, DELETE")
 	}
@@ -405,4 +399,23 @@ func formatModelTestMarkdown(run *ModelTestRun) string {
 		sb.WriteString(fmt.Sprintf("| %s | %s | %d | %d | %.1f | %s |\n", r.Model, r.PromptName, r.Status, r.LatencyMS, r.TokensPerSec, pass))
 	}
 	return sb.String()
+}
+
+// cancelModelTestRun stops a running run. A finished run keeps the status it
+// ended with: a late DELETE answers 409, like a deny of a finished agent job.
+func cancelModelTestRun(w http.ResponseWriter, run *ModelTestRun) {
+	modelTestMu.Lock()
+	running := run.Status == "running"
+	if running {
+		if run.cancel != nil {
+			run.cancel()
+		}
+		run.Status = "canceled"
+	}
+	modelTestMu.Unlock()
+	if !running {
+		writeOpenAIError(w, http.StatusConflict, "invalid_request_error", "modeltest_finished", "the modeltest run has already finished")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"run_id": run.ID, "status": "canceled"})
 }
