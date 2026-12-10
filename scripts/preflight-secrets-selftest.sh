@@ -1,5 +1,5 @@
 #!/bin/sh
-# Self-test for scripts/preflight-secrets.sh (zero Python).
+# Self-test for scripts/preflight-secrets.sh (shell tools only).
 # Builds a throwaway git repository, feeds it one fake credential per pattern and checks that
 # the scanner fails for each (staged and --tree mode) and passes for clean content.
 # Every sample is assembled at run time from harmless pieces, so this file stays clean itself.

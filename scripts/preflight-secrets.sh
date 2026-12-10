@@ -1,5 +1,5 @@
 #!/bin/sh
-# POSIX shell secret & exploit-content scanner (K2, zero Python).
+# POSIX shell secret & exploit-content scanner (K2, POSIX shell only).
 # Note: Operational Ollama startup/config commands in tiiny-discovery.md are intentionally allowed
 # because they are required for arbitrary HuggingFace GGUF model downloads (no creds/RCE payload).
 # Usage (works from any directory; always scans the repository this script lives in):

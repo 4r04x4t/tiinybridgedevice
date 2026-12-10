@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # Host-side helper for sharded GGUF repos (never run on the 24.9 MB OpenWrt router).
-# Uses only curl + awk/grep + llama-gguf-split + tiiny-bridge (zero Python).
+# Uses only curl + awk/grep + llama-gguf-split + tiiny-bridge (shell tools only).
 # Usage: ./scripts/gguf-merge-import.sh <owner/repo> [quant-substring] [bridge_url]
 REPO="${1:?usage: $0 <owner/repo> [quant] [bridge_url]}"
 QUANT="${2:-Q4_K_M}"
