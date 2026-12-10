@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 )
 
 // hfToolError is the clear text of an hf.co/ backend failure for an MCP tool
@@ -28,7 +29,9 @@ func (b *Bridge) mcpModelChat(ctx context.Context, model string, body []byte) (i
 		b.ensureModelRunning(ctx, model)
 		return b.tgCallTiinyLimit(ctx, http.MethodPost, "/v1/chat/completions", "", b.openaiURL.Host, body, tgMaxChatReplyBytes)
 	}
-	resp, err := b.sendOpenWebUIChat(ctx, target, host, body)
+	ctx, cancel := context.WithTimeout(ctx, b.hfTimeout())
+	defer cancel()
+	resp, err := b.sendOpenWebUIChat(ctx, target, host, streamedChatBody(body))
 	if err != nil {
 		if problem, ok := openWebUISendProblem(err); ok {
 			return 0, nil, &hfToolError{problem}
@@ -36,6 +39,10 @@ func (b *Bridge) mcpModelChat(ctx context.Context, model string, body []byte) (i
 		return 0, nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode < http.StatusBadRequest && strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") {
+		raw, err := assembleChatStream(resp.Body, model, tgMaxChatReplyBytes)
+		return resp.StatusCode, raw, openWebUITransportError("openwebui", err)
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, tgMaxChatReplyBytes))
 	if err != nil {
 		return 0, nil, err
