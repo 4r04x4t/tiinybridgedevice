@@ -80,6 +80,12 @@ for t in $tools; do
 	fi
 done
 
+# The ext_ prefix belongs to external MCP servers (ext_<server>__<tool>,
+# added at run time); no static tool may use it.
+for t in $tools $kinds $locals $side $client; do
+	case "$t" in ext_*) echo "FAIL: static tool $t uses the ext_ prefix reserved for external MCP servers"; fail=1 ;; esac
+done
+
 for t in $side $client; do
 	has "$t" "$tools" || { echo "FAIL: $t is in a gate table but not in tools/list"; fail=1; }
 done
