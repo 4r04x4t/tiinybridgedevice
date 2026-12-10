@@ -2892,6 +2892,10 @@ func TestAgentExternalToolsAndRunner(t *testing.T) {
 	}
 
 	// 3. PC runner allows only allowlisted commands
+	// "echo" is a stub script: tests never start a real host program.
+	stubs := t.TempDir()
+	writeStubProgram(t, stubs, "echo", `printf "%s\\n" "$*"`)
+	useStubPrograms(t, stubs)
 	if _, err := executePCRunnerCommand(context.Background(), t.TempDir(), []string{"echo ok"}, "touch pc-runner-not-allowed"); err == nil {
 		t.Fatalf("expected PC runner to reject non-allowlisted command")
 	}

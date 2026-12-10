@@ -92,6 +92,9 @@ func executeAgentHTTPTool(ctx context.Context, def AgentDefinition, argsJSON str
 	return fmt.Sprintf("HTTP %d\n%s", resp.StatusCode, string(raw))
 }
 
+// maxPCRunnerOutputBytes bounds what one PC runner command returns.
+const maxPCRunnerOutputBytes = 16 * 1024
+
 // executePCRunnerCommand runs ONLY exact allowlisted commands inside allowDir without a shell (off by default).
 func executePCRunnerCommand(ctx context.Context, allowDir string, allowCmds []string, cmdLine string) (string, error) {
 	trimmed := strings.TrimSpace(cmdLine)
@@ -113,13 +116,53 @@ func executePCRunnerCommand(ctx context.Context, allowDir string, allowCmds []st
 	if err != nil {
 		return "", err
 	}
-	cmd := exec.CommandContext(ctx, parts[0], parts[1:]...)
+	// The command goes through the systemCommand seam like every other host
+	// program the bridge starts, so the test guard sees each attempt.
+	cmd := systemCommand(parts[0], parts[1:]...)
 	cmd.Dir = absDir
-	out, err := cmd.CombinedOutput()
-	if len(out) > 16*1024 {
-		out = out[:16*1024]
+	out := &cappedBuffer{limit: maxPCRunnerOutputBytes}
+	cmd.Stdout, cmd.Stderr = out, out
+	err = runCommandContext(ctx, cmd)
+	return out.buf.String(), err
+}
+
+// runCommandContext runs cmd and kills it when ctx ends. The systemCommand
+// seam builds commands without a context, so the kill is wired up here.
+func runCommandContext(ctx context.Context, cmd *exec.Cmd) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	return string(out), err
+	// A child that keeps the output pipe open must not block Wait forever.
+	cmd.WaitDelay = time.Second
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = cmd.Process.Kill() })
+	err := cmd.Wait()
+	stop()
+	if ctxErr := ctx.Err(); ctxErr != nil && err != nil {
+		return fmt.Errorf("%w: %v", ctxErr, err)
+	}
+	return err
+}
+
+// cappedBuffer keeps the first limit bytes written to it and drops the rest,
+// so a chatty command cannot grow the bridge's memory. exec.Cmd calls Write
+// from one goroutine at a time when Stdout and Stderr are the same writer.
+type cappedBuffer struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	room := c.limit - c.buf.Len()
+	if room > len(p) {
+		room = len(p)
+	}
+	if room > 0 {
+		c.buf.Write(p[:room])
+	}
+	return len(p), nil
 }
 
 func agentHTTPHostAllowed(def AgentDefinition, host string) bool {
