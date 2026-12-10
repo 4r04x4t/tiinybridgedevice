@@ -547,33 +547,47 @@ func (b *Bridge) handleRouterTelegramCommand(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, map[string]any{"reply": b.tgChatWithMemory(ctx, body.ChatID, text)})
 }
 
-func (b *Bridge) tgDeleteMessage(ctx context.Context, tgClient *http.Client, chatID, messageID int64) {
+// tgDeleteMessage deletes a message from a chat and reports whether Telegram
+// confirmed it. A bot may delete a user's message in a private chat only for
+// 48 hours, and in a group only as an administrator, so this can fail.
+func (b *Bridge) tgDeleteMessage(ctx context.Context, tgClient *http.Client, chatID, messageID int64) bool {
 	if b.cfg.TGToken == "" || messageID == 0 {
-		return
+		return false
 	}
-	payload, _ := json.Marshal(map[string]any{"chat_id": chatID, "message_id": messageID})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("https://api.telegram.org/bot%s/deleteMessage", b.cfg.TGToken), bytes.NewReader(payload))
-	if err != nil {
-		return
+	return b.tgPostJSON(ctx, tgClient, "deleteMessage", map[string]any{"chat_id": chatID, "message_id": messageID}) == nil
+}
+
+// tgSecretNote tells the sender what happened to a message that carried a
+// password or a token. It never claims a deletion that Telegram refused.
+func tgSecretNote(ctx context.Context, deleted bool) string {
+	if deleted {
+		return trCtx(ctx, "telegram.secret_message_deleted")
 	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := tgClient.Do(req)
-	if err == nil {
-		_ = resp.Body.Close()
-	}
+	return trCtx(ctx, "telegram.secret_message_not_deleted")
+}
+
+// tgHandleSecretCommand runs an admin command whose message carries a secret
+// (/login <password>, /dyndns ... <token>). The message is deleted from the
+// chat history before anything else happens.
+func (b *Bridge) tgHandleSecretCommand(ctx context.Context, tgClient *http.Client, chatID, messageID int64, text string) {
+	note := tgSecretNote(ctx, b.tgDeleteMessage(ctx, tgClient, chatID, messageID))
+	reply, _ := b.handleTGAdminCommand(ctx, text)
+	b.tgSendMessage(ctx, tgClient, chatID, reply+"\n"+note)
 }
 
 func (b *Bridge) tgHandleWifiConnect(ctx context.Context, tgClient *http.Client, chatID, messageID int64, arg string) {
-	// Immediately delete the user's message so the Wi-Fi password is not retained in Telegram history (WF2).
-	b.tgDeleteMessage(ctx, tgClient, chatID, messageID)
+	// The message is deleted first so that the Wi-Fi password does not stay
+	// in the chat history (WF2).
+	note := tgSecretNote(ctx, b.tgDeleteMessage(ctx, tgClient, chatID, messageID))
 	parts := strings.SplitN(arg, "|", 2)
 	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" {
-		b.tgSendMessage(ctx, tgClient, chatID, tgUsage(ctx, "/wifi_connect <ssid>|<password> ("+trCtx(ctx, "telegram.wifi_usage_note")+")"))
+		usage := tgUsage(ctx, "/wifi_connect <ssid>|<password> ("+trCtx(ctx, "telegram.wifi_usage_note")+")")
+		b.tgSendMessage(ctx, tgClient, chatID, usage+"\n"+note)
 		return
 	}
 	ssid := strings.TrimSpace(parts[0])
 	res := b.tgTiinyPost(ctx, "/api/v1/sys/wifi/wifi_connect", "wifi.api.tiiny", map[string]string{"wifi_name": ssid, "password": parts[1]})
-	b.sendTelegramText(ctx, tgClient, chatID, trCtx(ctx, "telegram.wifi_connect_requested", "ssid", strconv.Quote(ssid), "result", res))
+	b.sendTelegramText(ctx, tgClient, chatID, trCtx(ctx, "telegram.wifi_connect_requested", "ssid", strconv.Quote(ssid), "result", res)+"\n"+note)
 }
 
 func (b *Bridge) tgSendTyping(ctx context.Context, tgClient *http.Client, chatID int64) {

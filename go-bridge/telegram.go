@@ -283,6 +283,9 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 	case strings.HasPrefix(text, "/wifi_connect "):
 		b.tgHandleWifiConnect(ctx, tgClient, chatID, msg.MessageID, strings.TrimSpace(strings.TrimPrefix(text, "/wifi_connect ")))
 
+	case strings.HasPrefix(text, "/login ") || strings.HasPrefix(text, "/dyndns "):
+		b.tgHandleSecretCommand(ctx, tgClient, chatID, msg.MessageID, text)
+
 	case text == "/route" || strings.HasPrefix(text, "/route "):
 		b.handleTGRouteCommand(ctx, tgClient, chatID, text)
 
