@@ -580,6 +580,7 @@ func (b *Bridge) runAgent(ctx context.Context, agentName string, in agentRunInpu
 	ctx = context.WithValue(ctx, agentDepthKey, depth+1)
 	def := b.agentDefinitionFor(agentName)
 	unavailable := b.agentToolsUnavailable(ctx, def)
+	in.System = withFileToolsNote(in.System, unavailable)
 	def.Egress = b.effectiveEgress(ctx, def)
 	if def.Egress == "local" {
 		ctx = withLocalEgress(ctx) // nested agent_run calls inherit it
@@ -610,6 +611,7 @@ func (b *Bridge) runAgent(ctx context.Context, agentName string, in agentRunInpu
 	}
 	noteUnavailableTools(&trace, unavailable, onStep)
 	b.stepAgentLoop(runCtx, run, &trace, onStep)
+	prependFileToolsNotice(&trace)
 	trace.DurationMS = time.Since(start).Milliseconds()
 	stored := trace // the caller keeps the whole answer, the store a bounded one
 	stored.Result = truncateForRecord(trace.Result, maxAgentResultRecordBytes)

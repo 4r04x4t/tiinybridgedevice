@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"os"
 	"strings"
 )
 
@@ -24,6 +25,8 @@ const (
 	toolReasonAgentLocal    = "egress: the agent's own egress setting is local"
 	toolReasonNeedsApproval = "approval: this tool only runs inside a durable job that an admin approved"
 	toolReasonNeedsAdmin    = "privilege: this tool needs the admin bridge token"
+	// toolReasonNoFileRoot is also put in front of the answer of the run.
+	toolReasonNoFileRoot = "file tools are unavailable: set TIINY_MCP_ROOT"
 )
 
 // agentToolsUnavailable lists the tools of def that a run in ctx cannot use.
@@ -57,6 +60,8 @@ func (b *Bridge) agentToolUnavailableReason(ctx context.Context, def AgentDefini
 		return toolReasonNeedsApproval
 	case agentEgressTools[tool] || tool == "tiiny_webapp_control":
 		return ""
+	case agentFileTools[tool] && !localToolRootUsable(ctx):
+		return toolReasonNoFileRoot
 	case mcpToolNeedsAdmin(tool, nil) && !privilege.admin:
 		return toolReasonNeedsAdmin
 	}
@@ -101,4 +106,56 @@ func addToolsUnavailable(reply map[string]any, trace *AgentRunTrace) map[string]
 		reply["tools_unavailable"] = trace.ToolsUnavailable
 	}
 	return reply
+}
+
+// agentFileTools are the local_* tools that can do nothing without a project
+// root. local_log_digest and local_draft also work on text passed in their
+// arguments, so they are not listed.
+var agentFileTools = map[string]bool{
+	"local_summarize_file": true,
+	"local_summarize_dir":  true,
+	"local_grep_explain":   true,
+	"local_extract":        true,
+}
+
+// fileToolsModelNote tells the model the same thing the caller is told, so it
+// does not make up the contents of files it could not read.
+const fileToolsModelNote = "File tools are unavailable in this run because TIINY_MCP_ROOT is not set on the bridge. " +
+	"Do not guess the contents of files: use only the text given in the task and say that the files could not be read."
+
+// localToolRootUsable reports whether the local_* file tools have a root
+// they can read in this run.
+func localToolRootUsable(ctx context.Context) bool {
+	root, err := resolveLocalRoot(localToolRootFor(ctx))
+	if err != nil {
+		return false
+	}
+	info, err := os.Stat(root)
+	return err == nil && info.IsDir()
+}
+
+func lacksFileToolRoot(unavailable []AgentToolUnavailable) bool {
+	for _, entry := range unavailable {
+		if entry.Reason == toolReasonNoFileRoot {
+			return true
+		}
+	}
+	return false
+}
+
+// prependFileToolsNotice puts the one line in front of the answer of a run
+// whose agent relies on file tools it did not have.
+func prependFileToolsNotice(trace *AgentRunTrace) {
+	if trace.Status != "failed" && lacksFileToolRoot(trace.ToolsUnavailable) {
+		trace.Result = toolReasonNoFileRoot + "\n\n" + trace.Result
+	}
+}
+
+// withFileToolsNote adds fileToolsModelNote to the caller's system prompt of
+// a run that lacks its file tools.
+func withFileToolsNote(system string, unavailable []AgentToolUnavailable) string {
+	if !lacksFileToolRoot(unavailable) {
+		return system
+	}
+	return strings.TrimSpace(system + "\n\n" + fileToolsModelNote)
 }
