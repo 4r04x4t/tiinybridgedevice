@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Added an on-device memory budget check to [LIVE-CHECKS.md](docs/tasks/LIVE-CHECKS.md) so the development-host numbers in `BUDGET.md` can be replaced by router measurements.
 - Added a WebUI routing panel with read-only kiosk view, keyboard-reachable route controls, and confirmation before cloud use.
 - Cloud usage is exposed in `/stats`, with 80% and 100% daily budget alerts.
 - Route modes and aliases survive a restart.
