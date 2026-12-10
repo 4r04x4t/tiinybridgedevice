@@ -106,6 +106,10 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - **Agents:** `/router/agents/pattern` replies include `tools_unavailable`, one entry per step with its agent and the tools it could not use; the Telegram `/agent` reply ends with a line naming the tools the run could not use.
 
 ### Changed
+- **Proxy:** The request body cap is configurable with `--max-body-bytes` / `TIINY_MAX_BODY_BYTES` (default 4 MiB, 1 MiB in the OpenWrt init script). A larger body answers `413 request_too_large`, also on the cloud routes and before any queue when `Content-Length` already says so. In route mode `cloud`, bodies streamed to the cloud unread keep a 4 MiB cap.
+- **Proxy:** A request the guardrails leave unchanged is forwarded byte for byte, a changed one is encoded once, the request copies are released before the reply is read, and a buffered JSON reply is decoded once.
+- **Inference queue:** `/v1/responses` in translate mode and `--web-tools` chats wait for the inference slot before they read the request body, and `/anthropic/v1/messages` bodies share an in-flight budget the size of the body cap, so queued requests no longer hold their bodies in memory.
+- **OpenWrt:** The init script sets `GOMEMLIMIT=8MiB` instead of `14MiB`, below the memory the router has free, so the Go soft limit pushes back before the kernel's OOM killer acts.
 - **Build and deployment:** `build-openwrt-wr1043nd-v1.sh` builds the bridge in the pinned `golang:1.22-alpine` container (`GO_IMAGE`) by default and prints the Go version; the host `go` is used only with `GO_BUILD=host`. An unknown argument is an error.
 - **Telegram bot:** A detached job (`X-Tiiny-Telegram-Chat-ID`) may run for twice the request timeout like a bot handler; one that runs out of time sends the "took too long" message under its job id.
 - **Agents:** Errors from `/router/agents/*` and `/a2a/tasks` use the OpenAI error shape, and their `405` replies name the accepted methods in `Allow`. A deny or cancel of a job that has already finished answers `409 job_finished` and leaves its result alone.

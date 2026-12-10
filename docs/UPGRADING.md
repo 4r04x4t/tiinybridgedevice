@@ -113,6 +113,13 @@ The serverless bot no longer reads the bridge address and token from placeholder
 
 `X-Tiiny-Served-By` and `X-Tiiny-Degraded` are sent only with a model reply, never with an error; on `/anthropic/v1/messages` a local model reply carries `local:<model>` for every model name, not only for `tiiny-auto`. Errors from `/router/agents/*` and `/a2a/tasks` are `{"error":{"message","type","code"}}` instead of `{"error":"text"}`, and a `405` carries an `Allow` header; a script that read the error as a string must read `error.message`. Denying or cancelling an agent job that has already finished answers `409 job_finished`. On `/v1/responses` (translate mode) an upstream reply above 4 MiB is refused with `502 upstream_response_too_large`. When a structured-output repair call fails, the model's first reply is returned. A JSON schema that needs more than 50,000 validation steps is not validated.
 
+## Request body size
+
+- **Cap:** `--max-body-bytes` / `TIINY_MAX_BODY_BYTES` sets the request body cap: 4 MiB by default and 1 MiB in the shipped OpenWrt init script. A request whose `Content-Length` is over the cap is answered `413 request_too_large` before authentication and before any queue (Anthropic error shape on `/anthropic/*`), so an unauthenticated client sending such a body sees 413, not 401. **Do this:** a client that sends large images or very long histories to the router must stay under 1 MiB or the owner raises `TIINY_MAX_BODY_BYTES` (each extra MiB costs several MiB of router RAM).
+- **Cloud routes:** over-cap bodies get `413` instead of `400 cloud_request_body` or `502 cloud_upstream_error`. In route mode `cloud`, bodies the bridge streams to the cloud unread (`/anthropic/v1/messages`, `/anthropic/v1/messages/count_tokens`, `/v1/responses`, `/v1/embeddings`) keep a 4 MiB cap even where the configured cap is lower.
+- **Queue:** with `--web-tools`, `/v1/chat/completions` requests wait in the inference queue before their body is read.
+- **Memory limit:** the shipped init script sets `GOMEMLIMIT=8MiB`. A kept `/etc/init.d/tiiny-bridge` from an older build still says `14MiB`; compare it with `/rom/etc/init.d/tiiny-bridge` after an upgrade.
+
 ## Large numbers
 
 A JSON integer above 2147483647 in Anthropic `max_tokens`, agent `max_tokens` / `max_completion_tokens`, MCP `tiiny_chat` / `local_*` `max_tokens` or a model listing's context window is clamped to 2147483647 on every platform. 64-bit builds used to forward the raw value and the router wrapped it. Values within that range are unchanged.
