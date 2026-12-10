@@ -20,7 +20,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -739,23 +738,11 @@ func readFreeRAMKB() int64 {
 	if err != nil {
 		return 0
 	}
-	fields := map[string]int64{}
-	for _, ln := range strings.Split(string(raw), "\n") {
-		parts := strings.Fields(ln)
-		if len(parts) < 2 {
-			continue
-		}
-		switch name := strings.TrimSuffix(parts[0], ":"); name {
-		case "MemAvailable", "MemFree", "Buffers", "Cached":
-			if kb, err := strconv.ParseInt(parts[1], 10, 64); err == nil && kb >= 0 {
-				fields[name] = kb
-			}
-		}
+	kb := parseMeminfoKB(raw)
+	if available, ok := kb["MemAvailable"]; ok {
+		return int64(available)
 	}
-	if available, ok := fields["MemAvailable"]; ok {
-		return available
-	}
-	return fields["MemFree"] + fields["Buffers"] + fields["Cached"]
+	return int64(kb["MemFree"] + kb["Buffers"] + kb["Cached"])
 }
 
 func lastErrorLogLine() string {

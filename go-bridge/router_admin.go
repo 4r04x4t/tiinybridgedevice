@@ -126,11 +126,11 @@ func (b *Bridge) handleRouterInfo(w http.ResponseWriter, r *http.Request) {
 	_, hasMTD := systemLookPath("mtd")
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"uname":          runCmdTrimmed("uname", "-a"),
-		"uptime":         runCmdTrimmed("uptime"),
-		"memory":         runCmdTrimmed("free", "-m"),
-		"storage":        runCmdTrimmed("df", "-h", "/overlay", "/tmp"),
-		"usb0":           runCmdTrimmed("ip", "addr", "show", "usb0"),
+		"uname":          sysInfoField(unameLine, "uname", "-a"),
+		"uptime":         sysInfoField(uptimeLine, "uptime"),
+		"memory":         sysInfoField(freeMegabytes, "free", "-m"),
+		"storage":        sysInfoField(func() (string, error) { return diskUsage("/overlay", "/tmp") }, "df", "-h", "/overlay", "/tmp"),
+		"usb0":           sysInfoField(func() (string, error) { return interfaceAddrs("usb0") }, "ip", "addr", "show", "usb0"),
 		"openwrt":        strings.TrimSpace(string(releaseBytes)),
 		"has_firstboot":  hasFirstboot == nil,
 		"has_sysupgrade": hasSysupgrade == nil,
