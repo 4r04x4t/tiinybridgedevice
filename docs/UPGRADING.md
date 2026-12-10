@@ -113,6 +113,10 @@ The serverless bot no longer reads the bridge address and token from placeholder
 
 `X-Tiiny-Served-By` and `X-Tiiny-Degraded` are sent only with a model reply, never with an error; on `/anthropic/v1/messages` a local model reply carries `local:<model>` for every model name, not only for `tiiny-auto`. Errors from `/router/agents/*` and `/a2a/tasks` are `{"error":{"message","type","code"}}` instead of `{"error":"text"}`, and a `405` carries an `Allow` header; a script that read the error as a string must read `error.message`. Denying or cancelling an agent job that has already finished answers `409 job_finished`. On `/v1/responses` (translate mode) an upstream reply above 4 MiB is refused with `502 upstream_response_too_large`. When a structured-output repair call fails, the model's first reply is returned. A JSON schema that needs more than 50,000 validation steps is not validated.
 
+## Large numbers
+
+A JSON integer above 2147483647 in Anthropic `max_tokens`, agent `max_tokens` / `max_completion_tokens`, MCP `tiiny_chat` / `local_*` `max_tokens` or a model listing's context window is clamped to 2147483647 on every platform. 64-bit builds used to forward the raw value and the router wrapped it. Values within that range are unchanged.
+
 ## Credentials sent upstream
 
 Once the bridge has any bridge, client or kiosk token configured, a caller's own `Authorization` / `x-api-key` is never forwarded to the device. If the bridge has no device token or password yet, upstream requests then carry no credential. This also holds for `--lan-passthrough` and `/webapp/<port>/`; the TiinyOS compatibility listeners still pass the desktop client's own session on.

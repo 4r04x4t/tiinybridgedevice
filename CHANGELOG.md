@@ -101,6 +101,7 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - **Build and deployment:** `WITH_WIREGUARD=1` and `WITH_MDNS=1` options and the `kmod-usb-net-cdc-ncm` driver in `build-openwrt-wr1043nd-v1.sh`; `scripts/setup-direct-lan-pc.sh` for a PC connected straight to the router; `scripts/router-restore.sh` for factory reset and firmware restore; `scripts/preflight.sh`, a read-only firewall and exposure check to run on the router.
 - **Build and deployment:** `build-openwrt-wr1043nd-v1.sh` fails when the sysupgrade image is larger than the firmware partition (`FIRMWARE_PARTITION_SIZE`, default 8,192,000 bytes), prints the space left for the overlay and warns below 512 KiB, checks an existing image with `--check-image FILE`, prints its work directory (`WORK_DIR`) and documents its settings in `--help`; `--dry-run` prints the first-boot script the image will contain.
 - **Build and deployment:** `scripts/test-build-script.sh` tests the firmware build script offline with stub tools; `scripts/verify.sh` and CI run it.
+- **Verification:** `scripts/verify.sh` (stage 4b) and CI also run `go vet` and the unit tests with `GOARCH=386`, so integer truncation that only happens on the 32-bit router fails a test on the development host. `docs/tasks/BUDGET.md` records the router readiness numbers (sizes, RSS, test counts under qemu-mips).
 - **CLI:** `hf-pull --skip-preflight <hf.co/owner/repo[:quant]>` pulls a model whose size the bridge cannot verify.
 - **Agents:** `/router/agents/pattern` replies include `tools_unavailable`, one entry per step with its agent and the tools it could not use; the Telegram `/agent` reply ends with a line naming the tools the run could not use.
 
@@ -135,6 +136,12 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - **Prototype:** The Python prototype `bridge.py`. The Go bridge is the only implementation and the repository contains no Python.
 
 ### Fixed
+- **Tokens:** The `--max-output-tokens` cap holds on the 32-bit router build for `max_tokens`, `max_output_tokens` and `options.num_predict` values beyond 2^31, which used to wrap to a small number and were forwarded uncapped.
+- **Adapters:** On the 32-bit router build, out-of-range JSON numbers (Anthropic `max_tokens`, agent and MCP `max_tokens`, streamed tool-call indexes, model context windows) clamp to 2147483647 instead of wrapping; a tool call with index 2^32 no longer merges into tool call 0, and the default auto-compact limit of a huge context window no longer overflows.
+- **Tokens:** Trimming to `--max-context-chars` takes linear time; a long history of short turns no longer costs O(n^2) JSON encodes while the inference slot is held.
+- **Structured output:** A schema `pattern` shared by many array items is compiled once per validation, and at most one compiled pattern is kept alive.
+- **Client quotas:** The per-request quota check reads the client's token total directly instead of building the whole `/stats` snapshot.
+- **Router guide:** The TL-WR1043ND v1 guide no longer packs the binary with UPX (a UPX binary unpacks into about 9.8 MB of RAM, more than the router has free) and warns never to build 32-bit targets with `-gcflags=all=-l`.
 - **Build and deployment:** An image built with `build-openwrt-wr1043nd-v1.sh` no longer turns off Wi-Fi and LAN DHCP or resets the hostname after a `sysupgrade` that keeps settings; these defaults apply only on a first install, marked by `/etc/tiiny-bridge/first-install-done`.
 - **Telegram bot:** A slow detached job still delivers its answer when it ends close to its deadline.
 - **Telegram bot:** The `/menu` and `/start` keyboard shows the Logs and Benchmark buttons only to an admin in a private chat, and the Benchmark button is refused for other users.
