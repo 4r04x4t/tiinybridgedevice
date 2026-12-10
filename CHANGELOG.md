@@ -57,6 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added read-only router firewall check [preflight.sh](scripts/preflight.sh) (`G-BLOCK 7`) and removed Python from all scripts (`G-BLOCK 8`).
 
 ### Fixed
+- Anthropic prompt-cache tokens (`cache_creation_input_tokens`, `cache_read_input_tokens`) now count against the daily cloud budget.
 - Streamed OpenAI cloud calls are now counted against the daily cloud budget: the bridge adds `stream_options.include_usage` to streaming chat/completions requests, reads usage from Responses `response.completed` events, and keeps the tail of over-long event lines so their usage is not lost.
 - Streamed cloud responses now count both input and output tokens against the daily cloud budget (Anthropic `message_start` + `message_delta`), and streamed `claude-*` passthrough responses are counted at all; that path also refuses redirects away from the configured cloud origin.
 - Cloud route mode no longer blocks local-only paths (uploads, management) with `cloud_not_allowed` or `cloud_budget_exceeded`; scope and budget are checked only for cloud-eligible paths.

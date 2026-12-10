@@ -262,14 +262,20 @@ func (r *cloudUsageLineRecorder) Finish() {
 }
 
 type cloudUsageValues struct {
-	PromptTokens     int64 `json:"prompt_tokens"`
-	CompletionTokens int64 `json:"completion_tokens"`
-	InputTokens      int64 `json:"input_tokens"`
-	OutputTokens     int64 `json:"output_tokens"`
+	PromptTokens             int64 `json:"prompt_tokens"`
+	CompletionTokens         int64 `json:"completion_tokens"`
+	InputTokens              int64 `json:"input_tokens"`
+	OutputTokens             int64 `json:"output_tokens"`
+	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+	CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
 }
 
+// tokens returns billable input and output tokens. Anthropic reports prompt
+// cache writes and reads separately from input_tokens, so they are added;
+// OpenAI already includes cached tokens in prompt_tokens.
 func (u cloudUsageValues) tokens() (int64, int64) {
-	return max(u.PromptTokens, u.InputTokens), max(u.CompletionTokens, u.OutputTokens)
+	input := max(u.PromptTokens, u.InputTokens) + u.CacheCreationInputTokens + u.CacheReadInputTokens
+	return input, max(u.CompletionTokens, u.OutputTokens)
 }
 
 type cloudUsageHolder struct {
@@ -1122,14 +1128,8 @@ func (b *Bridge) handleAnthropicCloudPassthrough(w http.ResponseWriter, r *http.
 		return
 	}
 	rawResp, _ := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
-	var usageWrap struct {
-		Usage struct {
-			InputTokens  int64 `json:"input_tokens"`
-			OutputTokens int64 `json:"output_tokens"`
-		} `json:"usage"`
-	}
-	if json.Unmarshal(rawResp, &usageWrap) == nil && (usageWrap.Usage.InputTokens > 0 || usageWrap.Usage.OutputTokens > 0) {
-		b.recordCloudUsage(r, usageWrap.Usage.InputTokens, usageWrap.Usage.OutputTokens)
+	if inTok, outTok, ok := parseCloudUsage(rawResp); ok && (inTok > 0 || outTok > 0) {
+		b.recordCloudUsage(r, inTok, outTok)
 	}
 	_, _ = w.Write(rawResp)
 }

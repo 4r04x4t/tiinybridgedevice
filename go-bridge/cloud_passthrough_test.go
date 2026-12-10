@@ -251,3 +251,66 @@ func TestCloudUsageRecorderKeepsBoundedLine(t *testing.T) {
 		t.Fatalf("recorder not reset after newline")
 	}
 }
+
+func TestCloudUsageCountsAnthropicCacheTokens(t *testing.T) {
+	cases := []struct {
+		name    string
+		payload string
+		wantIn  int64
+		wantOut int64
+	}{
+		{
+			name:    "message_start with cache write and read",
+			payload: `data: {"type":"message_start","message":{"usage":{"input_tokens":10,"cache_creation_input_tokens":100,"cache_read_input_tokens":1000,"output_tokens":1}}}`,
+			wantIn:  1110, wantOut: 1,
+		},
+		{
+			name:    "non-streaming message",
+			payload: `{"type":"message","usage":{"input_tokens":4,"cache_read_input_tokens":50,"output_tokens":6}}`,
+			wantIn:  54, wantOut: 6,
+		},
+		{
+			name:    "openai cached tokens are already inside prompt_tokens",
+			payload: `{"usage":{"prompt_tokens":20,"completion_tokens":3,"prompt_tokens_details":{"cached_tokens":15}}}`,
+			wantIn:  20, wantOut: 3,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			inTok, outTok, ok := parseCloudUsage([]byte(tc.payload))
+			if !ok || inTok != tc.wantIn || outTok != tc.wantOut {
+				t.Fatalf("usage = %d/%d ok=%v, want %d/%d", inTok, outTok, ok, tc.wantIn, tc.wantOut)
+			}
+		})
+	}
+}
+
+func TestClaudeModelJSONRecordsCacheTokens(t *testing.T) {
+	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"type":"message","content":[],"usage":{"input_tokens":5,"cache_creation_input_tokens":20,"cache_read_input_tokens":70,"output_tokens":5}}`))
+	}))
+	defer cloud.Close()
+	t.Setenv("TIINY_ANTHROPIC_CLOUD_URL", cloud.URL)
+	t.Setenv("ANTHROPIC_UPSTREAM_API_KEY", "upstream-test-key")
+	bridge, err := newBridge(Config{
+		BridgeToken:    "admin-secret",
+		ClientTokens:   "hybrid=tok:cloud=true",
+		DefaultModel:   "local-coder",
+		Timeout:        2 * time.Second,
+		routeStatePath: t.TempDir() + "/routes.json",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rec := routeTestRequest(bridge, http.MethodPost, "/anthropic/v1/messages",
+		`{"model":"claude-sonnet-4-20250514","messages":[{"role":"user","content":"hi"}]}`, "tok")
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d %s", rec.Code, rec.Body.String())
+	}
+	if got := cloudTokensOf(t, bridge); got != 100 {
+		t.Fatalf("cloud tokens = %d, want 100", got)
+	}
+}
