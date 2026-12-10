@@ -38,6 +38,7 @@ type proxyPipeline struct {
 	maxAttempts      int
 	authRefreshed    bool
 	degradedFallback bool
+	clientGone       bool // the client left while the request was prepared
 	response         *http.Response
 }
 
@@ -164,6 +165,7 @@ func (b *Bridge) applyProxyInferenceTransforms(
 	if r.Context().Err() != nil {
 		// The client has gone away (the context trim stopped early for it):
 		// nothing is re-encoded or sent for it.
+		pipeline.clientGone = true
 		return false
 	}
 	// Smart routing sets the served-by header while resolving the model; it is
@@ -751,6 +753,9 @@ func (pipeline *proxyPipeline) readBody(w http.ResponseWriter, r *http.Request) 
 // caller holds the inference slot when the request needs one.
 func (b *Bridge) runProxyPipeline(w http.ResponseWriter, r *http.Request, pipeline *proxyPipeline, start time.Time) {
 	if !b.prepareProxyPipeline(w, r, pipeline) {
+		if pipeline.clientGone {
+			logDisconnect(r, start, "prepare", r.Context().Err())
+		}
 		return
 	}
 	if !b.runProxyAttempts(w, r, pipeline, start) {

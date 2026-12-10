@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // longHistoryChat is a chat whose history is far over the 48,000-character
@@ -72,5 +73,25 @@ func TestContextTrimLeavesTheMessagesOnceTheContextIsDone(t *testing.T) {
 	}
 	if after := len(reqMap["messages"].([]any)); after >= before {
 		t.Fatalf("the trim kept %d of %d messages", after, before)
+	}
+}
+
+// A client that is gone while its request is prepared is still recorded as a
+// disconnect, like one that goes away while the upstream call runs.
+func TestProxyRecordsADisconnectWhilePreparing(t *testing.T) {
+	upstream, server := newBodyLimitUpstream(t)
+	bridge := guardrailTestBridge(t, server.URL, 0)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(longHistoryChat())).WithContext(ctx)
+	pipeline := newProxyPipeline(req, server.URL+"/v1/chat/completions", "", false)
+	before := disconnectStatsSnapshot()["client_canceled"]
+
+	bridge.runProxyPipeline(httptest.NewRecorder(), req, pipeline, time.Now())
+	if got := disconnectStatsSnapshot()["client_canceled"]; got <= before {
+		t.Fatalf("client_canceled disconnects = %d after the run, want more than %d", got, before)
+	}
+	if n := upstream.count(); n != 0 {
+		t.Fatalf("the upstream received %d requests, want 0", n)
 	}
 }
