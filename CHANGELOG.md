@@ -48,6 +48,8 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - `X-Tiiny-Served-By` always uses `local:<model>` or `cloud:<provider>`.
 
 ### Security
+- A request with WebSocket upgrade headers no longer bypasses the proxy pipeline: only GET upgrades are tunnelled, to the rewritten upstream path, and the caller's bridge credentials are never forwarded to the device.
+- The TiinyOS UDP discovery relay handles at most 8 packets at a time and drops the rest.
 - Telegram: destructive commands are matched in canonical form before they run, so extra spaces no longer skip the confirmation (`/router_wifi  off`, `/power   off`); deleting a model (`/hf_del`) now asks for confirmation too; and a confirmation can only be pressed by the user who requested the action, not by another member of the same chat.
 - The bridge never forwards a caller's bridge credential to the device or another upstream: once any bridge, client or kiosk token is configured, the caller's `Authorization` / `x-api-key` stays at the bridge, and an `sk-ant-oat` subscription token is never forwarded in any mode.
 - WebUI: every server-supplied value placed into an HTML template is escaped (model cards, Vault file names, WebApp rows, device scan results, NPU status, client summary). A LAN host answering the device scan, or an uploaded file name, could previously inject script that ran with the admin token.
@@ -82,6 +84,14 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - Added read-only router firewall check [preflight.sh](scripts/preflight.sh) (`G-BLOCK 7`) and removed Python from all scripts (`G-BLOCK 8`).
 
 ### Fixed
+- Client disconnects no longer count as upstream failures for the circuit breaker (on the proxy and on the Responses translation path), and a half-open probe that never reports back is released after one minute.
+- A client that disconnects while the proxy waits to retry a 529 is now recorded as a 503 with a disconnect log entry instead of an empty 200.
+- A streamed upload that hits an expired device token is no longer retried with an empty body; the bridge renews the token and answers a retryable 503 asking the client to send the upload again.
+- Structured output: JSON schemas with local `$ref` are validated instead of always failing, schemas using unsupported keywords are no longer enforced, and tool-call replies are not treated as schema violations.
+- Tool-call repair only re-asks the model for a broken tool call and keeps the original reply when the repair fails; replies are only rewritten into `tool_calls` for requests that sent tools, with `finish_reason: "tool_calls"`.
+- Anthropic streaming from local models: text after a tool call uses the correct block index, blocks stop in index order, and a failed or truncated upstream stream ends with an `error` event instead of a clean `end_turn`.
+- Anthropic-to-local translation: tool results precede the user text, images inside tool results are replaced by a placeholder instead of raw base64, and context compaction never starts on an orphan tool message.
+- Model fallback no longer triggers on error texts that merely contain "oom" inside another word.
 - An exact per-client alias now wins over a wildcard alias of the same prefix (`gpt-4` no longer resolves through `gpt-4*`).
 - Responses API translation (`/v1/responses` in translate mode): `function_call` input items become assistant tool calls; `tool_choice`, `top_p`, `seed`, `stop`, penalties, `parallel_tool_calls`, `user` and `text.format` are forwarded; `tiiny-auto` routing, image detection, context trimming and the Vault lookup now see the messages; requests without `input` or a model get a 400; `output` is never `null`; streaming emits the complete event sequence with usage; a JSON reply to a streaming request is replayed as a stream; a truncated stream ends with `response.failed`; a client that leaves during back-off gets a normalized 503; error replies no longer carry `X-Tiiny-Served-By` or `X-Tiiny-Degraded`.
 - WebUI: the live log stream and the report, Vault backup and Vault file downloads now send the bridge token (they returned 401 as soon as a token was set); the live log keeps the last 500 lines; the Agents tab lists agents and runs again; device scan results show which devices are not verified.
