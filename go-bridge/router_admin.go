@@ -1778,6 +1778,10 @@ func (b *Bridge) handleRouterClientConfig(w http.ResponseWriter, r *http.Request
 
 func (b *Bridge) handleSingleModelLookup(w http.ResponseWriter, r *http.Request) {
 	modelID := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, "/v1/models/"))
+	if strings.HasPrefix(modelID, "hf.co/") {
+		b.writeHFModelLookup(w, r, modelID)
+		return
+	}
 	if modelID == "" {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": map[string]any{"message": "Model not specified", "type": "invalid_request_error", "code": "model_not_found"}})
 		return

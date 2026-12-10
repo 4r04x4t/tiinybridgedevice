@@ -94,9 +94,7 @@ func hfUpstreamProblem(model string, status int, raw []byte) (hfProblem, bool) {
 			"Model %q does not support tool calling (its GGUF has no tool template), but the request sent tools. "+
 				"Send the request without tools, or pick a model that supports them. OpenWebUI said: %s", model, detail)}, true
 	case status < http.StatusInternalServerError && strings.Contains(lower, "not found") && strings.Contains(lower, "model"):
-		return hfProblem{http.StatusNotFound, "invalid_request_error", "model_not_found", fmt.Sprintf(
-			"Model %q is not pulled on the Tiiny's Ollama. Pull it first with: tiiny-bridge --cli hf-pull %s, "+
-				"or POST /router/hf/ollama/pull with {\"model\":%q}. OpenWebUI said: %s", model, model, model, detail)}, true
+		return hfNotPulledProblem(model, detail), true
 	}
 	return hfProblem{}, false
 }
@@ -181,4 +179,15 @@ func writeHFSendErrorAnthropic(w http.ResponseWriter, err error) bool {
 		problem.writeAnthropic(w)
 	}
 	return ok
+}
+
+// hfNotPulledProblem says that model is not in the Tiiny's Ollama and how to
+// pull it. detail is what OpenWebUI said, if anything.
+func hfNotPulledProblem(model, detail string) hfProblem {
+	message := fmt.Sprintf("Model %q is not pulled on the Tiiny's Ollama. Pull it first with: "+
+		"tiiny-bridge --cli hf-pull %s, or POST /router/hf/ollama/pull with {\"model\":%q}.", model, model, model)
+	if detail != "" {
+		message += " OpenWebUI said: " + detail
+	}
+	return hfProblem{http.StatusNotFound, "invalid_request_error", "model_not_found", message}
 }

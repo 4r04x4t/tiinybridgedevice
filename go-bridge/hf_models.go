@@ -18,6 +18,7 @@ const openWebUIListErrorHeader = "X-Tiiny-OpenWebUI-Error"
 func (b *Bridge) ollamaListedModels(r *http.Request) ([]map[string]any, error) {
 	names, err := b.ollamaModelNames(r)
 	if err != nil {
+		err = openWebUIListError(err)
 		logEvent("warn", "openwebui_models", "hf.co/ models are left out of the model list", map[string]any{"err": err.Error()})
 		return nil, err
 	}
@@ -28,11 +29,12 @@ func (b *Bridge) ollamaListedModels(r *http.Request) ([]map[string]any, error) {
 	return out, nil
 }
 
-// ollamaModelNames reads the model names of /ollama/api/tags.
+// ollamaModelNames reads the model names of /ollama/api/tags. A backend that
+// could not be reached or signed in to is an error openWebUISendProblem knows.
 func (b *Bridge) ollamaModelNames(r *http.Request) ([]string, error) {
 	resp, err := b.openWebUIRequest(r, http.MethodGet, "/ollama/api/tags", nil)
 	if err != nil {
-		return nil, openWebUIListError(err)
+		return nil, classifyOpenWebUIError(err)
 	}
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
 	_ = resp.Body.Close()
@@ -58,9 +60,28 @@ func (b *Bridge) ollamaModelNames(r *http.Request) ([]string, error) {
 
 // openWebUIListError is the one-line "code: message" of a failed listing.
 func openWebUIListError(err error) error {
-	problem, ok := openWebUISendProblem(classifyOpenWebUIError(err))
+	problem, ok := openWebUISendProblem(err)
 	if !ok {
 		return err
 	}
 	return fmt.Errorf("%s: %s", problem.code, strings.ReplaceAll(problem.message, "\n", " "))
+}
+
+// writeHFModelLookup answers GET /v1/models/{id} for an hf.co/ model from
+// the OpenWebUI backend's Ollama, which the Tiiny runtime's list lacks.
+func (b *Bridge) writeHFModelLookup(w http.ResponseWriter, r *http.Request, modelID string) {
+	names, err := b.ollamaModelNames(r)
+	if err != nil {
+		if !writeHFSendError(w, err) {
+			writeOpenAIError(w, http.StatusBadGateway, "server_error", "upstream_error", err.Error())
+		}
+		return
+	}
+	for _, name := range names {
+		if name == modelID {
+			writeJSON(w, http.StatusOK, map[string]any{"id": name, "object": "model", "owned_by": "ollama"})
+			return
+		}
+	}
+	hfNotPulledProblem(modelID, "").writeOpenAI(w)
 }
