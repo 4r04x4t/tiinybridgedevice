@@ -2,6 +2,8 @@
 
 `tiiny-bridge` accepts configuration by command-line flag or the matching environment variable. A flag value wins over the environment value. Secrets should remain in the bridge `secrets.env` file or the process environment, never in repository files.
 
+The WebUI does not save every setting: the kiosk token (`BRIDGE_KIOSK_TOKEN`) and the cloud keys (`CLOUD_OPENAI_API_KEY`, `CLOUD_ANTHROPIC_API_KEY`) go into `/etc/tiiny-bridge/secrets.env`, and `TIINY_LANG`, `BRIDGE_LOG_LEVEL`, `TIINY_CLOUD_DAILY_TOKEN_BUDGET`, `TIINY_CLOUD_PRICE_PER_M`, `TIINY_VISION_MODEL`, `TIINY_FALLBACK_CHAIN` and `TIINY_MODEL_MAP` into their `KEY="value"` lines in `/etc/init.d/tiiny-bridge`, set over SSH and followed by `/etc/init.d/tiiny-bridge restart` (a configuration import also restores the last two, see [Configuration backup and restore](#configuration-backup-and-restore)).
+
 | Flag | Environment | Default | Purpose |
 |---|---|---:|---|
 | `--listen` | `BRIDGE_LISTEN` | `127.0.0.1:11435` | HTTP listen address. A non-loopback address requires `BRIDGE_AUTH_TOKEN`; otherwise the bridge refuses to start. |
