@@ -426,8 +426,8 @@ func (b *Bridge) pinWatchdogMustWait() bool {
 }
 
 func (b *Bridge) checkAndPinModel(ctx context.Context) {
-	target := b.getPinnedModel()
-	if target == "" {
+	pinned := b.getPinnedModel()
+	if pinned == "" {
 		return
 	}
 	base := b.activeDeviceURL()
@@ -442,34 +442,81 @@ func (b *Bridge) checkAndPinModel(ctx context.Context) {
 	}
 	defer b.state.modelMu.Unlock()
 
-	code, raw, err := b.callDevice(ctx, base, http.MethodGet, "/api/v1/models/running", base.Host, nil)
 	nowStr := time.Now().Format(time.RFC3339)
+	running := pinned
+	if target, ok := b.cachedModelAlias(pinned); ok {
+		running = target
+	}
+	code, raw, err := b.callDevice(ctx, base, http.MethodGet, "/api/v1/models/running", base.Host, nil)
 	if err != nil || code >= 400 {
 		b.setWatchdogStatus(false, nowStr, fmt.Sprintf("running check failed: http=%d err=%v", code, err))
 		return
 	}
-	if isModelRunning(raw, target) {
-		b.state.mu.Lock()
-		b.state.pinRetry = pinRetryState{target: target}
-		b.state.mu.Unlock()
-		b.setWatchdogStatus(true, nowStr, "")
+	if isModelRunning(raw, running) {
+		b.markPinnedModelRunning(pinned, nowStr)
 		return
 	}
-	attempt, force := b.pinStartPlan(target, time.Now())
-	if !attempt {
-		return
+	attempt, force := b.pinStartPlan(pinned, time.Now())
+	if attempt {
+		b.recoverPinnedModel(ctx, base, pinned, nowStr, force)
 	}
-	sCode, sRaw, forced, sErr := b.startPinnedModel(ctx, base, target, force)
-	b.recordPinResult(target, nowStr, forced, sCode, sRaw, sErr)
 }
 
-// startPinnedModel starts the model and, when allowed, retries once after
-// unload_all. forced reports whether unload_all was sent.
+// recoverPinnedModel starts the pinned model by the id the device lists for
+// it (an alias such as "default" is started by the model it stands for). A
+// name the device's lists were read without finding is never started and
+// never leads to unload_all. When a list cannot be read the start is still
+// tried, as before.
+func (b *Bridge) recoverPinnedModel(ctx context.Context, base *url.URL, pinned, nowStr string, force bool) {
+	lookup := b.lookupDeviceModel(ctx, base, pinned)
+	if lookup.target == "" && lookup.readable {
+		b.recordPinNotInstalled(pinned, nowStr)
+		return
+	}
+	startID := pinned
+	if lookup.target != "" && lookup.target != pinned && isSafeDeviceModelName(lookup.target) {
+		b.rememberModelAlias(pinned, lookup.target)
+		startID = lookup.target
+		if b.deviceModelIsRunning(ctx, base, startID) {
+			b.markPinnedModelRunning(pinned, nowStr)
+			return
+		}
+	}
+	sCode, sRaw, forced, sErr := b.startPinnedModel(ctx, base, startID, force)
+	b.recordPinResult(pinned, nowStr, forced, sCode, sRaw, sErr)
+}
+
+func (b *Bridge) markPinnedModelRunning(pinned, nowStr string) {
+	b.state.mu.Lock()
+	b.state.pinRetry = pinRetryState{target: pinned}
+	b.state.mu.Unlock()
+	b.setWatchdogStatus(true, nowStr, "")
+}
+
+// recordPinNotInstalled backs off like a failed start, without counting a
+// forced reload, and says why in the watchdog status.
+func (b *Bridge) recordPinNotInstalled(pinned, nowStr string) {
+	b.state.mu.Lock()
+	defer b.state.mu.Unlock()
+	stats, retry := &b.state.watchdog, &b.state.pinRetry
+	retry.failures++
+	wait := pinRetryDelay(retry.failures)
+	retry.nextAttempt = time.Now().Add(wait)
+	stats.PinnedModel = pinned
+	stats.LastCheck = nowStr
+	stats.IsLoaded = false
+	stats.LastError = fmt.Sprintf("pinned model %q is not installed on the device", pinned)
+	log.Printf("[watchdog] %s; not unloading other models (next check in %s)", stats.LastError, wait)
+}
+
+// startPinnedModel starts the model and, when allowed and when a swap could
+// help, retries once after unload_all. forced reports whether unload_all was
+// sent.
 func (b *Bridge) startPinnedModel(ctx context.Context, base *url.URL, target string, force bool) (code int, raw []byte, forced bool, err error) {
 	log.Printf("[watchdog] pinned model %q is NOT running; starting it...", target)
 	startPath := fmt.Sprintf("/api/v1/models/%s/start", target)
 	code, raw, err = b.callDevice(ctx, base, http.MethodPost, startPath, base.Host, []byte("{}"))
-	if (err == nil && code < 400) || !force {
+	if (err == nil && code < 400) || !force || !swapCanFixModelStart(code, err) {
 		return code, raw, false, err
 	}
 	log.Printf("[watchdog] start failed (http=%d err=%v); forcing unload_all -> start...", code, err)

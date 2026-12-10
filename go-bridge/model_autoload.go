@@ -74,13 +74,19 @@ func (b *Bridge) ensureModelRunning(ctx context.Context, model string) error {
 			return nil
 		}
 		log.Printf("[autoload] model %q is an alias of %q", model, lookup.target)
-		b.state.modelAlias = modelAliasCache{alias: model, target: lookup.target, until: time.Now().Add(modelAliasTTL)}
+		b.rememberModelAlias(model, lookup.target)
 		model = lookup.target
 		if b.deviceModelIsRunning(ctx, base, model) {
 			return nil
 		}
 	}
 	return b.startDeviceModel(ctx, base, model, lookup.target != "")
+}
+
+// rememberModelAlias caches the model id an alias stands for. The caller
+// holds modelMu.
+func (b *Bridge) rememberModelAlias(alias, target string) {
+	b.state.modelAlias = modelAliasCache{alias: alias, target: target, until: time.Now().Add(modelAliasTTL)}
 }
 
 // cachedModelAlias returns the model id a recently resolved alias stands for.
