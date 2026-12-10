@@ -210,7 +210,7 @@ func (b *Bridge) runProxyAttempts(
 		request, releaseBody, err := b.newProxyPipelineRequest(r, pipeline)
 		if err != nil {
 			b.circuits.Release(pipeline.targetURL)
-			if !writeOpenWebUIAuthError(w, err) {
+			if !writeHFSendError(w, err) {
 				writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
 			}
 			return false

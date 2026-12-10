@@ -489,17 +489,21 @@ func (b *Bridge) renewOpenWebUISession(ctx context.Context, resp *http.Response)
 	return err == nil && resp.Request != nil && resp.Request.Header.Get("Authorization") != "Bearer "+token
 }
 
-// applyOpenWebUIAuth signs req with the OpenWebUI session token. Unlike the
-// device-token path of applyTargetAuth it has no fallback: the device token
-// must not reach OpenWebUI, so a failed sign-in fails the request instead.
+// applyOpenWebUIAuth signs req with the OpenWebUI session token, starting the
+// OpenWebUI webapp first when it is down. Unlike the device-token path of
+// applyTargetAuth it has no fallback: the device token must not reach
+// OpenWebUI, so a failed sign-in fails the request instead.
 func (b *Bridge) applyOpenWebUIAuth(req *http.Request) error {
 	base := b.activeDeviceURL()
 	if base == nil {
-		return &openWebUIAuthError{err: &upstreamStatusError{status: http.StatusServiceUnavailable, message: "OpenWebUI requires --device-ip or --wifi-ip"}}
+		return &openWebUIUnavailableError{err: errors.New("no Tiiny address is configured (--device-ip or --wifi-ip)")}
+	}
+	if err := b.ensureOpenWebUIRunning(req.Context()); err != nil {
+		return &openWebUIUnavailableError{err: err}
 	}
 	token, err := b.openWebUIToken(req.Context(), b.openWebUIBase(base))
 	if err != nil {
-		return &openWebUIAuthError{err: err}
+		return classifyOpenWebUIError(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	return nil
@@ -509,21 +513,13 @@ func (b *Bridge) applyOpenWebUIAuth(req *http.Request) error {
 // request, so the request was not sent.
 type openWebUIAuthError struct{ err error }
 
-func (e *openWebUIAuthError) Error() string { return "OpenWebUI sign-in failed: " + e.err.Error() }
+func (e *openWebUIAuthError) Error() string {
+	return "The bridge could not sign in to the Tiiny's OpenWebUI backend, which serves hf.co/ models: " +
+		e.err.Error() + ". Check the OPENWEBUI_EMAIL/OPENWEBUI_PASSWORD (or OPENWEBUI_BOOTSTRAP_*) " +
+		"credentials in the bridge secrets and openwebui_auth_ok in GET /health."
+}
 
 func (e *openWebUIAuthError) Unwrap() error { return e.err }
-
-// writeOpenWebUIAuthError answers a request that could not be signed for
-// OpenWebUI with a 502 in the OpenAI shape. It reports false, writing
-// nothing, when err is some other failure.
-func writeOpenWebUIAuthError(w http.ResponseWriter, err error) bool {
-	var authErr *openWebUIAuthError
-	if !errors.As(err, &authErr) {
-		return false
-	}
-	writeOpenAIError(w, http.StatusBadGateway, "server_error", "openwebui_auth_failed", authErr.Error())
-	return true
-}
 
 func (b *Bridge) openWebUIRequest(r *http.Request, method, path string, body []byte) (*http.Response, error) {
 	base := b.activeDeviceURL()
