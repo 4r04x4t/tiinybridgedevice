@@ -66,12 +66,35 @@ func TestApproveAndDenyRaceEndsCancelled(t *testing.T) {
 		if code, body := approveJob(bridge, id); code != http.StatusOK {
 			t.Fatalf("approve = %d %s", code, body)
 		}
-		if code := denyJob(bridge, id); code != http.StatusOK {
+		code := denyJob(bridge, id)
+		agentJobsRunning.Wait()
+		got := jobStatusOf(t, id)
+		switch {
+		case code == http.StatusOK && got != "cancelled":
+			t.Fatalf("%s was denied but ended as %s", id, got)
+		case code == http.StatusConflict && !finishedAgentJobStatus[got]:
+			t.Fatalf("deny of %s answered 409 although the job is %s", id, got)
+		case code != http.StatusOK && code != http.StatusConflict:
 			t.Fatalf("deny = %d", code)
 		}
-		agentJobsRunning.Wait()
-		if got := jobStatusOf(t, id); got != "cancelled" {
-			t.Fatalf("%s was denied but ended as %s", id, got)
+	}
+}
+
+// A deny that arrives after the job finished must not rewrite its result.
+func TestDenyOfAFinishedJobKeepsItsResult(t *testing.T) {
+	for _, status := range []string{"completed", "failed", "expired"} {
+		dir := useIsolatedAgentJobs(t)
+		bridge, _ := newScriptedAgentBridge(t, Config{BridgeToken: "admin-token"})
+		id := "job_done_" + status
+		writeJobFile(t, dir, id, status, jobTime(0))
+		if _, ok := loadAgentJobCheckpoint(id); !ok {
+			t.Fatalf("%s: job file not loaded", status)
+		}
+		if code := denyJob(bridge, id); code != http.StatusConflict {
+			t.Fatalf("%s: deny = %d, want 409", status, code)
+		}
+		if got := jobStatusOf(t, id); got != status {
+			t.Fatalf("a deny rewrote a %s job as %s", status, got)
 		}
 	}
 }

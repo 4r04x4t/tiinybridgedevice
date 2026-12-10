@@ -320,11 +320,19 @@ func (b *Bridge) handleRouterAgentJobs(w http.ResponseWriter, r *http.Request, r
 			return
 		case "deny", "cancel":
 			j.mu.Lock()
-			if j.cancel != nil {
-				j.cancel()
+			finished := finishedAgentJobStatus[j.Status]
+			if !finished {
+				if j.cancel != nil {
+					j.cancel()
+				}
+				j.Status = "cancelled"
 			}
-			j.Status = "cancelled"
 			j.mu.Unlock()
+			if finished {
+				// The stored result says what happened; a late deny must not rewrite it.
+				writeOpenAIError(w, http.StatusConflict, "invalid_request_error", "job_finished", "the job has already finished")
+				return
+			}
 			saveAgentJobCheckpoint(j)
 			pruneAgentJobs()
 			writeJSON(w, http.StatusOK, map[string]any{"id": j.ID, "status": "cancelled"})
