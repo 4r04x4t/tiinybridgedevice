@@ -127,8 +127,22 @@ func (b *Bridge) handleAsyncTelegramInference(w http.ResponseWriter, r *http.Req
 	})
 }
 
+// tgAsyncReply sends a message of a detached job, under its id, the way tgReply
+// sends the final reply of a handler: on a context of its own with a short
+// budget, and as the translated "took too long" text once the job deadline
+// has passed.
+func (b *Bridge) tgAsyncReply(ctx context.Context, client *http.Client, chatID int64, jobID, text string) {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		text = trCtx(ctx, "telegram.took_too_long")
+	}
+	b.tgReply(context.WithoutCancel(ctx), client, chatID, fmt.Sprintf("[%s]\n%s", jobID, text))
+}
+
+// runDetachedTelegramJob runs one detached job. Its deadline is the one of a
+// Telegram handler (twice the upstream timeout), so an answer that comes
+// close to the upstream timeout can still be read and delivered.
 func (b *Bridge) runDetachedTelegramJob(jobID string, chatID int64, chatReq map[string]any) {
-	ctx, cancel := context.WithTimeout(context.Background(), b.cfg.Timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), b.tgUpdateTimeout())
 	defer cancel()
 
 	if m, _ := chatReq["model"].(string); m == "" {
@@ -140,7 +154,7 @@ func (b *Bridge) runDetachedTelegramJob(jobID string, chatID int64, chatReq map[
 	upReq, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(payload))
 	tgClient := newTelegramHTTPClient()
 	if err != nil {
-		b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("[%s]\n%s", jobID, trCtx(ctx, "telegram.async.request_error", "error", tgErrText(err))))
+		b.tgAsyncReply(ctx, tgClient, chatID, jobID, trCtx(ctx, "telegram.async.request_error", "error", tgErrText(err)))
 		return
 	}
 	upReq.Host = hostHeader
@@ -151,18 +165,18 @@ func (b *Bridge) runDetachedTelegramJob(jobID string, chatID int64, chatReq map[
 
 	resp, err := b.httpClient.Do(upReq)
 	if err != nil {
-		b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("[%s]\n%s", jobID, trCtx(ctx, "telegram.async.device_error", "error", tgErrText(err))))
+		b.tgAsyncReply(ctx, tgClient, chatID, jobID, trCtx(ctx, "telegram.async.device_error", "error", tgErrText(err)))
 		return
 	}
 	defer resp.Body.Close()
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, tgMaxAsyncReplyBytes))
 	if err != nil {
-		b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("[%s]\n%s", jobID, trCtx(ctx, "telegram.async.read_error", "error", tgErrText(err))))
+		b.tgAsyncReply(ctx, tgClient, chatID, jobID, trCtx(ctx, "telegram.async.read_error", "error", tgErrText(err)))
 		return
 	}
 	if resp.StatusCode >= 400 {
-		b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("[%s]\nHTTP %d: %s", jobID, resp.StatusCode, strings.TrimSpace(string(raw))))
+		b.tgAsyncReply(ctx, tgClient, chatID, jobID, fmt.Sprintf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw))))
 		return
 	}
 
@@ -171,7 +185,7 @@ func (b *Bridge) runDetachedTelegramJob(jobID string, chatID int64, chatReq map[
 	if reply == "" {
 		reply = trCtx(ctx, "telegram.async.empty_response")
 	}
-	b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("[%s]\n%s", jobID, reply))
+	b.tgAsyncReply(ctx, tgClient, chatID, jobID, reply)
 }
 
 func extractChatContent(raw []byte) string {
