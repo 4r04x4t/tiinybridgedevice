@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -55,4 +57,37 @@ func (b *Bridge) tgIsAdminUser(userID int64) bool {
 func (b *Bridge) tgAdminAllowed(ctx context.Context, chatID int64) bool {
 	sender := tgSenderID(ctx)
 	return sender == chatID && b.tgIsAdminUser(sender)
+}
+
+const maxTelegramUserIDDigits = 19
+
+// normalizeTelegramUserList checks a comma-separated list of Telegram user
+// IDs (positive whole numbers) and returns it without spaces. An empty list
+// is valid.
+func normalizeTelegramUserList(raw string) (string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return "", nil
+	}
+	parts := strings.Split(raw, ",")
+	for i, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" || len(part) > maxTelegramUserIDDigits || strings.Trim(part, "0123456789") != "" {
+			return "", fmt.Errorf("admin_users must be Telegram user IDs (numbers) separated by commas")
+		}
+		parts[i] = part
+	}
+	return strings.Join(parts, ","), nil
+}
+
+// telegramUsersMissingFrom returns the IDs in list that are not in allowed.
+func telegramUsersMissingFrom(list, allowed string) []string {
+	allowedSet := parseAllowedUsers(allowed)
+	var missing []string
+	for _, part := range strings.Split(list, ",") {
+		part = strings.TrimSpace(part)
+		if id, err := strconv.ParseInt(part, 10, 64); err == nil && !allowedSet[id] {
+			missing = append(missing, part)
+		}
+	}
+	return missing
 }

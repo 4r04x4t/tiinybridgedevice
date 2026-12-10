@@ -337,14 +337,15 @@ func (b *Bridge) handleRouterTelegram(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		BotToken      string `json:"bot_token"`
-		AllowedUsers  string `json:"allowed_users"`
-		Model         string `json:"model"`
-		Mode          string `json:"mode"`
-		WebhookSecret string `json:"webhook_secret"`
-		BridgeToken   string `json:"bridge_token"`
-		OfflineMode   *bool  `json:"offline_mode"`
-		Restart       bool   `json:"restart"`
+		BotToken      string  `json:"bot_token"`
+		AllowedUsers  string  `json:"allowed_users"`
+		AdminUsers    *string `json:"admin_users"`
+		Model         string  `json:"model"`
+		Mode          string  `json:"mode"`
+		WebhookSecret string  `json:"webhook_secret"`
+		BridgeToken   string  `json:"bridge_token"`
+		OfflineMode   *bool   `json:"offline_mode"`
+		Restart       bool    `json:"restart"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		w.Header().Set("Content-Type", "application/json")
@@ -355,6 +356,16 @@ func (b *Bridge) handleRouterTelegram(w http.ResponseWriter, r *http.Request) {
 	updates := map[string]string{
 		"TELEGRAM_ALLOWED_USERS": req.AllowedUsers,
 		"TELEGRAM_MODEL":         req.Model,
+	}
+	var adminsNotAllowed []string
+	if req.AdminUsers != nil {
+		admins, err := normalizeTelegramUserList(*req.AdminUsers)
+		if err != nil {
+			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_admin_users", err.Error())
+			return
+		}
+		updates["TELEGRAM_ADMIN_USERS"] = admins
+		adminsNotAllowed = telegramUsersMissingFrom(admins, req.AllowedUsers)
 	}
 	if strings.TrimSpace(req.BotToken) != "" {
 		updates["TELEGRAM_BOT_TOKEN"] = req.BotToken
@@ -389,7 +400,9 @@ func (b *Bridge) handleRouterTelegram(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"persisted":    persisted,
 		"persist_note": note,
-		"restarting":   persisted && req.Restart,
+		// Admins that are not on the allow-list cannot use the bot at all.
+		"admin_users_not_allowed": adminsNotAllowed,
+		"restarting":              persisted && req.Restart,
 	})
 }
 

@@ -539,6 +539,9 @@
         <input id="tgToken" type="password" placeholder="123456:ABC-DEF..." />
         <label>Allowed User IDs (@userinfobot, comma-separated)</label>
         <input id="tgUsers" placeholder="e.g. 123456789" />
+        <label for="tgAdmins">Admin User IDs (optional, comma-separated)</label>
+        <input id="tgAdmins" inputmode="numeric" autocomplete="off" aria-describedby="tgAdminsHint" placeholder="e.g. 123456789" />
+        <p id="tgAdminsHint" style="font-size:12px;color:var(--muted);margin:2px 0 8px">Only these users may run admin commands, and only in their private chat with the bot. Leave empty to let every allowed user run them.</p>
         <label>Default Model (optional)</label>
         <input id="tgModel" placeholder="auto-detected if empty" />
         <label>Update Mode</label>
@@ -2126,6 +2129,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       setPre('tgOut', res.data);
       if (res.data && typeof res.data === 'object') {
         document.getElementById('tgUsers').value = res.data.allowed_users || '';
+        document.getElementById('tgAdmins').value = res.data.admin_users || '';
         document.getElementById('tgModel').value = res.data.model || '';
         if (res.data.mode) document.getElementById('tgMode').value = res.data.mode;
         document.getElementById('tgOnline').checked = !res.data.offline_mode;
@@ -2155,6 +2159,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         body:JSON.stringify({
           bot_token: document.getElementById('tgToken').value,
           allowed_users: document.getElementById('tgUsers').value,
+          admin_users: document.getElementById('tgAdmins').value,
           model: document.getElementById('tgModel').value,
           mode: document.getElementById('tgMode').value,
           webhook_secret: document.getElementById('tgSecret').value,
