@@ -104,6 +104,7 @@ type Bridge struct {
 	wifiURL          *url.URL
 	state            *TransportState
 	npuSem           chan struct{}
+	bodyBudget       *bodyBudget
 	adminSem         chan struct{}
 	longSlots        map[string]chan struct{} // per-path limits of the long-running admin routes
 	owuiMu           sync.Mutex
@@ -196,6 +197,7 @@ func newBridge(cfg Config) (*Bridge, error) {
 		routes:       routes,
 		authFailures: NewAuthFailureLimiter(),
 		npuSem:       make(chan struct{}, 1),
+		bodyBudget:   newBodyBudget(effectiveMaxBodyBytes(cfg)),
 		adminSem:     make(chan struct{}, 2),
 		longSlots:    newLongRunningSlots(),
 		auth:         newAuthStore(cfg.TiinyAPIKey),
@@ -1177,16 +1179,19 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 // chat-completions call on the local upstream and translating the reply back.
 // Its steps live in responses_via_chat.go.
 func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, start time.Time) {
-	reqMap, ok := readResponsesRequest(w, r)
-	if !ok {
-		return
-	}
+	// Translate mode always ends at the local model, so the request waits for
+	// the inference slot before its body is read, as doProxy does: requests
+	// queued behind a running one hold no body in memory.
 	release, ok := b.acquireInferenceSlot(r.Context())
 	if !ok {
 		writeProxyNormalizedError(w, http.StatusServiceUnavailable, `{"error":"request_cancelled","message":"Request cancelled while waiting in NPU queue"}`)
 		return
 	}
 	defer release()
+	reqMap, ok := readResponsesRequest(w, r)
+	if !ok {
+		return
+	}
 	b.ensureAuthFromRequest(r.Context(), r)
 
 	call, ok := b.newResponsesChatCall(w, r, reqMap)

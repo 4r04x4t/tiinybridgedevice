@@ -749,6 +749,14 @@ func readLimitedJSONBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) 
 }
 
 func (b *Bridge) handleAnthropicMessages(w http.ResponseWriter, r *http.Request, start time.Time) {
+	// The body is read before the route (local, cloud, agent) is known, so it
+	// waits for room in the in-flight body budget instead of the NPU slot.
+	releaseBudget, ok := b.acquireBodyBudget(r)
+	if !ok {
+		writeAnthropicError(w, http.StatusServiceUnavailable, "overloaded_error", "request cancelled while waiting to be read", 5)
+		return
+	}
+	defer releaseBudget()
 	body, ok := readLimitedJSONBody(w, r)
 	if !ok {
 		return

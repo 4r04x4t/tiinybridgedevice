@@ -41,8 +41,12 @@ func maxBodyBytesFromEnv() int64 {
 }
 
 func (b *Bridge) maxBodyBytes() int64 {
-	if b.cfg.MaxBodyBytes > 0 {
-		return b.cfg.MaxBodyBytes
+	return effectiveMaxBodyBytes(b.cfg)
+}
+
+func effectiveMaxBodyBytes(cfg Config) int64 {
+	if cfg.MaxBodyBytes > 0 {
+		return cfg.MaxBodyBytes
 	}
 	return defaultMaxBodyBytes
 }
