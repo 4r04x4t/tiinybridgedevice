@@ -560,6 +560,22 @@ func tgSecretNote(ctx context.Context, deleted bool) string {
 	return trCtx(ctx, "telegram.secret_message_not_deleted")
 }
 
+// tgSecretCommands are the commands whose message carries a password or a
+// token.
+var tgSecretCommands = map[string]bool{"/login": true, "/dyndns": true, "/wifi_connect": true}
+
+// tgRefuseAdminCommand answers an admin command from a sender who may not run
+// it here. The refused message of a secret-bearing command would still show
+// its secret to everyone in the chat, so the bot tries to delete it first and
+// says whether that worked.
+func (b *Bridge) tgRefuseAdminCommand(ctx context.Context, tgClient *http.Client, msg *tgMessage) {
+	text := trCtx(ctx, "telegram.admin_only")
+	if tgSecretCommands[tgCommandWord(msg.Text)] {
+		text += "\n" + tgSecretNote(ctx, b.tgDeleteMessage(ctx, tgClient, msg.Chat.ID, msg.MessageID))
+	}
+	b.tgSendMessage(ctx, tgClient, msg.Chat.ID, text)
+}
+
 // tgHandleSecretCommand runs an admin command whose message carries a secret
 // (/login <password>, /dyndns ... <token>). The message is deleted from the
 // chat history before anything else happens.

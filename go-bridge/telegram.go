@@ -230,7 +230,7 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 	chatID := msg.Chat.ID
 	ctx = b.tgUpdateContext(ctx, msg.From, chatID)
 	if tgIsAdminCommand(msg.Text) && !b.tgAdminAllowed(ctx, chatID) {
-		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.admin_only"))
+		b.tgRefuseAdminCommand(ctx, tgClient, msg)
 		return
 	}
 	if isForwardedTGMessage(msg) {
