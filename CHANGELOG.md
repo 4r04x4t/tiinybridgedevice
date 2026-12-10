@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Interface translations: embedded message catalog in `go-bridge/locales/<lang>.json` (English base, Hungarian included), `--lang` / `TIINY_LANG` default language, and public `GET /i18n` and `GET /i18n/<lang>.json`. Adding a language is one JSON file; see [TRANSLATING.md](docs/TRANSLATING.md).
+- WebUI language selector in the header; the page title, tabs, section headings and main action buttons are translatable.
 - Added an on-device memory budget check to [LIVE-CHECKS.md](docs/tasks/LIVE-CHECKS.md) so the development-host numbers in `BUDGET.md` can be replaced by router measurements.
 - Added a WebUI routing panel with read-only kiosk view, keyboard-reachable route controls, and confirmation before cloud use.
 - Cloud usage is exposed in `/stats`, with 80% and 100% daily budget alerts.
@@ -34,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added 7 token-saving local MCP tools (`local_summarize_file`, `local_summarize_dir`, `local_grep_explain`, `local_log_digest`, `local_extract`, `local_draft`, `local_llm`) in [mcp_local_tools.go](go-bridge/mcp_local_tools.go) and [mcp.go](go-bridge/mcp.go) with read-only project-root allowlisting, secret-file exclusion, `estimated_cloud_tokens_saved` tracking in [tokens.go](go-bridge/tokens.go), [CLAUDE.md](CLAUDE.md) delegation guidance, and [.claude/agents/local-reader.md](.claude/agents/local-reader.md) (`T-AG-4`).
 
 ### Changed
+- The Telegram bot replies in the sender's Telegram language when a translation exists, otherwise in the bridge default language. Replies that were hard-coded in Hungarian are now English by default; set `--lang hu` to keep them Hungarian for every user.
+- `POST /router/telegram/command` answers in the request's `Accept-Language` when a translation exists.
 - Split the two longest functions without behaviour change: the `/router/client-config` handler into per-client builders ([client_config.go](go-bridge/client_config.go), pinned by 190 golden cases) and the Responses-to-chat translation into helpers ([responses_via_chat.go](go-bridge/responses_via_chat.go), pinned by characterization tests).
 - All Go files are `gofmt`-formatted; `scripts/verify.sh` and CI now fail on unformatted Go code.
 - `X-Tiiny-Served-By` always uses `local:<model>` or `cloud:<provider>`.
