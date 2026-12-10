@@ -75,7 +75,7 @@ func (b *Bridge) acquireProxyInferenceSlot(w http.ResponseWriter, r *http.Reques
 }
 
 func newProxyPipeline(r *http.Request, targetURL, hostHeader string, isModels bool) *proxyPipeline {
-	return &proxyPipeline{
+	pipeline := &proxyPipeline{
 		targetURL:      targetURL,
 		hostHeader:     hostHeader,
 		baseTargetURL:  targetURL,
@@ -84,6 +84,23 @@ func newProxyPipeline(r *http.Request, targetURL, hostHeader string, isModels bo
 		isModels:       isModels,
 		isLargeUpload:  proxyLargeUploadPath(r.URL.Path),
 		maxAttempts:    3,
+	}
+	if pipeline.isLargeUpload {
+		// A streamed body is consumed by the first attempt.
+		pipeline.maxAttempts = 1
+	}
+	return pipeline
+}
+
+// markServed sets the routing headers. It runs only when a reply from the
+// model is about to be written, so error replies never carry them.
+func (pipeline *proxyPipeline) markServed(w http.ResponseWriter) {
+	if pipeline.localModel == "" {
+		return
+	}
+	w.Header().Set("X-Tiiny-Served-By", "local:"+pipeline.localModel)
+	if pipeline.degradedFallback {
+		w.Header().Set("X-Tiiny-Degraded", "true")
 	}
 }
 
@@ -95,7 +112,7 @@ func (b *Bridge) prepareProxyPipeline(w http.ResponseWriter, r *http.Request, pi
 		}
 	}
 	if r.Body == nil || pipeline.isLargeUpload {
-		return b.setProxyPipelineHeader(w, r, pipeline)
+		return true
 	}
 	raw, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -104,11 +121,11 @@ func (b *Bridge) prepareProxyPipeline(w http.ResponseWriter, r *http.Request, pi
 	}
 	pipeline.rawRequest = raw
 	if r.Method != http.MethodPost || !isInferencePath(r.URL.Path) {
-		return b.setProxyPipelineHeader(w, r, pipeline)
+		return true
 	}
 	var request map[string]any
 	if json.Unmarshal(raw, &request) != nil {
-		return b.setProxyPipelineHeader(w, r, pipeline)
+		return true
 	}
 	pipeline.inferenceRequest = request
 	if model, _ := request["model"].(string); model != "" {
@@ -118,7 +135,7 @@ func (b *Bridge) prepareProxyPipeline(w http.ResponseWriter, r *http.Request, pi
 		}
 	}
 	b.applyProxyInferenceTransforms(w, r, pipeline)
-	return b.setProxyPipelineHeader(w, r, pipeline)
+	return true
 }
 
 func (b *Bridge) applyProxyInferenceTransforms(
@@ -135,6 +152,9 @@ func (b *Bridge) applyProxyInferenceTransforms(
 	if b.prepareInferenceMapWithWriter(w, r, request) {
 		pipeline.rawRequest, _ = json.Marshal(request)
 	}
+	// Smart routing sets the served-by header while resolving the model; it is
+	// set again by markServed, once a model reply is actually being written.
+	w.Header().Del("X-Tiiny-Served-By")
 	if prepareStructuredOutput(request, r.URL.Path) {
 		pipeline.rawRequest, _ = json.Marshal(request)
 	}
@@ -144,24 +164,6 @@ func (b *Bridge) applyProxyInferenceTransforms(
 			pipeline.targetURL, pipeline.hostHeader, pipeline.authKind = target, host, auth
 		}
 	}
-}
-
-func (b *Bridge) setProxyPipelineHeader(
-	w http.ResponseWriter,
-	r *http.Request,
-	pipeline *proxyPipeline,
-) bool {
-	if pipeline.isLargeUpload {
-		pipeline.maxAttempts = 1
-	}
-	_, scopedClient := b.bClientTokenFromReq(r)
-	explicitRoute := (b.isAdminRequest(r) &&
-		strings.TrimSpace(r.Header.Get("X-Tiiny-Client")) != "") || scopedClient
-	if pipeline.localModel != "" &&
-		(w.Header().Get("X-Tiiny-Served-By") == "" || explicitRoute) {
-		w.Header().Set("X-Tiiny-Served-By", "local:"+pipeline.localModel)
-	}
-	return true
 }
 
 func (b *Bridge) runProxyAttempts(
@@ -239,8 +241,6 @@ func (b *Bridge) ensureProxyCircuit(w http.ResponseWriter, r *http.Request, pipe
 			pipeline.rawRequest, pipeline.degradedFallback = b.switchToDegradedModel(
 			r.Context(), r, pipeline.inferenceRequest, pipeline.baseTargetURL, pipeline.baseHostHeader)
 		if pipeline.degradedFallback {
-			w.Header().Set("X-Tiiny-Served-By", "local:"+pipeline.localModel)
-			w.Header().Set("X-Tiiny-Degraded", "true")
 			allowed, circuitName = b.circuits.Allow(pipeline.targetURL)
 		}
 	}
@@ -373,7 +373,6 @@ func (b *Bridge) applyProxyModelFallback(
 		return false
 	}
 	pipeline.localModel = nextModel
-	w.Header().Set("X-Tiiny-Served-By", "local:"+nextModel)
 	return true
 }
 
@@ -389,10 +388,12 @@ func (b *Bridge) writeProxyPipelineResponse(
 	}
 	contentType := response.Header.Get("Content-Type")
 	if isStreamingContentType(contentType) {
+		pipeline.markServed(w)
 		b.writeProxyStreamResponse(w, r, response, contentType, start)
 		return
 	}
 	if !proxyReplyIsInspected(contentType) {
+		pipeline.markServed(w)
 		streamProxyBody(w, r, response, nil, start)
 		return
 	}
@@ -406,6 +407,9 @@ func (b *Bridge) writeProxyPipelineResponse(
 		}
 	} else if strings.Contains(contentType, "application/json") {
 		b.recordProxyJSONResponse(r, raw)
+	}
+	if pipeline.response.StatusCode < http.StatusBadRequest {
+		pipeline.markServed(w)
 	}
 	writeProxyFinalResponse(w, r, pipeline.response, pipeline.hostHeader, raw, contentType, start, b.cfg.Debug)
 }
@@ -493,6 +497,7 @@ func (b *Bridge) readAndRepairProxyResponse(
 	}
 	if len(raw) > maxProxyJSONResponseBytes {
 		// Too large to inspect: pass it through as it is.
+		pipeline.markServed(w)
 		streamProxyBody(w, r, pipeline.response, raw, start)
 		return nil, contentType, false
 	}

@@ -340,10 +340,6 @@ func rememberRequestClientName(r *http.Request, name string) {
 	*r = *r.WithContext(context.WithValue(r.Context(), requestClientNameKey{}, name))
 }
 
-func (b *Bridge) bClientTokenFromReq(r *http.Request) (string, bool) {
-	return matchClientTokenInList(b.cfg.ClientTokens, extractClientBearerOrKey(r))
-}
-
 func extractClientBearerOrKey(r *http.Request) string {
 	auth := r.Header.Get("Authorization")
 	if strings.HasPrefix(auth, "Bearer ") {

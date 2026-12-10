@@ -156,7 +156,6 @@ func (b *Bridge) applyLocalRouteAndCloudPassthrough(w http.ResponseWriter, r *ht
 }
 
 func (b *Bridge) writeCloudResponse(w http.ResponseWriter, r *http.Request, resp *http.Response, provider string, start time.Time) {
-	w.Header().Set("X-Tiiny-Served-By", "cloud:"+provider)
 	contentType := resp.Header.Get("Content-Type")
 	if contentType != "" {
 		w.Header().Set("Content-Type", contentType)
@@ -172,6 +171,7 @@ func (b *Bridge) writeCloudResponse(w http.ResponseWriter, r *http.Request, resp
 		return
 	}
 	if isStreamingContentType(contentType) {
+		w.Header().Set("X-Tiiny-Served-By", "cloud:"+provider)
 		w.WriteHeader(resp.StatusCode)
 		b.copyCloudStream(w, r, resp.Body, start)
 		return
@@ -194,6 +194,8 @@ func (b *Bridge) writeCloudResponse(w http.ResponseWriter, r *http.Request, resp
 		}
 		b.tokens.RecordClientUsageFromBytes(detectClientName(r), raw)
 	}
+	// Only a reply from the cloud model names its provider; error replies do not.
+	w.Header().Set("X-Tiiny-Served-By", "cloud:"+provider)
 	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(raw)
 }
