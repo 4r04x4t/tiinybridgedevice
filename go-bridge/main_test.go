@@ -2835,21 +2835,28 @@ func TestAgentTriggers(t *testing.T) {
 		t.Fatalf("webhook trigger failed: %d %s", rHook.Code, rHook.Body.String())
 	}
 
-	// 2. Event trigger
-	jobs := b.emitBridgeEvent("device_down", "usb0 timeout")
+	// 2. Event trigger: every matching agent gets a run, one at a time.
+	b.emitBridgeEvent("device_down", "usb0 timeout", "test-incident-1")
 	foundWatcher := false
-	for _, jb := range jobs {
-		if jb.Agent == "ops-watcher" {
+	for _, run := range b.agents.sched.snapshot() {
+		if run.Agent == "ops-watcher" && run.Trigger == "event:device_down" {
 			foundWatcher = true
 		}
 	}
 	if !foundWatcher {
-		t.Fatalf("expected ops-watcher in event-triggered jobs, got %#v", jobs)
+		t.Fatalf("expected an ops-watcher event run, got %#v", b.agents.sched.snapshot())
 	}
 
 	// 3. Schedule tick at :00
-	if job := b.agentSchedulerTick(time.Date(2026, 12, 9, 8, 0, 0, 0, time.UTC)); job == nil {
-		t.Fatal("expected a scheduled job at :00")
+	b.agentSchedulerTick(time.Date(2026, 12, 9, 8, 0, 0, 0, time.UTC))
+	foundHourly := false
+	for _, run := range b.agents.sched.snapshot() {
+		if run.Agent == "ops-watcher" && run.Trigger == "schedule:hourly" {
+			foundHourly = true
+		}
+	}
+	if !foundHourly {
+		t.Fatalf("expected an ops-watcher hourly run at :00, got %#v", b.agents.sched.snapshot())
 	}
 	time.Sleep(100 * time.Millisecond)
 }

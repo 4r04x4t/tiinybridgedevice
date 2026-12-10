@@ -35,9 +35,14 @@ type TransportState struct {
 	npuBusy          bool
 	lastInferenceAt  time.Time
 	devices          []DiscoveredDevice
-	watchdog         WatchdogStats
-	modelMu          sync.Mutex
-	pinRetry         pinRetryState
+	// Device events for the agent event triggers (deviceEventLocked).
+	deviceSeen      bool
+	deviceDown      bool
+	downProbes      int
+	deviceIncidents int64
+	watchdog        WatchdogStats
+	modelMu         sync.Mutex
+	pinRetry        pinRetryState
 }
 
 // acquireInferenceSlot serializes NPU inference requests so concurrent clients never collide on Tiiny.
@@ -115,6 +120,15 @@ func (b *Bridge) refreshTransport(ctx context.Context) {
 		}
 	}
 
+	event, detail, incident := b.applyTransportProbe(usbOK, wifiOK)
+	if event != "" {
+		b.emitBridgeEvent(event, detail, incident) // after the unlock: it reads the state too
+	}
+}
+
+// applyTransportProbe records one probe result, picks the active transport
+// and returns the device event the result causes, if any.
+func (b *Bridge) applyTransportProbe(usbOK, wifiOK bool) (event, detail, incident string) {
 	b.state.mu.Lock()
 	defer b.state.mu.Unlock()
 	b.state.usbReachable = usbOK
@@ -128,48 +142,92 @@ func (b *Bridge) refreshTransport(ctx context.Context) {
 	}
 
 	prev := b.state.activeTransport
-	next := prev
-	switch b.state.pinnedTransport {
-	case "usb":
-		if b.deviceURL != nil {
-			next = "usb"
-		}
-	case "wifi":
-		if b.wifiURL != nil {
-			next = "wifi"
-		}
-	default:
-		switch {
-		case prev == "" || prev == "default":
-			if usbOK {
-				next = "usb"
-			} else if wifiOK {
-				next = "wifi"
-			} else if b.deviceURL != nil {
-				next = "usb"
-			} else if b.wifiURL != nil {
-				next = "wifi"
-			} else {
-				next = "default"
-			}
-		case prev == "usb":
-			// Hysteresis: switch to Wi-Fi only after 3 consecutive USB failures.
-			if !usbOK && wifiOK && b.state.usbFailStreak >= 3 {
-				next = "wifi"
-			}
-		case prev == "wifi":
-			// Failback to USB only after 5 consecutive USB successes and 60s dwell.
-			if usbOK && b.state.usbSuccessStreak >= 5 && (b.state.lastSwitchAt.IsZero() || time.Since(b.state.lastSwitchAt) >= 60*time.Second) {
-				next = "usb"
-			}
-		}
-	}
+	next := b.nextTransportLocked(usbOK, wifiOK, prev)
 	if next != prev && prev != "" && prev != "default" {
 		b.state.lastSwitchAt = time.Now()
 		b.state.switchCount++
 		logEvent("warn", "transport", "failover switch", map[string]any{"from": prev, "to": next})
 	}
 	b.state.activeTransport = next
+	return b.state.deviceEventLocked(usbOK || wifiOK, prev, next)
+}
+
+func (b *Bridge) nextTransportLocked(usbOK, wifiOK bool, prev string) string {
+	switch b.state.pinnedTransport {
+	case "usb":
+		if b.deviceURL != nil {
+			return "usb"
+		}
+		return prev
+	case "wifi":
+		if b.wifiURL != nil {
+			return "wifi"
+		}
+		return prev
+	}
+	switch {
+	case prev == "" || prev == "default":
+		return firstTransport(usbOK, wifiOK, b.deviceURL != nil, b.wifiURL != nil)
+	case prev == "usb":
+		// Hysteresis: switch to Wi-Fi only after 3 consecutive USB failures.
+		if !usbOK && wifiOK && b.state.usbFailStreak >= 3 {
+			return "wifi"
+		}
+	case prev == "wifi":
+		// Failback to USB only after 5 consecutive USB successes and 60s dwell.
+		if usbOK && b.state.usbSuccessStreak >= 5 && (b.state.lastSwitchAt.IsZero() || time.Since(b.state.lastSwitchAt) >= 60*time.Second) {
+			return "usb"
+		}
+	}
+	return prev
+}
+
+func firstTransport(usbOK, wifiOK, hasUSB, hasWifi bool) string {
+	switch {
+	case usbOK:
+		return "usb"
+	case wifiOK:
+		return "wifi"
+	case hasUSB:
+		return "usb"
+	case hasWifi:
+		return "wifi"
+	}
+	return "default"
+}
+
+// deviceDownProbes is how many probes in a row must fail on every link before
+// the device counts as down, so one lost probe does not start an agent run.
+const deviceDownProbes = 3
+
+// deviceEventLocked turns a probe result into a device event for the agent
+// event triggers: device_down when the device stops answering on every link
+// or the bridge fails over from USB to Wi-Fi, device_up when it answers again
+// or fails back to USB. Nothing is reported before the device was seen once,
+// so a slow boot is not an incident. incident names the occurrence.
+func (s *TransportState) deviceEventLocked(reachable bool, prev, next string) (event, detail, incident string) {
+	if reachable {
+		s.downProbes = 0
+	} else {
+		s.downProbes++
+	}
+	switch {
+	case reachable && !s.deviceSeen:
+		s.deviceSeen = true
+	case !reachable && s.deviceSeen && !s.deviceDown && s.downProbes >= deviceDownProbes:
+		s.deviceDown = true
+		s.deviceIncidents++
+		return "device_down", fmt.Sprintf("the device did not answer on any link %d times in a row", s.downProbes), fmt.Sprintf("device-%d-down", s.deviceIncidents)
+	case reachable && s.deviceDown:
+		s.deviceDown = false
+		return "device_up", "the device answers again on " + next, fmt.Sprintf("device-%d-up", s.deviceIncidents)
+	case prev == "usb" && next == "wifi":
+		s.deviceIncidents++
+		return "device_down", "the USB link failed; switched to Wi-Fi", fmt.Sprintf("device-%d-down", s.deviceIncidents)
+	case prev == "wifi" && next == "usb":
+		return "device_up", "the USB link works again; switched back from Wi-Fi", fmt.Sprintf("device-%d-up", s.deviceIncidents)
+	}
+	return "", "", ""
 }
 
 func (b *Bridge) handleRouterTransport(w http.ResponseWriter, r *http.Request) {

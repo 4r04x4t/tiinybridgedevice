@@ -223,6 +223,7 @@ func (h *HealthRegistry) checkComponent(ctx context.Context, component component
 	h.mu.Unlock()
 	if !wasOpen {
 		h.bridge.alertComponentIncident(component.name, state.Detail)
+		h.bridge.emitBridgeEvent("health_incident", component.name+": "+state.Detail, "health-"+component.name+"-"+now.UTC().Format(time.RFC3339Nano))
 	}
 	if component.repair == nil || !h.takeRepairBudget(component.name, now) {
 		return

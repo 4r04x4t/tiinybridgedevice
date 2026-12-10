@@ -1,11 +1,11 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 )
 
 func (b *Bridge) handleRouterAgentTriggerRun(w http.ResponseWriter, r *http.Request, name string) {
@@ -36,20 +36,33 @@ func (b *Bridge) handleRouterAgentTriggerRun(w http.ResponseWriter, r *http.Requ
 	trace, _ := b.runAgentLoop(r.Context(), name, req.Task, req.Model, w.Header().Get("X-Tiiny-Request-Id"), nil)
 	writeJSON(w, http.StatusOK, trace)
 }
-func (b *Bridge) emitBridgeEvent(event, detail string) []*AgentJob {
-	if b.agents == nil || event == "" {
+
+// emitBridgeEvent queues a run for every agent with an "event:<event>"
+// trigger and starts the first one if the scheduler may (see
+// agent_scheduler.go). incident names the occurrence: the same incident
+// starts a trigger once. Events: device_down, device_up (watchdog.go) and
+// health_incident (health_registry.go). It never waits for the inference
+// slot, and does nothing unless --agent-scheduler is on.
+func (b *Bridge) emitBridgeEvent(event, detail, incident string) *AgentJob {
+	event = strings.ToLower(strings.TrimSpace(event))
+	if b.agents == nil || event == "" || !b.agentSchedulerEnabled() {
 		return nil
 	}
-	var started []*AgentJob
-	needle := "event:" + strings.ToLower(strings.TrimSpace(event))
+	trigger := "event:" + event
+	now := time.Now()
 	for _, def := range b.agents.List() {
-		for _, trig := range def.Triggers {
-			if strings.EqualFold(strings.TrimSpace(trig), needle) {
-				j := b.startDurableAgentJob(context.Background(), def.Name, "Event "+event+": "+detail, "")
-				started = append(started, j)
+		for _, raw := range def.Triggers {
+			if strings.EqualFold(strings.TrimSpace(raw), trigger) {
+				b.agents.sched.enqueue(scheduledRunRequest{
+					agent:    def.Name,
+					trigger:  trigger,
+					task:     "Event " + event + ": " + detail,
+					detail:   detail,
+					incident: incident,
+				}, now)
 				break
 			}
 		}
 	}
-	return started
+	return b.dispatchScheduledRun()
 }
