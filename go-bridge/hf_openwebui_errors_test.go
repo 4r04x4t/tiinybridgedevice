@@ -31,7 +31,7 @@ func TestHFChatUnreachableOpenWebUIIsUnavailable(t *testing.T) {
 // A stopped OpenWebUI webapp is started before an hf.co/ chat is signed.
 func TestHFChatStartsStoppedOpenWebUI(t *testing.T) {
 	fake := &fakeHFDevice{tagsAfter: 1}
-	bridge := newFakeHFBridge(t, fake, "localhost", Config{})
+	bridge := newFakeHFBridge(t, fake, "127.0.0.2", Config{})
 	rec := serveBridge(bridge, http.MethodPost, "/v1/chat/completions", hfChatBody(false))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
@@ -44,7 +44,7 @@ func TestHFChatStartsStoppedOpenWebUI(t *testing.T) {
 // When the webapp cannot be started the client gets a 503 that says so.
 func TestHFChatOpenWebUIStartFailureIsUnavailable(t *testing.T) {
 	fake := &fakeHFDevice{tagsStatus: http.StatusBadGateway, startStatus: http.StatusInternalServerError}
-	bridge := newFakeHFBridge(t, fake, "localhost", Config{})
+	bridge := newFakeHFBridge(t, fake, "127.0.0.2", Config{})
 	rec := serveBridge(bridge, http.MethodPost, "/v1/chat/completions", hfChatBody(false))
 	assertOpenAIErrorReply(t, rec, http.StatusServiceUnavailable, "openwebui_unavailable")
 	if got := fake.seen("/ollama/v1/chat/completions"); len(got) != 0 {

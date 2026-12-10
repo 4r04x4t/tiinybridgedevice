@@ -2,6 +2,7 @@ package main
 
 import (
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -151,18 +152,16 @@ func (f *fakeHFDevice) deviceTokenLeak() string {
 }
 
 // newFakeHFBridge starts fake on loopback and builds a bridge whose device
-// and OpenWebUI backend it is. host replaces 127.0.0.1 when not empty
-// ("localhost" makes the bridge probe and start OpenWebUI, which it skips
-// for a 127.0.0.1 device).
+// and OpenWebUI backend it is. host is the loopback IP the fake listens on
+// when not empty; any other than 127.0.0.1 makes the bridge probe and start
+// OpenWebUI, which it skips for a 127.0.0.1 device. It must be an IP
+// literal: a name such as "localhost" needs /etc/hosts, which some test
+// containers lack, and then becomes a DNS query the network guard refuses.
 func newFakeHFBridge(t *testing.T, fake *fakeHFDevice, host string, cfg Config) *Bridge {
 	t.Helper()
-	server := httptest.NewServer(fake)
-	t.Cleanup(server.Close)
+	server := startFakeHFServer(t, fake, host)
 	base, _ := url.Parse(server.URL)
 	cfg.DeviceIP = base.Host
-	if host != "" {
-		cfg.DeviceIP = host + ":" + base.Port()
-	}
 	cfg.OllamaPort = base.Port()
 	if cfg.OpenWebUIEmail == "" {
 		cfg.OpenWebUIEmail = "owui-test@example.invalid"
@@ -172,6 +171,23 @@ func newFakeHFBridge(t *testing.T, fake *fakeHFDevice, host string, cfg Config) 
 	bridge := newRouteTestBridge(t, cfg)
 	bridge.auth.Set(testDeviceToken)
 	return bridge
+}
+
+// startFakeHFServer serves fake on host (127.0.0.1 when empty).
+func startFakeHFServer(t *testing.T, fake *fakeHFDevice, host string) *httptest.Server {
+	t.Helper()
+	server := httptest.NewUnstartedServer(fake)
+	if host != "" {
+		listener, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
+		if err != nil {
+			t.Skipf("cannot listen on loopback %s: %v", host, err)
+		}
+		_ = server.Listener.Close()
+		server.Listener = listener
+	}
+	server.Start()
+	t.Cleanup(server.Close)
+	return server
 }
 
 // resetModelsCache empties the process-wide /v1/models cache now and after
