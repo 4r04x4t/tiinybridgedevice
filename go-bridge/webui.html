@@ -1039,62 +1039,111 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const col = p > 85 ? 'var(--err)' : (p > 65 ? 'var(--warn)' : 'var(--ok)');
       return `<div><div style="display:flex;justify-content:space-between"><span>${label}</span><span>${sub || p.toFixed(1) + '%'}</span></div><div style="height:8px;background:#0f172a;border-radius:99px;overflow:hidden;border:1px solid var(--border);margin-top:3px"><div style="height:100%;width:${p}%;background:${col}"></div></div></div>`;
     }
-    async function refreshAll() {
-      if (!kioskMode) api('/router/time', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({unix: Math.floor(Date.now()/1000)}) }).catch(() => {});
-      loadRoutes();
-      const h = await api('/health');
-    const st = await api('/stats');
-    const d = await api('/device.json');
-    const n = await api('/api/v1/npu/status');
-    const ri = await api('/router/info');
-      loadLogs();
-      setPre('healthOut', h.data); setPre('statsOut', st.data); setPre('deviceOut', d.data); setPre('npuOut', n.data);
-      reportPanel('healthOut', h); reportPanel('statsOut', st); reportPanel('deviceOut', d); reportPanel('clientConnectOut', h);
+    // The overview panels load independently: each one renders as soon as its own request
+    // returns, so one slow or unreachable source does not hold back the others.
+    const overview = { stats: null, npu: null, router: null };
+    function renderMeters() {
       const mb = document.getElementById('metersBox');
-      if (!reportPanel('metersBox', n)) {
-        mb.textContent = t('webui.status.no_telemetry', null, 'No telemetry available.');
-      } else {
-        const cpu = n.data?.cpu?.total_percent ?? 0;
-        const mem = n.data?.memory?.usage_percent ?? 0;
-        const npuState = n.data?.npu?.status || 'unknown';
-        const rMem = ri.data?.memory || '';
-        const mMatch = rMem.match(/Mem:\s+(\d+)\s+(\d+)\s+(\d+)/);
-        const rPct = mMatch ? (Number(mMatch[2]) / Number(mMatch[1])) * 100 : 0;
-        const rSub = mMatch ? `${mMatch[2]}/${mMatch[1]} MB` : 'n/a';
-        const clientSummary = st.data?.clients
-          ? Object.entries(st.data.clients).map(([k, v]) => `${k}:${v.requests}req/${v.total_tokens}tok`).join(' | ')
-          : '';
-        mb.innerHTML =
-          `<div><b>Tiiny NPU:</b> ${esc(npuState)} (${esc(n.data?.npu?.status_message || '')})</div>` +
-          (clientSummary ? `<div style="font-size:11px;color:var(--muted)"><b>Clients:</b> ${esc(clientSummary)}</div>` : '') +
-          renderMeter('Tiiny CPU', cpu) +
-          renderMeter('Tiiny RAM', mem) +
-          renderMeter('Router RAM (WR1043ND)', rPct, rSub);
-      }
+      const n = overview.npu;
+      if (!n) return;
+      if (!n.ok) { mb.textContent = t('webui.status.no_telemetry', null, 'No telemetry available.'); return; }
+      const mMatch = (overview.router?.data?.memory || '').match(/Mem:\s+(\d+)\s+(\d+)\s+(\d+)/);
+      const rPct = mMatch ? (Number(mMatch[2]) / Number(mMatch[1])) * 100 : 0;
+      const rSub = mMatch ? `${mMatch[2]}/${mMatch[1]} MB` : 'n/a';
+      const clients = overview.stats?.data?.clients;
+      const clientSummary = clients
+        ? Object.entries(clients).map(([k, v]) => `${k}:${v.requests}req/${v.total_tokens}tok`).join(' | ')
+        : '';
+      mb.innerHTML =
+        `<div><b>Tiiny NPU:</b> ${esc(n.data?.npu?.status || 'unknown')} (${esc(n.data?.npu?.status_message || '')})</div>` +
+        (clientSummary ? `<div style="font-size:11px;color:var(--muted)"><b>Clients:</b> ${esc(clientSummary)}</div>` : '') +
+        renderMeter('Tiiny CPU', n.data?.cpu?.total_percent ?? 0) +
+        renderMeter('Tiiny RAM', n.data?.memory?.usage_percent ?? 0) +
+        renderMeter('Router RAM (WR1043ND)', rPct, rSub);
+    }
+    function renderHealth(h) {
       const hb = document.getElementById('healthBadges'); hb.replaceChildren();
-      if (!h.ok) setPre('clientConnectOut', humanText(h.data));
-      if (h.ok && h.data && typeof h.data === 'object') {
-        document.getElementById('authBanner').style.display = h.data.tiiny_token_loaded ? 'none' : 'block';
-        addBadge(hb, 'USB: ' + (h.data.usb_reachable ? 'UP' : 'DOWN'), !!h.data.usb_reachable);
-        addBadge(hb, 'Wi-Fi: ' + (h.data.wifi_reachable ? 'UP' : 'DOWN'), !!h.data.wifi_reachable);
-        addBadge(hb, 'Token: ' + (h.data.tiiny_token_loaded ? 'LOADED' : 'MISSING'), !!h.data.tiiny_token_loaded);
-        addBadge(hb, 'Watchdog: ' + (h.data.watchdog?.is_loaded ? 'PINNED' : 'IDLE'), !!h.data.watchdog?.is_loaded);
-        addBadge(hb, 'NPU Queue: ' + (h.data.npu_busy ? 'BUSY' : 'READY'), !h.data.npu_busy);
-        addBadge(hb, 'WebTools: ' + (h.data.web_tools ? 'ON' : 'OFF'), !!h.data.web_tools);
-        addBadge(hb, 'Telegram: ' + (h.data.telegram_enabled ? h.data.telegram_mode : 'OFF'), !!h.data.telegram_enabled);
-        addBadge(hb, 'TiinyOS: ' + (h.data.tiinyos_compat ? 'ON' : 'OFF'), !!h.data.tiinyos_compat);
-        addBadge(hb, 'Tailscale: ' + (h.data.tailscale_ip || 'OFF'), !!h.data.tailscale_ip);
-        const base = location.origin;
-        setPre('clientConnectOut',
-          `OpenAI Base URL : ${base}/v1  (API Key: any, e.g. "tiiny")\n` +
-          `Responses API   : ${base}/v1/responses  (mode: ${h.data.responses_mode})\n` +
-          `Anthropic URL   : ${base}/anthropic\n` +
-          `Ollama URL      : ${base}/ollama\n` +
-          `MCP HTTP JSONRPC: ${base}/mcp  (tools: tiiny_health, tiiny_stats, tiiny_list_models, tiiny_model_control, tiiny_chat, tiiny_npu_status, tiiny_vault_query, tiiny_sys_status, tiiny_webapp_control, tiiny_generate_image, tiiny_tts)\n` +
-          `MCP Stdio Bridge: tiiny-bridge --mcp-stdio --mcp-url ${base}/mcp\n` +
-          `Codex CLI       : base_url = "${base}/v1"  |  Claude Code: ANTHROPIC_BASE_URL="${base}/anthropic"\n` +
-          `Guardrails      : max_output_tokens=${h.data.max_output_tokens ?? 0}, max_context_chars=${h.data.max_context_chars ?? 0}, offline=${!!h.data.offline_mode}, lan_passthrough=${!!h.data.lan_passthrough}`);
+      if (!h.ok || !h.data || typeof h.data !== 'object') { setPre('clientConnectOut', humanText(h.data)); return; }
+      document.getElementById('authBanner').style.display = h.data.tiiny_token_loaded ? 'none' : 'block';
+      addBadge(hb, 'USB: ' + (h.data.usb_reachable ? 'UP' : 'DOWN'), !!h.data.usb_reachable);
+      addBadge(hb, 'Wi-Fi: ' + (h.data.wifi_reachable ? 'UP' : 'DOWN'), !!h.data.wifi_reachable);
+      addBadge(hb, 'Token: ' + (h.data.tiiny_token_loaded ? 'LOADED' : 'MISSING'), !!h.data.tiiny_token_loaded);
+      addBadge(hb, 'Watchdog: ' + (h.data.watchdog?.is_loaded ? 'PINNED' : 'IDLE'), !!h.data.watchdog?.is_loaded);
+      addBadge(hb, 'NPU Queue: ' + (h.data.npu_busy ? 'BUSY' : 'READY'), !h.data.npu_busy);
+      addBadge(hb, 'WebTools: ' + (h.data.web_tools ? 'ON' : 'OFF'), !!h.data.web_tools);
+      addBadge(hb, 'Telegram: ' + (h.data.telegram_enabled ? h.data.telegram_mode : 'OFF'), !!h.data.telegram_enabled);
+      addBadge(hb, 'TiinyOS: ' + (h.data.tiinyos_compat ? 'ON' : 'OFF'), !!h.data.tiinyos_compat);
+      addBadge(hb, 'Tailscale: ' + (h.data.tailscale_ip || 'OFF'), !!h.data.tailscale_ip);
+      const base = location.origin;
+      setPre('clientConnectOut',
+        `OpenAI Base URL : ${base}/v1  (API Key: any, e.g. "tiiny")\n` +
+        `Responses API   : ${base}/v1/responses  (mode: ${h.data.responses_mode})\n` +
+        `Anthropic URL   : ${base}/anthropic\n` +
+        `Ollama URL      : ${base}/ollama\n` +
+        `MCP HTTP JSONRPC: ${base}/mcp  (tools: tiiny_health, tiiny_stats, tiiny_list_models, tiiny_model_control, tiiny_chat, tiiny_npu_status, tiiny_vault_query, tiiny_sys_status, tiiny_webapp_control, tiiny_generate_image, tiiny_tts)\n` +
+        `MCP Stdio Bridge: tiiny-bridge --mcp-stdio --mcp-url ${base}/mcp\n` +
+        `Codex CLI       : base_url = "${base}/v1"  |  Claude Code: ANTHROPIC_BASE_URL="${base}/anthropic"\n` +
+        `Guardrails      : max_output_tokens=${h.data.max_output_tokens ?? 0}, max_context_chars=${h.data.max_context_chars ?? 0}, offline=${!!h.data.offline_mode}, lan_passthrough=${!!h.data.lan_passthrough}`);
+    }
+    async function refreshHealth() {
+      const h = await api('/health');
+      setPre('healthOut', h.data);
+      reportPanel('healthOut', h); reportPanel('clientConnectOut', h);
+      renderHealth(h);
+    }
+    async function refreshStats() {
+      const st = overview.stats = await api('/stats');
+      setPre('statsOut', st.data);
+      reportPanel('statsOut', st);
+      renderMeters();
+    }
+    async function refreshDevice() {
+      const d = await api('/device.json');
+      setPre('deviceOut', d.data);
+      reportPanel('deviceOut', d);
+    }
+    async function refreshNpu() {
+      const n = overview.npu = await api('/api/v1/npu/status');
+      setPre('npuOut', n.data);
+      reportPanel('metersBox', n);
+      renderMeters();
+    }
+    async function refreshRouterMemory() {
+      overview.router = await api('/router/info');
+      renderMeters();
+    }
+    async function runRefresh() {
+      if (!kioskMode) api('/router/time', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({unix: Math.floor(Date.now()/1000)}) });
+      await Promise.allSettled([loadRoutes(), refreshHealth(), refreshStats(), refreshDevice(), refreshNpu(), refreshRouterMemory(), loadLogs()]);
+    }
+    // Only one refresh runs at a time. A call that arrives meanwhile is remembered and runs
+    // once afterwards, so the panels still show the state after the action that asked for it.
+    let refreshInFlight = null;
+    let refreshWanted = false;
+    function refreshAll() {
+      if (refreshInFlight) {
+        refreshWanted = true;
+        return refreshInFlight;
       }
+      refreshInFlight = runRefresh().finally(() => {
+        refreshInFlight = null;
+        if (refreshWanted) { refreshWanted = false; refreshAll(); }
+      });
+      return refreshInFlight;
+    }
+    // Kiosk displays refresh every 30 s. A tick is skipped while a refresh is still running
+    // (slow router), and the timer rests while the tab is hidden.
+    const KIOSK_REFRESH_MS = 30000;
+    let kioskTimer = 0;
+    function kioskTick() {
+      if (document.hidden || refreshInFlight) return;
+      refreshAll();
+    }
+    function scheduleKioskRefresh() {
+      window.clearInterval(kioskTimer);
+      kioskTimer = 0;
+      if (document.hidden) return;
+      kioskTimer = window.setInterval(kioskTick, KIOSK_REFRESH_MS);
     }
     function setRouteStatus(message, isError) {
       const status = document.getElementById('routeStatus');
@@ -2446,7 +2495,10 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     renderFeatures();
     refreshAll();
     loadHFOllamaModels();
-    if (kioskMode) window.setInterval(refreshAll, 30000);
+    if (kioskMode) {
+      document.addEventListener('visibilitychange', () => { kioskTick(); scheduleKioskRefresh(); });
+      scheduleKioskRefresh();
+    }
   </script>
 </body>
 </html>

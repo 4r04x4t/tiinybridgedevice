@@ -130,3 +130,45 @@ func TestWebUIReportsFailedRequestsInThePanel(t *testing.T) {
 		}
 	}
 }
+
+// Finding 3: the overview panels load independently, refreshes do not stack,
+// and the kiosk timer rests while the tab is hidden.
+func TestWebUIRefreshIsIndependentGuardedAndPausable(t *testing.T) {
+	page := servedWebUI(t)
+	for name, path := range map[string]string{
+		"refreshHealth":       "await api('/health')",
+		"refreshStats":        "await api('/stats')",
+		"refreshDevice":       "await api('/device.json')",
+		"refreshNpu":          "await api('/api/v1/npu/status')",
+		"refreshRouterMemory": "await api('/router/info')",
+	} {
+		body := webuiFunction(t, page, name)
+		if !strings.Contains(body, path) || strings.Count(body, "await api(") != 1 {
+			t.Errorf("%s must wait for exactly its own request %s", name, path)
+		}
+	}
+	run := webuiFunction(t, page, "runRefresh")
+	if !strings.Contains(run, "await Promise.allSettled([") || strings.Contains(run, "await api(") {
+		t.Errorf("runRefresh must start the panel requests together with Promise.allSettled")
+	}
+	refresh := webuiFunction(t, page, "refreshAll")
+	if !strings.Contains(refresh, "if (refreshInFlight) {") {
+		t.Errorf("refreshAll has no in-flight guard")
+	}
+	if strings.Contains(page, "setInterval(refreshAll") {
+		t.Errorf("the kiosk timer calls refreshAll without an in-flight guard")
+	}
+	tick := webuiFunction(t, page, "kioskTick")
+	if !strings.Contains(tick, "document.hidden") || !strings.Contains(tick, "refreshInFlight") {
+		t.Errorf("kioskTick must skip a hidden tab and a refresh that is still running")
+	}
+	schedule := webuiFunction(t, page, "scheduleKioskRefresh")
+	for _, marker := range []string{"window.clearInterval(kioskTimer)", "if (document.hidden) return;", "window.setInterval(kioskTick, KIOSK_REFRESH_MS)"} {
+		if !strings.Contains(schedule, marker) {
+			t.Errorf("scheduleKioskRefresh lacks %q", marker)
+		}
+	}
+	if !strings.Contains(page, "document.addEventListener('visibilitychange', ") {
+		t.Errorf("the kiosk timer does not follow the tab visibility")
+	}
+}
