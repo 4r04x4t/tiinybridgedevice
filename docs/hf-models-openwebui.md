@@ -21,7 +21,11 @@ The page logs you in by itself. Open the profile (top right) → **Settings** �
 
 ### Store it on the bridge
 
-On a router the account goes into `/etc/tiiny-bridge/secrets.env` (mode 0600). Run this in a **real terminal** on your PC (it asks for both values, the password is not shown, and nothing ends up in the shell history):
+**In the WebUI (easiest):** open the bridge WebUI → **System** → **OpenWebUI account (for hf.co models)**, type the e-mail and the password and press **Save**. The bridge stores both in `/etc/tiiny-bridge/secrets.env`, uses them at once (no restart) and signs in right away: the status line says "Signed in as ..." or why the sign-in failed. The account stays saved even when the sign-in fails, so you can fix OpenWebUI and press **Test sign-in** later. The password is never shown again; the field only says whether one is saved. The same works from a script with `POST /router/openwebui-account` (`{"email","password"}`, `{"test":true}` or `{"clear":true}`; admin token, LAN only).
+
+An account set here wins over a credential the bridge rotated from the bootstrap login (below); clearing it falls back to that one.
+
+**Over ssh (alternative):** on a router the account goes into `/etc/tiiny-bridge/secrets.env` (mode 0600). Run this in a **real terminal** on your PC (it asks for both values, the password is not shown, and nothing ends up in the shell history):
 
 ```bash
 read -p "OpenWebUI e-mail: " E; read -s -p "OpenWebUI password: " P; echo; printf 'OPENWEBUI_EMAIL="%s"\nOPENWEBUI_PASSWORD="%s"\n' "$E" "$P" | ssh root@192.168.1.1 'cat >> /etc/tiiny-bridge/secrets.env && chmod 600 /etc/tiiny-bridge/secrets.env && /etc/init.d/tiiny-bridge restart'; unset E P

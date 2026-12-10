@@ -179,6 +179,15 @@ var (
 )
 
 func persistSecretsEnvFile(updates map[string]string) error {
+	return rewriteSecretsEnvFile(updates, nil)
+}
+
+// removeSecretsEnvKeys deletes keys from the secrets file and keeps the rest.
+func removeSecretsEnvKeys(keys ...string) error {
+	return rewriteSecretsEnvFile(nil, keys)
+}
+
+func rewriteSecretsEnvFile(updates map[string]string, remove []string) error {
 	if err := os.MkdirAll(filepath.Dir(secretsEnvPath), 0700); err != nil {
 		return err
 	}
@@ -192,6 +201,9 @@ func persistSecretsEnvFile(updates map[string]string) error {
 	}
 	for k, v := range updates {
 		existing[k] = fmt.Sprintf(`"%s"`, sanitizeShellValue(v))
+	}
+	for _, k := range remove {
+		delete(existing, k)
 	}
 	lines := make([]string, 0, len(existing))
 	for k, v := range existing {

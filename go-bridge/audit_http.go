@@ -27,7 +27,7 @@ var auditedChangePaths = map[string]bool{
 	"/router/route/aliases": true, "/router/config/import": true, "/router/logs": true, "/router/logs/level": true,
 	"/router/hf/import": true, "/router/hf/import/config": true, "/router/hf/ollama/pull": true,
 	"/router/hf/ollama/delete": true, "/router/hf/ollama/pull-url": true, "/router/hf/ollama/sharded": true,
-	"/router/hf/ollama/upload": true,
+	"/router/hf/ollama/upload": true, "/router/openwebui-account": true,
 }
 
 // auditedChangePrefixes are route trees where every changing method is a

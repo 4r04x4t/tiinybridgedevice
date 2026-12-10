@@ -24,8 +24,8 @@ The WebUI does not save every setting: the kiosk token (`BRIDGE_KIOSK_TOKEN`) an
 | `--cloud-anthropic-api-key` | `CLOUD_ANTHROPIC_API_KEY` | unset | Anthropic cloud credential held by the bridge. |
 | `--ollama-port` | `TIINY_OLLAMA_PORT` | `9891` | Private OpenWebUI/Ollama backend port. |
 | `--ollama-max-model-gb` | — | `30` | Maximum GGUF model size accepted by preflight. |
-| `--openwebui-email` | `OPENWEBUI_EMAIL` | unset | Persisted OpenWebUI account email. |
-| `--openwebui-password` | `OPENWEBUI_PASSWORD` | unset | Persisted OpenWebUI account password. |
+| `--openwebui-email` | `OPENWEBUI_EMAIL` | unset | Persisted OpenWebUI account email (secrets.env). The WebUI (System, OpenWebUI account) or `POST /router/openwebui-account` saves it and applies it without a restart. |
+| `--openwebui-password` | `OPENWEBUI_PASSWORD` | unset | Persisted OpenWebUI account password (secrets.env). The WebUI (System, OpenWebUI account) or `POST /router/openwebui-account` saves it and applies it without a restart. |
 | `--openwebui-bootstrap-email` | `OPENWEBUI_BOOTSTRAP_EMAIL` | unset | One-time OpenWebUI bootstrap email. |
 | `--openwebui-bootstrap-password` | `OPENWEBUI_BOOTSTRAP_PASSWORD` | unset | One-time OpenWebUI bootstrap password. |
 | `--allow-private-urls` | — | `false` | Permit private pull URLs; disabled by default for SSRF protection. |

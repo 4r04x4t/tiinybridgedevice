@@ -85,6 +85,9 @@ func readOpenWebUICred() (openWebUICred, bool) {
 }
 
 func (b *Bridge) configuredOpenWebUICred() (openWebUICred, bool) {
+	// The WebUI can replace the account at run time (setOpenWebUIAccount).
+	b.owuiMu.Lock()
+	defer b.owuiMu.Unlock()
 	email := strings.TrimSpace(b.cfg.OpenWebUIEmail)
 	return openWebUICred{Email: email, Password: b.cfg.OpenWebUIPassword}, email != "" && b.cfg.OpenWebUIPassword != ""
 }
@@ -357,6 +360,7 @@ func (b *Bridge) openWebUIToken(ctx context.Context, base *url.URL) (string, err
 	}
 	var statusErr *upstreamStatusError
 	b.owuiMu.Lock()
+	b.owuiLastErr = openWebUIFailureText(err)
 	if err == nil {
 		b.owuiSessionToken = token
 		b.owuiAuthOK = true
@@ -494,19 +498,29 @@ func (b *Bridge) renewOpenWebUISession(ctx context.Context, resp *http.Response)
 // applyTargetAuth it has no fallback: the device token must not reach
 // OpenWebUI, so a failed sign-in fails the request instead.
 func (b *Bridge) applyOpenWebUIAuth(req *http.Request) error {
-	base := b.activeDeviceURL()
-	if base == nil {
-		return &openWebUIUnavailableError{err: errors.New("no Tiiny address is configured (--device-ip or --wifi-ip)")}
-	}
-	if err := b.ensureOpenWebUIRunning(req.Context()); err != nil {
-		return &openWebUIUnavailableError{err: err}
-	}
-	token, err := b.openWebUIToken(req.Context(), b.openWebUIBase(base))
+	token, err := b.openWebUISessionToken(req.Context())
 	if err != nil {
-		return classifyOpenWebUIError(err)
+		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	return nil
+}
+
+// openWebUISessionToken returns an OpenWebUI session, starting the webapp and
+// signing in when needed. Its errors are classified (unavailable or auth).
+func (b *Bridge) openWebUISessionToken(ctx context.Context) (string, error) {
+	base := b.activeDeviceURL()
+	if base == nil {
+		return "", &openWebUIUnavailableError{err: errors.New("no Tiiny address is configured (--device-ip or --wifi-ip)")}
+	}
+	if err := b.ensureOpenWebUIRunning(ctx); err != nil {
+		return "", &openWebUIUnavailableError{err: err}
+	}
+	token, err := b.openWebUIToken(ctx, b.openWebUIBase(base))
+	if err != nil {
+		return "", classifyOpenWebUIError(err)
+	}
+	return token, nil
 }
 
 // openWebUIAuthError says the bridge could not get an OpenWebUI session for a

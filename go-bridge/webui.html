@@ -754,6 +754,19 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         </div>
         <pre id="authOut"></pre>
       </div>
+      <div class="card no-kiosk">
+        <h2 data-i18n="webui.heading.owui_account">OpenWebUI account (for hf.co models)</h2>
+        <div class="fields">
+          <div><label for="owuiEmail" data-i18n="webui.label.owui_email">Email</label><input id="owuiEmail" type="email" autocomplete="off" aria-describedby="owuiHint" /></div>
+          <div><label for="owuiPass" data-i18n="webui.label.owui_pass">Password</label><input id="owuiPass" type="password" autocomplete="new-password" aria-describedby="owuiHint" /></div>
+        </div>
+        <p id="owuiHint" class="hint" data-i18n="webui.hint.owui_account">The bridge signs in with it to use hf.co models. To find it, open http://TIINY-WIFI-IP:9891 and look under Settings, Account.</p>
+        <div class="row">
+          <button class="pri" data-i18n="webui.action.owui_save" data-action="saveOwuiAccount">Save</button>
+          <button data-i18n="webui.action.owui_test" data-action="testOwuiAccount">Test sign-in</button>
+        </div>
+        <p id="owuiState" class="hint" role="status"></p>
+      </div>
       <div class="card">
         <h2 data-i18n="webui.heading.account_info_reveal_api_key">Tiiny account</h2>
         <div class="row">
@@ -1124,6 +1137,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       network: [loadRouterWifi, loadVPN, loadDynDNS],
       system: [loadRouterInfo, loadSettings]
     };
+    TAB_LOADERS.system.push(loadOwuiAccount);
     let modelsLoaded = false;
     function needModels() {
       if (!modelsLoaded) loadModels();
@@ -1684,6 +1698,31 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const res = await api('/manage/auth/login', post({password:byId('tiinyPass').value, persist}));
       setPre('authOut', res.data); refreshAll();
     }
+    // OpenWebUI account for hf.co models. The password is never read back.
+    function showOwui(res) {
+      const d = res.data || {};
+      if (res.ok) {
+        byId('owuiEmail').value = d.email || '';
+        byId('owuiPass').value = '';
+        byId('owuiPass').placeholder = d.password_set ? t('webui.placeholder.owui_pass_set', null, 'Saved. Type to replace it.') : t('webui.placeholder.owui_pass_unset', null, 'Not set');
+      }
+      byId('owuiState').textContent = !res.ok ? t('webui.status.owui_failed', { error: failureText(res) }, 'Sign-in failed: {error}')
+        : d.signed_in ? t('webui.status.owui_signed_in', { email: d.email }, 'Signed in as {email}.')
+        : d.last_error ? t('webui.status.owui_failed', { error: d.last_error }, 'Sign-in failed: {error}')
+        : d.email ? t('webui.status.owui_not_tested', null, 'Not signed in yet. Press Test sign-in.')
+        : t('webui.status.owui_not_set', null, 'No account set.');
+    }
+    async function loadOwuiAccount() {
+      if (!kioskMode) showOwui(await api('/router/openwebui-account'));
+    }
+    async function postOwui(body) {
+      byId('owuiState').textContent = t('webui.status.owui_checking', null, 'Signing in...');
+      showOwui(await api('/router/openwebui-account', post(body)));
+    }
+    function saveOwuiAccount() {
+      return postOwui({ email: byId('owuiEmail').value.trim(), password: byId('owuiPass').value });
+    }
+    function testOwuiAccount() { return postOwui({ test: true }); }
     async function checkConnect() {
       const res = await api('/manage/auth/connect', post({}));
       setPre('connectOut', res.data);
@@ -2682,7 +2721,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       loadHFOllamaModels, askHFOllama, startModelTest, refreshModelTest, sendChat, runOCR, saveOCRToVault, generateImage,
       runASR, toggleMic, downloadSubtitles, runTTS, runEmbedding, runVideo, setupWGServer, loadVPN, addWGPeer, wifiStatus,
       wifiScan, wifiConnect, uploadVaultFile, listVaultFiles, queryVault, loadTelegram, saveServerlessToken, loadAgentsTab,
-      loadRouterInfo, loadWebApps, runCustomApi, listMcpTools
+      loadRouterInfo, loadWebApps, runCustomApi, listMcpTools, saveOwuiAccount, testOwuiAccount
     ].forEach(fn => { ACTIONS[fn.name] = () => fn(); });
     // Handlers that take data-arg as their one text argument.
     [viewVault, viewTiinySys, translateChat, hfImport, controlModel, controlWebApp

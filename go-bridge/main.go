@@ -121,6 +121,7 @@ type Bridge struct {
 	owuiLockdownOK   bool      // OpenWebUI confirmed the last sign-up lockdown
 	owuiOnBootstrap  bool      // signed in with the bootstrap login; rotation is still owed
 	owuiRotateAfter  time.Time // earliest time for the next rotation attempt
+	owuiLastErr      string    // why the last sign-in failed; empty after a success
 	tokens           *TokenStats
 	auth             *AuthStore
 	routes           *ClientRouteStore

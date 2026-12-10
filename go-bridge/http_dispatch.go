@@ -286,6 +286,7 @@ const (
 	routeAliases
 	routeRoute
 	routeEphemeralToken
+	routeOpenWebUIAccount
 	routeTime
 	routeHFSearch
 	routeHFFiles
@@ -337,6 +338,7 @@ var bridgeCoreRoutes = map[string]bridgeRouteKind{
 	"/router/route/aliases":     routeAliases,
 	"/router/route":             routeRoute,
 	"/router/tokens/ephemeral":  routeEphemeralToken,
+	"/router/openwebui-account": routeOpenWebUIAccount,
 	"/router/time":              routeTime,
 	"/router/factory-reset":     routeFactoryReset,
 	"/router/upload-sysupgrade": routeUploadSysupgrade,
@@ -451,6 +453,8 @@ func (b *Bridge) handleCoreBridgeControlRoute(kind bridgeRouteKind, w http.Respo
 		b.handleRouterRoute(w, r)
 	case routeEphemeralToken:
 		b.handleRouterEphemeralToken(w, r)
+	case routeOpenWebUIAccount:
+		b.handleRouterOpenWebUIAccount(w, r)
 	case routeTime:
 		b.handleRouterTime(w, r)
 	}
