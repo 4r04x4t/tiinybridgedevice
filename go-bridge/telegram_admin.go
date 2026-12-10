@@ -18,8 +18,9 @@ var tgUserCommands = map[string]bool{
 	"/preset": true, "/presets": true, "/donate": true, "/about": true,
 }
 
-// tgAdminCallbacks are inline-button actions that expose admin information.
-var tgAdminCallbacks = map[string]bool{"menu:logs": true}
+// tgAdminCallbacks are inline-button actions that expose admin information or
+// lead to an admin command. The menu shows them only to admins.
+var tgAdminCallbacks = map[string]bool{"menu:logs": true, "menu:bench": true}
 
 // tgCommandWord returns the lower-case command of a message ("/logs" for
 // "/Logs@my_bot error"), or "" when the text is not a command.

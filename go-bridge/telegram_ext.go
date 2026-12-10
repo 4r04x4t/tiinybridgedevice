@@ -93,18 +93,39 @@ func (b *Bridge) tgAnswerCallbackQuery(ctx context.Context, tgClient *http.Clien
 	b.tgCallLogged(ctx, tgClient, "answerCallbackQuery", map[string]any{"callback_query_id": id, "text": text})
 }
 
-// tgSendMenu sends the button menu, under intro when there is one (the
-// greeting of /start).
-func (b *Bridge) tgSendMenu(ctx context.Context, tgClient *http.Client, chatID int64, intro string) {
-	rows := [][]tgInlineButton{
-		{tgMenuButton(ctx, "status", "menu:status"), tgMenuButton(ctx, "models", "menu:models"), tgMenuButton(ctx, "running", "menu:running")},
-		{tgMenuButton(ctx, "logs", "menu:logs"), tgMenuButton(ctx, "benchmark", "menu:bench"), tgMenuButton(ctx, "donate", "menu:donate")},
+// tgMenuLayout is the button menu: rows of {label name, callback data}.
+var tgMenuLayout = [][][2]string{
+	{{"status", "menu:status"}, {"models", "menu:models"}, {"running", "menu:running"}},
+	{{"logs", "menu:logs"}, {"benchmark", "menu:bench"}, {"donate", "menu:donate"}},
+}
+
+// tgMenuRows builds the menu for one sender. Buttons whose action is
+// admin-only (tgAdminCallbacks) are left out unless admin is true, so a user
+// never gets a button that only answers "admin only".
+func tgMenuRows(ctx context.Context, admin bool) [][]tgInlineButton {
+	rows := make([][]tgInlineButton, 0, len(tgMenuLayout))
+	for _, layoutRow := range tgMenuLayout {
+		var row []tgInlineButton
+		for _, button := range layoutRow {
+			if admin || !tgAdminCallbacks[button[1]] {
+				row = append(row, tgMenuButton(ctx, button[0], button[1]))
+			}
+		}
+		if len(row) > 0 {
+			rows = append(rows, row)
+		}
 	}
+	return rows
+}
+
+// tgSendMenu sends the button menu, under intro when there is one (the
+// greeting of /start). Admin buttons appear only in an admin's private chat.
+func (b *Bridge) tgSendMenu(ctx context.Context, tgClient *http.Client, chatID int64, intro string) {
 	title := trCtx(ctx, "telegram.menu.title")
 	if intro != "" {
 		title = intro + "\n" + title
 	}
-	b.tgSendWithKeyboard(ctx, tgClient, chatID, title, rows)
+	b.tgSendWithKeyboard(ctx, tgClient, chatID, title, tgMenuRows(ctx, b.tgAdminAllowed(ctx, chatID)))
 }
 
 func (b *Bridge) tgRequestConfirm(ctx context.Context, tgClient *http.Client, chatID int64, cmd string) {
