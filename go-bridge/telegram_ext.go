@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -435,7 +436,8 @@ func (b *Bridge) handleTGLocalCommand(ctx context.Context, kind tgExtendedComman
 	case tgExtendedErrors:
 		return b.tgLocalJSON(ctx, http.MethodGet, "/router/logs?level=error&format=text&limit=25", nil)
 	case tgExtendedLogs:
-		return b.tgLocalJSON(ctx, http.MethodGet, "/router/logs?format=text&limit=30&filter="+argument, nil)
+		query := url.Values{"format": {"text"}, "limit": {"30"}, "filter": {argument}}
+		return b.tgLocalJSON(ctx, http.MethodGet, "/router/logs?"+query.Encode(), nil)
 	case tgExtendedReport:
 		return b.tgLocalJSON(ctx, http.MethodGet, "/router/logs/report", nil)
 	case tgExtendedBenchmark:

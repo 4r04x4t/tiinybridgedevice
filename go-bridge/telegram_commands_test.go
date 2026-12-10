@@ -40,3 +40,28 @@ func TestTelegramVaultWithoutAQuestionShowsUsage(t *testing.T) {
 		t.Fatalf("reply = %q", reply)
 	}
 }
+
+func TestTelegramLogsFilterIsEscaped(t *testing.T) {
+	_, _ = globalLogBuf.Write([]byte("logfilter-probe one: probe&level=debug is plain text here\n"))
+	_, _ = globalLogBuf.Write([]byte("logfilter-probe two: rate 100%zz of #7 done\n"))
+	_, _ = globalLogBuf.Write([]byte("logfilter-probe three: unrelated line\n"))
+	cases := map[string]string{
+		"probe&level=debug": "logfilter-probe one",
+		"100%zz of #7":      "logfilter-probe two",
+	}
+	for filter, wantLine := range cases {
+		t.Run(filter, func(t *testing.T) {
+			bridge, _ := newTelegramLocalBridge(t, Config{})
+			capture := &telegramCapture{}
+
+			sendTelegramText(bridge, capture, 7, 7, "/logs "+filter)
+
+			if !strings.Contains(capture.all(), wantLine) {
+				t.Fatalf("/logs %s did not find its line: %s", filter, capture.all())
+			}
+			if strings.Contains(capture.all(), "logfilter-probe three") {
+				t.Fatalf("/logs %s was not filtered by the whole text: %s", filter, capture.all())
+			}
+		})
+	}
+}
