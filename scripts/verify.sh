@@ -26,6 +26,9 @@ for s in "$ROOT/scripts"/*.sh "$ROOT/scripts/claude-tiiny" "$ROOT/go-bridge"/*.s
     syntax_check "$s"
 done
 
+echo "=== 3b. Firmware build script tests (offline, stubbed tools) ==="
+sh "$ROOT/scripts/test-build-script.sh"
+
 echo "=== 4. Go fmt, vet, test, coverage, and MIPS build ==="
 podman run --rm --no-hosts -v "$ROOT:/repo:Z" -w /repo/go-bridge docker.io/library/golang:1.22-alpine \
   sh -c 'unformatted="$(gofmt -l .)"; if [ -n "$unformatted" ]; then echo "FAIL: gofmt needed for:" >&2; echo "$unformatted" >&2; exit 1; fi; go vet ./... && go test -count=1 -cover ./... && CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -ldflags="-s -w" -o /tmp/tb . && ls -lh /tmp/tb'

@@ -35,6 +35,27 @@ fi
 PACKAGES="-ppp -ppp-mod-pppoe -dnsmasq -odhcpd-ipv6only -odhcp6c -nftables -firewall4 -kmod-nft-offload kmod-usb-net-rndis kmod-usb-net-cdc-ether kmod-usb-net-cdc-ncm ca-bundle ${EXTRA_PKGS}"
 PACKAGES="$(echo "${PACKAGES}" | xargs)"
 
+FIRST_BOOT_SCRIPT="/etc/uci-defaults/99-tiiny-bridge-hostname"
+
+# first_boot_script prints the uci-defaults script that OpenWrt runs on the
+# first boot after a flash.
+first_boot_script() {
+  cat <<EOF
+#!/bin/sh
+uci set system.@system[0].hostname='${UCI_HOSTNAME}'
+uci set dhcp.lan.ignore='1'
+uci -q set wireless.radio0.disabled='1'
+uci commit system
+uci commit dhcp
+uci -q commit wireless
+[ -x /etc/init.d/wpad ] && /etc/init.d/wpad disable
+grep -qxF '/etc/init.d/tiiny-bridge' /etc/sysupgrade.conf || echo '/etc/init.d/tiiny-bridge' >> /etc/sysupgrade.conf
+grep -qxF '/etc/wireguard' /etc/sysupgrade.conf || echo '/etc/wireguard' >> /etc/sysupgrade.conf
+grep -qxF '/etc/tiiny-bridge' /etc/sysupgrade.conf || echo '/etc/tiiny-bridge' >> /etc/sysupgrade.conf
+exit 0
+EOF
+}
+
 if [[ "${DRY_RUN}" == "1" ]]; then
   echo "[dry-run] OPENWRT_VER=${OPENWRT_VER}"
   echo "[dry-run] IB_URL=${IB_URL}"
@@ -43,6 +64,8 @@ if [[ "${DRY_RUN}" == "1" ]]; then
   echo "[dry-run] WITH_MDNS=${WITH_MDNS}"
   echo "[dry-run] UCI_HOSTNAME=${UCI_HOSTNAME}"
   echo "[dry-run] PACKAGES=${PACKAGES}"
+  echo "[dry-run] first-boot script ${FIRST_BOOT_SCRIPT}:"
+  first_boot_script | sed 's/^/[dry-run]   /'
   exit 0
 fi
 
@@ -74,21 +97,8 @@ fi
 chmod 0755 "${WORK_DIR}/files/usr/bin/tiiny-bridge"
 cp "${SCRIPT_DIR}/tiiny-bridge.openwrt" "${WORK_DIR}/files/etc/init.d/tiiny-bridge"
 chmod 0755 "${WORK_DIR}/files/etc/init.d/tiiny-bridge"
-cat > "${WORK_DIR}/files/etc/uci-defaults/99-tiiny-bridge-hostname" <<EOF
-#!/bin/sh
-uci set system.@system[0].hostname='${UCI_HOSTNAME}'
-uci set dhcp.lan.ignore='1'
-uci -q set wireless.radio0.disabled='1'
-uci commit system
-uci commit dhcp
-uci -q commit wireless
-[ -x /etc/init.d/wpad ] && /etc/init.d/wpad disable
-grep -qxF '/etc/init.d/tiiny-bridge' /etc/sysupgrade.conf || echo '/etc/init.d/tiiny-bridge' >> /etc/sysupgrade.conf
-grep -qxF '/etc/wireguard' /etc/sysupgrade.conf || echo '/etc/wireguard' >> /etc/sysupgrade.conf
-grep -qxF '/etc/tiiny-bridge' /etc/sysupgrade.conf || echo '/etc/tiiny-bridge' >> /etc/sysupgrade.conf
-exit 0
-EOF
-chmod 0755 "${WORK_DIR}/files/etc/uci-defaults/99-tiiny-bridge-hostname"
+first_boot_script > "${WORK_DIR}/files${FIRST_BOOT_SCRIPT}"
+chmod 0755 "${WORK_DIR}/files${FIRST_BOOT_SCRIPT}"
 
 IB_DIR="${WORK_DIR}/openwrt-imagebuilder-${OPENWRT_VER}-ath79-generic.Linux-x86_64"
 if [[ ! -d "${IB_DIR}" ]]; then
