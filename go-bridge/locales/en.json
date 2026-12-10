@@ -35,6 +35,7 @@
   "telegram.empty_reply": "(empty reply)",
   "telegram.error": "Error: {error}",
   "telegram.file_too_large": "This file is too large for the bot (limit: {limit}).",
+  "telegram.forward.already_running": "This forwarded item is already being processed. Please wait for the result.",
   "telegram.forward.ask": "How should I process this forwarded {kind}?",
   "telegram.forward.expired": "That forwarded item expired. Forward it again.",
   "telegram.forward.explain": "Explain",

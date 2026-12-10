@@ -153,11 +153,11 @@ func (b *Bridge) handleTGCallbackQuery(ctx context.Context, tgClient *http.Clien
 		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.admin_only"))
 		return
 	}
-	b.tgAnswerCallbackQuery(ctx, tgClient, cq.ID, "OK")
 	if strings.HasPrefix(data, "proc:") {
-		b.handleTGForwardCallback(ctx, tgClient, chatID, data)
+		b.handleTGForwardCallback(ctx, tgClient, cq.ID, chatID, data)
 		return
 	}
+	b.tgAnswerCallbackQuery(ctx, tgClient, cq.ID, "OK")
 
 	switch {
 	case data == "menu:status":

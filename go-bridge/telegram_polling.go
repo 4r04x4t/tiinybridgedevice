@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -41,7 +42,7 @@ type tgUpdateJob struct {
 	chatID     int64
 	from       *tgUser
 	callbackID string
-	// control: a button press or a command that runs no inference.
+	// control: a command or a button press that runs no inference.
 	control bool
 	run     func(ctx context.Context, tgClient *http.Client)
 }
@@ -62,7 +63,10 @@ func (b *Bridge) tgUpdateJob(u tgUpdate) (tgUpdateJob, bool) {
 			b.tgLogBlocked("callback", tgUserID(query.From))
 			return tgUpdateJob{}, false
 		}
-		job := tgUpdateJob{name: "telegram-callback", from: query.From, callbackID: query.ID, control: true}
+		// A forward action ("proc:") runs inference; every other button is a
+		// control action.
+		control := !strings.HasPrefix(strings.TrimSpace(query.Data), "proc:")
+		job := tgUpdateJob{name: "telegram-callback", from: query.From, callbackID: query.ID, control: control}
 		if query.Message != nil {
 			job.chatID = query.Message.Chat.ID
 		}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +20,8 @@ type tgForwardItem struct {
 	MimeType  string
 	Text      string
 	ExpiresAt time.Time
+	// Running: an action on this item has been started and has not ended.
+	Running bool
 }
 
 var (
@@ -106,34 +109,77 @@ func storeTGForwardItem(id string, item tgForwardItem) {
 	tgForwardItems[id] = item
 }
 
-func (b *Bridge) handleTGForwardCallback(ctx context.Context, client *http.Client, chatID int64, data string) bool {
-	parts := strings.SplitN(data, ":", 3)
-	if len(parts) != 3 || parts[0] != "proc" {
-		return false
-	}
+// claimTGForwardItem marks the stored item of a chat as being processed and
+// returns it. found is false for an unknown, foreign or expired item; busy is
+// true when an action on it is still running, in which case nothing changes.
+func claimTGForwardItem(id string, chatID int64) (item tgForwardItem, found, busy bool) {
 	tgForwardMu.Lock()
-	item, ok := tgForwardItems[parts[1]]
-	tgForwardMu.Unlock()
+	defer tgForwardMu.Unlock()
+	item, ok := tgForwardItems[id]
 	if !ok || item.ChatID != chatID || time.Now().After(item.ExpiresAt) {
-		b.tgSendMessage(ctx, client, chatID, trCtx(ctx, "telegram.forward.expired"))
-		return true
+		return tgForwardItem{}, false, false
 	}
-	// The action outlives the callback: it keeps the values of ctx (reply
-	// language, sender, admin rights) but not its deadline.
-	replyCtx := context.WithoutCancel(ctx)
-	b.goSafe("telegram-forward-"+parts[2], func() {
-		runCtx, cancel := context.WithTimeout(replyCtx, b.cfg.Timeout+30*time.Second)
-		defer cancel()
-		reply, err := b.processTGForwardAction(runCtx, client, item, parts[2])
-		if err != nil {
-			b.tgSendMessage(runCtx, client, chatID, trCtx(runCtx, "telegram.forward.failed", "error", tgMediaErrorText(runCtx, err)))
-			return
-		}
-		b.tgSendMessage(runCtx, client, chatID, reply)
-	}, GoSafeOptions{OnPanic: func(recovered any) {
-		b.tgSendMessage(replyCtx, client, chatID, trCtx(replyCtx, "telegram.forward.internal_error", "error", fmt.Sprint(recovered)))
-	}})
-	return true
+	if item.Running {
+		return item, true, true
+	}
+	item.Running = true
+	tgForwardItems[id] = item
+	return item, true, false
+}
+
+// releaseTGForwardItem ends a claim, so the item can be processed again (with
+// another action, for example) until it expires.
+func releaseTGForwardItem(id string) {
+	tgForwardMu.Lock()
+	defer tgForwardMu.Unlock()
+	if item, ok := tgForwardItems[id]; ok {
+		item.Running = false
+		tgForwardItems[id] = item
+	}
+}
+
+// handleTGForwardCallback runs the action of a pressed forward button in the
+// handler of the button press, which holds an ordinary handler slot: the
+// action runs inference like a chat message does. An item is processed by one
+// action at a time, so pressing a button again while the first press is still
+// waiting only gets a notice.
+func (b *Bridge) handleTGForwardCallback(ctx context.Context, client *http.Client, callbackID string, chatID int64, data string) {
+	parts := strings.SplitN(data, ":", 3)
+	if len(parts) != 3 {
+		b.tgAnswerCallbackQuery(ctx, client, callbackID, "OK")
+		return
+	}
+	id, action := parts[1], parts[2]
+	item, found, busy := claimTGForwardItem(id, chatID)
+	switch {
+	case !found:
+		b.tgAnswerCallbackQuery(ctx, client, callbackID, "OK")
+		b.tgSendMessage(ctx, client, chatID, trCtx(ctx, "telegram.forward.expired"))
+		return
+	case busy:
+		b.tgAnswerCallbackQuery(ctx, client, callbackID, trCtx(ctx, "telegram.forward.already_running"))
+		return
+	}
+	b.tgAnswerCallbackQuery(ctx, client, callbackID, "OK")
+	defer b.tgEndForwardAction(ctx, client, chatID, id, action)
+	reply, err := b.processTGForwardAction(ctx, client, item, action)
+	if err != nil {
+		reply = trCtx(ctx, "telegram.forward.failed", "error", tgMediaErrorText(ctx, err))
+	}
+	b.tgReply(ctx, client, chatID, reply)
+}
+
+// tgEndForwardAction is deferred by handleTGForwardCallback: it ends the claim
+// on the item and, when the action panicked, records the panic and tells the
+// user instead of leaving the press unanswered.
+func (b *Bridge) tgEndForwardAction(ctx context.Context, client *http.Client, chatID int64, id, action string) {
+	releaseTGForwardItem(id)
+	recovered := recover()
+	if recovered == nil {
+		return
+	}
+	recordSupervisorPanic("telegram-forward-"+action, recovered, debug.Stack())
+	b.tgReply(ctx, client, chatID, trCtx(ctx, "telegram.forward.internal_error", "error", fmt.Sprint(recovered)))
 }
 
 func (b *Bridge) processTGForwardAction(ctx context.Context, client *http.Client, item tgForwardItem, action string) (string, error) {
