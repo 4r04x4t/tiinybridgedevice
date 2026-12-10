@@ -34,6 +34,11 @@ type modelAliasCache struct {
 // Other fields (aliases, templates, settings) never make a model "installed".
 var modelIDKeys = []string{"id", "model", "model_id", "fullname", "name"}
 
+// nativeModelIDKeys is the order in which an entry of the native list
+// (/api/v1/models) names the model it starts: fullname, then name, as the
+// rest of the bridge reads that list. Its "id" may be an internal number.
+var nativeModelIDKeys = []string{"fullname", "name", "model", "model_id", "id"}
+
 // deviceModelLookup is what the device's model lists say about one name.
 type deviceModelLookup struct {
 	readable bool   // every list was read and decoded
@@ -168,9 +173,12 @@ func (b *Bridge) lookupDeviceModel(ctx context.Context, base *url.URL, model str
 	if b.openaiURL != nil {
 		openaiHost = b.openaiURL.Host
 	}
-	lists := []struct{ path, host string }{
-		{"/api/v1/models", base.Host},
-		{"/v1/models", openaiHost},
+	lists := []struct {
+		path, host string
+		idKeys     []string
+	}{
+		{"/api/v1/models", base.Host, nativeModelIDKeys},
+		{"/v1/models", openaiHost, modelIDKeys},
 	}
 	result := deviceModelLookup{readable: true}
 	for _, list := range lists {
@@ -180,7 +188,7 @@ func (b *Bridge) lookupDeviceModel(ctx context.Context, base *url.URL, model str
 			result.readable = false
 			continue
 		}
-		if target := findDeviceModel(entries, model); target != "" {
+		if target := findDeviceModel(entries, model, list.idKeys); target != "" {
 			result.target = target
 			return result
 		}
@@ -203,9 +211,10 @@ func decodeDeviceModelList(raw []byte) ([]map[string]any, bool) {
 	return nil, false
 }
 
-// findDeviceModel returns model when an entry names it, the entry's id when
-// model is one of its aliases, and "" when the list does not know it.
-func findDeviceModel(entries []map[string]any, model string) string {
+// findDeviceModel returns model when an entry names it, the entry's id (read
+// by idKeys) when model is one of its aliases, and "" when the list does not
+// know it.
+func findDeviceModel(entries []map[string]any, model string, idKeys []string) string {
 	for _, entry := range entries {
 		if deviceModelEntryNames(entry, model) {
 			return model
@@ -213,7 +222,7 @@ func findDeviceModel(entries []map[string]any, model string) string {
 	}
 	for _, entry := range entries {
 		if deviceModelEntryHasAlias(entry, model) {
-			return deviceModelEntryID(entry)
+			return deviceModelEntryID(entry, idKeys)
 		}
 	}
 	return ""
@@ -241,8 +250,8 @@ func deviceModelEntryHasAlias(entry map[string]any, model string) bool {
 	return false
 }
 
-func deviceModelEntryID(entry map[string]any) string {
-	for _, key := range modelIDKeys {
+func deviceModelEntryID(entry map[string]any, idKeys []string) string {
+	for _, key := range idKeys {
 		if value, _ := entry[key].(string); strings.TrimSpace(value) != "" {
 			return value
 		}
