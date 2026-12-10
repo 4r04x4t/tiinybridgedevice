@@ -11,11 +11,13 @@ import (
 )
 
 // treeValueCount counts the values of a decoded document the way
-// countJSONValues counts them on the bytes: every node, keys excluded.
+// countJSONValues counts them on the bytes: every node, keys excluded, and an
+// object as jsonObjectWeight.
 func treeValueCount(v any) int {
 	count := 1
 	switch node := v.(type) {
 	case map[string]any:
+		count = jsonObjectWeight
 		for _, child := range node {
 			count += treeValueCount(child)
 		}
@@ -36,18 +38,18 @@ func TestCountJSONValues(t *testing.T) {
 		{" \n\t", 0},
 		{`5`, 1},
 		{`"a,b{[:"`, 1},
-		{`{}`, 1},
+		{`{}`, 4},
 		{`[]`, 1},
-		{`[{},{}]`, 3},
+		{`[{},{}]`, 9},
 		{`[ 1 , 2 ]`, 3},
-		{`{"a":1,"b":[1,2]}`, 5},
-		{`{"k,{[":"v\"],[{"}`, 2},
+		{`{"a":1,"b":[1,2]}`, 8},
+		{`{"k,{[":"v\"],[{"}`, 5},
 		{`["\\",1]`, 3},
 		{`["\\\"",1]`, 3},
 		{`["",",1]`, 3},
-		{`[[],[[]],{}]`, 5},
-		{`{"a":{"b":{}}}`, 3},
-		{`{"messages":[{"role":"user","content":"hi, [there]"}]}`, 5},
+		{`[[],[[]],{}]`, 8},
+		{`{"a":{"b":{}}}`, 12},
+		{`{"messages":[{"role":"user","content":"hi, [there]"}]}`, 11},
 		{`["abc`, 2},
 		{`["abc\`, 2},
 	}
@@ -63,12 +65,12 @@ func TestCountJSONValues(t *testing.T) {
 }
 
 func TestJSONValueCountExceedsAtTheLimit(t *testing.T) {
-	raw := []byte(`[1,"2",{"three":3}]`) // 5 values
-	if jsonValueCountExceeds(raw, 5) {
-		t.Error("5 values with a limit of 5 must pass")
+	raw := []byte(`[1,"2",{"three":3}]`) // 8: three values and an object
+	if jsonValueCountExceeds(raw, 8) {
+		t.Error("8 values with a limit of 8 must pass")
 	}
-	if !jsonValueCountExceeds(raw, 4) {
-		t.Error("5 values with a limit of 4 must be refused")
+	if !jsonValueCountExceeds(raw, 7) {
+		t.Error("8 values with a limit of 7 must be refused")
 	}
 	if jsonValueCountExceeds(raw, 0) || jsonValueCountExceeds(raw, -1) {
 		t.Error("a limit of 0 or less turns the check off")
@@ -143,16 +145,22 @@ func TestMaxJSONValuesFlagAndEnvironment(t *testing.T) {
 	}
 }
 
-// jsonBodyOfValues builds a body of about size bytes with at most limit
-// values: limit-2 copies of item in a "messages" array, padded with one
+// jsonBodyOfValues builds a body of about size bytes that counts at most
+// limit: as many copies of item as fit in a "messages" array, padded with one
 // string to the size.
-func jsonBodyOfValues(item string, perItem, limit, size int) []byte {
-	n := (limit - 3) / perItem
+func jsonBodyOfValues(item string, limit, size int) []byte {
+	overhead := countJSONValues([]byte(`{"messages":[],"pad":""}`), 1<<30)
+	n := (limit - overhead) / countJSONValues([]byte(item), 1<<30)
 	body := `{"messages":[` + strings.Repeat(item+",", n-1) + item + `],"pad":"`
 	if pad := size - len(body) - 2; pad > 0 {
 		body += strings.Repeat("p", pad)
 	}
 	return []byte(body + `"}`)
+}
+
+// nestedJSON wraps inner in depth one-key objects: {"a":{"a":...inner}}.
+func nestedJSON(inner string, depth int) string {
+	return strings.Repeat(`{"a":`, depth) + inner + strings.Repeat("}", depth)
 }
 
 // heapAfterDecode returns the live heap a decode of raw into map[string]any
@@ -176,38 +184,37 @@ func heapAfterDecode(t *testing.T, raw []byte) uint64 {
 	return after.HeapAlloc - before.HeapAlloc
 }
 
-// A 1 MiB body that is just within the router's derived limit of 65536
-// values. The numbers are recorded in docs/tasks/BUDGET.md; the gate runs this
-// test on 386 as well, where pointers and ints are 32 bits as on the router.
+// A body of up to 1 MiB that is just within the router's derived limit of
+// 65536, in the shapes that cost the most heap per counted value. The numbers
+// are recorded in docs/tasks/BUDGET.md; the gate runs this test on 386 as
+// well, where pointers and ints are 32 bits as on the router.
 func TestDecodeAtTheJSONValueLimitStaysBounded(t *testing.T) {
 	limit := effectiveMaxJSONValues(Config{MaxBodyBytes: 1 << 20})
-	shapes := []struct {
-		name    string
-		item    string
-		perItem int
-	}{
-		{"empty objects", `{}`, 1},
-		{"one-key objects", `{"a":1}`, 2},
-		{"two-key messages", `{"role":"user","content":"hello there"}`, 3},
-		{"short strings", `"abcdefghijklmn"`, 1},
-		{"numbers", `1.25`, 1},
-		{"empty arrays", `[]`, 1},
+	shapes := []struct{ name, item string }{
+		{"empty objects", `{}`},
+		{"one-key objects", `{"a":1}`},
+		{"nested one-key", nestedJSON(`1`, 1000)},
+		{"nested empty", nestedJSON(`{}`, 1000)},
+		{"nine-key objects", `{"a":1,"b":2,"c":3,"d":4,"e":5,"f":6,"g":7,"h":8,"i":9}`},
+		{"two-key messages", `{"role":"user","content":"hello there"}`},
+		{"short strings", `"abcdefghijk"`},
+		{"numbers", `1.25`},
+		{"empty arrays", `[]`},
+		{"nested arrays", strings.Repeat("[", 1000) + strings.Repeat("]", 1000)},
 	}
 	worst := uint64(0)
 	for _, shape := range shapes {
-		raw := jsonBodyOfValues(shape.item, shape.perItem, limit, 1<<20)
+		raw := jsonBodyOfValues(shape.item, limit, 1<<20)
 		if jsonValueCountExceeds(raw, limit) {
 			t.Fatalf("%s: the test body is over the limit", shape.name)
 		}
 		added := heapAfterDecode(t, raw)
-		t.Logf("%-17s body %7d bytes, %6d values, decoded heap +%d bytes (%s)",
+		t.Logf("%-17s body %7d bytes, %6d counted, decoded heap +%d bytes (%s)",
 			shape.name, len(raw), countJSONValues(raw, 1<<30), added, runtime.GOARCH)
 		worst = max(worst, added)
 	}
-	// Measured on 386: 7.3 MiB for one-key objects, the worst shape. Without
-	// the limit, 1 MiB of them added 26 MiB and 1 MiB of empty objects 13.5 MiB.
 	// Pointers and interfaces are twice as large on 64-bit hosts.
-	bound := uint64(9<<20) * uint64(strconv.IntSize/32)
+	bound := uint64(5<<20) * uint64(strconv.IntSize/32)
 	if worst > bound {
 		t.Fatalf("decoding a body within the limit added %d bytes, want at most %d", worst, bound)
 	}

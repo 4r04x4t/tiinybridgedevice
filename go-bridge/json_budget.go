@@ -13,10 +13,16 @@ import (
 )
 
 // Decoding JSON into map[string]any costs far more memory than the body: on
-// 32-bit, a 1 MiB body of empty objects grows to about 14 MiB of live heap,
-// while the router has about 8 MB free. The body cap counts bytes only, so a
-// request body is also refused when it holds more JSON values than the limit,
-// counted on the bytes already read and before anything is decoded.
+// 32-bit, a 1 MiB body of small objects grows to more than 26 MiB of live
+// heap, while the router has about 8 MB free. The body cap counts bytes only,
+// so a request body is also refused when it holds more JSON values than the
+// limit, counted on the bytes already read and before anything is decoded.
+
+// jsonObjectWeight is what one object counts toward the limit. A decoded
+// object with members costs about 190 bytes of heap on 32-bit (map header and
+// one bucket), a string, number or array 25 to 40, so an object counts as 4
+// values and the limit bounds the heap whatever the shape of the body.
+const jsonObjectWeight = 4
 
 // jsonBytesPerValue derives the default value limit from the body cap: one
 // value per 16 bytes, 65536 at the router's 1 MiB and 262144 at 4 MiB.
@@ -71,8 +77,9 @@ func effectiveMaxJSONValues(cfg Config) int {
 // countJSONValues counts the values in raw in one pass without allocating,
 // and stops once the count is past limit. Object keys are not values. Every
 // value is either the top-level one, the first one in a non-empty object or
-// array, or follows a comma, so those are what is counted. Malformed input
-// is only counted; the decoder that runs afterwards rejects it.
+// array, or follows a comma, so those are what is counted; an object adds
+// jsonObjectWeight in all. Malformed input is only counted; the decoder that
+// runs afterwards rejects it.
 func countJSONValues(raw []byte, limit int) int {
 	count := 0
 	slotOpen := true // the top-level value, or the first one after '{' or '['
@@ -88,7 +95,10 @@ func countJSONValues(raw []byte, limit int) int {
 		switch c {
 		case '"':
 			i = jsonStringEnd(raw, i+1)
-		case '{', '[':
+		case '{':
+			count += jsonObjectWeight - 1
+			slotOpen = true
+		case '[':
 			slotOpen = true
 		case ',':
 			count++
