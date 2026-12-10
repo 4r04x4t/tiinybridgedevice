@@ -307,6 +307,7 @@ const (
 	routeHFOllamaPS
 	routeHFOllamaLoad
 	routeHFOllamaUnload
+	routeHFMemory
 	routeModelsLibrary
 	routeFactoryReset
 	routeUploadSysupgrade
@@ -371,6 +372,7 @@ var bridgeHFRoutes = map[string]bridgeRouteKind{
 	"/router/hf/ollama/ps":        routeHFOllamaPS,
 	"/router/hf/ollama/load":      routeHFOllamaLoad,
 	"/router/hf/ollama/unload":    routeHFOllamaUnload,
+	"/router/hf/memory":           routeHFMemory,
 	"/router/models/library":      routeModelsLibrary,
 }
 
@@ -517,6 +519,8 @@ func (b *Bridge) handleHFBridgeRoute(kind bridgeRouteKind, w http.ResponseWriter
 		b.handleRouterHFOllamaLoad(w, r)
 	case routeHFOllamaUnload:
 		b.handleRouterHFOllamaUnload(w, r)
+	case routeHFMemory:
+		b.handleRouterHFMemory(w, r)
 	case routeModelsLibrary:
 		b.handleRouterModelsLibrary(w, r)
 	}

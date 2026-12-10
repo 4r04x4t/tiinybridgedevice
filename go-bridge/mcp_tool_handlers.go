@@ -36,6 +36,7 @@ const (
 	mcpToolHFPS
 	mcpToolHFLoad
 	mcpToolHFUnload
+	mcpToolMemory
 )
 
 var mcpToolKinds = map[string]mcpToolKind{
@@ -61,6 +62,7 @@ var mcpToolKinds = map[string]mcpToolKind{
 	"tiiny_hf_ps":          mcpToolHFPS,
 	"tiiny_hf_load":        mcpToolHFLoad,
 	"tiiny_hf_unload":      mcpToolHFUnload,
+	"tiiny_memory":         mcpToolMemory,
 }
 
 func (b *Bridge) executeMCPRouteSet(_ context.Context, args map[string]any) map[string]any {

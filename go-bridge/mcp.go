@@ -231,6 +231,11 @@ func mcpToolList() []map[string]any {
 			},
 		},
 		{
+			"name":        "tiiny_memory",
+			"description": "Memory overview of the Tiiny for hf.co models (GET /router/hf/memory): total/used/free RAM, loaded Ollama models with sizes, running NPU models and web apps, and what --hf-make-room could free in each mode. Admin only.",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
+		},
+		{
 			"name":        "agent_run",
 			"description": "Run a named bridge agent (default: web) with a task and return the trace result.",
 			"inputSchema": map[string]any{
@@ -422,6 +427,7 @@ func (b *Bridge) executeMCPTool(ctx context.Context, name string, args map[strin
 		b.executeMCPHFPS,
 		b.executeMCPHFLoad,
 		b.executeMCPHFUnload,
+		b.executeMCPMemory,
 	}
 	result := handlers[kind](ctx, args)
 	auditMCPTool(name, args, result)
