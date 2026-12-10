@@ -138,7 +138,7 @@ This avoids third-party GGUF conversion by choosing a safetensors uncensored var
 
 The safetensors repository `wangzhang/Qwen3.5-9B-abliterated` imported successfully with the cached `qwen3.5-9b` toolkit. It reached `100%` through the native `downloading` and `replacing` stages, appears in `/api/v1/models` as an 18.84 GB model, and was started through the bridge. A non-streaming `/v1/chat/completions` request returned HTTP `200`, with about 365 prompt tokens, 76 completion tokens, and the visible response `"Yes, I'm running right now."`.
 
-OpenWebUI remains reachable through `/webapp/9891/...`, but its Ollama integration reports `"WebUI could not connect to Ollama"` even though `wa-openwebui-ollama` appears in `/api/v1/webapp/running`. Stop/start through `/api/v1/webapp/stop` and `/api/v1/webapp/start` did not recover the sidecar. Until Ollama runs, OpenWebUI cannot provide the arbitrary-GGUF fallback. Native HF imports still work when the repository resolves to one of Tiiny's cached toolkit base models.
+OpenWebUI itself was still running on the device (port `9891`), but its Ollama integration reported `"WebUI could not connect to Ollama"` even though `wa-openwebui-ollama` appears in `/api/v1/webapp/running`. Stop/start through `/api/v1/webapp/stop` and `/api/v1/webapp/start` did not recover the sidecar. Until Ollama runs, OpenWebUI cannot provide the arbitrary-GGUF fallback. Native HF imports still work when the repository resolves to one of Tiiny's cached toolkit base models.
 
 ## OpenWebUI/Ollama Runtime Notes (Effect, Mitigation & Operational Commands)
 
@@ -167,7 +167,7 @@ Point OpenWebUI's Ollama configuration (`POST /webapp/9891/ollama/config/update`
 
 When the Ollama runtime is active on `:9891`, Ollama's `hf.co/owner/repository[:quantization]` pull syntax provides the arbitrary-HF/GGUF fallback. The bridge exposes it through `GET /router/hf/ollama/status`, `GET /router/hf/ollama/models`, `POST /router/hf/ollama/pull`, `DELETE /router/hf/ollama/delete`, and `POST /router/hf/ollama/chat`, accepting either `model` or `hf_url` plus optional `quantization`. Pulls default to `stream: true` so progress frames keep the connection alive; clients may explicitly request `stream: false` only for small models.
 
-`/api/v1/webapp/running` reports port `9891` for `wa-openwebui`, but the earlier bridge implementation incorrectly prefixed direct calls with `/webapp/9891`. Tiiny's port-80 route returned FastAPI's `{"detail":"Not Found"}` for Ollama paths. The fixed `openWebUIBaseURL` uses `172.27.3.45:9891` directly while preserving nonstandard ports for tests. This is why `/router/hf/ollama/status` now returns HTTP `200` and model lists.
+`/api/v1/webapp/running` reports port `9891` for `wa-openwebui`, but the earlier bridge implementation incorrectly prefixed direct calls with `/webapp/9891`. Tiiny's port-80 route returned FastAPI's `{"detail":"Not Found"}` for Ollama paths. The fixed `openWebUIBase` uses `172.27.3.45:9891` directly while preserving nonstandard ports for tests. The bridge itself answers `/webapp/9891/...` with `403 openwebui_private`: that port is a private backend, reached only by the bridge. This is why `/router/hf/ollama/status` now returns HTTP `200` and model lists.
 
 The visible runtime limits matter for maximum-size models: live `/api/v1/sys/status` reports `33,342,300,160` bytes of system memory, `16,233` MB of visible NPU memory, and `921,123,848,192` bytes of disk. Single-file 120B GGUFs begin around `62.6` GB, and most are sharded. Consequently, 120B models either need the native NPU importer/toolkit path, local shard download plus `ollama create`, or a runtime with larger unified memory. Ollama currently rejects remote sharded-GGUF pulls outright.
 
@@ -190,7 +190,7 @@ On the 24.9 MiB WR1043ND v1, replacing the ROM-resident Go binary with a 7.4 MiB
 
 Transparent `/api/v1/models/import*` traffic is routed with `Host: api.tiiny`. The router aliases normalize the HuggingFace URL while preserving optional importer fields, set JSON error status/content-type, convert HTTP-200 JSON error payloads to `HTTP 409`, derive status from `/api/v1/models` (which includes custom imports), and stream successful import/inspect responses without buffering SSE. This is not a third-party downloader and does not bypass device authentication; it uses Tiiny's native importer. `TestNormalizeHFURL`, `TestTiinyImportRouting`, `TestRouterHFImportStreamsSuccess`, `TestRouterHFImportPreservesOptionalFields`, and `TestRouterHFImportSurfacesJSONError` lock the behavior in.
 
-On the 4 MB flash WR1043ND v1, the writable JFFS2 overlay has roughly 1 MB free. A UPX-compressed binary fits `/tmp`, but the router OOM-killed it during startup; the original service was restored. `tiiny-bridge.openwrt` now safely prefers `/tmp/tiiny-bridge` when present and falls back to `/usr/bin/tiiny-bridge`. A live rollout on this router therefore needs either a smaller Go build or an ImageBuilder/sysupgrade image rather than relying on UPX alone.
+On the 4 MB flash WR1043ND v1, the writable JFFS2 overlay has roughly 1 MB free. A UPX-compressed binary fits `/tmp`, but the router OOM-killed it during startup; the original service was restored. `tiiny-bridge.openwrt` starts only `/usr/bin/tiiny-bridge` (or the path in `TIINY_BRIDGE_BIN`); the earlier `/tmp/tiiny-bridge` override was removed. A live rollout on this router therefore needs either a smaller Go build or an ImageBuilder/sysupgrade image rather than relying on UPX alone.
 
 Live testing installed the required `Qwen/Qwen3.5-9B` base and imported `huihui-ai/Huihui-Qwen3.5-9B-abliterated` (about 19.5 GB). The job reached the `replacing` stage successfully. `lukey03/Qwen3.5-9B-abliterated` also inspected as supported after the base was present. `huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated` inspected as supported but required the missing `Qwen/Qwen3.6-35B-A3B` base. Store downloads of arbitrary unsupported IDs return `No models can be downloaded.`
 
@@ -256,10 +256,11 @@ There are two distinct paths for downloading models from HuggingFace without usi
      ```sh
      curl -s -X DELETE http://192.168.1.1:11435/router/hf/ollama/delete \
        -H "Content-Type: application/json" \
-       -d '{"name":"hf.co/Unrestricted/GPTOSS-120B-Uncensored-HauhauCS-Aggressive:latest"}'
+       -d '{"model":"hf.co/Unrestricted/GPTOSS-120B-Uncensored-HauhauCS-Aggressive:latest"}'
      ```
-3. **Via OpenWebUI WebApp Proxy:**
-   - The underlying OpenWebUI/Ollama instance is also reachable through the bridge's transparent WebApp proxy at `http://192.168.1.1:11435/webapp/9891/` (e.g. `/webapp/9891/ollama/v1/chat/completions` for OpenAI-compatible clients).
+3. **Via the OpenAI-compatible API:**
+   - Use the `hf.co/...` model name on `http://192.168.1.1:11435/v1/chat/completions` or `/v1/responses`; the bridge routes it to the Ollama backend.
+   - The OpenWebUI/Ollama instance is **not** reachable through the WebApp proxy: `/webapp/9891/...` is refused with `403 openwebui_private`.
 
 ### Deep-Dive: How the Method 1 (OpenWebUI / Ollama HF-GGUF) Mechanism Works
 
@@ -300,12 +301,12 @@ HuggingFace Registry (hf.co/<owner>/<repo>)
 - Consequently, GGUF models **<= ~30 GB** (`1B`–`33B` `Q4_K_M`) load and run reliably, whereas `60–96 GB` GGUFs exceed the `32.1 GiB` host RAM limit.
 
 #### 5. Client Wiring (`Codex CLI` / `OpenCode` / `WebUI` / `--cli` / `Telegram`)
-- `GET`/`POST /router/client-config` (`go-bridge/router_admin.go`) detects the `hf.co/` prefix and automatically generates:
-  - `base_url = "http://<bridge>/webapp/9891/ollama/v1"`
-  - `wire_api = "chat"`
-  - `model_provider = "tiiny_ollama"`
+- `GET`/`POST /router/client-config` (`go-bridge/client_config.go`) generates the same provider block for `hf.co/` models as for NPU models; only the provider name differs:
+  - `base_url = "http://<bridge>/v1"`
+  - `wire_api = "responses"`
+  - `model_provider = "tiiny"`
   - `name = "Tiiny HF-GGUF (<model>)"`
-- Requests to `/webapp/9891/...` are transparently proxied by `handleWebAppPortProxy` to `172.27.3.45:9891`.
+- Requests for `hf.co/` models on `/v1/chat/completions` and `/v1/responses` are routed by `resolveInferenceTarget` to `172.27.3.45:9891` with the bridge's own OpenWebUI session; clients never address that port.
 
 ### Observed Limitations (From Live Tests & Logs)
 
