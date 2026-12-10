@@ -207,8 +207,8 @@ func (b *Bridge) runResearchJob(base context.Context, job *ResearchJob, model st
 }
 
 // researchOutcome turns the reply of the internal chat call into the job's
-// report, or into its error when the call failed: an error body must not be
-// stored as the report of a job that "completed".
+// report, or into its error when the call failed or gave no answer: an error
+// or an empty reply must not be stored as the report of a job that "completed".
 func researchOutcome(status int, raw []byte) (report, failure string) {
 	var parsed struct {
 		Choices []struct {
@@ -227,8 +227,9 @@ func researchOutcome(status int, raw []byte) (report, failure string) {
 		}
 		return "", fmt.Sprintf("model call failed (HTTP %d)", status)
 	}
-	if len(parsed.Choices) > 0 && parsed.Choices[0].Message.Content != "" {
+	if len(parsed.Choices) > 0 && strings.TrimSpace(parsed.Choices[0].Message.Content) != "" {
 		return parsed.Choices[0].Message.Content, ""
 	}
-	return string(raw), ""
+	// The raw reply is not a report: a job without an answer failed.
+	return "", "model call returned an empty answer"
 }
