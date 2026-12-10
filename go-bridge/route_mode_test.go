@@ -303,7 +303,8 @@ func TestClientHeaderIgnoredForNonAdmin(t *testing.T) {
 	if got := cloudHits.Load(); got != 0 {
 		t.Fatalf("non-admin cloud hits = %d", got)
 	}
-	if got := rec.Header().Get("X-Tiiny-Served-By"); got != "local:big-model" {
+	// tiiny-auto sends this short prompt to the helper model.
+	if got := rec.Header().Get("X-Tiiny-Served-By"); got != "local:fast-helper" {
 		t.Fatalf("non-admin served-by = %q", got)
 	}
 }

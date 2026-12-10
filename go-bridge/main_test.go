@@ -65,11 +65,13 @@ func TestResponsesToChatRequest(t *testing.T) {
 		"stream":       true,
 	}
 	chat := responsesToChatRequest(req)
-	msgs, ok := chat["messages"].([]map[string]any)
+	msgs, ok := chat["messages"].([]any)
 	if !ok || len(msgs) != 2 {
 		t.Fatalf("expected 2 messages, got %#v", chat["messages"])
 	}
-	if msgs[0]["role"] != "system" || msgs[1]["content"] != "Hello" {
+	system, _ := msgs[0].(map[string]any)
+	user, _ := msgs[1].(map[string]any)
+	if system["role"] != "system" || user["content"] != "Hello" {
 		t.Fatalf("unexpected messages: %#v", msgs)
 	}
 }

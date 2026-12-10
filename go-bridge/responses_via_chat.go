@@ -441,8 +441,11 @@ func (s *responsesStream) sendToolCallDone(st *responsesStreamToolCall) map[stri
 
 // --- Responses input -> chat messages ---------------------------------------
 
-func responsesInputMessages(req map[string]any) []map[string]any {
-	var messages []map[string]any
+// responsesInputMessages returns the chat messages as []any, the shape the
+// shared request helpers (smart routing, context trimming, vault RAG) expect
+// from a decoded chat request.
+func responsesInputMessages(req map[string]any) []any {
+	var messages []any
 	if inst, ok := req["instructions"].(string); ok && strings.TrimSpace(inst) != "" {
 		messages = append(messages, map[string]any{"role": "system", "content": inst})
 	}
@@ -457,7 +460,7 @@ func responsesInputMessages(req map[string]any) []map[string]any {
 	return messages
 }
 
-func appendResponsesInputItem(messages []map[string]any, item any) []map[string]any {
+func appendResponsesInputItem(messages []any, item any) []any {
 	switch it := item.(type) {
 	case string:
 		return append(messages, map[string]any{"role": "user", "content": it})
@@ -467,7 +470,7 @@ func appendResponsesInputItem(messages []map[string]any, item any) []map[string]
 	return messages
 }
 
-func appendResponsesInputObject(messages []map[string]any, item map[string]any) []map[string]any {
+func appendResponsesInputObject(messages []any, item map[string]any) []any {
 	itemType, _ := item["type"].(string)
 	_, hasRole := item["role"].(string)
 	switch {
@@ -495,31 +498,64 @@ func responsesMessageItem(item map[string]any) map[string]any {
 	}
 	content := item["content"]
 	if parts, ok := content.([]any); ok {
-		content = joinResponsesTextParts(parts)
+		content = responsesChatContent(parts)
 	}
 	return map[string]any{"role": role, "content": content}
 }
 
-func joinResponsesTextParts(parts []any) string {
+// responsesChatContent flattens text-only parts into one string, which every
+// chat upstream accepts. A message with an image keeps its parts, in chat
+// form, so the image reaches the model and smart routing can see it.
+func responsesChatContent(parts []any) any {
+	var chatParts []any
 	var texts []string
+	hasImage := false
 	for _, part := range parts {
-		switch p := part.(type) {
-		case string:
-			texts = append(texts, p)
-		case map[string]any:
-			if text, ok := p["text"].(string); ok {
-				texts = append(texts, text)
-			}
+		chatPart := responsesChatContentPart(part)
+		if chatPart == nil {
+			continue
+		}
+		chatParts = append(chatParts, chatPart)
+		if text, ok := chatPart["text"].(string); ok {
+			texts = append(texts, text)
+		} else {
+			hasImage = true
 		}
 	}
+	if hasImage {
+		return chatParts
+	}
 	return strings.Join(texts, "\n")
+}
+
+// responsesChatContentPart returns a chat text or image_url part, or nil for
+// parts with neither text nor an image URL.
+func responsesChatContentPart(part any) map[string]any {
+	switch p := part.(type) {
+	case string:
+		return map[string]any{"type": "text", "text": p}
+	case map[string]any:
+		if text, ok := p["text"].(string); ok {
+			return map[string]any{"type": "text", "text": text}
+		}
+		imageURL, ok := p["image_url"].(string)
+		if p["type"] != "input_image" || !ok || imageURL == "" {
+			return nil
+		}
+		image := map[string]any{"url": imageURL}
+		if detail, ok := p["detail"].(string); ok && detail != "" {
+			image["detail"] = detail
+		}
+		return map[string]any{"type": "image_url", "image_url": image}
+	}
+	return nil
 }
 
 // appendResponsesFunctionCall records a prior tool call as an assistant turn.
 // Chat completions keeps all calls of one turn, and the text said with them,
 // in a single assistant message, so the call joins an assistant message that
 // directly precedes it.
-func appendResponsesFunctionCall(messages []map[string]any, item map[string]any) []map[string]any {
+func appendResponsesFunctionCall(messages []any, item map[string]any) []any {
 	callID, _ := item["call_id"].(string)
 	if callID == "" {
 		callID, _ = item["id"].(string)
@@ -532,10 +568,12 @@ func appendResponsesFunctionCall(messages []map[string]any, item map[string]any)
 			"arguments": responsesArgumentsString(item["arguments"]),
 		},
 	}
-	if last := len(messages) - 1; last >= 0 && messages[last]["role"] == "assistant" {
-		calls, _ := messages[last]["tool_calls"].([]any)
-		messages[last]["tool_calls"] = append(calls, toolCall)
-		return messages
+	if len(messages) > 0 {
+		if last, _ := messages[len(messages)-1].(map[string]any); last["role"] == "assistant" {
+			calls, _ := last["tool_calls"].([]any)
+			last["tool_calls"] = append(calls, toolCall)
+			return messages
+		}
 	}
 	return append(messages, map[string]any{"role": "assistant", "content": nil, "tool_calls": []any{toolCall}})
 }
@@ -597,10 +635,11 @@ func applyResponsesTools(req, out map[string]any) {
 }
 
 // responsesChatTools keeps function tools only; hosted tools (web search,
-// file search, ...) have no local equivalent.
-func responsesChatTools(raw any) []map[string]any {
+// file search, ...) have no local equivalent. Like the messages, the list is
+// a []any so the shared request helpers recognise it.
+func responsesChatTools(raw any) []any {
 	tools, _ := raw.([]any)
-	var chatTools []map[string]any
+	var chatTools []any
 	for _, tool := range tools {
 		tm, ok := tool.(map[string]any)
 		if !ok || tm["type"] != "function" {

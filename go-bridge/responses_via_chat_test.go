@@ -25,6 +25,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -337,12 +338,13 @@ func assertRVCEvents(t *testing.T, body string, want []rvcEvent) {
 // rvcUsage is what the bridge token counter recorded for the request.
 type rvcUsage struct {
 	requests, prompt, completion, total int64
+	trimmed                             int64 // requests whose context was trimmed
 }
 
 func assertRVCUsage(t *testing.T, bridge *Bridge, want rvcUsage) {
 	t.Helper()
 	stats := bridge.tokens.Snapshot()
-	got := rvcUsage{stats["requests_total"], stats["prompt_tokens"], stats["completion_tokens"], stats["total_tokens"]}
+	got := rvcUsage{stats["requests_total"], stats["prompt_tokens"], stats["completion_tokens"], stats["total_tokens"], stats["trimmed_requests"]}
 	if got != want {
 		t.Errorf("recorded usage = %+v, want %+v", got, want)
 	}
@@ -452,8 +454,9 @@ func rvcInputCases() []rvcCase {
 		},
 		{
 			// Bare strings become user turns, "developer" maps to "system", a
-			// missing role defaults to "user", text parts are joined with "\n",
-			// parts without text are dropped, non-object items are skipped.
+			// missing role defaults to "user", text-only parts are joined with "\n",
+			// a message with an image keeps its parts in chat form, non-object
+			// items are skipped.
 			name: "array input with message items and content parts",
 			body: `{"model":"test-model","input":[
 				"bare string item",
@@ -463,7 +466,7 @@ func rvcInputCases() []rvcCase {
 					{"type":"input_image","image_url":"data:image/png;base64,AAAA"},
 					"bare part",
 					{"type":"input_text","text":"part two"}]},
-				{"role":"assistant","content":[{"type":"output_text","text":"earlier answer"}]},
+				{"role":"assistant","content":[{"type":"output_text","text":"earlier"},"answer"]},
 				{"content":"no role"},
 				{"role":"user","content":[]},
 				42]}`,
@@ -471,8 +474,12 @@ func rvcInputCases() []rvcCase {
 			upstream: rvcWantUpstream{bodies: []string{`{"model":"test-model","stream":false,"messages":[
 				{"role":"user","content":"bare string item"},
 				{"role":"system","content":"Be brief."},
-				{"role":"user","content":"part one\nbare part\npart two"},
-				{"role":"assistant","content":"earlier answer"},
+				{"role":"user","content":[
+					{"type":"text","text":"part one"},
+					{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}},
+					{"type":"text","text":"bare part"},
+					{"type":"text","text":"part two"}]},
+				{"role":"assistant","content":"earlier\nanswer"},
 				{"role":"user","content":"no role"},
 				{"role":"user","content":""}]}`}},
 			want: rvcWant{status: http.StatusOK, header: rvcJSONHeader, json: fmt.Sprintf(rvcResponseOKFmt, "test-model")},
@@ -743,15 +750,38 @@ func rvcModelCases() []rvcCase {
 			usage:    rvcUsageHi,
 		},
 		{
-			// Current behaviour: a short tiiny-auto prompt resolves to the default
-			// model, not the helper model, on this path.
-			name:     "tiiny-auto resolves to the default model",
+			name:     "tiiny-auto sends a short prompt to the helper model",
 			cfg:      Config{DefaultModel: "big-model", HelperModel: "fast-helper"},
 			body:     `{"model":"tiiny-auto","input":"Hello"}`,
 			replies:  []rvcReply{{body: rvcReplyHi}},
-			upstream: rvcChatFor("big-model"),
+			upstream: rvcChatFor("fast-helper"),
 			want: rvcWant{status: http.StatusOK, json: rvcResponseHi,
-				header: map[string]string{"X-Tiiny-Served-By": "local:big-model", "X-Tiiny-Quality-Guard": ""}},
+				header: map[string]string{"X-Tiiny-Served-By": "local:fast-helper", "X-Tiiny-Quality-Guard": ""}},
+			usage: rvcUsageHi,
+		},
+		{
+			name:    "tiiny-auto keeps the default model when tools are present",
+			cfg:     Config{DefaultModel: "big-model", HelperModel: "fast-helper"},
+			body:    `{"model":"tiiny-auto","input":"Hello","tools":[{"type":"function","function":{"name":"get_weather"}}]}`,
+			replies: []rvcReply{{body: rvcReplyHi}},
+			upstream: rvcWantUpstream{bodies: []string{`{"model":"big-model","messages":[{"role":"user","content":"Hello"}],"stream":false,
+				"tools":[{"type":"function","function":{"name":"get_weather"}}]}`}},
+			want:  rvcWantHi("local:big-model"),
+			usage: rvcUsageHi,
+		},
+		{
+			// An image part keeps the message content as chat parts, so smart
+			// routing sees it and picks the vision model.
+			name: "tiiny-auto sends an image prompt to the vision model",
+			cfg:  Config{DefaultModel: "big-model", HelperModel: "fast-helper", VisionModel: "vision-model"},
+			body: `{"model":"tiiny-auto","input":[{"role":"user","content":[
+				{"type":"input_text","text":"What is this?"},
+				{"type":"input_image","image_url":"data:image/png;base64,AAAA","detail":"low"}]}]}`,
+			replies: []rvcReply{{body: rvcReplyHi}},
+			upstream: rvcWantUpstream{bodies: []string{`{"model":"vision-model","stream":false,"messages":[{"role":"user","content":[
+				{"type":"text","text":"What is this?"},
+				{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA","detail":"low"}}]}]}`}},
+			want:  rvcWantHi("local:vision-model"),
 			usage: rvcUsageHi,
 		},
 	}
@@ -823,16 +853,17 @@ func rvcClientCases() []rvcCase {
 			usage:    rvcUsageHi,
 		},
 		{
-			// Current behaviour: the output cap applies, but the context trim
-			// does not (all turns are forwarded despite MaxContextChars).
-			name:    "output token guardrail caps max_tokens",
+			// The output cap applies and MaxContextChars drops the oldest
+			// non-system turns, keeping the system prompt and the last turn.
+			name:    "guardrails cap max_tokens and trim old turns",
 			cfg:     Config{MaxOutputTokens: 100, MaxContextChars: 10},
 			body:    `{"model":"test-model","max_output_tokens":500,"input":[` + longTurns + `]}`,
 			replies: []rvcReply{{body: rvcReplyHi}},
-			upstream: rvcWantUpstream{bodies: []string{
-				`{"model":"test-model","stream":false,"max_tokens":100,"messages":[` + longTurns + `]}`}},
+			upstream: rvcWantUpstream{bodies: []string{`{"model":"test-model","stream":false,"max_tokens":100,"messages":[
+				{"role":"system","content":"You are terse."},
+				{"role":"user","content":"second question with some length"}]}`}},
 			want:  rvcWantHi("local:test-model"),
-			usage: rvcUsageHi,
+			usage: rvcUsage{requests: 1, prompt: 3, completion: 2, total: 5, trimmed: 1},
 		},
 		{
 			name:    "output token guardrail adds max_tokens",
@@ -850,6 +881,39 @@ func rvcClientCases() []rvcCase {
 func TestResponsesViaChatModelAndClientHandling(t *testing.T) {
 	runRVCCases(t, rvcModelCases())
 	runRVCCases(t, rvcClientCases())
+}
+
+// With X-Tiiny-RAG: vault the bridge asks the device knowledge base about the
+// last user message and prepends the answer as a system message. The upstream
+// double stands in for the device, so no real device is needed.
+func TestResponsesViaChatVaultRAGUsesLastUserMessage(t *testing.T) {
+	up := newRVCUpstream(t, rvcReply{body: rvcReplyHi})
+	var vaultQuery atomic.Value
+	up.side = func(w http.ResponseWriter, r *http.Request) bool {
+		if !strings.Contains(r.URL.Path, "/kb/query") {
+			return false
+		}
+		vaultQuery.Store(r.URL.Path + "?" + r.URL.RawQuery)
+		_, _ = io.WriteString(w, `{"answer":"The vault says 42."}`)
+		return true
+	}
+	bridge := newRVCBridge(t, up, Config{TiinyAPIKey: rvcDeviceToken})
+	body := `{"model":"test-model","input":[
+		{"role":"user","content":"first question"},
+		{"role":"assistant","content":"first answer"},
+		{"role":"user","content":"what is in the vault"}]}`
+
+	rec := rvcServe(bridge, rvcRequest(body, map[string]string{"X-Tiiny-RAG": "vault"}))
+
+	if got, _ := vaultQuery.Load().(string); !strings.Contains(got, "question="+url.QueryEscape("what is in the vault")) {
+		t.Errorf("vault query = %q, want the last user message", got)
+	}
+	up.assertRequests(t, rvcWantUpstream{auth: "Bearer " + rvcDeviceToken, bodies: []string{`{"model":"test-model","stream":false,"messages":[
+		{"role":"system","content":"Vault KB Context:\nThe vault says 42."},
+		{"role":"user","content":"first question"},
+		{"role":"assistant","content":"first answer"},
+		{"role":"user","content":"what is in the vault"}]}`}})
+	assertRVCResponse(t, rec, up, rvcWantHi("local:test-model"))
 }
 
 // --- error mapping ----------------------------------------------------------
