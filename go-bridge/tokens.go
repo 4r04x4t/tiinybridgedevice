@@ -73,14 +73,6 @@ func cloudPricePerMillionUSD() float64 {
 	return 15.0
 }
 
-func (s *TokenStats) FormatSavingsDigest() string {
-	s.mu.Lock()
-	local := s.TotalTokens + s.EstimatedCloudTokensSaved
-	s.mu.Unlock()
-	avoided := float64(local) / 1_000_000.0 * cloudPricePerMillionUSD()
-	return fmt.Sprintf("Local models answered %d tokens (est. $%.2f cloud cost avoided)", local, avoided)
-}
-
 func (s *TokenStats) RecordSavedTokens(n int) {
 	if s == nil || n <= 0 {
 		return
