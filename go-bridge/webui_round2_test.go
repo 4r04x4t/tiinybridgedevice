@@ -608,3 +608,29 @@ func TestWebUIPhoneAndKioskLayout(t *testing.T) {
 		t.Error("saving the token leaves the settings bar open")
 	}
 }
+
+// A route without a time limit comes from the bridge with Go's zero time
+// ("0001-01-01T00:00:00Z"), not without the field. The routing panel must
+// show it as "no expiry", not as an expiry in the year 1.
+func TestWebUIRouteWithoutExpiryIsNotShownAsExpiring(t *testing.T) {
+	page := servedWebUI(t)
+	text := webuiFunction(t, page, "routeExpiryText")
+	for _, marker := range []string{
+		"const until = new Date(route.expires_at || 0);",
+		"if (!(until.getFullYear() > 2000)) return t('webui.route.no_expiry', null, 'No expiry');",
+		"t('webui.route.expires', { time }, 'Expires {time}')",
+	} {
+		if !strings.Contains(text, marker) {
+			t.Errorf("routeExpiryText lacks %q", marker)
+		}
+	}
+	row := webuiFunction(t, page, "createRouteRow")
+	if !strings.Contains(row, "expiry.textContent = routeExpiryText(route);") || strings.Contains(row, "route.expires_at ?") {
+		t.Errorf("createRouteRow still treats every expires_at value as a time limit:\n%s", row)
+	}
+	// The zero time the bridge really sends for such a route.
+	raw, _ := json.Marshal(ClientRoute{Client: "codex", Mode: "local"})
+	if !strings.Contains(string(raw), `"expires_at":"0001-01-01T00:00:00Z"`) {
+		t.Skipf("the bridge no longer sends the zero time for a route without expiry: %s", raw)
+	}
+}

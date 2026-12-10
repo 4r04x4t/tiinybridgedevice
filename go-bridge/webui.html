@@ -1505,6 +1505,14 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     function routeModeOf(route) {
       return ROUTE_MODES.includes(route.mode) ? route.mode : 'local';
     }
+    // A route without a time limit arrives with Go's zero time (the year 1), not without
+    // the field.
+    function routeExpiryText(route) {
+      const until = new Date(route.expires_at || 0);
+      if (!(until.getFullYear() > 2000)) return t('webui.route.no_expiry', null, 'No expiry');
+      const time = until.toLocaleString(i18nState.lang);
+      return t('webui.route.expires', { time }, 'Expires {time}');
+    }
     function createRouteRow(route) {
       const row = document.createElement('div');
       const mode = routeModeOf(route);
@@ -1521,8 +1529,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       badge.innerHTML = esc(mode);
       const expiry = document.createElement('div');
       expiry.className = 'route-expiry';
-      const expiryText = route.expires_at ? 'Expires ' + new Date(route.expires_at).toLocaleString() : 'No expiry';
-      expiry.innerHTML = esc(expiryText);
+      expiry.textContent = routeExpiryText(route);
       identity.append(client, badge, expiry);
 
       const toolbar = document.createElement('div');
