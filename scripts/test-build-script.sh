@@ -257,6 +257,16 @@ test_image_size_check() {
     expect_grep "dry-run prints the partition size" "[dry-run] FIRMWARE_PARTITION_SIZE=8192000" "$TMP/dry/out"
 }
 
+test_work_dir_is_shown() {
+    expect_grep "dry-run prints WORK_DIR" "[dry-run] WORK_DIR=$TMP/dry/work" "$TMP/dry/out"
+    expect_grep "a build prints WORK_DIR" "==> Work directory: $TMP/full/work" "$TMP/full/out"
+    run_build help --help
+    expect_status "--help exits 0" help 0
+    expect_grep "--help documents WORK_DIR" "WORK_DIR" "$TMP/help/out"
+    expect_grep "--help names the default work directory" "go-bridge/openwrt-build" "$TMP/help/out"
+    if [ -s "$TMP/help/stub.log" ]; then fail "--help ran a tool"; else pass "--help runs no tool"; fi
+}
+
 make_stubs
 test_dry_run_shows_first_boot_script
 run_build full
@@ -268,6 +278,7 @@ test_hostname_is_checked
 test_go_build_uses_pinned_container_by_default
 test_go_build_host_needs_opt_in
 test_image_size_check
+test_work_dir_is_shown
 
 if [ "$FAILS" -ne 0 ]; then
     echo "test-build-script: $FAILS check(s) failed" >&2

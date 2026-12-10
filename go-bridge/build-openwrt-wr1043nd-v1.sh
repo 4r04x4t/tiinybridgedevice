@@ -1,6 +1,27 @@
 #!/usr/bin/env bash
 # Build a stripped OpenWrt 22.03.5 (ath79/generic) sysupgrade image for TP-Link TL-WR1043ND v1
 # with tiiny-bridge pre-embedded in SquashFS.
+#
+# Usage:
+#   ./build-openwrt-wr1043nd-v1.sh                     build the image
+#   ./build-openwrt-wr1043nd-v1.sh --dry-run           print the settings and the first-boot script
+#   ./build-openwrt-wr1043nd-v1.sh --check-image FILE  check that an image fits the firmware partition
+#   ./build-openwrt-wr1043nd-v1.sh --help              print this text
+#
+# Environment [default]:
+#   WORK_DIR        where the ImageBuilder (about 150 MB), the image files and the
+#                   image are kept [go-bridge/openwrt-build, inside the repository,
+#                   git-ignored]; the build prints it
+#   GO_BUILD        "container": GO_IMAGE through podman or docker, the toolchain
+#                   the gate and CI use; "host": the go on PATH [container]
+#   GO_IMAGE        [docker.io/library/golang:1.22-alpine]
+#   FIRMWARE_PARTITION_SIZE  firmware partition in bytes [8192000 = 0x7d0000]
+#   OPENWRT_VER, IB_MIRROR, IB_SHA256  ImageBuilder release [22.03.5], mirror, checksum
+#   KEEP_WIFI       0 leaves out the Wi-Fi driver and wpad [1]
+#   WITH_MDNS, WITH_WIREGUARD  include umdns / WireGuard [1, 1]
+#   USE_UPX         1 packs the binary with UPX [0]
+#   UCI_HOSTNAME    hostname set on a first install [tiiny-bridge]
+
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -39,10 +60,16 @@ if [[ ! "${FIRMWARE_PARTITION_SIZE}" =~ ^([1-9][0-9]*|0[xX][0-9a-fA-F]+)$ ]]; th
 fi
 FIRMWARE_PARTITION_SIZE=$((FIRMWARE_PARTITION_SIZE))
 
+# usage prints the comment block at the top of this file.
+usage() {
+  awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}"
+}
+
 DRY_RUN=0
 CHECK_IMAGE=""
 case "${1:-}" in
   "") ;;
+  -h|--help) usage; exit 0 ;;
   --dry-run) DRY_RUN=1 ;;
   --check-image)
     CHECK_IMAGE="${2:-}"
@@ -169,6 +196,7 @@ if [[ -n "${CHECK_IMAGE}" ]]; then
 fi
 
 if [[ "${DRY_RUN}" == "1" ]]; then
+  echo "[dry-run] WORK_DIR=${WORK_DIR}"
   echo "[dry-run] OPENWRT_VER=${OPENWRT_VER}"
   echo "[dry-run] IB_URL=${IB_URL}"
   echo "[dry-run] USE_UPX=${USE_UPX}"
@@ -185,6 +213,7 @@ if [[ "${DRY_RUN}" == "1" ]]; then
 fi
 
 mkdir -p "${WORK_DIR}/files/usr/bin" "${WORK_DIR}/files/etc/init.d" "${WORK_DIR}/files/etc/uci-defaults"
+echo "==> Work directory: ${WORK_DIR}"
 
 echo "==> Building tiiny-bridge-mips (GOARCH=mips GOMIPS=softfloat)..."
 build_bridge_binary "${WORK_DIR}/files/usr/bin"
