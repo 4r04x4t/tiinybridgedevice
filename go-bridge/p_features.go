@@ -103,25 +103,6 @@ func unifiedModelsCacheKey(b *Bridge) string {
 	return key + "|" + b.owuiKnownUp.UTC().Format(time.RFC3339Nano)
 }
 
-// --- P8: Fallback routing chain ---
-
-func (b *Bridge) resolveFallbackModel(failedModel string) string {
-	chain := strings.TrimSpace(b.cfg.FallbackChain)
-	if chain == "" {
-		return ""
-	}
-	parts := strings.Split(chain, ">")
-	for i := 0; i < len(parts)-1; i++ {
-		if strings.TrimSpace(parts[i]) == strings.TrimSpace(failedModel) {
-			return strings.TrimSpace(parts[i+1])
-		}
-	}
-	if len(parts) >= 2 && strings.TrimSpace(parts[0]) == "*" {
-		return strings.TrimSpace(parts[1])
-	}
-	return ""
-}
-
 // --- P9: Per-client RPM/TPD quotas ---
 
 type clientQuotaBucket struct {

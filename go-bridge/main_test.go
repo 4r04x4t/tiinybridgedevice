@@ -1982,9 +1982,6 @@ func TestUnifiedModelsQuotaRerankConfigAndHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newBridge failed: %v", err)
 	}
-	if fb := b.resolveFallbackModel("npu-m1"); fb != "hf.co/o/m:Q4_K_M" {
-		t.Fatalf("unexpected fallback model %q", fb)
-	}
 
 	// Unified /v1/models + security headers (P7, N6) + RPM quota (P9)
 	req1 := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
