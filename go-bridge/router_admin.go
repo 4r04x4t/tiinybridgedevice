@@ -1526,22 +1526,21 @@ func (b *Bridge) handleRouterHFSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	hfURL := "https://huggingface.co/api/models?search=" + url.QueryEscape(q) + "&limit=15&sort=downloads&direction=-1"
+	hfURL := hfBaseURL + "/api/models?search=" + url.QueryEscape(q) + "&limit=15&sort=downloads&direction=-1"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, hfURL, nil)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"message": err.Error(), "type": "server_error", "code": "hf_request_error"}})
 		return
 	}
-	client := newFixedHostHTTPClient(15*time.Second, "huggingface.co")
-	resp, err := client.Do(req)
+	resp, err := hfHTTPClient(15*time.Second, req.URL.Hostname()).Do(req)
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"message": err.Error(), "type": "server_error", "code": "hf_unreachable"}})
+		writeHFFetchError(w, err, http.StatusBadGateway, "hf_unreachable")
 		return
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
 	if resp.StatusCode >= 400 {
-		writeJSON(w, resp.StatusCode, map[string]any{"error": map[string]any{"message": string(raw), "type": "server_error", "code": "hf_http_error"}})
+		writeHFHTTPError(w, resp.StatusCode, raw)
 		return
 	}
 	var models []map[string]any
@@ -1582,21 +1581,20 @@ func (b *Bridge) handleRouterHFFiles(w http.ResponseWriter, r *http.Request) {
 		parts[i] = url.PathEscape(parts[i])
 	}
 	escapedRepo := strings.Join(parts, "/")
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://huggingface.co/api/models/"+escapedRepo, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, hfBaseURL+"/api/models/"+escapedRepo, nil)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"message": err.Error(), "type": "server_error", "code": "hf_request_error"}})
 		return
 	}
-	client := newFixedHostHTTPClient(15*time.Second, "huggingface.co")
-	resp, err := client.Do(req)
+	resp, err := hfHTTPClient(15*time.Second, req.URL.Hostname()).Do(req)
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"message": err.Error(), "type": "server_error", "code": "hf_unreachable"}})
+		writeHFFetchError(w, err, http.StatusBadGateway, "hf_unreachable")
 		return
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
 	if resp.StatusCode >= 400 {
-		writeJSON(w, resp.StatusCode, map[string]any{"error": map[string]any{"message": string(raw), "type": "server_error", "code": "hf_http_error"}})
+		writeHFHTTPError(w, resp.StatusCode, raw)
 		return
 	}
 	var parsed struct {

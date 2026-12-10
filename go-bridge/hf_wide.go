@@ -338,6 +338,10 @@ func (b *Bridge) handleRouterHFResolve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	res, status, err := b.resolveHFRepo(r.Context(), repo, hfToken)
+	if isRouterOfflineError(err) {
+		writeHFFetchError(w, err, status, "hf_resolve_failed")
+		return
+	}
 	if err != nil {
 		writeJSON(w, status, map[string]any{"error": map[string]any{"message": err.Error(), "type": "invalid_request_error", "code": "hf_resolve_failed"}})
 		return

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -90,4 +91,30 @@ func (b *Bridge) runHFPullPreflight(ctx context.Context, model string) (string, 
 		return preflightSkippedRouterOffline, nil
 	}
 	return "", problem
+}
+
+const routerOfflineHFMessage = "The router has no internet connection, so HuggingFace search and repository lookups do not work. " +
+	"Pulling a model by its exact name (hf.co/<owner>/<repo>[:quant]) still works, because the Tiiny downloads it over its own connection. " +
+	"To use search, give the router internet: plug a WAN cable into it, or set a LAN gateway and DNS server in its network settings."
+
+// writeHFFetchError answers a failed request to HuggingFace. When the router
+// itself is offline the client gets a clear explanation; the raw resolver or
+// dial error goes to the log only.
+func writeHFFetchError(w http.ResponseWriter, err error, status int, code string) {
+	if isRouterOfflineError(err) {
+		logEvent("warn", "hf_router_offline", "router cannot reach HuggingFace", map[string]any{"error": err.Error()})
+		writeOpenAIError(w, http.StatusServiceUnavailable, "server_error", hfCodeRouterOffline, routerOfflineHFMessage)
+		return
+	}
+	writeOpenAIError(w, status, "server_error", code, err.Error())
+}
+
+// writeHFHTTPError passes an error answer of HuggingFace on, with a message
+// even when HuggingFace sent an empty body.
+func writeHFHTTPError(w http.ResponseWriter, status int, raw []byte) {
+	message := strings.TrimSpace(string(raw))
+	if message == "" {
+		message = fmt.Sprintf("HuggingFace API HTTP %d", status)
+	}
+	writeOpenAIError(w, status, "server_error", "hf_http_error", message)
 }
