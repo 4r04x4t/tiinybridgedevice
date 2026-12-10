@@ -443,7 +443,31 @@ func TestQRSvgDrawsEveryDarkModuleOnce(t *testing.T) {
 	if got := strings.Count(svg, "h1v1h-1z"); got != dark || !strings.HasPrefix(svg, "<svg") {
 		t.Fatalf("SVG draws %d modules, matrix has %d dark ones", got, dark)
 	}
+	assertQRQuietZone(t, svg, modules)
 	if encodeQRSvg("") != "" || encodeQRSvg(strings.Repeat("x", 272)) != "" || qrModules(strings.Repeat("x", 272)) != nil {
 		t.Fatal("data outside the supported capacity must give no QR code")
+	}
+}
+
+// assertQRQuietZone checks that the SVG puts the 4-module quiet zone of
+// ISO/IEC 18004 around the matrix: the view box is 8 modules wider than the
+// matrix and every drawn module is the dark matrix module 4 rows and 4
+// columns up and to the left.
+func assertQRQuietZone(t *testing.T, svg string, modules [][]bool) {
+	t.Helper()
+	const quiet = 4
+	size := len(modules)
+	if want := fmt.Sprintf(`viewBox="0 0 %d %d"`, size+2*quiet, size+2*quiet); !strings.Contains(svg, want) {
+		t.Fatalf("SVG lacks %s for a %d-module matrix with a %d-module quiet zone: %.120s", want, size, quiet, svg)
+	}
+	for _, cell := range strings.Split(svg, "M")[1:] {
+		var x, y int
+		if _, err := fmt.Sscanf(cell, "%d,%d", &x, &y); err != nil {
+			continue
+		}
+		c, r := x-quiet, y-quiet
+		if r < 0 || c < 0 || r >= size || c >= size || !modules[r][c] {
+			t.Fatalf("module drawn at (%d,%d) is not a dark matrix module behind a %d-module quiet zone", x, y, quiet)
+		}
 	}
 }

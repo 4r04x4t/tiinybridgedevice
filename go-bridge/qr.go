@@ -31,7 +31,9 @@ func encodeQRSvg(data string) string {
 	}
 	size := len(mat)
 	var sb strings.Builder
-	quiet := 2
+	// ISO/IEC 18004 asks for a 4-module light margin; several phone scanners
+	// fail to find the code with less.
+	quiet := 4
 	svgSize := size + quiet*2
 	fmt.Fprintf(&sb, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" width="180" height="180" style="background:#fff;border-radius:6px"><path fill="#000" d="`, svgSize, svgSize)
 	for r := 0; r < size; r++ {
