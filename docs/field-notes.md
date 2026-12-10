@@ -49,10 +49,12 @@ The router's WAN port has no cable; only the Tiiny has internet (its own Wi-Fi).
 
 Task: a Go `Fib` function and a table-driven test in two files.
 
-| | `hf.co/bartowski/Mistral-7B-Instruct-v0.3-GGUF:Q4_K_M` (CPU) | `Qwen/Qwen3-Coder-30B-A3B-Instruct-Turbo` (NPU) |
-|---|---|---|
-| Time, cold start included | 612 s | 48 s |
-| Result | off-by-one bug; its own test fails | correct; all 11 test cases pass |
+| | `hf.co/bartowski/Mistral-7B-Instruct-v0.3-GGUF:Q4_K_M` (CPU) | `hf.co/Qwen/Qwen3-30B-A3B-GGUF:Q4_K_M` (CPU, `num_ctx` 4096) | `Qwen/Qwen3-Coder-30B-A3B-Instruct-Turbo` (NPU) |
+|---|---|---|---|
+| Time | 612 s, cold start included | 666 s for 309 tokens (about 0.5 token/s), already loaded | 48 s, cold start included |
+| Result | off-by-one bug; its own test fails | correct; its test passes | correct; all 11 test cases pass |
+
+The 30B MoE model needs 26.3 GiB with its default context and did not fit even after the bridge freed the other Ollama models (25.1 GiB free); with `"options":{"num_ctx":4096}` on `/ollama/api/chat` it loaded in 26 s.
 
 **Lesson.** Use the Tiiny's NPU models for everyday work and coding; use `hf.co` models when a specific model exists only on HuggingFace and slowness is acceptable.
 
