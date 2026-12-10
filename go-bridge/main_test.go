@@ -676,7 +676,7 @@ func TestAuthTokenCaptureAndLogin(t *testing.T) {
 		case "/api/v1/account/auth":
 			_, _ = w.Write([]byte(`{"data":{"auth_token":"tok_live_123"}}`))
 		case "/api/v1/connect":
-			_, _ = w.Write([]byte(`{"user_info":{"user_name":"aroaxa"}}`))
+			_, _ = w.Write([]byte(`{"user_info":{"user_name":"example-user"}}`))
 		case "/v1/models":
 			seenAuthHeader = r.Header.Get("Authorization")
 			_, _ = w.Write([]byte(`[{"id":"Qwen/Qwen3-Coder-Next"}]`))
@@ -1083,7 +1083,7 @@ func TestRouterClientConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newBridge failed: %v", err)
 	}
-	req := lanTestRequest(http.MethodPost, "/router/client-config", strings.NewReader(`{"client":"codex","model":"Qwen/Qwen3-Coder-Next","approval_policy":"never","sandbox_mode":"danger-full-access","trusted_projects":"/home/ot4/Documents/DECOMPILE_OLAHACTION"}`))
+	req := lanTestRequest(http.MethodPost, "/router/client-config", strings.NewReader(`{"client":"codex","model":"Qwen/Qwen3-Coder-Next","approval_policy":"never","sandbox_mode":"danger-full-access","trusted_projects":"/home/user/projects/example"}`))
 	req.Host = "192.168.1.1:11435"
 	rec := httptest.NewRecorder()
 	b.ServeHTTP(rec, req)
@@ -1098,7 +1098,7 @@ func TestRouterClientConfig(t *testing.T) {
 	if !strings.Contains(cfg, `model = "Qwen/Qwen3-Coder-Next"`) ||
 		!strings.Contains(cfg, "model_context_window = 131072") ||
 		!strings.Contains(cfg, `approval_policy = "never"`) ||
-		!strings.Contains(cfg, `[projects."/home/ot4/Documents/DECOMPILE_OLAHACTION"]`) ||
+		!strings.Contains(cfg, `[projects."/home/user/projects/example"]`) ||
 		!strings.Contains(cfg, `base_url = "http://192.168.1.1:11435/v1"`) {
 		t.Fatalf("unexpected codex config:\n%s", cfg)
 	}
