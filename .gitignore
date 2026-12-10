@@ -1,6 +1,4 @@
 .directory
-__pycache__/
-*.pyc
 *.env
 secrets.env
 *.key
