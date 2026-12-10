@@ -383,6 +383,22 @@ func (b *Bridge) renewOpenWebUISession(ctx context.Context, resp *http.Response)
 	return err == nil && resp.Request != nil && resp.Request.Header.Get("Authorization") != "Bearer "+token
 }
 
+// applyOpenWebUIAuth signs req with the OpenWebUI session token. Unlike
+// applyTargetAuth it never falls back to the device token: that token must
+// not reach OpenWebUI, so a failed sign-in fails the request instead.
+func (b *Bridge) applyOpenWebUIAuth(req *http.Request) error {
+	base := b.activeDeviceURL()
+	if base == nil {
+		return &upstreamStatusError{status: http.StatusServiceUnavailable, message: "OpenWebUI requires --device-ip or --wifi-ip"}
+	}
+	token, err := b.openWebUIToken(req.Context(), b.openWebUIBase(base))
+	if err != nil {
+		return fmt.Errorf("OpenWebUI sign-in failed: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	return nil
+}
+
 func (b *Bridge) openWebUIRequest(r *http.Request, method, path string, body []byte) (*http.Response, error) {
 	base := b.activeDeviceURL()
 	if base == nil {

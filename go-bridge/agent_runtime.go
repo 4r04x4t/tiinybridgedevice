@@ -559,6 +559,7 @@ type agentLoopState struct {
 	model      string
 	targetURL  string
 	hostHeader string
+	authKind   string // "openwebui" for hf.co/ models, else the device token
 	maxTokens  int
 	tools      []map[string]any
 	msgs       []map[string]any
@@ -595,8 +596,8 @@ func (b *Bridge) runAgent(ctx context.Context, agentName string, in agentRunInpu
 		msgs:      buildAgentMessages(def, in),
 	}
 	run.targetURL, run.hostHeader = b.effectiveTarget(b.openaiURL, "/v1/chat/completions", "")
-	if tURL, tHost, _ := b.resolveInferenceTarget(run.model, "/v1/chat/completions"); tURL != "" {
-		run.targetURL, run.hostHeader = tURL, tHost
+	if tURL, tHost, auth := b.resolveInferenceTarget(run.model, "/v1/chat/completions"); tURL != "" {
+		run.targetURL, run.hostHeader, run.authKind = tURL, tHost, auth
 	}
 	runCtx, cancel := context.WithTimeout(ctx, agentTimeout(def))
 	defer cancel()
@@ -705,7 +706,7 @@ func (run *agentLoopState) request() map[string]any {
 // final answer, a call fails, or the step limit is reached.
 func (b *Bridge) stepAgentLoop(ctx context.Context, run *agentLoopState, trace *AgentRunTrace, onStep func(AgentStep)) {
 	for stepNum := 1; stepNum <= agentMaxSteps(run.def); stepNum++ {
-		msg, err := b.callAgentModel(ctx, run.targetURL, run.hostHeader, run.request())
+		msg, err := b.callAgentModel(ctx, run, run.request())
 		if err != nil {
 			trace.Status = "failed"
 			trace.Error = redactForRecord(err.Error(), maxAgentErrorBytes)
@@ -952,21 +953,19 @@ type agentModelReply struct {
 // is held for this call only: tools that run inference themselves (local_*,
 // tiiny_chat, a nested agent_run) take the slot again, so a caller that kept
 // it across the whole loop blocked them until the run timed out.
-func (b *Bridge) callAgentModel(ctx context.Context, targetURL, hostHeader string, reqMap map[string]any) (agentModelReply, error) {
+func (b *Bridge) callAgentModel(ctx context.Context, run *agentLoopState, reqMap map[string]any) (agentModelReply, error) {
 	release, ok := b.acquireInferenceSlot(ctx)
 	if !ok {
 		return agentModelReply{}, fmt.Errorf("cancelled while waiting for the inference slot")
 	}
 	defer release()
 	payload, _ := json.Marshal(reqMap)
-	upReq, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(payload))
-	if err != nil {
-		return agentModelReply{}, err
+	resp, err := b.sendAgentModelRequest(ctx, run, payload)
+	if err == nil && run.authKind == "openwebui" && b.renewOpenWebUISession(ctx, resp) {
+		// OpenWebUI restarted or the session expired: one fresh sign-in, one resend.
+		_ = resp.Body.Close()
+		resp, err = b.sendAgentModelRequest(ctx, run, payload)
 	}
-	upReq.Header.Set("Content-Type", "application/json")
-	upReq.Host = hostHeader
-	b.applyUpstreamAuth(upReq, upReq)
-	resp, err := b.httpClient.Do(upReq)
 	if err != nil {
 		return agentModelReply{}, err
 	}
@@ -981,6 +980,25 @@ func (b *Bridge) callAgentModel(ctx context.Context, targetURL, hostHeader strin
 	}
 	b.tokens.RecordUsageFromBytes(rawResp)
 	return parseAgentModelReply(rawResp)
+}
+
+// sendAgentModelRequest posts one chat payload of an agent run. hf.co/ models
+// go to OpenWebUI with its own session token; the device token never does.
+func (b *Bridge) sendAgentModelRequest(ctx context.Context, run *agentLoopState, payload []byte) (*http.Response, error) {
+	upReq, err := http.NewRequestWithContext(ctx, http.MethodPost, run.targetURL, bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	upReq.Header.Set("Content-Type", "application/json")
+	upReq.Host = run.hostHeader
+	if run.authKind == "openwebui" {
+		if err := b.applyOpenWebUIAuth(upReq); err != nil {
+			return nil, err
+		}
+	} else {
+		b.applyUpstreamAuth(upReq, upReq)
+	}
+	return b.httpClient.Do(upReq)
 }
 
 func parseAgentModelReply(raw []byte) (agentModelReply, error) {
