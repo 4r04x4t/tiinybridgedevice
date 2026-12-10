@@ -56,11 +56,28 @@ func (b *Bridge) ollamaMaxModelBytes() int64 {
 	return int64(gb) * 1024 * 1024 * 1024
 }
 
+// validHFRepoID accepts exactly "owner/name" in the characters HuggingFace
+// allows. The name is placed in a request URL, so anything else (dot
+// segments, "?", "#", "%", spaces, extra segments) could change its path or
+// query while the caller's HuggingFace token is attached.
+func validHFRepoID(repo string) bool {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok {
+		return false
+	}
+	for _, part := range []string{owner, name} {
+		if part == "" || part == "." || part == ".." || strings.Contains(part, "/") || !isValidModelID(part) {
+			return false
+		}
+	}
+	return true
+}
+
 func (b *Bridge) resolveHFRepo(ctx context.Context, repo, hfToken string) (hfResolveResult, int, error) {
 	repo = strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(repo, "https://huggingface.co/"), "hf.co/"))
 	repo = strings.Split(repo, ":")[0]
 	repo = strings.Trim(repo, "/")
-	if !strings.Contains(repo, "/") {
+	if !validHFRepoID(repo) {
 		return hfResolveResult{}, http.StatusBadRequest, fmt.Errorf("repo must be owner/name")
 	}
 
