@@ -301,3 +301,55 @@ func TestWebUIConfirmDialogHasAFallback(t *testing.T) {
 		t.Errorf("confirmAction must check for showModal and fall back to window.confirm first:\n%s", confirm)
 	}
 }
+
+// Finding 9: every label names a control, every control has an accessible
+// name, images have a text alternative, and "best" is not shown by colour
+// alone.
+func TestWebUIControlsHaveAccessibleNames(t *testing.T) {
+	page := servedWebUI(t)
+	markup := page[strings.Index(page, "<body>"):strings.Index(page, `<script id="i18nLoader">`)]
+	controls := map[string]string{}
+	for _, tag := range regexp.MustCompile(`<(?:input|select|textarea)\b[^>]*>`).FindAllString(markup, -1) {
+		id, _ := webuiAttrValue(tag, "id")
+		if id == "" {
+			t.Errorf("form control without id: %s", tag)
+		}
+		controls[id] = tag
+	}
+	labelled := map[string]bool{}
+	labels := regexp.MustCompile(`<label\b[^>]*>`).FindAllString(markup, -1)
+	if len(labels) < 50 {
+		t.Fatalf("only %d labels found", len(labels))
+	}
+	for _, label := range labels {
+		target, ok := webuiAttrValue(label, "for")
+		if _, known := controls[target]; !ok || !known {
+			t.Errorf("label is not tied to a form control with for=: %s", label)
+		}
+		labelled[target] = true
+	}
+	for id, tag := range controls {
+		_, named := webuiAttrValue(tag, "aria-label")
+		if !named && !labelled[id] {
+			t.Errorf("control %q has neither a label nor an aria-label", id)
+		}
+	}
+	for _, img := range regexp.MustCompile(`<img\b[^>]*>`).FindAllString(markup, -1) {
+		if _, ok := webuiAttrValue(img, "alt"); !ok {
+			t.Errorf("image without alt: %s", img)
+		}
+	}
+	for _, marker := range []string{
+		`<div class="row" role="group" aria-labelledby="wgPeerGroup">`,
+		`<div class="row" role="group" aria-labelledby="vaultBrowseGroup">`,
+		"img.alt = t('webui.label.generated_image', ",
+	} {
+		if !strings.Contains(page, marker) {
+			t.Errorf("WebUI lacks %q", marker)
+		}
+	}
+	cell := webuiFunction(t, page, "addModelTestCell")
+	if !strings.Contains(cell, "t('webui.modeltest.best', ") || !strings.Contains(cell, "td.classList.add('best')") {
+		t.Errorf("the best cell of the leaderboard has no text marker:\n%s", cell)
+	}
+}
