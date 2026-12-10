@@ -10,6 +10,8 @@ Type=simple
 # bridge refuses a non-loopback address without a bridge token.
 # The responses mode defaults to translate; set TIINY_RESPONSES_MODE in that
 # file to change it.
+# External MCP servers (TIINY_EXT_MCP=off|lan|public|all) are off unless that
+# file sets the key.
 ExecStart=/usr/local/bin/tiiny-bridge \
   --openai-upstream http://openai.api.tiiny/v1 \
   --debug

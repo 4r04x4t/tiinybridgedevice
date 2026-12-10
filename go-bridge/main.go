@@ -96,6 +96,7 @@ type Config struct {
 	TiinyOSUpgradeAddr         string
 	MCPStdio                   bool
 	MCPURL                     string
+	ExtMCP                     string // off | lan | public | all (TIINY_EXT_MCP)
 	routeStatePath             string
 	Debug                      bool
 }
@@ -165,6 +166,9 @@ func newBridge(cfg Config) (*Bridge, error) {
 		}
 	}
 	if _, err := parseScheduleUTCOffset(cfg.ScheduleUTCOffset); err != nil {
+		return nil, err
+	}
+	if _, err := parseExtMCPMode(cfg.ExtMCP); err != nil {
 		return nil, err
 	}
 
@@ -1430,6 +1434,7 @@ func main() {
 	flag.IntVar(&cfg.MaxOutputTokens, "max-output-tokens", 0, "Optional cap on max_tokens / max_output_tokens (0 = unlimited)")
 	flag.IntVar(&cfg.MaxContextChars, "max-context-chars", 0, "Optional max prompt/messages char budget before trimming oldest turns (0 = disabled)")
 	registerBodyLimitFlag(flag.CommandLine, &cfg)
+	registerExtMCPFlag(flag.CommandLine, &cfg)
 	flag.StringVar(&cfg.ModelMap, "model-map", os.Getenv("TIINY_MODEL_MAP"), "Comma-separated model rewrites (e.g. deepseek-chat=Qwen/Qwen3-Coder-Next,*=Qwen/Qwen3-Coder-Next)")
 	flag.StringVar(&cfg.DefaultModel, "default-model", os.Getenv("TIINY_DEFAULT_MODEL"), "Fallback model ID when request model is empty")
 	flag.StringVar(&cfg.HelperModel, "helper-model", os.Getenv("TIINY_HELPER_MODEL"), "Optional fast helper model ID when X-Tiiny-Helper: true or model=helper/fast")
@@ -1537,6 +1542,7 @@ func main() {
 		return
 	}
 	b.loadAutomationState()
+	b.startExtMCP()
 
 	botCtx, botCancel := context.WithCancel(context.Background())
 	defer botCancel()
