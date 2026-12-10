@@ -276,7 +276,7 @@ func validatePublicFetchURL(rawURL string, allowPrivate bool) (*url.URL, error) 
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
 		return nil, fmt.Errorf("invalid http/https URL")
 	}
-	if u.Port() == "9891" {
+	if isOpenWebUIBackendPort(u.Port()) {
 		return nil, fmt.Errorf("port 9891 is forbidden by SSRF policy")
 	}
 	if allowPrivate {

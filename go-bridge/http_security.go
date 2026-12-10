@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -60,7 +61,7 @@ func safeDialContextFunc(allowPrivate bool, lookup safeIPLookup, dial safeDialCo
 		if err != nil {
 			return nil, err
 		}
-		if port == "9891" {
+		if isOpenWebUIBackendPort(port) {
 			return nil, fmt.Errorf("port 9891 is forbidden by SSRF policy")
 		}
 		addresses, err := lookupHostAddresses(ctx, host, lookup)
@@ -85,6 +86,13 @@ func safeDialContextFunc(allowPrivate bool, lookup safeIPLookup, dial safeDialCo
 		}
 		return nil, lastErr
 	}
+}
+
+// isOpenWebUIBackendPort compares numerically: the dialer accepts "09891" and
+// "+9891" as port 9891, so a string comparison can be bypassed.
+func isOpenWebUIBackendPort(port string) bool {
+	number, err := strconv.Atoi(strings.TrimSpace(port))
+	return err == nil && strconv.Itoa(number) == openWebUIPort
 }
 
 func lookupHostAddresses(ctx context.Context, host string, lookup safeIPLookup) ([]net.IPAddr, error) {

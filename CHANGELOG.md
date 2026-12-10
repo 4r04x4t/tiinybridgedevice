@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `X-Tiiny-Served-By` always uses `local:<model>` or `cloud:<provider>`.
 
 ### Security
+- The SSRF guard compares the private OpenWebUI backend port numerically, so `:09891` or `:+9891` can no longer slip past it when private URLs are allowed.
 - HuggingFace repository names are validated as `owner/name` before they are placed in a request URL; names with dot segments, `?`, `#`, `%` or extra segments could redirect the request (and the caller's HuggingFace token) to other huggingface.co paths.
 - Client tokens can no longer reach the device's system endpoints (reboot, shutdown) through `/manage/auth/sys/...`, `/manage/wifi/sys/...`, or paths with empty or dot segments: the admin and LAN-only checks now use the path the device receives, and ambiguous control-plane paths are rejected with 400.
 - The HTTP MCP endpoint is now default-deny for non-admin tokens: only the listed read-only tools are open, so client and ephemeral tokens can no longer use the `local_*` file tools (which read the bridge host's own filesystem) or unknown tool names.

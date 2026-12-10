@@ -185,3 +185,34 @@ func TestValidatePublicFetchURLRejectsLocalTargets(t *testing.T) {
 		t.Fatalf("public target rejected: %v", err)
 	}
 }
+
+func TestOpenWebUIPortCheckIsNumeric(t *testing.T) {
+	for _, port := range []string{"9891", "09891", "009891", "+9891", " 9891"} {
+		if !isOpenWebUIBackendPort(port) {
+			t.Errorf("isOpenWebUIBackendPort(%q) = false, want true", port)
+		}
+	}
+	for _, port := range []string{"", "80", "443", "98910", "989", "http"} {
+		if isOpenWebUIBackendPort(port) {
+			t.Errorf("isOpenWebUIBackendPort(%q) = true, want false", port)
+		}
+	}
+
+	dialed := false
+	safeDial := safeDialContextFunc(
+		true,
+		func(context.Context, string) ([]net.IPAddr, error) {
+			return []net.IPAddr{{IP: net.ParseIP("192.168.1.9")}}, nil
+		},
+		func(context.Context, string, string) (net.Conn, error) {
+			dialed = true
+			return nil, context.Canceled
+		},
+	)
+	if _, err := safeDial(context.Background(), "tcp", "192.168.1.9:09891"); err == nil || !strings.Contains(err.Error(), "9891") || dialed {
+		t.Fatalf("zero-padded backend port was dialed=%v err=%v", dialed, err)
+	}
+	if _, err := validatePublicFetchURL("http://192.168.1.9:09891/api", true); err == nil {
+		t.Fatalf("zero-padded backend port passed URL validation")
+	}
+}
