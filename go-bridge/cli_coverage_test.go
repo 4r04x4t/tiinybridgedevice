@@ -107,6 +107,13 @@ func cliCommandCases(configPath, modelPath string) []cliCommandCase {
 			want: []string{`POST /v1/chat/completions {"messages":[{"content":"investigate","role":"user"}],"model":"tiiny-agent:web"}`}},
 		{name: "codex setup", args: []string{"codex-setup", "--mode", "profile", "--config", configPath},
 			want: []string{"GET /router/client-config?client=codex&format=raw&mode=profile"}},
+		{name: "ext mcp list", args: []string{"ext-mcp-list"}, want: []string{"GET /router/ext-mcp"}},
+		{name: "ext mcp add", args: []string{"ext-mcp-add", "pc", "http://192.168.7.20:8765/mcp", "--network", "lan", "--timeout", "60", "--pin-all"},
+			want: []string{`POST /router/ext-mcp {"name":"pc","url":"http://192.168.7.20:8765/mcp","network":"lan","timeout_sec":60,"pin_all":true}`}},
+		{name: "ext mcp refresh", args: []string{"ext-mcp-refresh", "pc"}, want: []string{"POST /router/ext-mcp/pc/refresh"}},
+		{name: "ext mcp pin", args: []string{"ext-mcp-pin", "pc", "cmd_git_status:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:noapprove"},
+			want: []string{`POST /router/ext-mcp/pc/pin {"pins":[{"name":"cmd_git_status","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","no_approval":true}]}`}},
+		{name: "ext mcp remove", args: []string{"ext-mcp-rm", "pc"}, want: []string{"DELETE /router/ext-mcp/pc"}},
 		// Whatever route the upload uses, it must not be the private
 		// OpenWebUI backend path, which the bridge never proxies.
 	}
@@ -165,6 +172,12 @@ func TestRemoteCLIRejectsBadUsageBeforeAnyRequest(t *testing.T) {
 		{"ask", "model-only"},
 		{"client-config"},
 		{"route", "codex", "cloud", "5m", "extra"},
+		{"ext-mcp-add", "pc"},
+		{"ext-mcp-add", "pc", "http://192.168.7.20:8765/mcp"},
+		{"ext-mcp-add", "pc", "http://192.168.7.20:8765/mcp", "--network", "lan", "--token", "fake-argv-token"},
+		{"ext-mcp-pin", "pc"},
+		{"ext-mcp-pin", "pc", "cmd_git_status"},
+		{"ext-mcp-rm"},
 		{"unknown"},
 	} {
 		t.Run(strings.Join(args, "_"), func(t *testing.T) {

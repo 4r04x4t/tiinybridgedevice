@@ -18,6 +18,7 @@ func cliCommandTable(baseURL, token string) map[string]cliCommand {
 		cliModelCommands(),
 		cliRouteCommands(),
 		cliOperationCommands(),
+		cliExtMCPCommands(),
 		cliSetupCommands(baseURL, token),
 	)
 	return table
