@@ -38,7 +38,7 @@ func TestTiinyOSCompatListenerLimitsOpenConnections(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	ln := newConnLimitListener(raw, 1)
+	ln := newConnPool(1).listener(raw)
 	t.Cleanup(func() { _ = ln.Close() })
 
 	for i := 0; i < 2; i++ {

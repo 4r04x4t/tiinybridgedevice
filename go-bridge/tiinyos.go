@@ -404,12 +404,14 @@ func (b *Bridge) startTiinyOSCompat(ctx context.Context) []*http.Server {
 		if l.addr == "" {
 			continue
 		}
+		pool := newConnPool(tiinyOSCompatConnLimit)
 		s := newTiinyOSCompatServer(l.addr, l.handler)
+		s.ConnState = pool.trackState
 		srvs = append(srvs, s)
 		name, addr, server := l.name, l.addr, s
 		b.goSafe("tiinyos-"+name+"-listener", func() {
 			log.Printf("[tiinyos] %s listener starting on %s", name, addr)
-			if err := serveWithConnLimit(server, tiinyOSCompatConnLimit); err != nil && err != http.ErrServerClosed {
+			if err := serveWithConnPool(server, pool); err != nil && err != http.ErrServerClosed {
 				log.Printf("[tiinyos] %s listener failed on %s: %v", name, addr, err)
 			}
 		}, GoSafeOptions{Restart: true})
@@ -420,7 +422,9 @@ func (b *Bridge) startTiinyOSCompat(ctx context.Context) []*http.Server {
 // tiinyOSCompatConnLimit caps the open connections of each compat TCP
 // listener. The listeners take no bridge credential, so without a cap any
 // client that reaches them could hold connections until the router runs
-// out of memory. Further connections wait in the kernel's accept queue.
+// out of memory. When the cap is full, the oldest idle keep-alive
+// connection is closed for a new one; only busy connections make a new
+// client wait.
 const tiinyOSCompatConnLimit = 32
 
 // newTiinyOSCompatServer mirrors the main server's limits. It sets no
@@ -436,39 +440,114 @@ func newTiinyOSCompatServer(addr string, handler http.Handler) *http.Server {
 	}
 }
 
-func serveWithConnLimit(server *http.Server, limit int) error {
+// serveWithConnPool serves server on its address with at most the pool's
+// number of open connections. server.ConnState must be pool.trackState.
+func serveWithConnPool(server *http.Server, pool *connPool) error {
 	ln, err := net.Listen("tcp", server.Addr)
 	if err != nil {
 		return err
 	}
-	return server.Serve(newConnLimitListener(ln, limit))
+	return server.Serve(pool.listener(ln))
 }
 
-// connLimitListener accepts a connection only while fewer than cap(slots)
-// accepted connections are open.
+// connPool holds the connection slots of compat listeners and knows which
+// of their connections are idle, so it can close one to make room.
+type connPool struct {
+	slots   chan struct{}
+	idleNow chan struct{}
+	mu      sync.Mutex
+	idle    map[net.Conn]time.Time
+}
+
+func newConnPool(limit int) *connPool {
+	return &connPool{
+		slots:   make(chan struct{}, limit),
+		idleNow: make(chan struct{}, 1),
+		idle:    make(map[net.Conn]time.Time, limit),
+	}
+}
+
+func (p *connPool) listener(ln net.Listener) net.Listener {
+	return &connLimitListener{Listener: ln, pool: p, done: make(chan struct{})}
+}
+
+// trackState is the http.Server ConnState hook: it records which accepted
+// connections wait idle for their next request.
+func (p *connPool) trackState(c net.Conn, state http.ConnState) {
+	p.mu.Lock()
+	if state == http.StateIdle {
+		p.idle[c] = time.Now()
+	} else {
+		delete(p.idle, c)
+	}
+	p.mu.Unlock()
+	if state == http.StateIdle {
+		select {
+		case p.idleNow <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// acquire takes a slot. When none is free it closes the oldest idle
+// connection, or waits until a connection closes or turns idle.
+func (p *connPool) acquire(done <-chan struct{}) bool {
+	for {
+		select {
+		case p.slots <- struct{}{}:
+			return true
+		default:
+		}
+		if p.closeOldestIdle() {
+			continue
+		}
+		select {
+		case p.slots <- struct{}{}:
+			return true
+		case <-p.idleNow:
+		case <-done:
+			return false
+		}
+	}
+}
+
+func (p *connPool) closeOldestIdle() bool {
+	p.mu.Lock()
+	var oldest net.Conn
+	var since time.Time
+	for c, t := range p.idle {
+		if oldest == nil || t.Before(since) {
+			oldest, since = c, t
+		}
+	}
+	delete(p.idle, oldest)
+	p.mu.Unlock()
+	if oldest == nil {
+		return false
+	}
+	_ = oldest.Close()
+	return true
+}
+
+// connLimitListener hands out an accepted connection only once it holds a
+// slot of its pool.
 type connLimitListener struct {
 	net.Listener
-	slots chan struct{}
-	done  chan struct{}
-	once  sync.Once
-}
-
-func newConnLimitListener(ln net.Listener, limit int) net.Listener {
-	return &connLimitListener{Listener: ln, slots: make(chan struct{}, limit), done: make(chan struct{})}
+	pool *connPool
+	done chan struct{}
+	once sync.Once
 }
 
 func (l *connLimitListener) Accept() (net.Conn, error) {
-	select {
-	case l.slots <- struct{}{}:
-	case <-l.done:
-		return nil, net.ErrClosed
-	}
 	conn, err := l.Listener.Accept()
 	if err != nil {
-		<-l.slots
 		return nil, err
 	}
-	return &limitedConn{Conn: conn, release: func() { <-l.slots }}, nil
+	if !l.pool.acquire(l.done) {
+		_ = conn.Close()
+		return nil, net.ErrClosed
+	}
+	return &limitedConn{Conn: conn, release: func() { <-l.pool.slots }}, nil
 }
 
 func (l *connLimitListener) Close() error {
@@ -476,7 +555,7 @@ func (l *connLimitListener) Close() error {
 	return l.Listener.Close()
 }
 
-// limitedConn frees its listener slot once, on the first Close.
+// limitedConn frees its pool slot once, on the first Close.
 type limitedConn struct {
 	net.Conn
 	release func()

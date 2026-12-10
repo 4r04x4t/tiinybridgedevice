@@ -64,7 +64,7 @@
 | `--tg-model` | `TELEGRAM_MODEL` | unset | Default Telegram model. |
 | `--tg-mode` | `TELEGRAM_MODE` | `polling` | Telegram mode: `polling` or `webhook`. |
 | `--tg-webhook-secret` | `TELEGRAM_WEBHOOK_SECRET` | unset | Telegram webhook verification secret. |
-| `--tiinyos-compat` | `TIINYOS_COMPAT` | `false` | Enable TiinyOS relay listeners. |
+| `--tiinyos-compat` | `TIINYOS_COMPAT` | `false` | Enable TiinyOS relay listeners. Each TCP listener keeps at most 32 open connections; when they are all in use, the oldest idle keep-alive connection is closed for a new client, and only busy connections make it wait. |
 | `--tiinyos-udp-addr` | `TIINYOS_UDP_ADDR` | `0.0.0.0:39217` | TiinyOS discovery UDP address. |
 | `--tiinyos-discovery-addr` | `TIINYOS_DISCOVERY_ADDR` | `127.0.0.1:39218` | TiinyOS `device.json` TCP address. |
 | `--tiinyos-http-addr` | `TIINYOS_HTTP_ADDR` | `127.0.0.1:80` | TiinyOS virtual-host/WebSocket relay address. The relay adds the bridge's device token to a request without a credential only when its `Host` is a TiinyOS name (`api.tiiny`, `*.api.tiiny`, `*.tiiny.local`) or this listener's own IP, it carries no `Origin` and no cross-site `Sec-Fetch-Site`, and the path is canonical (no empty, `.` or `..` segment, no backslash) and not a device system path (`/api/v1/sys/*`). |
