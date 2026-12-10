@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check before upgrading a running bridge.
 
 ### Added
+- **CLI:** `tiiny-bridge cli mcp-sync` finds the bridge where it is plugged in now (`--url`, this PC, tiiny-bridge.local, 192.168.1.1, the last working URL, VPN addresses from `~/.config/tiiny-bridge/mcp-sync.json`) and points Claude Code's user-scope `tiiny` MCP server at it only when something changed; `--install-hook` re-checks at every Claude Code session start, `--print` / `--client` print configs for other clients. Every `--cli` command reads the token from `~/.config/tiiny-bridge/token` (mode 0600) when no other token is given.
+- **Agents and MCP:** Admin-only MCP tools `tiiny_hf_pull` and `tiiny_hf_delete` (side-effecting, audited).
 - **WebUI:** The OpenWebUI account for `hf.co/` models can be set in the WebUI (System → OpenWebUI account) or with `POST /router/openwebui-account`; it is saved in secrets.env, used at once without a restart, and the sign-in is tested right away. The password is never shown or returned.
 - **Agents and MCP:** Agent runs report `tools_unavailable` (tool and reason) when the egress or privilege rule took tools away, in the trace, the chat and Anthropic-format replies, the A2A reply and the job record.
 - **Agents and MCP:** `"client"` on the admin job routes names the client that may poll the job with `job_status` / `job_result`.
