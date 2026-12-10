@@ -1119,13 +1119,11 @@ func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	stream, _ := call.chatReq["stream"].(bool)
-	model, _ := call.chatReq["model"].(string)
-	if !stream {
-		b.writeResponsesJSONReply(w, r, resp, model, start)
+	if stream, _ := call.chatReq["stream"].(bool); !stream {
+		b.writeResponsesJSONReply(w, r, resp, call, start)
 		return
 	}
-	b.streamResponsesReply(w, r, resp, model, start)
+	b.streamResponsesReply(w, r, resp, call, start)
 }
 
 // responsesToChatRequest translates a Responses API request into a

@@ -932,10 +932,12 @@ func TestResponsesViaChatVaultRAGUsesLastUserMessage(t *testing.T) {
 
 // --- error mapping ----------------------------------------------------------
 
-func rvcErrorWant(status int, servedBy, body string) rvcWant {
+// rvcErrorWant is an error reply. No error reply carries the served-by or
+// degraded header: those describe a reply that a model actually served.
+func rvcErrorWant(status int, body string) rvcWant {
 	return rvcWant{
 		status: status,
-		header: map[string]string{"Content-Type": "application/json", "X-Tiiny-Served-By": servedBy},
+		header: map[string]string{"Content-Type": "application/json", "X-Tiiny-Served-By": "", "X-Tiiny-Degraded": ""},
 		raw:    body,
 	}
 }
@@ -947,7 +949,7 @@ func rvcErrorCases() []rvcCase {
 		{
 			name: "invalid JSON request body",
 			body: `{"model":`,
-			want: rvcErrorWant(http.StatusBadRequest, "",
+			want: rvcErrorWant(http.StatusBadRequest,
 				`{"error":{"code":"http_400","message":"Invalid JSON: unexpected end of JSON input","type":"invalid_request_error"}}`),
 		},
 		{
@@ -955,25 +957,25 @@ func rvcErrorCases() []rvcCase {
 			// is sent upstream.
 			name: "missing input",
 			body: `{"model":"test-model","instructions":"You are terse."}`,
-			want: rvcErrorWant(http.StatusBadRequest, "",
+			want: rvcErrorWant(http.StatusBadRequest,
 				`{"error":{"code":"missing_input","message":"input is required","type":"invalid_request_error"}}`+"\n"),
 		},
 		{
 			name: "null input",
 			body: `{"model":"test-model","input":null}`,
-			want: rvcErrorWant(http.StatusBadRequest, "",
+			want: rvcErrorWant(http.StatusBadRequest,
 				`{"error":{"code":"missing_input","message":"input is required","type":"invalid_request_error"}}`+"\n"),
 		},
 		{
 			name: "input of the wrong type",
 			body: `{"model":"test-model","input":42}`,
-			want: rvcErrorWant(http.StatusBadRequest, "",
+			want: rvcErrorWant(http.StatusBadRequest,
 				`{"error":{"code":"invalid_input","message":"input must be a string or an array of input items","type":"invalid_request_error"}}`+"\n"),
 		},
 		{
 			name: "missing model without a default model",
 			body: `{"input":"Hello"}`,
-			want: rvcErrorWant(http.StatusBadRequest, "",
+			want: rvcErrorWant(http.StatusBadRequest,
 				`{"error":{"code":"missing_model","message":"model is required: the request names no model and the bridge has no default model","type":"invalid_request_error"}}`+"\n"),
 		},
 		{
@@ -982,7 +984,7 @@ func rvcErrorCases() []rvcCase {
 			body:     hello,
 			replies:  []rvcReply{{status: http.StatusBadRequest, body: `{ "error": { "message": "tools are not supported", "type": "invalid_request_error", "code": "unsupported" } }`}},
 			upstream: sent,
-			want: rvcErrorWant(http.StatusBadRequest, "local:test-model",
+			want: rvcErrorWant(http.StatusBadRequest,
 				`{ "error": { "message": "tools are not supported", "type": "invalid_request_error", "code": "unsupported" } }`),
 		},
 		{
@@ -991,7 +993,7 @@ func rvcErrorCases() []rvcCase {
 			body:     hello,
 			replies:  []rvcReply{{status: http.StatusUnauthorized, body: `{"error":"expired"}`}},
 			upstream: sent,
-			want: rvcErrorWant(http.StatusUnauthorized, "local:test-model",
+			want: rvcErrorWant(http.StatusUnauthorized,
 				`{"error":{"code":"expired","message":"expired","type":"authentication_error"}}`),
 		},
 		{
@@ -999,7 +1001,7 @@ func rvcErrorCases() []rvcCase {
 			body:     hello,
 			replies:  []rvcReply{{status: http.StatusTooManyRequests, header: map[string]string{"Content-Type": "text/plain"}, body: "slow down\n"}},
 			upstream: sent,
-			want: rvcErrorWant(http.StatusTooManyRequests, "local:test-model",
+			want: rvcErrorWant(http.StatusTooManyRequests,
 				`{"error":{"code":"http_429","message":"slow down","type":"rate_limit_error"}}`),
 		},
 		{
@@ -1007,7 +1009,19 @@ func rvcErrorCases() []rvcCase {
 			body:     hello,
 			replies:  []rvcReply{{status: http.StatusInternalServerError, body: `{"detail":"model crashed"}`}},
 			upstream: sent,
-			want: rvcErrorWant(http.StatusInternalServerError, "local:test-model",
+			want: rvcErrorWant(http.StatusInternalServerError,
+				`{"error":{"code":"http_500","message":"model crashed","type":"server_error"}}`),
+			circuitFailures: 1,
+		},
+		{
+			// The served-by header that smart routing sets early is also kept
+			// off an error reply.
+			name:     "upstream 500 for a tiiny-auto request",
+			cfg:      Config{DefaultModel: "big-model", HelperModel: "fast-helper"},
+			body:     `{"model":"tiiny-auto","input":"Hello"}`,
+			replies:  []rvcReply{{status: http.StatusInternalServerError, body: `{"detail":"model crashed"}`}},
+			upstream: rvcChatFor("fast-helper"),
+			want: rvcErrorWant(http.StatusInternalServerError,
 				`{"error":{"code":"http_500","message":"model crashed","type":"server_error"}}`),
 			circuitFailures: 1,
 		},
@@ -1016,7 +1030,7 @@ func rvcErrorCases() []rvcCase {
 			body:     hello,
 			replies:  []rvcReply{{status: http.StatusServiceUnavailable}},
 			upstream: sent,
-			want: rvcErrorWant(http.StatusServiceUnavailable, "local:test-model",
+			want: rvcErrorWant(http.StatusServiceUnavailable,
 				`{"error":{"code":"http_503","message":"Upstream HTTP 503","type":"server_error"}}`),
 			circuitFailures: 1,
 		},
@@ -1027,7 +1041,7 @@ func rvcErrorCases() []rvcCase {
 			replies: []rvcReply{{status: http.StatusInternalServerError, body: `{"message":"overheated","reason":"npu_fault"}`}},
 			upstream: rvcWantUpstream{bodies: []string{
 				`{"model":"test-model","messages":[{"role":"user","content":"Hello"}],"stream":true}`}},
-			want: rvcErrorWant(http.StatusInternalServerError, "local:test-model",
+			want: rvcErrorWant(http.StatusInternalServerError,
 				`{"error":{"code":"npu_fault","message":"overheated","type":"server_error"}}`),
 			circuitFailures: 1,
 		},
@@ -1036,7 +1050,7 @@ func rvcErrorCases() []rvcCase {
 			body:     hello,
 			replies:  []rvcReply{{header: map[string]string{"Content-Type": "text/html"}, body: `<html>busy</html>`}},
 			upstream: sent,
-			want: rvcErrorWant(http.StatusBadGateway, "local:test-model",
+			want: rvcErrorWant(http.StatusBadGateway,
 				`{"error":{"code":"http_502","message":"invalid character '`+rvcEscapedLT+`' looking for beginning of value","type":"server_error"}}`),
 		},
 	}
@@ -1061,7 +1075,7 @@ func TestResponsesViaChatBodyReadError(t *testing.T) {
 	rec := rvcServe(bridge, req)
 
 	up.assertRequests(t, rvcWantUpstream{})
-	assertRVCResponse(t, rec, up, rvcErrorWant(http.StatusBadRequest, "",
+	assertRVCResponse(t, rec, up, rvcErrorWant(http.StatusBadRequest,
 		`{"error":{"code":"http_400","message":"simulated body read failure","type":"invalid_request_error"}}`))
 }
 
@@ -1072,7 +1086,7 @@ func TestResponsesViaChatUpstreamUnreachable(t *testing.T) {
 
 	rec := rvcServe(bridge, rvcRequest(`{"model":"test-model","input":"Hello"}`, nil))
 
-	assertRVCResponse(t, rec, up, rvcErrorWant(http.StatusBadGateway, "local:test-model",
+	assertRVCResponse(t, rec, up, rvcErrorWant(http.StatusBadGateway,
 		`{"error":{"code":"http_502","message":"Post \"http://UPSTREAM/v1/chat/completions\": dial tcp UPSTREAM: connect: connection refused","type":"server_error"}}`))
 	assertRVCCircuitFailures(t, bridge, up, 1)
 }
@@ -1087,7 +1101,7 @@ func TestResponsesViaChatQueueWaitCancelled(t *testing.T) {
 	rec := rvcServe(bridge, rvcRequest(`{"model":"test-model","input":"Hello"}`, nil).WithContext(ctx))
 
 	up.assertRequests(t, rvcWantUpstream{})
-	assertRVCResponse(t, rec, up, rvcErrorWant(http.StatusServiceUnavailable, "",
+	assertRVCResponse(t, rec, up, rvcErrorWant(http.StatusServiceUnavailable,
 		`{"error":{"code":"request_cancelled","message":"Request cancelled while waiting in NPU queue","type":"server_error"}}`))
 }
 
@@ -1113,7 +1127,7 @@ func TestResponsesViaChatGivesUpAfterThree529(t *testing.T) {
 	rec := rvcServe(bridge, rvcRequest(`{"model":"test-model","input":"Hello"}`, nil))
 
 	up.assertRequests(t, rvcWantUpstream{auth: "Bearer " + rvcDeviceToken, bodies: []string{rvcHelloChat, rvcHelloChat, rvcHelloChat}})
-	assertRVCResponse(t, rec, up, rvcErrorWant(529, "local:test-model",
+	assertRVCResponse(t, rec, up, rvcErrorWant(529,
 		`{"error":{"code":"http_529","message":"overloaded","type":"server_error"}}`))
 	assertRVCCircuitFailures(t, bridge, up, 0)
 }
@@ -1146,7 +1160,7 @@ func TestResponsesViaChatClientGoneDuring529Wait(t *testing.T) {
 	rec := rvcServe(bridge, rvcRequest(`{"model":"test-model","input":"Hello"}`, nil).WithContext(ctx))
 
 	up.assertRequests(t, rvcWantUpstream{auth: "Bearer " + rvcDeviceToken, bodies: []string{rvcHelloChat}})
-	assertRVCResponse(t, rec, up, rvcErrorWant(http.StatusServiceUnavailable, "local:test-model",
+	assertRVCResponse(t, rec, up, rvcErrorWant(http.StatusServiceUnavailable,
 		`{"error":{"code":"request_cancelled","message":"Request cancelled while waiting to retry an overloaded upstream","type":"server_error"}}`))
 	if got := disconnectStatsSnapshot()["client_canceled"] - before; got != 1 {
 		t.Errorf("client_canceled disconnects recorded = %d, want 1", got)
@@ -1225,7 +1239,7 @@ func TestResponsesViaChatSecond401AfterRefreshIsReturned(t *testing.T) {
 		auths:  []string{"Bearer stale-test-token", "Bearer fresh-test-token"},
 		bodies: []string{rvcHelloChat, rvcHelloChat},
 	})
-	assertRVCResponse(t, rec, up, rvcErrorWant(http.StatusUnauthorized, "local:test-model", rvcExpiredClient))
+	assertRVCResponse(t, rec, up, rvcErrorWant(http.StatusUnauthorized, rvcExpiredClient))
 	assertRVCLogins(t, &logins, 1)
 }
 
@@ -1263,7 +1277,7 @@ func TestResponsesViaChatDeviceAuthRefreshFailure(t *testing.T) {
 	rec := rvcServe(bridge, rvcRequest(`{"model":"test-model","input":"Hello"}`, nil))
 
 	up.assertRequests(t, rvcWantUpstream{auth: "Bearer stale-test-token", bodies: []string{rvcHelloChat}})
-	assertRVCResponse(t, rec, up, rvcErrorWant(http.StatusBadGateway, "local:test-model",
+	assertRVCResponse(t, rec, up, rvcErrorWant(http.StatusBadGateway,
 		`{"error":{"code":"http_502","message":"Post \"http://UPSTREAM/v1/api/v1/account/auth\": EOF","type":"server_error"}}`))
 }
 
@@ -1285,13 +1299,11 @@ func TestResponsesViaChatCircuitOpen(t *testing.T) {
 	rec := rvcServe(bridge, rvcRequest(`{"model":"test-model","input":"Hello"}`, nil))
 
 	up.assertRequests(t, rvcWantUpstream{})
-	want := rvcErrorWant(http.StatusServiceUnavailable, "local:test-model", rvcCircuitOpenBody)
-	want.header["X-Tiiny-Degraded"] = ""
-	assertRVCResponse(t, rec, up, want)
+	assertRVCResponse(t, rec, up, rvcErrorWant(http.StatusServiceUnavailable, rvcCircuitOpenBody))
 }
 
-// Current behaviour: the fallback model shares the open upstream, so the
-// request still fails, but the degraded headers are already set.
+// The fallback model shares the open upstream, so the request still fails;
+// the error reply names no serving model and is not marked degraded.
 func TestResponsesViaChatCircuitOpenFallbackOnSameUpstream(t *testing.T) {
 	up := newRVCUpstream(t)
 	bridge := newRVCBridge(t, up, Config{TiinyAPIKey: rvcDeviceToken, FallbackChain: "test-model > backup-model"})
@@ -1300,9 +1312,7 @@ func TestResponsesViaChatCircuitOpenFallbackOnSameUpstream(t *testing.T) {
 	rec := rvcServe(bridge, rvcRequest(`{"model":"test-model","input":"Hello"}`, nil))
 
 	up.assertRequests(t, rvcWantUpstream{})
-	want := rvcErrorWant(http.StatusServiceUnavailable, "local:backup-model", rvcCircuitOpenBody)
-	want.header["X-Tiiny-Degraded"] = "true"
-	assertRVCResponse(t, rec, up, want)
+	assertRVCResponse(t, rec, up, rvcErrorWant(http.StatusServiceUnavailable, rvcCircuitOpenBody))
 }
 
 const rvcHFModel = "hf.co/acme/tiny-GGUF:Q4"
@@ -1338,7 +1348,7 @@ func TestResponsesViaChatNoAuthRefreshOnHFRoute(t *testing.T) {
 		auth:   "Bearer test-owui-token",
 		bodies: rvcChatFor(rvcHFModel).bodies,
 	})
-	assertRVCResponse(t, rec, up, rvcErrorWant(http.StatusUnauthorized, "local:"+rvcHFModel, rvcExpiredClient))
+	assertRVCResponse(t, rec, up, rvcErrorWant(http.StatusUnauthorized, rvcExpiredClient))
 }
 
 func TestResponsesViaChatDegradedFallbackToLocalModel(t *testing.T) {
@@ -1678,7 +1688,7 @@ func rvcBrokenJSONReplyStreamCase() rvcCase {
 		body:     `{"model":"test-model","input":"Hello","stream":true}`,
 		replies:  []rvcReply{{body: `{"choices":`}},
 		upstream: rvcWantUpstream{bodies: []string{rvcStreamChat}},
-		want: rvcErrorWant(http.StatusBadGateway, "local:test-model",
+		want: rvcErrorWant(http.StatusBadGateway,
 			`{"error":{"code":"http_502","message":"unexpected end of JSON input","type":"server_error"}}`),
 	}
 }

@@ -31,6 +31,21 @@ type responsesChatCall struct {
 	degraded       bool
 }
 
+// model is the model the call currently targets; a degraded fallback changes it.
+func (call *responsesChatCall) model() string {
+	model, _ := call.chatReq["model"].(string)
+	return model
+}
+
+// markServed sets the routing headers. It runs only when a reply from the
+// model is about to be written, so error replies never carry them.
+func (call *responsesChatCall) markServed(w http.ResponseWriter) {
+	w.Header().Set("X-Tiiny-Served-By", "local:"+call.model())
+	if call.degraded {
+		w.Header().Set("X-Tiiny-Degraded", "true")
+	}
+}
+
 func readResponsesRequest(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
 	rawReq, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -73,8 +88,9 @@ func (b *Bridge) newResponsesChatCall(w http.ResponseWriter, r *http.Request, re
 			"model is required: the request names no model and the bridge has no default model")
 		return nil, false
 	}
-	// Smart routing may already have set this same value; Set keeps it single.
-	w.Header().Set("X-Tiiny-Served-By", "local:"+model)
+	// Smart routing sets the served-by header while resolving the model; it is
+	// set again by markServed, once a model reply is actually being written.
+	w.Header().Del("X-Tiiny-Served-By")
 	targetURL, hostHeader := b.effectiveTarget(b.openaiURL, "/v1/chat/completions", "")
 	call := &responsesChatCall{
 		chatReq:        chatReq,
@@ -140,15 +156,13 @@ func (b *Bridge) allowResponsesChatTarget(w http.ResponseWriter, r *http.Request
 }
 
 func (b *Bridge) degradeResponsesChatCall(w http.ResponseWriter, r *http.Request, call *responsesChatCall) bool {
-	targetURL, hostHeader, authKind, model, chatBytes, ok :=
+	targetURL, hostHeader, authKind, _, chatBytes, ok :=
 		b.switchToDegradedModel(r.Context(), r, call.chatReq, call.baseTargetURL, call.baseHostHeader)
 	if !ok {
 		return false
 	}
 	call.targetURL, call.hostHeader, call.authKind, call.chatBytes = targetURL, hostHeader, authKind, chatBytes
 	call.degraded = true
-	w.Header().Set("X-Tiiny-Served-By", "local:"+model)
-	w.Header().Set("X-Tiiny-Degraded", "true")
 	return true
 }
 
@@ -210,7 +224,7 @@ func waitResponsesChatRetry(r *http.Request, resp *http.Response) bool {
 	}
 }
 
-func (b *Bridge) writeResponsesJSONReply(w http.ResponseWriter, r *http.Request, resp *http.Response, model string, start time.Time) {
+func (b *Bridge) writeResponsesJSONReply(w http.ResponseWriter, r *http.Request, resp *http.Response, call *responsesChatCall, start time.Time) {
 	rawResp, _ := io.ReadAll(resp.Body)
 	var chatResp map[string]any
 	if err := json.Unmarshal(rawResp, &chatResp); err != nil {
@@ -218,7 +232,8 @@ func (b *Bridge) writeResponsesJSONReply(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	b.tokens.RecordClientUsageFromBytes(detectClientName(r), rawResp)
-	writeJSON(w, http.StatusOK, chatToResponsesResponse(chatResp, model))
+	call.markServed(w)
+	writeJSON(w, http.StatusOK, chatToResponsesResponse(chatResp, call.model()))
 	if b.cfg.Debug {
 		log.Printf("POST /v1/responses(->chat) -> 200 (%s)", time.Since(start).Round(time.Millisecond))
 	}
@@ -227,13 +242,14 @@ func (b *Bridge) writeResponsesJSONReply(w http.ResponseWriter, r *http.Request,
 // streamResponsesReply answers a streaming request. Until the first event is
 // sent the reply can still be an error status; after that a failure can only
 // be reported in-band, as response.failed.
-func (b *Bridge) streamResponsesReply(w http.ResponseWriter, r *http.Request, resp *http.Response, model string, start time.Time) {
+func (b *Bridge) streamResponsesReply(w http.ResponseWriter, r *http.Request, resp *http.Response, call *responsesChatCall, start time.Time) {
 	body := bufio.NewReaderSize(resp.Body, 64*1024)
 	if chatReplyIsJSON(resp, body) {
-		b.streamResponsesJSONReply(w, r, body, model, start)
+		b.streamResponsesJSONReply(w, r, body, call, start)
 		return
 	}
-	stream := newResponsesStream(w, model)
+	call.markServed(w)
+	stream := newResponsesStream(w, call.model())
 	stream.sendOpening()
 	if failure, cause := b.pumpResponsesStream(r, stream, body); cause != nil {
 		logDisconnect(r, start, "sse_stream", cause)
@@ -267,7 +283,7 @@ func chatReplyIsJSON(resp *http.Response, body *bufio.Reader) bool {
 
 // streamResponsesJSONReply replays a complete chat reply as the event
 // sequence a streaming client expects.
-func (b *Bridge) streamResponsesJSONReply(w http.ResponseWriter, r *http.Request, body io.Reader, model string, start time.Time) {
+func (b *Bridge) streamResponsesJSONReply(w http.ResponseWriter, r *http.Request, body io.Reader, call *responsesChatCall, start time.Time) {
 	rawResp, _ := io.ReadAll(body)
 	var chatResp map[string]any
 	if err := json.Unmarshal(rawResp, &chatResp); err != nil {
@@ -275,7 +291,8 @@ func (b *Bridge) streamResponsesJSONReply(w http.ResponseWriter, r *http.Request
 		return
 	}
 	b.tokens.RecordClientUsageFromBytes(detectClientName(r), rawResp)
-	stream := newResponsesStream(w, model)
+	call.markServed(w)
+	stream := newResponsesStream(w, call.model())
 	stream.sendOpening()
 	stream.handleChatMessage(chatResponseMessage(chatResp))
 	stream.usage = responsesStreamUsage(mapFromAny(chatResp["usage"]))
