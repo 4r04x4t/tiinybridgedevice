@@ -19,7 +19,7 @@ type AgentJob struct {
 	Agent       string             `json:"agent"`
 	Task        string             `json:"task"`
 	Model       string             `json:"model,omitempty"`
-	Status      string             `json:"status"` // queued|running|waiting_approval|completed|failed|cancelled
+	Status      string             `json:"status"` // queued|running|waiting_approval|completed|incomplete|failed|cancelled
 	Step        int                `json:"step"`
 	PendingTool string             `json:"pending_tool,omitempty"`
 	PendingArgs string             `json:"pending_args,omitempty"`
@@ -74,7 +74,7 @@ const maxFinishedAgentJobs = 20
 // text fields are cut when they are recorded.
 const maxAgentJobFileBytes = 512 * 1024
 
-var finishedAgentJobStatus = map[string]bool{"completed": true, "failed": true, "cancelled": true}
+var finishedAgentJobStatus = map[string]bool{"completed": true, "incomplete": true, "failed": true, "cancelled": true}
 
 func agentJobFile(id string) string {
 	return filepath.Join(agentJobsDir, filepath.Base(id)+".json")
