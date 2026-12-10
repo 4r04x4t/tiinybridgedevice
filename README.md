@@ -24,6 +24,7 @@ Per-client `local`, `cloud`, and `auto` modes are controlled through `POST /rout
 - **[go-bridge/tiinyos-compatibility.md](go-bridge/tiinyos-compatibility.md)** — Native TiinyOS desktop & `tiinyos-linux` compatibility (`--tiinyos-compat`)
 - **[go-bridge/tiiny-interfaces.md](go-bridge/tiiny-interfaces.md)** — Observed Tiiny USB (CDC-NCM), `/30` DHCP, `device.json`, and virtual-host interfaces
 - **[go-bridge/mcp-setup.md](go-bridge/mcp-setup.md)** — MCP (Model Context Protocol) setup for Antigravity, Cursor & Claude Desktop
+- **[docs/hf-models-openwebui.md](docs/hf-models-openwebui.md)** — HuggingFace (`hf.co/`) models through the Tiiny's OpenWebUI: account setup, pull, use (incl. MCP), errors
 - **[go-bridge/wr1043nd-v1-openwrt-22.03.5.md](go-bridge/wr1043nd-v1-openwrt-22.03.5.md)** — TP-Link TL-WR1043ND v1 (OpenWrt 22.03.5 `ath79/generic`) stripped setup
 - **[go-bridge/build-openwrt-wr1043nd-v1.sh](go-bridge/build-openwrt-wr1043nd-v1.sh)** — Automated OpenWrt 22.03.5 ImageBuilder script for TL-WR1043ND v1
 - **[go-bridge/wireguard-setup.md](go-bridge/wireguard-setup.md)** — Optional WireGuard split-tunnel guide
