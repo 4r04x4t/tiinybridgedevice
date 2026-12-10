@@ -1,3 +1,5 @@
+//go:build !mips && !mipsle
+
 package main
 
 import (
@@ -50,11 +52,6 @@ type localSessionResponse struct {
 	Model     string          `json:"model,omitempty"`
 	ToolCalls []LocalToolCall `json:"tool_calls,omitempty"`
 	Usage     any             `json:"usage,omitempty"`
-}
-
-type localAgentResult struct {
-	Answer string
-	Usage  any
 }
 
 type localModeState struct {

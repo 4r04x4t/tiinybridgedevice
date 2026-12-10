@@ -32,12 +32,17 @@ sh "$ROOT/scripts/test-build-script.sh"
 # The router never runs commands for a client: the PC runner is left out
 # of the MIPS build by build tags, and an unstripped MIPS build must not
 # hold any of its symbols (the runnerServer methods and the runner
-# functions, checked by name). The stripped size is printed for the flash
+# functions, checked by name), and neither may the PC-only --cli client,
+# the local-mode hook or the local PC tools (cli*.go, local_hook.go,
+# local_pc_tools.go). The stripped size is printed for the flash
 # budget; VERIFY_SIZE_BASELINE may name a file holding an earlier size in
 # bytes, and then the delta against it is printed too.
 ROUTER_BUILD_CHECK='CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -o /tmp/tb-syms . || exit 1
 if go tool nm /tmp/tb-syms | grep -E "[[:space:]]main\.(\(\*runnerServer\)\.[A-Za-z]+|(prepareRunner|readRunnerConfig|runRunnerCommand|killProcessGroup|startInProcessGroup|ttyApprove|newRunnerServer|serveRunner|executePCRunnerCommand)\$)"; then
     echo "FAIL: the PC runner is linked into the router (MIPS) build" >&2; exit 1
+fi
+if go tool nm /tmp/tb-syms | grep -E "[[:space:]]main\.(runLocalHookCommand|postLocalSession|executeLocalPCTool|runCLIStats|cliExtMCPCommands|runCLIExtMCPAdd)\$"; then
+    echo "FAIL: the PC-only CLI or local-mode hook is linked into the router (MIPS) build" >&2; exit 1
 fi
 size=$(wc -c < /tmp/tb); echo "mips binary size: $size bytes"
 if [ -n "$TB_SIZE_BASELINE" ]; then echo "mips binary size delta: $((size - TB_SIZE_BASELINE)) bytes against $TB_SIZE_BASELINE"; fi'

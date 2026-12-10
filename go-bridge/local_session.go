@@ -439,3 +439,10 @@ func limitString(value string, max int) string {
 	}
 	return value[:max]
 }
+
+// localAgentResult is the final answer of one local agent loop
+// (runLocalAgentTask) and the usage the bridge reported for it.
+type localAgentResult struct {
+	Answer string
+	Usage  any
+}
