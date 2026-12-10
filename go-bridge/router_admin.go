@@ -961,6 +961,7 @@ func applyRouterSettings(cfg *Config, req routerSettingsRequest) map[string]stri
 	}
 	if req.ResponsesMode != nil && (*req.ResponsesMode == "translate" || *req.ResponsesMode == "passthrough") {
 		cfg.ResponsesMode = *req.ResponsesMode
+		env["TIINY_RESPONSES_MODE"] = cfg.ResponsesMode
 	}
 	return env
 }

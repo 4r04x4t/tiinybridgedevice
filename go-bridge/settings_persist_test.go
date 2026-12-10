@@ -15,6 +15,15 @@ var persistedInitKeys = []string{
 	"TIINY_DEFAULT_MODEL", "TIINY_HELPER_MODEL", "TIINY_WEB_TOOLS", "TIINYOS_COMPAT",
 	"BRIDGE_LAN_PASSTHROUGH", "BRIDGE_OFFLINE", "BRIDGE_TLS_AUTO",
 	"TELEGRAM_ALLOWED_USERS", "TELEGRAM_ADMIN_USERS", "TELEGRAM_MODEL", "TELEGRAM_MODE", "DYNDNS_PROVIDER", "DYNDNS_DOMAIN",
+	"TIINY_RESPONSES_MODE",
+}
+
+// forwardOnlyInitKeys are settings the binary reads from its environment that no
+// handler saves. On the router they can only be set by editing the init
+// script, so it has to define and forward them as well.
+var forwardOnlyInitKeys = []string{
+	"TIINY_INSECURE_NO_AUTH", "TIINY_LANG", "TIINY_MCP_ROOT", "TIINY_CLOUD_DAILY_TOKEN_BUDGET",
+	"TIINY_CLOUD_PRICE_PER_M", "TIINY_FALLBACK_CHAIN", "TIINY_MODEL_MAP", "TIINY_VISION_MODEL", "BRIDGE_LOG_LEVEL",
 }
 
 func TestShippedInitScriptDefinesAndForwardsEverySetting(t *testing.T) {
@@ -25,9 +34,9 @@ func TestShippedInitScriptDefinesAndForwardsEverySetting(t *testing.T) {
 	script := string(raw)
 	// Passed as command-line flags rather than environment variables.
 	viaFlag := map[string]string{"TIINY_MAX_OUTPUT_TOKENS": "--max-output-tokens", "TIINY_MAX_CONTEXT_CHARS": "--max-context-chars"}
-	for _, key := range persistedInitKeys {
+	for _, key := range append(append([]string{}, persistedInitKeys...), forwardOnlyInitKeys...) {
 		if !regexp.MustCompile(`(?m)^` + key + `=`).MatchString(script) {
-			t.Errorf("init script has no %s= line, so a saved value is lost on restart", key)
+			t.Errorf("init script has no %s= line, so the setting cannot be set there or is lost on restart", key)
 		}
 		if flag, ok := viaFlag[key]; ok {
 			if !strings.Contains(script, flag) {
@@ -43,6 +52,12 @@ func TestShippedInitScriptDefinesAndForwardsEverySetting(t *testing.T) {
 		if !strings.Contains(script, `env "`+key+`=$`+key+`"`) {
 			t.Errorf("init script does not forward the secret %s from secrets.env", key)
 		}
+	}
+	if strings.Contains(script, `--responses-mode "translate"`) {
+		t.Error("init script hard-codes --responses-mode, so a saved responses mode is lost on restart")
+	}
+	if strings.Contains(script, "serverless") {
+		t.Error("init script names a \"serverless\" Telegram mode; the binary only knows polling and webhook")
 	}
 }
 

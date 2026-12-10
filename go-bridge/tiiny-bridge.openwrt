@@ -20,13 +20,23 @@ TIINY_PIN_FORCE_RELOAD="true"    # If start fails, unload_all -> start
 TIINY_IDLE_UNLOAD_MINUTES="15"   # Auto-unload idle NPU models after N min (0 = disabled)
 TIINY_DEFAULT_MODEL=""           # Fallback model ID when client leaves model empty
 TIINY_HELPER_MODEL=""            # Optional small model for short prompts (tiiny-auto)
+TIINY_VISION_MODEL=""            # Optional model for tiiny-auto requests with images (empty = default model)
+TIINY_MODEL_MAP=""               # Optional model rewrites, e.g. "deepseek-chat=Qwen/Qwen3-Coder-Next,*=Qwen/Qwen3-Coder-Next"
+TIINY_FALLBACK_CHAIN=""          # Optional fallback model chain, e.g. "model-a>model-b"
+TIINY_RESPONSES_MODE="translate" # /v1/responses handling: "translate" (via chat completions) or "passthrough"
 TIINY_WEB_TOOLS="true"           # Enable built-in web_search/web_fetch tools
 TIINY_MAX_OUTPUT_TOKENS="4096"   # Optional output token cap (0 = unlimited)
 TIINY_MAX_CONTEXT_CHARS="48000"  # Optional context char budget before trimming (0 = disabled)
+TIINY_CLOUD_DAILY_TOKEN_BUDGET="" # Optional daily token limit for cloud routing (empty or 0 = no limit)
+TIINY_CLOUD_PRICE_PER_M=""       # Optional price in USD per million cloud tokens, for the cost estimate in /stats
+TIINY_MCP_ROOT=""                # Directory the local_* MCP file tools may read (empty = file tools disabled; "/" is refused)
+TIINY_LANG=""                    # Default language of the WebUI and Telegram replies, e.g. "en" or "hu" (empty = en)
+BRIDGE_LOG_LEVEL=""              # "debug", "info", "warn" or "error" (empty = info)
+TIINY_INSECURE_NO_AUTH=""        # "true" = allow a non-loopback LISTEN_ADDR without BRIDGE_AUTH_TOKEN (isolated test network only)
 TELEGRAM_ALLOWED_USERS=""        # Comma-separated Telegram user IDs allowed to use the bot
 TELEGRAM_ADMIN_USERS=""          # Optional: the allowed users who may run admin commands (empty = all allowed users)
 TELEGRAM_MODEL=""                # Optional model for Telegram chats
-TELEGRAM_MODE=""                 # "polling", "webhook" or "serverless"
+TELEGRAM_MODE=""                 # "polling" or "webhook" (empty = polling)
 DYNDNS_PROVIDER=""               # "duckdns" or "dynv6" (token lives in secrets.env)
 DYNDNS_DOMAIN=""                 # DynDNS host name
 BRIDGE_TLS_AUTO=""               # "true" = self-signed HTTPS on the listen address
@@ -52,7 +62,6 @@ start_service() {
     procd_set_param command "$PROG" \
         --listen "$LISTEN_ADDR" \
         --device-ip "$TIINY_DEVICE_IP" \
-        --responses-mode "translate" \
         --pin-interval 20 \
         --max-output-tokens "${TIINY_MAX_OUTPUT_TOKENS:-0}" \
         --max-context-chars "${TIINY_MAX_CONTEXT_CHARS:-0}" \
@@ -68,6 +77,16 @@ start_service() {
     [ -n "$TIINY_IDLE_UNLOAD_MINUTES" ] && procd_append_param env "TIINY_IDLE_UNLOAD_MINUTES=$TIINY_IDLE_UNLOAD_MINUTES"
     [ -n "$TIINY_DEFAULT_MODEL" ] && procd_append_param env "TIINY_DEFAULT_MODEL=$TIINY_DEFAULT_MODEL"
     [ -n "$TIINY_HELPER_MODEL" ] && procd_append_param env "TIINY_HELPER_MODEL=$TIINY_HELPER_MODEL"
+    [ -n "$TIINY_VISION_MODEL" ] && procd_append_param env "TIINY_VISION_MODEL=$TIINY_VISION_MODEL"
+    [ -n "$TIINY_MODEL_MAP" ] && procd_append_param env "TIINY_MODEL_MAP=$TIINY_MODEL_MAP"
+    [ -n "$TIINY_FALLBACK_CHAIN" ] && procd_append_param env "TIINY_FALLBACK_CHAIN=$TIINY_FALLBACK_CHAIN"
+    [ -n "$TIINY_RESPONSES_MODE" ] && procd_append_param env "TIINY_RESPONSES_MODE=$TIINY_RESPONSES_MODE"
+    [ -n "$TIINY_CLOUD_DAILY_TOKEN_BUDGET" ] && procd_append_param env "TIINY_CLOUD_DAILY_TOKEN_BUDGET=$TIINY_CLOUD_DAILY_TOKEN_BUDGET"
+    [ -n "$TIINY_CLOUD_PRICE_PER_M" ] && procd_append_param env "TIINY_CLOUD_PRICE_PER_M=$TIINY_CLOUD_PRICE_PER_M"
+    [ -n "$TIINY_MCP_ROOT" ] && procd_append_param env "TIINY_MCP_ROOT=$TIINY_MCP_ROOT"
+    [ -n "$TIINY_LANG" ] && procd_append_param env "TIINY_LANG=$TIINY_LANG"
+    [ -n "$BRIDGE_LOG_LEVEL" ] && procd_append_param env "BRIDGE_LOG_LEVEL=$BRIDGE_LOG_LEVEL"
+    [ -n "$TIINY_INSECURE_NO_AUTH" ] && procd_append_param env "TIINY_INSECURE_NO_AUTH=$TIINY_INSECURE_NO_AUTH"
     [ -n "$BRIDGE_CLIENT_TOKENS" ] && procd_append_param env "BRIDGE_CLIENT_TOKENS=$BRIDGE_CLIENT_TOKENS"
     [ -n "$TIINY_WEB_TOOLS" ] && procd_append_param env "TIINY_WEB_TOOLS=$TIINY_WEB_TOOLS"
     [ -n "$TIINY_API_KEY" ] && procd_append_param env "TIINY_API_KEY=$TIINY_API_KEY"
