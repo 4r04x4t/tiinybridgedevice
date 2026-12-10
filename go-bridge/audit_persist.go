@@ -63,7 +63,8 @@ func auditPersistFromEnv() bool {
 }
 
 // startAuditPersistence loads the saved records and starts the writer when
-// --audit-persist is on. The writer flushes once more when ctx ends.
+// --audit-persist is on. The writer stops when ctx ends; main then calls
+// flushAuditOnShutdown, after the HTTP servers have finished their requests.
 func (b *Bridge) startAuditPersistence(ctx context.Context) {
 	if !b.cfg.AuditPersist {
 		return
@@ -80,7 +81,6 @@ func (p *auditPersister) run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			p.flush()
 			return
 		case <-ticker.C:
 			p.flush()
@@ -107,19 +107,46 @@ func (p *auditPersister) enqueue(rec AuditRecord) {
 func (p *auditPersister) flush() {
 	p.flushMu.Lock()
 	defer p.flushMu.Unlock()
-	data, ok := p.takeBatch()
-	if !ok {
+	p.writeBatch(false)
+}
+
+// flushAuditOnShutdown writes every queued admin record before the bridge
+// exits (SIGTERM, also the restart after a settings save). It waits for a
+// write in progress, and the hourly budget does not refuse it: it runs once
+// per restart, and the record of the change that caused a restart is here.
+func flushAuditOnShutdown() {
+	p := auditPersist.Load()
+	if p == nil {
 		return
+	}
+	p.flushMu.Lock()
+	defer p.flushMu.Unlock()
+	for i := 0; i <= auditPendingMax; i++ {
+		if !p.writeBatch(true) {
+			return
+		}
+	}
+}
+
+// writeBatch writes one batch. It reports whether queued records are left
+// and the next batch may be written. The caller holds flushMu.
+func (p *auditPersister) writeBatch(shutdown bool) bool {
+	data, ok := p.takeBatch(shutdown)
+	if !ok {
+		return false
 	}
 	if err := writeAuditBatch(data); err != nil {
 		p.disable(err)
+		return false
 	}
+	return p.pendingCount() > 0
 }
 
 // takeBatch encodes as many queued records as fit into one batch, plus an
 // audit_dropped line for records the queue had no room for, and charges
-// one write against the hourly budget.
-func (p *auditPersister) takeBatch() ([]byte, bool) {
+// one write against the hourly budget. The shutdown flush is not refused
+// by that budget.
+func (p *auditPersister) takeBatch(shutdown bool) ([]byte, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := p.now()
@@ -129,7 +156,7 @@ func (p *auditPersister) takeBatch() ([]byte, bool) {
 	if p.windowAt.IsZero() || now.Sub(p.windowAt) >= time.Hour {
 		p.windowAt, p.writes = now, 0
 	}
-	if p.writes >= auditMaxWritesPerHour {
+	if p.writes >= auditMaxWritesPerHour && !shutdown {
 		return nil, false
 	}
 	var buf bytes.Buffer

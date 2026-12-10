@@ -1591,6 +1591,7 @@ func main() {
 	for _, s := range extraSrvs {
 		_ = s.Shutdown(ctx)
 	}
+	flushAuditOnShutdown()
 	b.tokens.SavePersisted("shutdown")
 	log.Println("tiiny-bridge stopped.")
 }
