@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -19,7 +18,7 @@ type AgentJob struct {
 	Agent       string             `json:"agent"`
 	Task        string             `json:"task"`
 	Model       string             `json:"model,omitempty"`
-	Status      string             `json:"status"` // queued|running|waiting_approval|completed|incomplete|failed|cancelled
+	Status      string             `json:"status"` // queued|running|waiting_approval|completed|incomplete|failed|cancelled|expired
 	Step        int                `json:"step"`
 	PendingTool string             `json:"pending_tool,omitempty"`
 	PendingArgs string             `json:"pending_args,omitempty"`
@@ -69,15 +68,15 @@ func saveAgentJobCheckpoint(j *AgentJob) {
 	}
 }
 
-// maxFinishedAgentJobs is how many completed, failed or cancelled jobs are
-// kept in memory and on flash; older ones are evicted with their file.
+// maxFinishedAgentJobs is how many completed, failed, cancelled or expired
+// jobs are kept in memory and on flash; older ones are evicted with their file.
 const maxFinishedAgentJobs = 20
 
 // maxAgentJobFileBytes bounds a checkpoint read. A record is far smaller: its
 // text fields are cut when they are recorded.
 const maxAgentJobFileBytes = 512 * 1024
 
-var finishedAgentJobStatus = map[string]bool{"completed": true, "incomplete": true, "failed": true, "cancelled": true}
+var finishedAgentJobStatus = map[string]bool{"completed": true, "incomplete": true, "failed": true, "cancelled": true, "expired": true}
 
 func agentJobFile(id string) string {
 	return filepath.Join(agentJobsDir, filepath.Base(id)+".json")
@@ -127,31 +126,6 @@ func readAgentJobFile(id string) (*AgentJob, bool) {
 	return &loaded, true
 }
 
-// pruneFinishedAgentJobs keeps the newest maxFinishedAgentJobs finished jobs
-// and deletes the rest from memory and from flash.
-func pruneFinishedAgentJobs() {
-	adoptAgentJobFiles()
-	type finishedJob struct{ id, updatedAt string }
-	var finished []finishedJob
-	agentJobsMu.Lock()
-	defer agentJobsMu.Unlock()
-	for id, job := range agentJobsMap {
-		job.mu.Lock()
-		if finishedAgentJobStatus[job.Status] {
-			finished = append(finished, finishedJob{id, job.UpdatedAt})
-		}
-		job.mu.Unlock()
-	}
-	if len(finished) <= maxFinishedAgentJobs {
-		return
-	}
-	sort.Slice(finished, func(i, k int) bool { return finished[i].updatedAt < finished[k].updatedAt })
-	for _, old := range finished[:len(finished)-maxFinishedAgentJobs] {
-		delete(agentJobsMap, old.id)
-		_ = os.Remove(agentJobFile(old.id))
-	}
-}
-
 // adoptAgentJobFiles loads checkpoints left by an earlier process so that
 // they count towards the limit, and removes checkpoints that cannot be read.
 func adoptAgentJobFiles() {
@@ -199,7 +173,7 @@ func (b *Bridge) startDurableAgentJob(ctx context.Context, agentName, task, mode
 	agentJobsMap[j.ID] = j
 	agentJobsMu.Unlock()
 	saveAgentJobCheckpoint(j)
-	pruneFinishedAgentJobs()
+	pruneAgentJobs()
 	b.runAgentJobAsync("agent_job_"+j.ID, j, false)
 	return j
 }
@@ -259,12 +233,13 @@ func (b *Bridge) executeDurableAgentJob(j *AgentJob, approvedPending bool) {
 	}
 	j.mu.Unlock()
 	saveAgentJobCheckpoint(j)
-	pruneFinishedAgentJobs()
+	pruneAgentJobs()
 }
 
 func (b *Bridge) handleRouterAgentJobs(w http.ResponseWriter, r *http.Request, rest string) {
 	sub := strings.Trim(strings.TrimPrefix(rest, "jobs"), "/")
 	if sub == "" {
+		expireWaitingAgentJobs(time.Now())
 		switch r.Method {
 		case http.MethodGet:
 			agentJobsMu.RLock()
@@ -303,6 +278,7 @@ func (b *Bridge) handleRouterAgentJobs(w http.ResponseWriter, r *http.Request, r
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "job not found"})
 		return
 	}
+	expireWaitingAgentJobs(time.Now()) // an approval must not revive a job that waited too long
 	if len(parts) == 2 && r.Method == http.MethodPost {
 		switch parts[1] {
 		case "approve", "resume":
@@ -327,7 +303,7 @@ func (b *Bridge) handleRouterAgentJobs(w http.ResponseWriter, r *http.Request, r
 			j.Status = "cancelled"
 			j.mu.Unlock()
 			saveAgentJobCheckpoint(j)
-			pruneFinishedAgentJobs()
+			pruneAgentJobs()
 			writeJSON(w, http.StatusOK, map[string]any{"id": j.ID, "status": "cancelled"})
 			return
 		}

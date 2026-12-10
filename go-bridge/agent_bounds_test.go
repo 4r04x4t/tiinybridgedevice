@@ -132,9 +132,10 @@ func waitForJobEnd(t *testing.T, job *AgentJob) {
 func TestFinishedAgentJobsAreEvictedWithTheirFiles(t *testing.T) {
 	dir := useIsolatedAgentJobs(t)
 	// Left over from an earlier bridge process: finished jobs must count
-	// towards the limit, a job that still waits for approval must survive.
+	// towards the limit, a job that still waits for approval must survive
+	// (while it is inside its 24 hours: see agent_waiting_jobs_test.go).
 	writeJobFile(t, dir, "job_leftover_done", "completed", "2020-01-01T00:00:00Z")
-	writeJobFile(t, dir, "job_leftover_waiting", "waiting_approval", "2020-01-01T00:00:00Z")
+	writeJobFile(t, dir, "job_leftover_waiting", "waiting_approval", time.Now().UTC().Format(time.RFC3339))
 	bridge, _ := newScriptedAgentBridge(t, Config{})
 	bridge.agents.Upsert(AgentDefinition{Name: "quick", Model: "m", Tools: []string{"tiiny_stats"}, MaxSteps: 1})
 	var first *AgentJob
