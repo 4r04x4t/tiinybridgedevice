@@ -43,6 +43,7 @@ func TestWebUIDestructiveActionsAskFirst(t *testing.T) {
 	gated := map[string]string{
 		"deleteVaultFile":     "confirmDestructive('vaultDelete'",
 		"deleteHFOllama":      "confirmDestructive('ollamaDelete'",
+		"freeHFMemory":        "confirmDestructive('hfFree'",
 		"coolDownTiiny":       "confirmDestructive('unloadAll'",
 		"controlModel":        "'unload_all' ? 'unloadAll'",
 		"clearLogs":           "confirmDestructive('clearLogs'",
@@ -64,7 +65,7 @@ func TestWebUIDestructiveActionsAskFirst(t *testing.T) {
 		}
 	}
 	kinds := page
-	for _, kind := range []string{"vaultDelete", "ollamaDelete", "unloadAll", "clearLogs", "wifiOff", "restartDynDNS", "restartTelegram", "restartSettings", "restartToken"} {
+	for _, kind := range []string{"vaultDelete", "ollamaDelete", "hfFree", "unloadAll", "clearLogs", "wifiOff", "restartDynDNS", "restartTelegram", "restartSettings", "restartToken"} {
 		if !strings.Contains(kinds, "\n      "+kind+": p => [t('webui.confirm.") {
 			t.Errorf("confirmation %q has no translatable title and message", kind)
 		}

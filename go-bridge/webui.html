@@ -1,3 +1,4 @@
+            hf_make_room: byId('setHFRoom').value,
 <!doctype html>
 <html lang="en">
 <head>
@@ -342,6 +343,8 @@
           <div class="row">
             <button class="pri" data-i18n="webui.action.install_via_fallback" data-action="pullHFOllama">Install</button>
             <button data-i18n="webui.action.refresh" data-action="loadHFOllamaModels">Refresh</button>
+            <button data-i18n="webui.action.hf_memory" data-action="showHFMemory">Memory</button>
+            <button class="danger" data-i18n="webui.action.hf_free" data-action="freeHFMemory">Free memory</button>
           </div>
           <div id="hfOllamaModels" class="list"></div>
           <label for="hfOllamaPrompt" data-i18n="webui.label.fallback_prompt">Prompt for the fallback model</label>
@@ -781,6 +784,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
           <div><label for="setIdle" data-i18n="webui.label.set_idle">Unload an idle model after (minutes, 0 = never)</label><input id="setIdle" type="number" value="15" /></div>
           <div><label for="setMaxOut" data-i18n="webui.label.set_max_out">Longest answer (tokens)</label><input id="setMaxOut" type="number" value="4096" /></div>
           <div><label for="setMaxCtx" data-i18n="webui.label.set_max_ctx">Longest request (characters)</label><input id="setMaxCtx" type="number" value="48000" /></div>
+          <div><label for="setHFRoom" data-i18n="webui.label.set_hf_room">If an hf.co model does not fit, free</label><select id="setHFRoom"><option value="off">off</option><option value="ollama">ollama</option><option value="all">all</option></select></div>
         </div>
         <details>
           <summary data-i18n="webui.summary.more_settings">More settings</summary>
@@ -1959,7 +1963,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         const info = el('span');
         info.append(el('b', '', name), el('small', 'muted', size));
         const actions = el('span', 'row');
-        [['test', 'Test', ''], ['delete', 'Delete', ' danger']].forEach(([act, label, cls]) => {
+        [['test', 'Test', ''], ['load', 'Load', ''], ['unload', 'Unload', ''], ['delete', 'Delete', ' danger']].forEach(([act, label, cls]) => {
           const btn = el('button', 'sm' + cls, label);
           btn.type = 'button';
           btn.dataset.ollamaAction = act;
@@ -1978,6 +1982,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const model = btn.dataset.model;
       if (btn.dataset.ollamaAction === 'test') testHFOllama(model);
       else if (btn.dataset.ollamaAction === 'delete') deleteHFOllama(model);
+      else hfState('ollama/' + btn.dataset.ollamaAction, { model });
     });
     async function testHFOllama(model) {
       setPre('hfOllamaOut', `Testing ${model}...`);
@@ -1991,6 +1996,14 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         setPre('hfOllamaOut', res.data);
         await loadHFOllamaModels();
       });
+    }
+    async function hfState(path, body) {
+      setPre('hfOllamaOut', '...');
+      setPre('hfOllamaOut', (await api('/router/hf/' + path, body && post(body))).data);
+    }
+    const showHFMemory = () => hfState('memory');
+    function freeHFMemory() {
+      confirmDestructive('hfFree', null, () => hfState('ollama/unload', { all: true }));
     }
     async function askHFOllama() {
       const model = byId('hfOllamaModel').value.trim() || byId('hfImportURL').value.trim();
@@ -2405,6 +2418,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         byId('setIdle').value = res.data.idle_unload_minutes ?? 15;
         byId('setMaxOut').value = res.data.max_output_tokens ?? 0;
         byId('setMaxCtx').value = res.data.max_context_chars ?? 0;
+        byId('setHFRoom').value = res.data.hf_make_room || 'ollama';
         byId('setDefModel').value = res.data.default_model || '';
         byId('setHelperModel').value = res.data.helper_model || '';
         byId('setWebTools').checked = !!res.data.web_tools;
@@ -2667,6 +2681,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     const CONFIRM_TEXTS = {
       vaultDelete: p => [t('webui.confirm.vault_delete_title', null, 'Delete Vault file'), t('webui.confirm.vault_delete', p, 'Delete "{name}" from the Tiiny Vault? This cannot be undone.')],
       ollamaDelete: p => [t('webui.confirm.ollama_delete_title', null, 'Delete fallback model'), t('webui.confirm.ollama_delete', p, 'Delete the fallback model "{model}" from the Tiiny? It has to be downloaded again before it can be used.')],
+      hfFree: p => [t('webui.confirm.hf_free_title', null, 'Free memory'), t('webui.confirm.hf_free', p, 'Unload every hf.co model from the Tiiny RAM?')],
       unloadAll: p => [t('webui.confirm.unload_all_title', null, 'Unload all models'), t('webui.confirm.unload_all', p, 'Unload every model from the Tiiny NPU? Requests that are running now will fail.')],
       clearLogs: p => [t('webui.confirm.clear_logs_title', null, 'Clear bridge logs'), t('webui.confirm.clear_logs', p, 'Delete all buffered bridge log lines? This cannot be undone.')],
       wifiOff: p => [t('webui.confirm.wifi_off_title', null, 'Disable router Wi-Fi'), t('webui.confirm.wifi_off', p, 'Turn the router Wi-Fi radio off? Devices connected over Wi-Fi, possibly including this one, lose the connection to the router.')],
@@ -2718,7 +2733,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     [saveToken, refreshAll, runSelfTest, loadRoutes, scanDevices, coolDownTiiny, loadLogs, toggleLogStream, clearLogs,
       loginTiiny, checkConnect, revealToken, loadModels, benchmarkModel, loadOnlineModels, downloadStoreModel, searchHF,
       loadHFImportToolkits, loadHFImportJobs, loadHFImportEvents, loadHFImportResiduals, loadHFImportConfig, pullHFOllama,
-      loadHFOllamaModels, askHFOllama, startModelTest, refreshModelTest, sendChat, runOCR, saveOCRToVault, generateImage,
+      loadHFOllamaModels, showHFMemory, freeHFMemory, askHFOllama, startModelTest, refreshModelTest, sendChat, runOCR, saveOCRToVault, generateImage,
       runASR, toggleMic, downloadSubtitles, runTTS, runEmbedding, runVideo, setupWGServer, loadVPN, addWGPeer, wifiStatus,
       wifiScan, wifiConnect, uploadVaultFile, listVaultFiles, queryVault, loadTelegram, saveServerlessToken, loadAgentsTab,
       loadRouterInfo, loadWebApps, runCustomApi, listMcpTools, saveOwuiAccount, testOwuiAccount
