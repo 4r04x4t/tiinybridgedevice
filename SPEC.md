@@ -38,20 +38,53 @@ Canonical flag and environment-variable names are maintained in one table: [docs
 - **Web browsing in USB-only mode**: because `--web-tools` (`web_search` / `web_fetch`) and the Telegram Bot use the **router's own wired internet connection**, models on Tiiny can search the live web even when Tiiny's Wi-Fi is disabled.
 
 ### 3.2. Unified Routes (Single Port `:11435`)
-| Route | Target (`Host` header) | Purpose |
-|---|---|---|
-| `/v1/*` | `openai.api.tiiny` | OpenAI inference (`/v1/models`, `/v1/chat/completions`, `/v1/responses` adapter, `/v1/embeddings`, `/v1/files`, etc.) |
-| `/anthropic/*` | `anthropic.api.tiiny` | Anthropic Messages API (`/v1/messages`) |
-| `/ollama/*` | `ollama.api.tiiny` | Ollama API (`/api/chat`) |
-| `/api/v1/*` | active device IP | Models (`download`, `start`, `stop`, `unload_all`, `interrupt_all`), NPU status, tasks, reboot/shutdown |
-| `/manage/auth/*` | `auth.api.tiiny.local` | Device activation, registration, login (`/manage/auth/login`), automatic token capture & account management |
-| `/manage/wifi/*` | `wifi.api.tiiny` | Tiiny Wi-Fi toggle, scan, connect/disconnect |
-| `/manage/vault/*` | `kb.tiiny.local` | Vault files, semantic search, Profile (`/kb/user-context`) |
-| `/manage/connector/*` | `connector.api.tiiny` | External connectors & custom MCP configuration |
-| `/device.json` | `<active-ip>:39218` | Device discovery metadata |
-| `/health` | local + probe | Active transport (`usb`/`wifi`), Tailscale IP, and Watchdog status |
-| `/stats` | local | Cumulative token usage (`prompt_tokens`, `completion_tokens`, `total_tokens`) and request counts |
-| `/router/route` & `/router/route/aliases` | local admin | Per-client route modes (default `local`: nothing leaves the bridge, `claude-*` models are refused unless aliased to a local model), TTLs, and aliases (exact match first, then longest prefix) |
+
+Authentication classes (decided in `go-bridge/main.go` and `go-bridge/http_dispatch.go`):
+- **public**: answered without a bridge token.
+- **client**: needs a bridge token of any kind (admin, client or ephemeral) once a bridge, client or kiosk token is configured; without any configured token the bridge runs open.
+- **admin**: needs the admin bridge token, and the request must come from loopback, a private or link-local address, or the `100.64.0.0/10` range that Tailscale uses. Client, kiosk and ephemeral tokens are refused. This covers `/router/*` (except `/router/about`), the device's system paths and every path that contains `/unload_all`.
+- **kiosk read-only**: the kiosk token (`BRIDGE_KIOSK_TOKEN`) is accepted for `GET` and `HEAD` on the routes marked in the Kiosk column (and their sub-paths) and refused everywhere else.
+
+| Route | Auth | Kiosk | Target / purpose |
+|---|---|---|---|
+| `/`, `/ui` | public | yes | Embedded WebUI; `/cgi-bin/luci*` redirects to `/` |
+| `/manifest.json`, `/sw.js` | public | no | Web app manifest and service worker script |
+| `/i18n`, `/i18n/<lang>.json` | public | no | Language list and message catalogue |
+| `/health` | public | yes | Active transport, component health, watchdog status |
+| `/stats`, `/metrics` | public | yes | Token usage and request counts; Prometheus metrics |
+| `/router/about` | public | yes | Project information and donation addresses |
+| `POST /telegram/webhook` | public (checked against the Telegram webhook secret header) | no | Telegram updates in webhook mode |
+| `/v1/*` | client | `GET /v1/models` | OpenAI API on `openai.api.tiiny`: `/v1/models` (device and `hf.co/` models), `/v1/models/<id>`, `/v1/chat/completions`, `/v1/responses` adapter, `/v1/embeddings`, `/v1/files`, `/v1/audio/*`, `/v1/images/generations`, `/v1/rerank`, `/v1/fim/completions` |
+| `POST /v1/batch`, `GET /v1/batch/<id>` | client | no | JSONL batch; items run with the caller's token |
+| `/anthropic/*` | client | no | Anthropic Messages adapter (`/v1/messages`, `/v1/messages/count_tokens`, `/v1/models`) |
+| `/ollama/*` | client | no | Ollama API on `ollama.api.tiiny` (`/api/chat`) |
+| `POST /mcp` | client; most tools need the admin token (see [mcp-setup.md](go-bridge/mcp-setup.md)) | no | MCP JSON-RPC server |
+| `/.well-known/agent.json`, `/a2a/tasks` | client | no | Agent card and agent tasks |
+| `/api/v1/*` | client; `/api/v1/sys/*` and `unload_all`: admin | `GET` on `/api/v1/models`, `/api/v1/npu/status`, `/api/v1/sys/status`, `/api/v1/sys/storage`, `/api/v1/sys/performance`, `/api/v1/sys/ac_power/` | Device control plane on the active device IP: models (`download`, `start`, `stop`, `interrupt_all`), NPU status, tasks, web apps |
+| `/api/v1/models/import*` | client | no | Native HuggingFace importer on `api.tiiny` |
+| `POST /manage/auth/login` | client | no | Logs the bridge in to the device and captures the device token |
+| `/manage/auth/*` | client; `sys/*` paths: admin | no | `auth.api.tiiny.local` (`/api/v1/...`): activation, registration, account management |
+| `/manage/wifi/*` | client; `sys/*` paths: admin | no | `wifi.api.tiiny` (`/api/v1/...`): Tiiny Wi-Fi status, scan, connect |
+| `/manage/vault/*` | client | `GET` on `kb/sources/files`, `kb/query` | `kb.tiiny.local`: Vault files, semantic search, profile |
+| `/manage/connector/*` | client | no | `connector.api.tiiny`: connectors and custom MCP configuration |
+| `/manage/agents/*`, `/manage/p8800/*` | client | no | `agents.api.tiiny`, `p8800.api.tiiny` |
+| `/device.json` | client | yes | `<active-ip>:39218` device discovery metadata |
+| `/webapp/<port>/*` | client | no | Web apps running on the device; the OpenWebUI port (`9891`) is refused with `403` |
+| `/router/info`, `/router/selftest`, `/router/time`, `/router/token`, `/router/transport` | admin | `/router/info` | Router information, self-test, clock, device token, active transport |
+| `/router/settings`, `/router/autostart`, `/router/devices`, `/router/devices/select` | admin | `/router/settings`, `/router/devices` | Bridge settings, pinned model, device discovery and selection |
+| `/router/wifi`, `/router/vpn`, `/router/dyndns` | admin | no | Router Wi-Fi radio, WireGuard, DynDNS |
+| `/router/config/export`, `/router/config/import` | admin | no | Configuration backup and restore |
+| `/router/factory-reset`, `/router/upload-sysupgrade`, `/router/upload-tplink` | admin | no | Factory reset and firmware restore |
+| `/router/route`, `/router/route/aliases`, `/router/tokens/ephemeral`, `/router/client-config` | admin | `/router/route` | Per-client route modes (default `local`: nothing leaves the bridge, `claude-*` models are refused unless aliased to a local model), durations and aliases (exact match first, then longest prefix); short-lived tokens; client configuration generator |
+| `/router/logs`, `/router/logs/level`, `/router/logs/stream`, `/router/logs/report`, `/router/audit` | admin | `/router/logs` | Log ring, log level, live stream, diagnostic report, audit trail |
+| `/router/telegram`, `/router/telegram/command`, `/router/telegram/approvals*` | admin | `/router/telegram` | Telegram bot settings, command forwarding, pending approvals |
+| `/router/hf/search`, `/router/hf/files`, `/router/hf/resolve`, `/router/hf/compatible` | admin | no | HuggingFace search, file list and compatibility check |
+| `/router/hf/import`, `/router/hf/import/{toolkits,inspect,status,jobs,config,events,residuals}` | admin | no | Aliases of the native importer |
+| `/router/hf/ollama/{status,models,pull,delete,chat,pull-url,sharded}` | admin | `status`, `models` | GGUF models on the device's Ollama backend (`pull-url` answers `501`) |
+| `/router/models/library`, `/router/modeltest*` | admin | `/router/models/library` | Model library; model test runs, events and reports |
+| `/router/presets`, `/router/webhooks`, `/router/pipelines`, `/router/research*` | admin | no | Prompt presets, outgoing webhooks, pipelines, research jobs |
+| `/router/agents*` | admin | no | Agent definitions, `<name>/run`, `jobs`, `runs`, `pattern`, `tiiny-native` |
+| `/router/local-session/<id>` | admin | no | Bounded sessions of the local-mode hook |
 
 ---
 
