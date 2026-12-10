@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -166,7 +167,7 @@ func TestAgentSchedulerSkipsWhileTheClockIsNotSane(t *testing.T) {
 
 func TestAgentSchedulerWaitsWhileTheSlotIsBusy(t *testing.T) {
 	bridge, _ := newSchedulerTestBridge(t, Config{AgentScheduler: true}, dailyAgent("zz-sched", "08:17"))
-	bridge.npuSem <- struct{}{} // a client holds the inference slot
+	release := holdInferenceSlot(t, bridge) // a client holds the inference slot
 
 	done := make(chan *AgentJob, 1)
 	go func() { done <- bridge.agentSchedulerTick(schedAt(8, 17, 0)) }()
@@ -185,7 +186,7 @@ func TestAgentSchedulerWaitsWhileTheSlotIsBusy(t *testing.T) {
 		t.Fatal("tick at 08:18 started a run while the slot was still busy")
 	}
 
-	<-bridge.npuSem
+	release()
 	job := bridge.agentSchedulerTick(schedAt(8, 19, 0))
 	if job == nil || job.Agent != "zz-sched" {
 		t.Fatalf("free slot: the pending 08:17 run did not start: %#v", job)
@@ -195,8 +196,7 @@ func TestAgentSchedulerWaitsWhileTheSlotIsBusy(t *testing.T) {
 
 func TestAgentSchedulerDropsARunThatWaitedTooLong(t *testing.T) {
 	bridge, _ := newSchedulerTestBridge(t, Config{AgentScheduler: true}, dailyAgent("zz-sched", "08:17"))
-	bridge.npuSem <- struct{}{}
-	t.Cleanup(func() { <-bridge.npuSem })
+	holdInferenceSlot(t, bridge)
 
 	bridge.agentSchedulerTick(schedAt(8, 17, 0))
 	bridge.agentSchedulerTick(schedAt(8, 17, 0).Add(scheduledRunPendingTTL + time.Minute))
@@ -214,7 +214,7 @@ func TestAgentSchedulerRunsOneScheduledJobAtATime(t *testing.T) {
 	bridge, device := newSchedulerTestBridge(t, Config{AgentScheduler: true},
 		dailyAgent("zz-sched-a", "08:17"), dailyAgent("zz-sched-b", "08:17"))
 	bridge.npuSem = nil // the slot is free, so only the one-run rule holds the second run back
-	device.release = make(chan struct{})
+	finish := holdDeviceAnswers(t, device)
 
 	first := bridge.agentSchedulerTick(schedAt(8, 17, 0))
 	if first == nil || first.Agent != "zz-sched-a" {
@@ -228,7 +228,7 @@ func TestAgentSchedulerRunsOneScheduledJobAtATime(t *testing.T) {
 		t.Fatal("zz-sched-b started while zz-sched-a was running")
 	}
 
-	close(device.release)
+	finish()
 	waitAgentJobStatus(t, first, "completed")
 	waitFor(t, "zz-sched-b starts after zz-sched-a", func() bool {
 		runs := scheduledRunsOf(bridge, "zz-sched-b")
@@ -305,4 +305,28 @@ func TestScheduledRunRecordsAreBounded(t *testing.T) {
 	if skipped != 5 {
 		t.Fatalf("runs over the queue cap recorded as skipped = %d, want 5", skipped)
 	}
+}
+
+// holdInferenceSlot takes the inference slot like a busy client. The
+// returned function gives it back; the test cleanup gives it back too, so a
+// test that fails early never leaves a job waiting for the slot.
+func holdInferenceSlot(t *testing.T, b *Bridge) (release func()) {
+	t.Helper()
+	b.npuSem <- struct{}{}
+	var once sync.Once
+	release = func() { once.Do(func() { <-b.npuSem }) }
+	t.Cleanup(release)
+	return release
+}
+
+// holdDeviceAnswers makes the fake device hold every answer until the
+// returned function is called; the test cleanup calls it too, so a test that
+// fails early never leaves a model call hanging.
+func holdDeviceAnswers(t *testing.T, device *schedulerTestDevice) (finish func()) {
+	t.Helper()
+	device.release = make(chan struct{})
+	var once sync.Once
+	finish = func() { once.Do(func() { close(device.release) }) }
+	t.Cleanup(finish)
+	return finish
 }

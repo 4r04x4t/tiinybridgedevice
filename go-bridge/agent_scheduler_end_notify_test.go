@@ -95,9 +95,7 @@ func TestExpiredScheduledRunTellsTheAdmins(t *testing.T) {
 func TestCancelledRunningScheduledRunIsReportedOnce(t *testing.T) {
 	bridge, device := newSchedulerTestBridge(t, Config{AgentScheduler: true, BridgeToken: "admin-token"}, dailyAgent("zz-sched", "08:17"))
 	alerts := captureBridgeAlerts(bridge)
-	device.release = make(chan struct{})
-	var once sync.Once
-	t.Cleanup(func() { once.Do(func() { close(device.release) }) })
+	holdDeviceAnswers(t, device)
 	job := bridge.agentSchedulerTick(schedAt(8, 17, 0))
 	if job == nil {
 		t.Fatal("08:17 started nothing")
