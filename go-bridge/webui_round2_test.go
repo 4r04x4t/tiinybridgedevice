@@ -548,3 +548,25 @@ func TestWebUIHeaderSettingsAreBehindOneButton(t *testing.T) {
 		t.Error("a 401 answer does not open the settings bar with the token field")
 	}
 }
+
+// The Copy buttons of the client configuration and the WireGuard
+// configuration must work over plain HTTP, where navigator.clipboard does
+// not exist, and a refused clipboard write must not end as an unhandled
+// rejection. They use the helper with the execCommand fallback and show
+// the result on the button.
+func TestWebUICopyButtonsWorkOverPlainHTTP(t *testing.T) {
+	page := servedWebUI(t)
+	copyPre := webuiFunction(t, page, "copyPre")
+	if !strings.Contains(copyPre, "copyTextWithFallback(byId(id).textContent || '', btn);") || strings.Contains(copyPre, "navigator.clipboard") {
+		t.Errorf("copyPre does not use the copy helper with the fallback:\n%s", copyPre)
+	}
+	if !strings.Contains(page, "copyPre: el => copyPre(el.dataset.arg, el),") {
+		t.Error("the Copy action does not pass its button for the feedback")
+	}
+	helper := webuiFunction(t, page, "copyTextWithFallback")
+	for _, marker := range []string{"window.isSecureContext", ".catch(() => fallbackExecCopy(text, done))", "t('webui.action.copied', null, 'Copied')"} {
+		if !strings.Contains(helper, marker) {
+			t.Errorf("copyTextWithFallback lacks %q", marker)
+		}
+	}
+}

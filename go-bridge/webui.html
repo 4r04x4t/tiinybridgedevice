@@ -2191,7 +2191,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       });
     }
     function copyTextWithFallback(text, btn) {
-      const done = () => { const prev = btn.textContent; btn.textContent = 'Copied'; setTimeout(() => btn.textContent = prev, 1500); };
+      const done = () => { const prev = btn.textContent; btn.textContent = t('webui.action.copied', null, 'Copied'); setTimeout(() => btn.textContent = prev, 1500); };
       if (navigator.clipboard && window.isSecureContext) {
         navigator.clipboard.writeText(text).then(done).catch(() => fallbackExecCopy(text, done));
       } else {
@@ -2324,9 +2324,9 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       byId('mtCompare').addEventListener('click', compareModelTest);
     }
     initModelTestControls();
-    function copyPre(id) {
-      const el = byId(id);
-      if (el && navigator.clipboard) navigator.clipboard.writeText(el.textContent || '');
+    // Copies the text of an output box and shows the result on the button.
+    function copyPre(id, btn) {
+      copyTextWithFallback(byId(id).textContent || '', btn);
     }
     async function loadSettings() {
       const res = await api('/router/settings');
@@ -2655,7 +2655,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       loadRouterInfo, loadWebApps, runCustomApi, listMcpTools
     ].forEach(fn => { ACTIONS[fn.name] = () => fn(); });
     // Handlers that take data-arg as their one text argument.
-    [viewVault, viewTiinySys, translateChat, hfImport, controlModel, controlWebApp, copyPre
+    [viewVault, viewTiinySys, translateChat, hfImport, controlModel, controlWebApp
     ].forEach(fn => { ACTIONS[fn.name] = el => fn(el.dataset.arg); });
     // Handlers that take data-arg="true|false" as their one yes/no argument.
     [saveSettings, saveDynDNS, saveTelegram, setRouterWifi, generateClientConfig
@@ -2663,6 +2663,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     Object.assign(ACTIONS, {
       showTab: el => showTab(el.dataset.arg),
       toggleSettings: () => showSettings(byId('settingsBar').hidden),
+      copyPre: el => copyPre(el.dataset.arg, el),
       startSpecificModel: el => startSpecificModel(el.dataset.arg, el.dataset.arg2),
       openAuthTab: () => showTab('system'),
       enableAutoStart: () => setAutoStart(byId('pinModelId').value),

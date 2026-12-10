@@ -149,6 +149,7 @@
   "webui.action.compare": "Compare",
   "webui.action.connect_wi_fi": "Connect",
   "webui.action.cool_down": "Cool down (unload all models)",
+  "webui.action.copied": "Copied",
   "webui.action.copy": "Copy",
   "webui.action.disable_auto_start": "Turn off",
   "webui.action.disable_router_wi_fi": "Turn off",

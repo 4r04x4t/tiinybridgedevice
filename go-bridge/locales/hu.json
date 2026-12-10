@@ -147,6 +147,7 @@
   "webui.action.compare": "Összehasonlítás",
   "webui.action.connect_wi_fi": "Csatlakozás",
   "webui.action.cool_down": "Lehűtés (minden modell eltávolítása a memóriából)",
+  "webui.action.copied": "Másolva",
   "webui.action.copy": "Másolás",
   "webui.action.disable_auto_start": "Kikapcsolás",
   "webui.action.disable_router_wi_fi": "Kikapcsolás",
