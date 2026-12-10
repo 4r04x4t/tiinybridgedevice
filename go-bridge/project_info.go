@@ -4,7 +4,7 @@ import "net/http"
 
 const (
 	projectRepoURL = "https://github.com/4r04x4t/tiinybridgedevice"
-	bridgeVersion  = "0.2.0"
+	bridgeVersion  = "0.3.0"
 )
 
 type DonationAddress struct {

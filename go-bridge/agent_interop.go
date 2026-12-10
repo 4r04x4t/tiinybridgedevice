@@ -22,7 +22,7 @@ func (b *Bridge) handleA2AAgentCard(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name":        "tiiny-bridge",
 		"description": "Tiiny Local Bridge Agent Runtime",
-		"version":     "0.2.0",
+		"version":     bridgeVersion,
 		"url":         "/a2a/tasks",
 		"capabilities": map[string]any{
 			"streaming": true,

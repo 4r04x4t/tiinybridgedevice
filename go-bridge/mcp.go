@@ -315,7 +315,7 @@ func (b *Bridge) dispatchMCP(ctx context.Context, req mcpRequest) *mcpResponse {
 			Result: map[string]any{
 				"protocolVersion": "2024-11-05",
 				"capabilities":    map[string]any{"tools": map[string]any{}, "resources": map[string]any{}, "prompts": map[string]any{}},
-				"serverInfo":      map[string]any{"name": "tiiny-bridge", "version": "0.2.0"},
+				"serverInfo":      map[string]any{"name": "tiiny-bridge", "version": bridgeVersion},
 			},
 		}
 	case "ping":

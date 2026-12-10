@@ -7,9 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-10
+
 See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check before upgrading a running bridge.
 
 ### Added
+- **PC:** `scripts/install-pc.sh` installs tiiny-bridge on a Linux PC in one command (build, router token copied without printing it, `mcp-sync`, optional hook, `--local-bridge` user unit, `--dry-run`, `--uninstall`); tested offline in the gate and CI. `docs/pc-setup.md` explains both setups (client of the router, bridge on the PC).
+- **Documentation:** `docs/other-hardware.md` covers x86-64 (Linux or OpenWrt), Raspberry Pi and other OpenWrt hosts: release binaries, systemd unit with a service user, the Tiiny USB link without a default route, and which router-only memory tuning to drop.
 - **CLI:** `tiiny-bridge cli mcp-sync` finds the bridge where it is plugged in now (`--url`, this PC, tiiny-bridge.local, 192.168.1.1, the last working URL, VPN addresses from `~/.config/tiiny-bridge/mcp-sync.json`) and points Claude Code's user-scope `tiiny` MCP server at it only when something changed; `--install-hook` re-checks at every Claude Code session start, `--print` / `--client` print configs for other clients. Every `--cli` command reads the token from `~/.config/tiiny-bridge/token` (mode 0600) when no other token is given.
 - **Agents and MCP:** Admin-only MCP tools `tiiny_hf_pull` and `tiiny_hf_delete` (side-effecting, audited).
 - **WebUI:** The OpenWebUI account for `hf.co/` models can be set in the WebUI (System → OpenWebUI account) or with `POST /router/openwebui-account`; it is saved in secrets.env, used at once without a restart, and the sign-in is tested right away. The password is never shown or returned.
@@ -168,6 +172,7 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - **Agents and MCP:** The unwired in-memory external MCP registry stubs (`registerExternalMCP`, `listExternalMCP`); the external MCP gateway and `tiiny-bridge cli runner` (see Added) replace them.
 
 ### Fixed
+- **Build:** The armv6/armv7 and mipsle binaries build again (arm `Utsname` type, `_mips.go` file names); the gate cross-builds every release target.
 - **HuggingFace:** Pulling an `hf.co/` model works on a router without internet: the size check is skipped, the Tiiny downloads the model and the reply says `"preflight":"skipped_router_offline"` (`skipped_offline_mode` with `--offline`). Search, files and resolve answer `503 router_offline` instead of the raw DNS error, and pasted huggingface.co links become `hf.co/owner/repo[:quant]`.
 - **Device link:** The bridge no longer logs "auto-selected Tiiny" on every monitor tick when it finds the device it already uses.
 - **OpenWrt:** The init script runs the bridge with `GOGC=400` (was `50`) and keeps `GOMEMLIMIT=14MiB`: on the router every GC cycle re-read megabytes of the binary from compressed flash, which kept the single core in the kernel; the same 20-request load now costs 0.13 s of kernel time instead of 3.7 s (68 s on a long-running bridge).
@@ -382,7 +387,8 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - Tiiny device control-plane routing (`/api/v1/*`, `/manage/auth/*`, `/manage/wifi/*`, `/device.json`, `/health`) with automatic virtual `Host:` header injection via `--device-ip`.
 - Service definitions and VPN documentation: [tiiny-bridge.service](go-bridge/tiiny-bridge.service), [tiiny-bridge.openwrt](go-bridge/tiiny-bridge.openwrt), and [wireguard-setup.md](go-bridge/wireguard-setup.md).
 
-[Unreleased]: https://github.com/4r04x4t/tiinybridgedevice/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/4r04x4t/tiinybridgedevice/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/4r04x4t/tiinybridgedevice/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/4r04x4t/tiinybridgedevice/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/4r04x4t/tiinybridgedevice/releases/tag/v0.1.0
 
