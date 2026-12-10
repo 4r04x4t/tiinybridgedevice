@@ -115,6 +115,7 @@ type Bridge struct {
 	owuiStarting     chan struct{}
 	owuiSessionToken string
 	owuiAuthOK       bool
+	owuiLockdownOK   bool      // OpenWebUI confirmed the last sign-up lockdown
 	owuiOnBootstrap  bool      // signed in with the bootstrap login; rotation is still owed
 	owuiRotateAfter  time.Time // earliest time for the next rotation attempt
 	tokens           *TokenStats
@@ -756,6 +757,7 @@ func (b *Bridge) handleHealth(w http.ResponseWriter, r *http.Request) {
 	b.owuiMu.Lock()
 	owuiUp := time.Now().Before(b.owuiKnownUp)
 	owuiAuthOK := b.owuiAuthOK
+	owuiLockdownOK := b.owuiLockdownOK
 	b.owuiMu.Unlock()
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -764,6 +766,7 @@ func (b *Bridge) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"clock_sane":         isClockSane(),
 		"openwebui_up":       owuiUp,
 		"openwebui_auth_ok":  owuiAuthOK,
+		"openwebui_locked":   owuiLockdownOK,
 		"free_ram_kb":        readFreeRAMKB(),
 		"last_error":         lastErrorLogLine(),
 		"npu_busy":           npuBusy,

@@ -206,18 +206,92 @@ func settleOpenWebUIRotation(boot openWebUICred, newPass string, status int, upd
 	return boot.Email, newPass, nil
 }
 
+// openWebUIAdminConfigPath is OpenWebUI's admin settings endpoint. Its POST
+// replaces the whole config object and refuses a body that lacks a field.
+const openWebUIAdminConfigPath = "/api/v1/auths/admin/config"
+
+// maxOpenWebUIAdminConfigBytes bounds the admin config reply (a few KiB).
+const maxOpenWebUIAdminConfigBytes = 64 * 1024
+
+// enforceOpenWebUILockdown turns off OpenWebUI sign-ups after a fresh
+// sign-in. A failure is logged, audited and shown on /health
+// (openwebui_locked: false); the next fresh sign-in tries again.
 func (b *Bridge) enforceOpenWebUILockdown(ctx context.Context, base *url.URL, tok string) {
-	cfgBody, _ := json.Marshal(map[string]any{"ENABLE_SIGNUP": false, "DEFAULT_USER_ROLE": "pending"})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, joinUpstreamURL(base, "/api/v1/auths/admin/config", ""), strings.NewReader(string(cfgBody)))
+	err := b.applyOpenWebUILockdown(ctx, base, tok)
+	b.owuiMu.Lock()
+	b.owuiLockdownOK = err == nil
+	b.owuiMu.Unlock()
 	if err != nil {
-		return
+		logEvent("error", "openwebui_lockdown", "could not turn off OpenWebUI sign-ups", map[string]any{"err": err.Error()})
+		recordAudit(nil, "openwebui_lockdown", "failed", err.Error())
+	}
+}
+
+// applyOpenWebUILockdown reads the current admin config, changes only the
+// sign-up fields and sends the whole object back.
+func (b *Bridge) applyOpenWebUILockdown(ctx context.Context, base *url.URL, tok string) error {
+	status, raw, err := b.openWebUIAdminConfig(ctx, base, tok, http.MethodGet, nil)
+	if err != nil {
+		return err
+	}
+	if status < 200 || status >= 300 {
+		return fmt.Errorf("reading the admin config: HTTP %d", status)
+	}
+	var config map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber() // send numbers back exactly as OpenWebUI gave them
+	if err := decoder.Decode(&config); err != nil || config == nil {
+		return fmt.Errorf("reading the admin config: not a JSON object")
+	}
+	config["ENABLE_SIGNUP"] = false
+	config["DEFAULT_USER_ROLE"] = "pending"
+	body, err := json.Marshal(config)
+	if err != nil {
+		return err
+	}
+	status, raw, err = b.openWebUIAdminConfig(ctx, base, tok, http.MethodPost, body)
+	if err != nil {
+		return err
+	}
+	if status < 200 || status >= 300 {
+		return fmt.Errorf("saving the admin config: HTTP %d", status)
+	}
+	return checkOpenWebUILockdownEcho(raw)
+}
+
+// checkOpenWebUILockdownEcho rejects a reply that still reports sign-ups on.
+// A reply without the field says nothing either way and is accepted.
+func checkOpenWebUILockdownEcho(raw []byte) error {
+	var echoed struct {
+		EnableSignup *bool `json:"ENABLE_SIGNUP"`
+	}
+	if json.Unmarshal(raw, &echoed) == nil && echoed.EnableSignup != nil && *echoed.EnableSignup {
+		return fmt.Errorf("OpenWebUI still reports sign-ups enabled")
+	}
+	return nil
+}
+
+func (b *Bridge) openWebUIAdminConfig(ctx context.Context, base *url.URL, tok, method string, body []byte) (int, []byte, error) {
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, joinUpstreamURL(base, openWebUIAdminConfigPath, ""), reader)
+	if err != nil {
+		return 0, nil, err
 	}
 	req.Host = base.Host
 	req.Header.Set("Authorization", "Bearer "+tok)
-	req.Header.Set("Content-Type", "application/json")
-	if resp, err := b.httpClient.Do(req); err == nil {
-		_ = resp.Body.Close()
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
+	resp, err := b.httpClient.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxOpenWebUIAdminConfigBytes))
+	return resp.StatusCode, raw, err
 }
 
 // cachedOpenWebUIToken returns the session token and whether it can be used
