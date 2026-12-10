@@ -13,6 +13,7 @@ OPENWRT_URL="https://downloads.openwrt.org/releases/22.03.5/targets/ath79/generi
 OPENWRT_FILE="openwrt-22.03.5-ath79-generic-tplink_tl-wr1043nd-v1-squashfs-sysupgrade.bin"
 OPENWRT_SHA256="1dda6d6093732aa0d13368a3b57fbd7b764cf8d4c036c33831f76e877e77a80b"
 MAX_TPLINK_BYTES=8126464 # 0x7C0000
+EXPECTED_BOARD="tplink,tl-wr1043nd-v1" # /tmp/sysinfo/board_name on OpenWrt ath79
 
 usage() {
   cat <<'EOF'
@@ -21,6 +22,7 @@ Usage: router-restore.sh --mode <factory-reset|stock-openwrt|tplink-stock> [opti
   --user <user>     Router SSH user (default: root)
   --mode <mode>     factory-reset | stock-openwrt | tplink-stock
   --image <file>    Path to official TP-Link WR1043ND v1 firmware .bin (required for tplink-stock)
+  --board <name>    Expected OpenWrt board name (default: tplink,tl-wr1043nd-v1); flashing is refused otherwise
   --yes             Execute changes (without --yes, runs in dry-run mode)
 EOF
 }
@@ -31,6 +33,7 @@ while [[ $# -gt 0 ]]; do
     --user) ROUTER_USER="$2"; shift 2 ;;
     --mode) MODE="$2"; shift 2 ;;
     --image) IMAGE_PATH="$2"; shift 2 ;;
+    --board) EXPECTED_BOARD="$2"; shift 2 ;;
     --yes) CONFIRM=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage; exit 1 ;;
@@ -44,6 +47,45 @@ if [[ -z "${MODE}" ]]; then
 fi
 
 SSH_TARGET="${ROUTER_USER}@${ROUTER_IP}"
+REMOTE_TPLINK_FILE="/tmp/tplink-stripped.bin"
+WORKDIR=""
+
+cleanup() {
+  if [[ -n "${WORKDIR}" && -d "${WORKDIR}" ]]; then
+    rm -rf -- "${WORKDIR}"
+  fi
+}
+trap cleanup EXIT
+
+# make_workdir creates a private scratch directory on the workstation. Fixed names in the
+# shared /tmp could be pre-created or swapped by another local user before the flash.
+make_workdir() {
+  WORKDIR="$(mktemp -d)"
+}
+
+# require_board refuses to flash a router that does not identify as the expected board.
+require_board() {
+  local board
+  board="$(ssh "${SSH_TARGET}" "cat /tmp/sysinfo/board_name" | tr -d '\r\n')"
+  if [[ "${board}" != "${EXPECTED_BOARD}" ]]; then
+    echo "Error: router reports board '${board:-unknown}', expected '${EXPECTED_BOARD}'. Refusing to flash." >&2
+    exit 1
+  fi
+  echo "Router board: ${board}"
+}
+
+# verify_remote_copy compares the SHA-256 of the file on the router with the local file,
+# so a truncated or corrupted transfer is never written to flash.
+verify_remote_copy() {
+  local local_file="$1" remote_file="$2" want got
+  want="$(sha256sum "${local_file}" | awk '{print $1}')"
+  got="$(ssh "${SSH_TARGET}" "sha256sum ${remote_file}" | awk '{print $1}')"
+  if [[ -z "${want}" || "${want}" != "${got}" ]]; then
+    echo "Error: SHA-256 mismatch for ${remote_file} on the router (local ${want:-none}, router ${got:-none}). Refusing to flash." >&2
+    exit 1
+  fi
+  echo "SHA-256 verified on router: ${got}"
+}
 
 case "${MODE}" in
   factory-reset)
@@ -58,15 +100,21 @@ case "${MODE}" in
 
   stock-openwrt)
     if [[ "${CONFIRM}" == "0" ]]; then
-      echo "[dry-run] curl -fSL -o \"/tmp/${OPENWRT_FILE}\" \"${OPENWRT_URL}\""
-      echo "[dry-run] echo \"${OPENWRT_SHA256}  /tmp/${OPENWRT_FILE}\" | sha256sum -c -"
-      echo "[dry-run] scp \"/tmp/${OPENWRT_FILE}\" \"${SSH_TARGET}:/tmp/${OPENWRT_FILE}\""
+      echo "[dry-run] ssh ${SSH_TARGET} \"cat /tmp/sysinfo/board_name\"   # must be ${EXPECTED_BOARD}"
+      echo "[dry-run] workdir=\"\$(mktemp -d)\"   # removed on exit"
+      echo "[dry-run] curl -fSL -o \"\$workdir/${OPENWRT_FILE}\" \"${OPENWRT_URL}\""
+      echo "[dry-run] echo \"${OPENWRT_SHA256}  \$workdir/${OPENWRT_FILE}\" | sha256sum -c -"
+      echo "[dry-run] scp \"\$workdir/${OPENWRT_FILE}\" \"${SSH_TARGET}:/tmp/${OPENWRT_FILE}\""
+      echo "[dry-run] ssh ${SSH_TARGET} \"sha256sum /tmp/${OPENWRT_FILE}\"   # must match the local SHA-256"
       echo "[dry-run] ssh ${SSH_TARGET} \"sysupgrade -n /tmp/${OPENWRT_FILE}\""
       exit 0
     fi
-    curl -fSL -o "/tmp/${OPENWRT_FILE}" "${OPENWRT_URL}"
-    echo "${OPENWRT_SHA256}  /tmp/${OPENWRT_FILE}" | sha256sum -c -
-    scp "/tmp/${OPENWRT_FILE}" "${SSH_TARGET}:/tmp/${OPENWRT_FILE}"
+    require_board
+    make_workdir
+    curl -fSL -o "${WORKDIR}/${OPENWRT_FILE}" "${OPENWRT_URL}"
+    echo "${OPENWRT_SHA256}  ${WORKDIR}/${OPENWRT_FILE}" | sha256sum -c -
+    scp "${WORKDIR}/${OPENWRT_FILE}" "${SSH_TARGET}:/tmp/${OPENWRT_FILE}"
+    verify_remote_copy "${WORKDIR}/${OPENWRT_FILE}" "/tmp/${OPENWRT_FILE}"
     ssh "${SSH_TARGET}" "sysupgrade -n /tmp/${OPENWRT_FILE}"
     ;;
 
@@ -90,7 +138,15 @@ WARN
       NEED_STRIP=1
     fi
 
-    STRIPPED_FILE="/tmp/tplink-stripped.bin"
+    if [[ "${CONFIRM}" == "0" ]]; then
+      echo "[dry-run] ssh ${SSH_TARGET} \"cat /tmp/sysinfo/board_name\"   # must be ${EXPECTED_BOARD}"
+      echo "[dry-run] workdir=\"\$(mktemp -d)\"   # removed on exit"
+      STRIPPED_FILE="\$workdir/tplink-stripped.bin"
+    else
+      require_board
+      make_workdir
+      STRIPPED_FILE="${WORKDIR}/tplink-stripped.bin"
+    fi
     if [[ "${NEED_STRIP}" == "1" ]]; then
       OUT_BYTES=$((ORIG_SIZE - 131584))
       echo "Bootloader image detected (${BASENAME_LC}, ${ORIG_SIZE} bytes)."
@@ -123,12 +179,14 @@ WARN
     fi
 
     if [[ "${CONFIRM}" == "0" ]]; then
-      echo "[dry-run] scp \"${STRIPPED_FILE}\" \"${SSH_TARGET}:/tmp/tplink-stripped.bin\""
-      echo "[dry-run] ssh ${SSH_TARGET} \"mtd -r write /tmp/tplink-stripped.bin firmware\""
+      echo "[dry-run] scp \"${STRIPPED_FILE}\" \"${SSH_TARGET}:${REMOTE_TPLINK_FILE}\""
+      echo "[dry-run] ssh ${SSH_TARGET} \"sha256sum ${REMOTE_TPLINK_FILE}\"   # must match the local SHA-256"
+      echo "[dry-run] ssh ${SSH_TARGET} \"mtd -r write ${REMOTE_TPLINK_FILE} firmware\""
       exit 0
     fi
-    scp "${STRIPPED_FILE}" "${SSH_TARGET}:/tmp/tplink-stripped.bin"
-    ssh "${SSH_TARGET}" "mtd -r write /tmp/tplink-stripped.bin firmware"
+    scp "${STRIPPED_FILE}" "${SSH_TARGET}:${REMOTE_TPLINK_FILE}"
+    verify_remote_copy "${STRIPPED_FILE}" "${REMOTE_TPLINK_FILE}"
+    ssh "${SSH_TARGET}" "mtd -r write ${REMOTE_TPLINK_FILE} firmware"
     ;;
 
   *)
@@ -137,4 +195,3 @@ WARN
     exit 1
     ;;
 esac
-
