@@ -24,9 +24,9 @@ func TestWebhooksSurviveRestart(t *testing.T) {
 	dir := useAutomationStateDir(t)
 	bridge := newRouteTestBridge(t, Config{BridgeToken: automationTestToken})
 
-	automationAdminCall(t, bridge, http.MethodPost, "/router/webhooks", `{"id":"wh_keep","url":"https://hooks.example.invalid/keep","events":["batch.completed"]}`)
-	automationAdminCall(t, bridge, http.MethodPost, "/router/webhooks", `{"id":"wh_gone","url":"https://hooks.example.invalid/gone"}`)
-	automationAdminCall(t, bridge, http.MethodPost, "/router/webhooks", `{"url":"https://hooks.example.invalid/generated"}`)
+	automationAdminCall(t, bridge, http.MethodPost, "/router/webhooks", `{"id":"wh_keep","url":"https://hooks.example.invalid/keep","events":["test.unfired","test.other"]}`)
+	automationAdminCall(t, bridge, http.MethodPost, "/router/webhooks", `{"id":"wh_gone","url":"https://hooks.example.invalid/gone","events":["test.unfired"]}`)
+	automationAdminCall(t, bridge, http.MethodPost, "/router/webhooks", `{"url":"https://hooks.example.invalid/generated","events":["test.unfired"]}`)
 	automationAdminCall(t, bridge, http.MethodDelete, "/router/webhooks?id=wh_gone", "")
 	want := snapshotWebhooks()
 	if len(want) != 2 {
@@ -51,13 +51,13 @@ func TestWebhookStateDropsEntriesTheAPIRefuses(t *testing.T) {
 	dir := useAutomationStateDir(t)
 	logs := captureLog(t)
 	entries := []any{
-		map[string]any{"id": "wh_nourl"},
-		map[string]any{"id": "wh_ftp", "url": "ftp://hooks.example.invalid/x"},
-		map[string]any{"id": "wh_lan", "url": "http://192.168.1.20/hook"},
-		map[string]any{"id": "wh_loop", "url": "http://127.0.0.1:8080/hook"},
+		map[string]any{"id": "wh_nourl", "events": unfiredEvents},
+		map[string]any{"id": "wh_ftp", "url": "ftp://hooks.example.invalid/x", "events": unfiredEvents},
+		map[string]any{"id": "wh_lan", "url": "http://192.168.1.20/hook", "events": unfiredEvents},
+		map[string]any{"id": "wh_loop", "url": "http://127.0.0.1:8080/hook", "events": unfiredEvents},
 		map[string]any{"id": "wh_big", "url": "https://hooks.example.invalid/x", "events": bigEventList()},
-		map[string]any{"id": "wh_dup", "url": "https://hooks.example.invalid/first"},
-		map[string]any{"id": "wh_dup", "url": "https://hooks.example.invalid/second"},
+		map[string]any{"id": "wh_dup", "url": "https://hooks.example.invalid/first", "events": unfiredEvents},
+		map[string]any{"id": "wh_dup", "url": "https://hooks.example.invalid/second", "events": unfiredEvents},
 	}
 	for i := 0; i < maxWebhooks+4; i++ {
 		entries = append(entries, map[string]any{"id": fmt.Sprintf("wh_%02d", i), "url": "https://hooks.example.invalid/n"})
@@ -88,7 +88,7 @@ func TestWebhookStateDropsEntriesTheAPIRefuses(t *testing.T) {
 func TestWebhookStateFollowsAllowPrivateURLs(t *testing.T) {
 	dir := useAutomationStateDir(t)
 	writeStateFile(t, dir, webhooksStateFile, automationStateVersion, []any{
-		map[string]any{"id": "wh_lan", "url": "http://192.168.1.20/hook"},
+		map[string]any{"id": "wh_lan", "url": "http://192.168.1.20/hook", "events": unfiredEvents},
 	})
 	newRouteTestBridge(t, Config{AllowPrivateURLs: true}).loadAutomationState()
 	if _, ok := snapshotWebhooks()["wh_lan"]; !ok {
@@ -126,3 +126,8 @@ func bigEventList() []string {
 	}
 	return events
 }
+
+// unfiredEvents subscribes test webhooks to an event nothing fires, so a
+// batch that another test left running cannot deliver to them (delivery to
+// an example.invalid host would trip the network guard).
+var unfiredEvents = []string{"test.unfired"}
