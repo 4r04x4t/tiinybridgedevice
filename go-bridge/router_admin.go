@@ -41,8 +41,25 @@ var (
 	systemLookPath = exec.LookPath
 )
 
+// routerExec runs a system command and returns its combined output. It is a
+// variable so a test can script the answers of uci, wifi, wg, mtd or an init
+// script; by default it goes through systemCommand, so the guard above still
+// sees every attempt.
+var routerExec = func(name string, args ...string) ([]byte, error) {
+	return systemCommand(name, args...).CombinedOutput()
+}
+
+// routerWifiInstalled reports whether this firmware build ships the Wi-Fi
+// tools; a variable for the same reason as routerExec.
+var routerWifiInstalled = func() bool {
+	_, wifiErr := systemLookPath("wifi")
+	_, uciErr := systemLookPath("uci")
+	_, wpadErr := os.Stat("/etc/init.d/wpad")
+	return wifiErr == nil && uciErr == nil && wpadErr == nil
+}
+
 func runCmdTrimmed(name string, args ...string) string {
-	out, err := systemCommand(name, args...).CombinedOutput()
+	out, err := routerExec(name, args...)
 	if err != nil && len(out) == 0 {
 		return ""
 	}
@@ -420,85 +437,93 @@ func runUCISteps(steps ...[]string) error {
 		if len(args) == 0 {
 			continue
 		}
-		if out, err := systemCommand(args[0], args[1:]...).CombinedOutput(); err != nil {
-			_ = systemCommand("uci", "revert", "wireless").Run()
+		if out, err := routerExec(args[0], args[1:]...); err != nil {
+			_, _ = routerExec("uci", "revert", "wireless")
 			return fmt.Errorf("%s failed: %w (%s)", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 		}
 	}
 	return nil
 }
 
-func (b *Bridge) handleRouterWifi(w http.ResponseWriter, r *http.Request) {
-	_, hasWifi := systemLookPath("wifi")
-	_, hasUci := systemLookPath("uci")
-	hasWpad := false
-	if _, err := os.Stat("/etc/init.d/wpad"); err == nil {
-		hasWpad = true
-	}
-	installed := hasWifi == nil && hasUci == nil && hasWpad
+// wifiOffConfirmation must be sent to turn the radio off: on a router whose
+// only uplink for the caller is Wi-Fi, that request cuts the caller off.
+const wifiOffConfirmation = "WIFI_OFF"
 
+type routerWifiRequest struct {
+	Enabled *bool  `json:"enabled"`
+	Confirm string `json:"confirm"`
+}
+
+var routerWifiSteps = map[bool][][]string{
+	true: {
+		{"uci", "set", "wireless.radio0.disabled=0"},
+		{"uci", "commit", "wireless"},
+		{"/etc/init.d/wpad", "enable"},
+		{"/etc/init.d/wpad", "start"},
+		{"wifi", "reload"},
+	},
+	false: {
+		{"uci", "set", "wireless.radio0.disabled=1"},
+		{"uci", "commit", "wireless"},
+		{"wifi", "down"},
+		{"/etc/init.d/wpad", "stop"},
+		{"/etc/init.d/wpad", "disable"},
+	},
+}
+
+// decodeRouterWifiRequest accepts only an explicit choice. An empty body
+// used to decode to enabled=false and switched the radio off.
+func decodeRouterWifiRequest(w http.ResponseWriter, r *http.Request) (routerWifiRequest, bool) {
+	var req routerWifiRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req); err != nil {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_json", "Invalid JSON body")
+		return req, false
+	}
+	if req.Enabled == nil {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "wifi_enabled_required", `"enabled" must be given explicitly as true or false`)
+		return req, false
+	}
+	if !*req.Enabled && req.Confirm != wifiOffConfirmation {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "wifi_off_unconfirmed", `turning router Wi-Fi off requires "confirm": "`+wifiOffConfirmation+`"`)
+		return req, false
+	}
+	return req, true
+}
+
+func writeRouterWifiState(w http.ResponseWriter, installed bool) {
+	disabled := runCmdTrimmed("uci", "-q", "get", "wireless.radio0.disabled")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"wifi_installed": installed,
+		"enabled":        installed && disabled != "1",
+		"radio0_state":   disabled,
+	})
+}
+
+func (b *Bridge) handleRouterWifi(w http.ResponseWriter, r *http.Request) {
+	installed := routerWifiInstalled()
 	if r.Method == http.MethodGet {
-		disabled := runCmdTrimmed("uci", "-q", "get", "wireless.radio0.disabled")
-		writeJSON(w, http.StatusOK, map[string]any{
-			"wifi_installed": installed,
-			"enabled":        installed && disabled != "1",
-			"radio0_state":   disabled,
-		})
+		writeRouterWifiState(w, installed)
 		return
 	}
 	if r.Method != http.MethodPost {
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		w.Header().Set("Allow", "GET, POST")
+		writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method_not_allowed", "method not allowed")
+		return
+	}
+	req, ok := decodeRouterWifiRequest(w, r)
+	if !ok {
 		return
 	}
 	if !installed {
-		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error": map[string]any{
-				"message": "Router Wi-Fi packages are not installed in this firmware build (rebuild with KEEP_WIFI=1).",
-				"type":    "invalid_request_error",
-				"code":    "wifi_not_installed",
-			},
-		})
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "wifi_not_installed",
+			"Router Wi-Fi packages are not installed in this firmware build (rebuild with KEEP_WIFI=1).")
 		return
 	}
-	var req struct {
-		Enabled bool `json:"enabled"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(`{"error":"invalid_request","message":"Invalid JSON body"}`)))
+	if err := runUCISteps(routerWifiSteps[*req.Enabled]...); err != nil {
+		writeOpenAIError(w, http.StatusInternalServerError, "server_error", "wifi_uci_failed", err.Error())
 		return
 	}
-	var steps [][]string
-	if req.Enabled {
-		steps = [][]string{
-			{"uci", "set", "wireless.radio0.disabled=0"},
-			{"uci", "commit", "wireless"},
-			{"/etc/init.d/wpad", "enable"},
-			{"/etc/init.d/wpad", "start"},
-			{"wifi", "reload"},
-		}
-	} else {
-		steps = [][]string{
-			{"uci", "set", "wireless.radio0.disabled=1"},
-			{"uci", "commit", "wireless"},
-			{"wifi", "down"},
-			{"/etc/init.d/wpad", "stop"},
-			{"/etc/init.d/wpad", "disable"},
-		}
-	}
-	if err := runUCISteps(steps...); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{
-			"error": map[string]any{"message": err.Error(), "type": "server_error", "code": "wifi_uci_failed"},
-		})
-		return
-	}
-	disabled := runCmdTrimmed("uci", "-q", "get", "wireless.radio0.disabled")
-	writeJSON(w, http.StatusOK, map[string]any{
-		"wifi_installed": true,
-		"enabled":        disabled != "1",
-		"radio0_state":   disabled,
-	})
+	writeRouterWifiState(w, true)
 }
 
 func genWGKeyPair() (priv, pub string, err error) {
@@ -711,82 +736,116 @@ func validateWireGuardPeerRequest(req routerVPNRequest) (string, string) {
 	return "", ""
 }
 
+// routerSettingsRequest uses pointers so that a field the client did not
+// send stays as it is, instead of being reset to its zero value and saved.
+type routerSettingsRequest struct {
+	IdleUnloadMinutes *int    `json:"idle_unload_minutes"`
+	MaxOutputTokens   *int    `json:"max_output_tokens"`
+	MaxContextChars   *int    `json:"max_context_chars"`
+	DefaultModel      *string `json:"default_model"`
+	HelperModel       *string `json:"helper_model"`
+	ClientTokens      *string `json:"client_tokens"`
+	ResponsesMode     *string `json:"responses_mode"`
+	WebTools          *bool   `json:"web_tools"`
+	TiinyOSCompat     *bool   `json:"tiinyos_compat"`
+	LanPassthrough    *bool   `json:"lan_passthrough"`
+	OfflineMode       *bool   `json:"offline_mode"`
+	Restart           bool    `json:"restart"`
+}
+
+// applyRouterSettings copies the fields present in req into cfg and returns
+// the environment variables to persist for them. The caller holds the state
+// lock.
+func applyRouterSettings(cfg *Config, req routerSettingsRequest) map[string]string {
+	env := map[string]string{}
+	for _, field := range []struct {
+		value, target *int
+		key           string
+	}{
+		{req.IdleUnloadMinutes, &cfg.IdleUnloadMinutes, "TIINY_IDLE_UNLOAD_MINUTES"},
+		{req.MaxOutputTokens, &cfg.MaxOutputTokens, "TIINY_MAX_OUTPUT_TOKENS"},
+		{req.MaxContextChars, &cfg.MaxContextChars, "TIINY_MAX_CONTEXT_CHARS"},
+	} {
+		if field.value != nil {
+			*field.target = *field.value
+			env[field.key] = fmt.Sprintf("%d", *field.value)
+		}
+	}
+	for _, field := range []struct {
+		value, target *string
+		key           string
+	}{
+		{req.DefaultModel, &cfg.DefaultModel, "TIINY_DEFAULT_MODEL"},
+		{req.HelperModel, &cfg.HelperModel, "TIINY_HELPER_MODEL"},
+	} {
+		if field.value != nil {
+			*field.target = strings.TrimSpace(*field.value)
+			env[field.key] = *field.target
+		}
+	}
+	for _, field := range []struct {
+		value, target *bool
+		key           string
+	}{
+		{req.WebTools, &cfg.WebTools, "TIINY_WEB_TOOLS"},
+		{req.TiinyOSCompat, &cfg.TiinyOSCompat, "TIINYOS_COMPAT"},
+		{req.LanPassthrough, &cfg.LanPassthrough, "BRIDGE_LAN_PASSTHROUGH"},
+		{req.OfflineMode, &cfg.OfflineMode, "BRIDGE_OFFLINE"},
+	} {
+		if field.value != nil {
+			*field.target = *field.value
+			env[field.key] = fmt.Sprintf("%t", *field.value)
+		}
+	}
+	if req.ClientTokens != nil && strings.TrimSpace(*req.ClientTokens) != "" {
+		cfg.ClientTokens = strings.TrimSpace(*req.ClientTokens)
+		env["BRIDGE_CLIENT_TOKENS"] = cfg.ClientTokens
+	}
+	if req.ResponsesMode != nil && (*req.ResponsesMode == "translate" || *req.ResponsesMode == "passthrough") {
+		cfg.ResponsesMode = *req.ResponsesMode
+	}
+	return env
+}
+
+func (b *Bridge) writeRouterSettings(w http.ResponseWriter) {
+	b.state.mu.RLock()
+	cfg := b.cfg
+	b.state.mu.RUnlock()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"idle_unload_minutes": cfg.IdleUnloadMinutes,
+		"max_output_tokens":   cfg.MaxOutputTokens,
+		"max_context_chars":   cfg.MaxContextChars,
+		"default_model":       cfg.DefaultModel,
+		"helper_model":        cfg.HelperModel,
+		"client_tokens_set":   cfg.ClientTokens != "",
+		"kiosk_token_set":     cfg.KioskToken != "",
+		"responses_mode":      cfg.ResponsesMode,
+		"web_tools":           cfg.WebTools,
+		"tiinyos_compat":      cfg.TiinyOSCompat,
+		"lan_passthrough":     cfg.LanPassthrough,
+		"offline_mode":        cfg.OfflineMode,
+	})
+}
+
 func (b *Bridge) handleRouterSettings(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"idle_unload_minutes": b.cfg.IdleUnloadMinutes,
-			"max_output_tokens":   b.cfg.MaxOutputTokens,
-			"max_context_chars":   b.cfg.MaxContextChars,
-			"default_model":       b.cfg.DefaultModel,
-			"helper_model":        b.cfg.HelperModel,
-			"client_tokens_set":   b.cfg.ClientTokens != "",
-			"kiosk_token_set":     b.cfg.KioskToken != "",
-			"responses_mode":      b.cfg.ResponsesMode,
-			"web_tools":           b.cfg.WebTools,
-			"tiinyos_compat":      b.cfg.TiinyOSCompat,
-			"lan_passthrough":     b.cfg.LanPassthrough,
-			"offline_mode":        b.cfg.OfflineMode,
-		})
+		b.writeRouterSettings(w)
 		return
 	}
 	if r.Method != http.MethodPost {
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		w.Header().Set("Allow", "GET, POST")
+		writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method_not_allowed", "method not allowed")
 		return
 	}
-	var req struct {
-		IdleUnloadMinutes int    `json:"idle_unload_minutes"`
-		MaxOutputTokens   int    `json:"max_output_tokens"`
-		MaxContextChars   int    `json:"max_context_chars"`
-		DefaultModel      string `json:"default_model"`
-		HelperModel       string `json:"helper_model"`
-		ClientTokens      string `json:"client_tokens"`
-		ResponsesMode     string `json:"responses_mode"`
-		WebTools          bool   `json:"web_tools"`
-		TiinyOSCompat     bool   `json:"tiinyos_compat"`
-		LanPassthrough    bool   `json:"lan_passthrough"`
-		OfflineMode       bool   `json:"offline_mode"`
-		Restart           bool   `json:"restart"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		w.WriteHeader(http.StatusBadRequest)
+	var req routerSettingsRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req); err != nil {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_json", "Invalid JSON body")
 		return
 	}
-	b.cfg.IdleUnloadMinutes = req.IdleUnloadMinutes
-	b.cfg.MaxOutputTokens = req.MaxOutputTokens
-	b.cfg.MaxContextChars = req.MaxContextChars
-	b.cfg.DefaultModel = strings.TrimSpace(req.DefaultModel)
-	b.cfg.HelperModel = strings.TrimSpace(req.HelperModel)
-	if strings.TrimSpace(req.ClientTokens) != "" {
-		b.cfg.ClientTokens = strings.TrimSpace(req.ClientTokens)
-	}
-	if req.ResponsesMode == "translate" || req.ResponsesMode == "passthrough" {
-		b.cfg.ResponsesMode = req.ResponsesMode
-	}
-	b.cfg.WebTools = req.WebTools
-	b.cfg.TiinyOSCompat = req.TiinyOSCompat
-	b.cfg.LanPassthrough = req.LanPassthrough
-	b.cfg.OfflineMode = req.OfflineMode
+	b.state.mu.Lock()
+	envMap := applyRouterSettings(&b.cfg, req)
+	b.state.mu.Unlock()
 
-	boolStr := func(v bool) string {
-		if v {
-			return "true"
-		}
-		return "false"
-	}
-	envMap := map[string]string{
-		"TIINY_IDLE_UNLOAD_MINUTES": fmt.Sprintf("%d", req.IdleUnloadMinutes),
-		"TIINY_MAX_OUTPUT_TOKENS":   fmt.Sprintf("%d", req.MaxOutputTokens),
-		"TIINY_MAX_CONTEXT_CHARS":   fmt.Sprintf("%d", req.MaxContextChars),
-		"TIINY_DEFAULT_MODEL":       req.DefaultModel,
-		"TIINY_HELPER_MODEL":        req.HelperModel,
-		"TIINY_WEB_TOOLS":           boolStr(req.WebTools),
-		"TIINYOS_COMPAT":            boolStr(req.TiinyOSCompat),
-		"BRIDGE_LAN_PASSTHROUGH":    boolStr(req.LanPassthrough),
-		"BRIDGE_OFFLINE":            boolStr(req.OfflineMode),
-	}
-	if strings.TrimSpace(req.ClientTokens) != "" {
-		envMap["BRIDGE_CLIENT_TOKENS"] = strings.TrimSpace(req.ClientTokens)
-	}
 	persisted, pErr := persistInitEnvVars(envMap)
 	note := ""
 	if pErr != nil {
@@ -795,7 +854,7 @@ func (b *Bridge) handleRouterSettings(w http.ResponseWriter, r *http.Request) {
 	if persisted && req.Restart {
 		b.goSafe("router-settings-restart", func() {
 			time.Sleep(500 * time.Millisecond)
-			_ = systemCommand("/etc/init.d/tiiny-bridge", "restart").Run()
+			_, _ = routerExec(initScriptPath, "restart")
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"persisted": persisted, "persist_note": note, "restarting": persisted && req.Restart})

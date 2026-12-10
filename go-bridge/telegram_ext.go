@@ -228,7 +228,7 @@ func (b *Bridge) tgExecuteConfirmed(ctx context.Context, tgClient *http.Client, 
 	case "/power off":
 		b.tgSendMessage(ctx, tgClient, chatID, b.tgTiinyPost(ctx, "/api/v1/sys/ac_power/", "", map[string]bool{"ac_power": false, "enabled": false}))
 	case "/router_wifi off":
-		b.tgSendMessage(ctx, tgClient, chatID, b.tgLocalJSON(ctx, http.MethodPost, "/router/wifi", map[string]bool{"enabled": false}))
+		b.tgSendMessage(ctx, tgClient, chatID, b.tgLocalJSON(ctx, http.MethodPost, "/router/wifi", map[string]any{"enabled": false, "confirm": wifiOffConfirmation}))
 	case "/restart":
 		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.restarting"))
 		b.goSafe("telegram-confirmed-restart", func() {
