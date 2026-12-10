@@ -1651,9 +1651,15 @@ func TestExampleConfigsContainNoLiveSecrets(t *testing.T) {
 	}
 	forbidden := []string{"admin@" + "localhost", "diagnostic_" + "probe", "BEGIN " + "RSA PRIVATE KEY", "BEGIN " + "OPENSSH PRIVATE KEY", "ghp" + "_", "xoxb" + "-"}
 	for _, p := range paths {
+		// A file that cannot be read was not checked: that is a failure,
+		// not a reason to skip it (a renamed file would otherwise drop out
+		// of the scan silently).
 		raw, err := os.ReadFile(p)
 		if err != nil {
-			continue
+			t.Fatalf("cannot read %s: %v", p, err)
+		}
+		if len(strings.TrimSpace(string(raw))) == 0 {
+			t.Fatalf("%s is empty; nothing was checked", p)
 		}
 		text := string(raw)
 		for _, bad := range forbidden {
