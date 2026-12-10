@@ -282,6 +282,9 @@ func TestClientHeaderIgnoredForNonAdmin(t *testing.T) {
 	}))
 	defer local.Close()
 	bridge := newRouteTestBridge(t, Config{
+		// A scoped client token must not pick a name; in open mode anyone may.
+		BridgeToken:         "admin-token",
+		ClientTokens:        "other=other-client-token",
 		OpenAIUpstream:      local.URL + "/v1",
 		CloudOpenAIUpstream: cloud.URL,
 		CloudOpenAIAPIKey:   "cloud-key",
@@ -530,7 +533,9 @@ func TestTelegramRouteRequiresAdminChatAndUsesExplicitClient(t *testing.T) {
 }
 
 func TestAnonymousClientTokenNameIsDistinct(t *testing.T) {
-	bridge := newRouteTestBridge(t, Config{})
+	// Only a request with an unnamed credential is named by its address: with
+	// the admin token it is "admin", in open mode "local".
+	bridge := newRouteTestBridge(t, Config{BridgeToken: "admin-token"})
 	first := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
 	first.RemoteAddr = "192.168.1.10:1000"
 	first.Header.Set("User-Agent", "curl/8.0")

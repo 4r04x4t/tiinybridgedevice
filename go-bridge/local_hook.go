@@ -177,6 +177,7 @@ func postLocalSession(client *http.Client, baseURL, token, sessionID string, pay
 	if err != nil {
 		return localSessionResponse{}, err
 	}
+	request.Header.Set("X-Tiiny-Client", cliClientName)
 	request.Header.Set("Authorization", "Bearer "+token)
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("X-EGRESS", "local")

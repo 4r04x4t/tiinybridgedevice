@@ -770,8 +770,10 @@ func (b *Bridge) handleAnthropicMessages(w http.ResponseWriter, r *http.Request,
 		// no local counterpart unless an alias maps it to one, so refuse rather
 		// than send the prompt to the cloud or answer with a different model.
 		if b.routes.Get(client).Mode == routeModeLocal {
-			recordAudit(r, "cloud_route", "denied", "local_mode")
-			writeAnthropicError(w, http.StatusForbidden, "permission_error", "this client is in local route mode, so claude-* models are not sent to the cloud; set the client's route to auto or cloud, or add an alias that maps the model to a local one", 0)
+			recordAudit(r, "cloud_route", "denied", "local_mode:"+client)
+			writeAnthropicError(w, http.StatusForbidden, "permission_error", fmt.Sprintf(
+				"client %q is in local route mode, so claude-* models are not sent to the cloud; set the route of %q to auto or cloud, or add an alias that maps the model to a local one",
+				client, client), 0)
 			return
 		}
 		b.handleAnthropicCloudPassthrough(w, r, body, model)

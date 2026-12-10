@@ -276,19 +276,52 @@ func detectClientName(r *http.Request) string {
 	return "other"
 }
 
+// Client names the bridge assigns to a caller that carries none of its own.
+// Route modes are stored per name, so these callers need a stable one.
+const (
+	clientNameAdmin = "admin" // admin bridge token without X-Tiiny-Client
+	clientNameLocal = "local" // open mode without X-Tiiny-Client
+)
+
+// clientTokenName names the caller for per-client state: route mode, model
+// aliases and cloud usage. A client or ephemeral token is named by the token.
+// A caller that may name itself (see selfNamedClient) is named by its
+// X-Tiiny-Client header or, without one, "admin" or "local". Only a request
+// with an unnamed credential is left with a name derived from its address.
 func (b *Bridge) clientTokenName(r *http.Request) string {
-	if client, ok := matchClientTokenInList(b.cfg.ClientTokens, extractClientBearerOrKey(r)); ok {
+	tok := extractClientBearerOrKey(r)
+	if client, ok := matchClientTokenInList(b.cfg.ClientTokens, tok); ok {
 		return client
 	}
-	if entry, ok := matchEphemeralToken(extractClientBearerOrKey(r)); ok && strings.TrimSpace(entry.Name) != "" {
+	if entry, ok := matchEphemeralToken(tok); ok && strings.TrimSpace(entry.Name) != "" {
 		return strings.ToLower(strings.TrimSpace(entry.Name))
 	}
-	if client := strings.TrimSpace(r.Header.Get("X-Tiiny-Client")); client != "" && b.isAdminRequest(r) {
-		return strings.ToLower(client)
+	if name, ok := b.selfNamedClient(r); ok {
+		return name
 	}
 	identity := requestRemoteIP(r.RemoteAddr) + "\x00" + strings.ToLower(strings.TrimSpace(r.Header.Get("User-Agent")))
 	sum := sha256.Sum256([]byte(identity))
 	return "anonymous-" + hex.EncodeToString(sum[:6])
+}
+
+// selfNamedClient returns the name of a caller that is trusted to choose it:
+// the holder of the admin token, and anyone in open mode, where no route is
+// restricted anyway. A scoped token never is, or it could take over another
+// client's route by sending that client's name.
+func (b *Bridge) selfNamedClient(r *http.Request) (string, bool) {
+	fallback := ""
+	if b.isAdminRequest(r) {
+		fallback = clientNameAdmin
+	} else if !b.bridgeAuthConfigured() {
+		fallback = clientNameLocal
+	}
+	if fallback == "" {
+		return "", false
+	}
+	if client := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Tiiny-Client"))); client != "" {
+		return client, true
+	}
+	return fallback, true
 }
 
 func (b *Bridge) isAdminRequest(r *http.Request) bool {

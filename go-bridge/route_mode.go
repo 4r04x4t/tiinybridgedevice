@@ -392,6 +392,33 @@ func writeOpenAIError(w http.ResponseWriter, status int, errorType, code, messag
 	}})
 }
 
+// wellKnownRouteClients are the names of the bridge's own front ends: what
+// clientTokenName gives the admin token, and what the CLI, the WebUI and the
+// Telegram bot send in X-Tiiny-Client.
+var wellKnownRouteClients = []string{clientNameAdmin, "cli", "webui", "telegram"}
+
+// listedRoutes returns the stored routes plus the well-known clients in
+// their effective mode. Without them a client that never had a route stored
+// could not be found, and so not be moved out of local mode, in the WebUI.
+func (b *Bridge) listedRoutes() []ClientRoute {
+	routes := b.routes.List()
+	listed := make(map[string]bool, len(routes))
+	for _, route := range routes {
+		listed[route.Client] = true
+	}
+	names := wellKnownRouteClients
+	if !b.bridgeAuthConfigured() {
+		names = append(append([]string{}, names...), clientNameLocal)
+	}
+	for _, name := range names {
+		if !listed[name] {
+			routes = append(routes, b.routes.Get(name))
+		}
+	}
+	sort.Slice(routes, func(i, j int) bool { return routes[i].Client < routes[j].Client })
+	return routes
+}
+
 func (b *Bridge) handleRouterRoute(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -400,7 +427,7 @@ func (b *Bridge) handleRouterRoute(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, b.routes.Get(client))
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"routes": b.routes.List()})
+		writeJSON(w, http.StatusOK, map[string]any{"routes": b.listedRoutes()})
 	case http.MethodPost:
 		var req struct {
 			Client string `json:"client"`

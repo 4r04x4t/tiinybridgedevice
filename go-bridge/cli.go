@@ -74,6 +74,18 @@ func normalizeCLIBaseURL(baseURL string) string {
 	return baseURL
 }
 
+// cliClientName is the name the CLI gives itself in X-Tiiny-Client. With the
+// admin token (or in open mode) the bridge keys the caller's route mode on
+// it, so "route cli auto" changes what the CLI itself may reach.
+const cliClientName = "cli"
+
+func setCLIRequestIdentity(req *http.Request, token string) {
+	req.Header.Set("X-Tiiny-Client", cliClientName)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+}
+
 func newCLIRequestFunc(baseURL, token string) cliRequestFunc {
 	client := &http.Client{Timeout: 120 * time.Second}
 	return func(method, path string, body any) (int, []byte, error) {
@@ -89,9 +101,7 @@ func newCLIRequestFunc(baseURL, token string) cliRequestFunc {
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
-		if token != "" {
-			req.Header.Set("Authorization", "Bearer "+token)
-		}
+		setCLIRequestIdentity(req, token)
 		resp, err := client.Do(req)
 		if err != nil {
 			return 0, nil, err
@@ -408,9 +418,7 @@ func followSSELogs(streamURL, token string) int {
 		fmt.Fprintf(os.Stderr, "request: %v\n", err)
 		return 1
 	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
+	setCLIRequestIdentity(req, token)
 	resp, err := (&http.Client{}).Do(req)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "stream error: %v\n", err)
