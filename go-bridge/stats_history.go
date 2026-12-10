@@ -1,6 +1,9 @@
 package main
 
-import "time"
+import (
+	"net/http"
+	"time"
+)
 
 // The usage history keeps fixed rings of hourly and daily buckets (UTC), so
 // its memory never grows: 83 buckets of six int64 values, about 4 KB.
@@ -115,4 +118,54 @@ func (s *TokenStats) recordErrorReply(parsed map[string]any) {
 	if parsed["error"] != nil {
 		s.RecordUpstreamError()
 	}
+}
+
+type usageBucketJSON struct {
+	Start             string `json:"start"`
+	Requests          int64  `json:"requests"`
+	LocalTokens       int64  `json:"local_tokens"`
+	CloudInputTokens  int64  `json:"cloud_input_tokens"`
+	CloudOutputTokens int64  `json:"cloud_output_tokens"`
+	Errors            int64  `json:"errors"`
+}
+
+type usageHistoryJSON struct {
+	Range         string            `json:"range"`
+	BucketSeconds int64             `json:"bucket_seconds"`
+	Buckets       []usageBucketJSON `json:"buckets"`
+}
+
+func usageHistoryReply(rangeName string, buckets []usageCounts) usageHistoryJSON {
+	reply := usageHistoryJSON{Range: rangeName, BucketSeconds: usageDaySeconds, Buckets: make([]usageBucketJSON, len(buckets))}
+	if rangeName == usageRangeHours {
+		reply.BucketSeconds = usageHourSeconds
+	}
+	for i, b := range buckets {
+		reply.Buckets[i] = usageBucketJSON{
+			Start:    time.Unix(b.Start, 0).UTC().Format(time.RFC3339),
+			Requests: b.Requests, LocalTokens: b.LocalTokens, Errors: b.Errors,
+			CloudInputTokens: b.CloudInputTokens, CloudOutputTokens: b.CloudOutputTokens,
+		}
+	}
+	return reply
+}
+
+// handleStatsHistory serves GET /stats/history?range=hours|days (default
+// days): the usage buckets of the last 48 hours or 35 days, oldest first. It
+// is a public metadata route, gated exactly like /stats.
+func (b *Bridge) handleStatsHistory(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		writeMethodNotAllowed(w, "GET, HEAD")
+		return
+	}
+	rangeName := r.URL.Query().Get("range")
+	if rangeName == "" {
+		rangeName = usageRangeDays
+	}
+	buckets := b.tokens.UsageHistory(rangeName)
+	if buckets == nil {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_range", "range must be hours or days")
+		return
+	}
+	writeJSON(w, http.StatusOK, usageHistoryReply(rangeName, buckets))
 }

@@ -48,6 +48,8 @@ func (b *Bridge) handleBridgeMetadataRoute(w http.ResponseWriter, r *http.Reques
 		stats["background_panics"] = supervisorPanicSnapshot()
 		stats["circuits"] = b.circuits.Snapshot()
 		writeJSON(w, http.StatusOK, stats)
+	case r.URL.Path == "/stats/history":
+		b.handleStatsHistory(w, r)
 	case r.URL.Path == "/telegram/webhook" && r.Method == http.MethodPost:
 		b.handleTelegramWebhook(w, r)
 	default:

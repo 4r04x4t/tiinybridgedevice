@@ -92,7 +92,7 @@
 
 ## Saved token counters
 
-The bridge keeps its token counters across restarts in `token-stats.json` in its private state directory (`/etc/tiiny-bridge/state`, mode `0600`). The file holds the totals shown by `/stats`, the per-client usage (the largest clients first, at most 256), today's cloud counters with the "80% / 100% budget alert already sent" flags, the daily windows of `--client-tokens` `tpd=` quotas, and the usage history (48 hourly and 35 daily buckets). It stays under 16 KB.
+The bridge keeps its token counters across restarts in `token-stats.json` in its private state directory (`/etc/tiiny-bridge/state`, mode `0600`). The file holds the totals shown by `/stats`, the per-client usage (the largest clients first, at most 256), today's cloud counters with the "80% / 100% budget alert already sent" flags, the daily windows of `--client-tokens` `tpd=` quotas, and the usage history served by `GET /stats/history` (48 hourly and 35 daily buckets). It stays under 16 KB.
 
 - It is written at most once an hour, only when something changed, and on a graceful stop (`SIGTERM`, `SIGINT`), so the router's flash sees about 24 small writes a day. A crash or power cut loses at most the last hour.
 - Nothing is saved while the system clock is still before 2025 (a router without a battery clock starts in 1970 until NTP or the device sets it).
