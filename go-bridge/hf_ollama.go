@@ -354,17 +354,61 @@ type upstreamStatusError struct {
 
 func (err *upstreamStatusError) Error() string { return err.message }
 
-func (b *Bridge) openWebUIRequest(r *http.Request, method, path string, body io.Reader) (*http.Response, error) {
+// dropRejectedOpenWebUIToken forgets the cached session token when OpenWebUI
+// refused it (the service restarted, the session expired or was revoked), so
+// the next call signs in again instead of failing until the bridge restarts.
+func (b *Bridge) dropRejectedOpenWebUIToken(resp *http.Response) bool {
+	if resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
+		return false
+	}
+	b.owuiMu.Lock()
+	// A concurrent request may already hold a newer token: keep that one.
+	if resp.Request == nil || resp.Request.Header.Get("Authorization") == "Bearer "+b.owuiSessionToken {
+		b.owuiSessionToken = ""
+	}
+	b.owuiMu.Unlock()
+	return true
+}
+
+// renewOpenWebUISession reports whether resp was an authentication refusal
+// that a fresh sign-in has repaired, i.e. whether sending the request once
+// more can succeed. resp is left open for the caller.
+func (b *Bridge) renewOpenWebUISession(ctx context.Context, resp *http.Response) bool {
+	if !b.dropRejectedOpenWebUIToken(resp) {
+		return false
+	}
+	base := b.activeDeviceURL()
+	if base == nil {
+		return false
+	}
+	token, err := b.openWebUIToken(ctx, b.openWebUIBase(base))
+	return err == nil && resp.Request != nil && resp.Request.Header.Get("Authorization") != "Bearer "+token
+}
+
+func (b *Bridge) openWebUIRequest(r *http.Request, method, path string, body []byte) (*http.Response, error) {
 	base := b.activeDeviceURL()
 	if base == nil {
 		return nil, &upstreamStatusError{status: http.StatusServiceUnavailable, message: "Control plane requires --device-ip or --wifi-ip"}
 	}
 	base = b.openWebUIBase(base)
+	resp, err := b.openWebUIAttempt(r, base, method, path, body)
+	if err != nil || !b.renewOpenWebUISession(r.Context(), resp) {
+		return resp, err
+	}
+	_ = resp.Body.Close()
+	return b.openWebUIAttempt(r, base, method, path, body)
+}
+
+func (b *Bridge) openWebUIAttempt(r *http.Request, base *url.URL, method, path string, body []byte) (*http.Response, error) {
 	token, err := b.openWebUIToken(r.Context(), base)
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(r.Context(), method, joinUpstreamURL(base, path, r.URL.RawQuery), body)
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(r.Context(), method, joinUpstreamURL(base, path, r.URL.RawQuery), reader)
 	if err != nil {
 		return nil, err
 	}
@@ -390,7 +434,7 @@ func writeOpenWebUIResponse(w http.ResponseWriter, resp *http.Response) {
 	_, _ = io.Copy(w, resp.Body)
 }
 
-func (b *Bridge) handleOllamaAPIError(w http.ResponseWriter, r *http.Request, method, path string, body io.Reader) {
+func (b *Bridge) handleOllamaAPIError(w http.ResponseWriter, r *http.Request, method, path string, body []byte) {
 	resp, err := b.openWebUIRequest(r, method, path, body)
 	if err != nil {
 		status := http.StatusBadGateway
@@ -586,7 +630,7 @@ func (b *Bridge) handleRouterHFOllamaPull(w http.ResponseWriter, r *http.Request
 		payload.Stream = &stream
 	}
 	body, _ := json.Marshal(map[string]any{"model": payload.Model, "stream": *payload.Stream})
-	b.handleOllamaAPIError(w, r, http.MethodPost, "/ollama/api/pull", strings.NewReader(string(body)))
+	b.handleOllamaAPIError(w, r, http.MethodPost, "/ollama/api/pull", body)
 }
 
 func (b *Bridge) handleRouterHFOllamaDelete(w http.ResponseWriter, r *http.Request) {
@@ -595,7 +639,7 @@ func (b *Bridge) handleRouterHFOllamaDelete(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	body, _ := json.Marshal(map[string]any{"model": payload.Model})
-	b.handleOllamaAPIError(w, r, http.MethodDelete, "/ollama/api/delete", strings.NewReader(string(body)))
+	b.handleOllamaAPIError(w, r, http.MethodDelete, "/ollama/api/delete", body)
 }
 
 func (b *Bridge) handleRouterHFOllamaChat(w http.ResponseWriter, r *http.Request) {
@@ -628,5 +672,5 @@ func (b *Bridge) handleRouterHFOllamaChat(w http.ResponseWriter, r *http.Request
 	}
 	chatBody := map[string]any{"model": payload.Model, "messages": payload.Messages, "stream": payload.Stream}
 	body, _ := json.Marshal(chatBody)
-	b.handleOllamaAPIError(w, r, http.MethodPost, "/ollama/api/chat", strings.NewReader(string(body)))
+	b.handleOllamaAPIError(w, r, http.MethodPost, "/ollama/api/chat", body)
 }

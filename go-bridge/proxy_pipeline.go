@@ -285,6 +285,11 @@ func (b *Bridge) refreshProxyAuthentication(
 	w http.ResponseWriter,
 	pipeline *proxyPipeline,
 ) (bool, bool) {
+	if pipeline.authKind == "openwebui" && !pipeline.authRefreshed && b.renewOpenWebUISession(r.Context(), pipeline.response) {
+		_ = pipeline.response.Body.Close()
+		pipeline.authRefreshed = true
+		return true, false
+	}
 	if pipeline.response.StatusCode != http.StatusUnauthorized ||
 		pipeline.authKind != "tiiny" || pipeline.authRefreshed {
 		return false, false

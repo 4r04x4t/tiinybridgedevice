@@ -195,6 +195,11 @@ func (b *Bridge) doResponsesChatAttempt(w http.ResponseWriter, r *http.Request, 
 // again, at most once per request. retry means resp was closed and the call
 // should be re-sent; ok is false when an error reply has been written.
 func (b *Bridge) refreshResponsesChatAuth(w http.ResponseWriter, r *http.Request, call *responsesChatCall, resp *http.Response) (retry, ok bool) {
+	if call.authKind == "openwebui" && !call.authRefreshed && b.renewOpenWebUISession(r.Context(), resp) {
+		_ = resp.Body.Close()
+		call.authRefreshed = true
+		return true, true
+	}
 	if resp.StatusCode != http.StatusUnauthorized || call.authKind != "tiiny" || call.authRefreshed {
 		return false, true
 	}

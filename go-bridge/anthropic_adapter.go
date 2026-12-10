@@ -836,6 +836,9 @@ func (b *Bridge) handleAnthropicMessages(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	defer resp.Body.Close()
+	if authKind == "openwebui" {
+		b.dropRejectedOpenWebUIToken(resp) // the next request signs in again
+	}
 
 	if resp.StatusCode == 529 || resp.StatusCode == http.StatusTooManyRequests {
 		writeAnthropicError(w, resp.StatusCode, "overloaded_error", "upstream overloaded", 5)
