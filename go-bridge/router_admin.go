@@ -661,7 +661,7 @@ func (b *Bridge) handleRouterVPN(w http.ResponseWriter, r *http.Request) {
 func wireGuardServerParams(req routerVPNRequest) (addr string, port int, code, message string) {
 	addr = strings.TrimSpace(req.Address)
 	if addr == "" {
-		addr = "10.66.66.1/24"
+		addr = wireGuardDefaultServerAddr
 	}
 	prefix, err := netip.ParsePrefix(addr)
 	if err != nil {
@@ -855,9 +855,9 @@ func (b *Bridge) vpnAddPeer(w http.ResponseWriter, req routerVPNRequest) {
 			return
 		}
 	}
-	allowedIP := strings.TrimSpace(req.AllowedIP)
-	if allowedIP == "" {
-		allowedIP = "10.66.66.2/32"
+	allowedIP, ok := wireGuardPeerAddress(w, req.AllowedIP)
+	if !ok {
+		return
 	}
 	desc := sanitizeShellValue(req.PeerName)
 	if desc == "" {
@@ -899,6 +899,128 @@ func validateWireGuardPeerRequest(req routerVPNRequest) (string, string) {
 		}
 	}
 	return "", ""
+}
+
+// wireGuardDefaultServerAddr is the wg0 address setup_server uses when none
+// is given. Peers are numbered inside its subnet.
+const wireGuardDefaultServerAddr = "10.66.66.1/24"
+
+// wireGuardMaxPeerCandidates bounds the search for a free peer address in a
+// large (IPv6) subnet.
+const wireGuardMaxPeerCandidates = 4096
+
+// wireGuardAddrs is the address plan of wg0: the router's own address and
+// the allowed IPs of every peer already configured.
+type wireGuardAddrs struct {
+	server netip.Prefix
+	used   []netip.Prefix
+}
+
+// readWireGuardAddrs reads the address plan from uci. Without it a new peer
+// could take over the address, and so the tunnel, of an existing one.
+func readWireGuardAddrs() (wireGuardAddrs, error) {
+	out, err := routerExec("uci", "-q", "show", "network")
+	if err != nil {
+		return wireGuardAddrs{}, fmt.Errorf("uci show network failed: %w", err)
+	}
+	return parseWireGuardAddrs(string(out)), nil
+}
+
+// parseWireGuardAddrs reads `uci show network` output. Peers are the
+// sections of type wireguard_wg0, named (network.peer1) or anonymous
+// (network.@wireguard_wg0[0]).
+func parseWireGuardAddrs(show string) wireGuardAddrs {
+	addrs := wireGuardAddrs{server: netip.MustParsePrefix(wireGuardDefaultServerAddr)}
+	peers := map[string]bool{}
+	allowed := map[string][]netip.Prefix{}
+	for _, line := range strings.Split(show, "\n") {
+		key, value, ok := strings.Cut(strings.TrimPrefix(strings.TrimSpace(line), "network."), "=")
+		if !ok {
+			continue
+		}
+		section, option, hasOption := strings.Cut(key, ".")
+		switch {
+		case !hasOption && value == "wireguard_wg0":
+			peers[section] = true
+		case section == "wg0" && option == "addresses":
+			if list := uciListPrefixes(value); len(list) > 0 {
+				addrs.server = list[0]
+			}
+		case option == "allowed_ips":
+			allowed[section] = append(allowed[section], uciListPrefixes(value)...)
+		}
+	}
+	for section, list := range allowed {
+		if peers[section] {
+			addrs.used = append(addrs.used, list...)
+		}
+	}
+	return addrs
+}
+
+// uciListPrefixes parses a uci value such as '10.66.66.2/32' 'fd00::2/128'.
+func uciListPrefixes(value string) []netip.Prefix {
+	var list []netip.Prefix
+	for _, field := range strings.Fields(value) {
+		if p, err := netip.ParsePrefix(strings.Trim(field, `'"`)); err == nil {
+			list = append(list, p)
+		}
+	}
+	return list
+}
+
+// conflict names what p overlaps: the router's own address or a peer's.
+func (a wireGuardAddrs) conflict(p netip.Prefix) string {
+	if p.Overlaps(netip.PrefixFrom(a.server.Addr(), a.server.Addr().BitLen())) {
+		return "the router's own WireGuard address " + a.server.Addr().String()
+	}
+	for _, used := range a.used {
+		if p.Overlaps(used) {
+			return "the peer address " + used.String()
+		}
+	}
+	return ""
+}
+
+// nextFree returns the first host address of the wg0 subnet that no one
+// uses. The IPv4 broadcast address is never handed out.
+func (a wireGuardAddrs) nextFree() (netip.Prefix, bool) {
+	subnet := a.server.Masked()
+	bits := subnet.Addr().BitLen()
+	addr := subnet.Addr().Next()
+	for i := 0; i < wireGuardMaxPeerCandidates && subnet.Contains(addr); i++ {
+		next := addr.Next()
+		broadcast := addr.Is4() && subnet.Bits() < 31 && !subnet.Contains(next)
+		candidate := netip.PrefixFrom(addr, bits)
+		if !broadcast && a.conflict(candidate) == "" {
+			return candidate, true
+		}
+		addr = next
+	}
+	return netip.Prefix{}, false
+}
+
+// wireGuardPeerAddress picks the address of a new peer: the one asked for if
+// nobody uses it, else the next free one. It answers the error itself.
+func wireGuardPeerAddress(w http.ResponseWriter, requested string) (string, bool) {
+	addrs, err := readWireGuardAddrs()
+	if err != nil {
+		writeOpenAIError(w, http.StatusInternalServerError, "server_error", "wireguard_peer_failed", "peer was not added: "+err.Error())
+		return "", false
+	}
+	if requested = strings.TrimSpace(requested); requested == "" {
+		p, ok := addrs.nextFree()
+		if !ok {
+			writeOpenAIError(w, http.StatusConflict, "invalid_request_error", "wireguard_subnet_full", "no free address left in the WireGuard subnet "+addrs.server.Masked().String())
+		}
+		return p.String(), ok
+	}
+	p, _ := netip.ParsePrefix(requested) // validateWireGuardPeerRequest checked it
+	if reason := addrs.conflict(p); reason != "" {
+		writeOpenAIError(w, http.StatusConflict, "invalid_request_error", "wireguard_address_in_use", "allowed_ip "+requested+" overlaps "+reason+"; leave allowed_ip empty to get the next free address")
+		return "", false
+	}
+	return requested, true
 }
 
 // routerSettingsRequest uses pointers so that a field the client did not
