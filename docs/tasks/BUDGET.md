@@ -47,6 +47,8 @@ Measured on 2026-12-10 on the development host for the TL-WR1043ND v1 (MIPS 32-b
 
 The large-body rows show that one request at the current 4 MiB body cap needs more memory than the router can give. The gate runs the whole suite with `GOARCH=386` as well (stage 4b), so a narrowing `int` conversion that truncates on the router fails a test on the development host.
 
+Under `qemu-mips` a refused connect reads `connect: errno 111` (the host's errno, untranslated) instead of `connection refused`. The log classification in `go-bridge/logbuf.go` matches the error text, so under qemu-user such a dial is logged as `io_error` instead of `upstream_refused` (5 `upstream_refused` lines on amd64, 0 under qemu). A real MIPS kernel returns its own `ECONNREFUSED` (146), which Go prints as `connection refused`, so the router is not affected and the code is unchanged.
+
 ## Reproduction
 
 MIPS binary:
