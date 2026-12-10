@@ -588,6 +588,9 @@ func (b *Bridge) runAgent(ctx context.Context, agentName string, in agentRunInpu
 		}, fmt.Errorf("max agent recursion depth exceeded")
 	}
 	ctx = context.WithValue(ctx, agentDepthKey, depth+1)
+	if depth > 0 {
+		ctx = withoutJobApproval(ctx)
+	}
 	def := b.agentDefinitionFor(agentName)
 	unavailable := b.agentToolsUnavailable(ctx, def)
 	in.System = withFileToolsNote(in.System, unavailable)

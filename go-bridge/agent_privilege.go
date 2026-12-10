@@ -30,6 +30,18 @@ func agentPrivilegeFrom(ctx context.Context) agentPrivilege {
 	return privilege
 }
 
+// withoutJobApproval drops the job approval for a nested agent run. An admin
+// approves the gated tools of one job's own agent; a nested agent_run starts
+// another agent whose gated tools nobody approved. Admin is kept.
+func withoutJobApproval(ctx context.Context) context.Context {
+	privilege := agentPrivilegeFrom(ctx)
+	if !privilege.approved {
+		return ctx
+	}
+	privilege.approved = false
+	return withAgentPrivilege(ctx, privilege)
+}
+
 type agentAdminWithheldKey struct{}
 
 // withoutAgentAdmin marks a context that acts on behalf of someone who is not
