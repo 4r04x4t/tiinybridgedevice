@@ -107,3 +107,84 @@ func TestTelegramUseDeviceAcceptsOnlyLocalIPAddresses(t *testing.T) {
 		t.Fatalf("Hungarian refusal = %q", hungarian)
 	}
 }
+
+// tgLoadDevice is a device double for /load: it knows which models are
+// installed and running, and starts an installed model when asked.
+type tgLoadDevice struct {
+	installed []string
+	running   []string
+	starts    []string
+}
+
+func (d *tgLoadDevice) client() *http.Client {
+	list := func(names []string) string {
+		quoted := make([]string, len(names))
+		for i, name := range names {
+			quoted[i] = `{"fullname":"` + name + `"}`
+		}
+		return `{"data":[` + strings.Join(quoted, ",") + `]}`
+	}
+	return &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		model, isStart := strings.CutSuffix(strings.TrimPrefix(req.URL.Path, "/api/v1/models/"), "/start")
+		switch {
+		case req.URL.Path == "/api/v1/models/running":
+			return telegramHTTPResponse(req, list(d.running)), nil
+		case req.URL.Path == "/api/v1/models":
+			return telegramHTTPResponse(req, list(d.installed)), nil
+		case isStart && strings.Contains(strings.Join(d.installed, "\n"), model):
+			d.starts = append(d.starts, model)
+			d.running = append(d.running, model)
+			return telegramHTTPResponse(req, `{"ok":true}`), nil
+		case isStart:
+			d.starts = append(d.starts, model)
+			return telegramStatusResponse(req, http.StatusNotFound, `{"detail":"model not found"}`), nil
+		}
+		return telegramHTTPResponse(req, `{"ok":true}`), nil
+	})}
+}
+
+func TestTelegramLoadReportsTheRealOutcome(t *testing.T) {
+	previousPoll := modelPollInterval
+	modelPollInterval = 0
+	t.Cleanup(func() { modelPollInterval = previousPoll })
+	cases := []struct {
+		name, command, want, unwanted string
+		device                        *tgLoadDevice
+		starts                        int
+	}{
+		{"unknown model", "/load ghost-model", "Could not start model ghost-model", "Model ready",
+			&tgLoadDevice{installed: []string{"chat-model"}, running: []string{"chat-model"}}, 1},
+		{"unsafe model name", "/load ../sys/reboot", "Could not start model ../sys/reboot", "Model ready",
+			&tgLoadDevice{installed: []string{"chat-model"}}, 0},
+		{"already running", "/load chat-model", "Model ready: chat-model", "Could not",
+			&tgLoadDevice{installed: []string{"chat-model"}, running: []string{"chat-model"}}, 0},
+		{"installed and started", "/load second-model", "Model ready: second-model", "Could not",
+			&tgLoadDevice{installed: []string{"chat-model", "second-model"}, running: []string{"chat-model"}}, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bridge := newTelegramMediaBridge(t, tc.device.client())
+			capture := &telegramCapture{}
+
+			sendTelegramText(bridge, capture, 7, 7, tc.command)
+
+			if !strings.Contains(capture.all(), tc.want) || strings.Contains(capture.all(), tc.unwanted) {
+				t.Fatalf("%s answered %s, want %q", tc.command, capture.all(), tc.want)
+			}
+			if len(tc.device.starts) != tc.starts {
+				t.Fatalf("start requests = %v, want %d", tc.device.starts, tc.starts)
+			}
+		})
+	}
+}
+
+func TestTelegramLoadNeedsADevice(t *testing.T) {
+	bridge := newRouteTestBridge(t, Config{TGToken: "telegram-token", TGAllowedUsers: "7"})
+	capture := &telegramCapture{}
+
+	sendTelegramText(bridge, capture, 7, 7, "/load chat-model")
+
+	if strings.Contains(capture.all(), "Model ready") || !strings.Contains(capture.all(), "--device-ip") {
+		t.Fatalf("/load without a device answered %s", capture.all())
+	}
+}

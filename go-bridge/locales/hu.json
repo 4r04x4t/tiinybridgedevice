@@ -86,6 +86,7 @@
   "telegram.menu.status": "Állapot",
   "telegram.menu.title": "Tiiny Bridge menü — válassz műveletet, vagy küldj bármilyen üzenetet a csevegéshez:",
   "telegram.model_id_required": "Adj meg egy modell ID-t!",
+  "telegram.model_load_failed": "A(z) {model} modell indítása nem sikerült. Ellenőrizd a modell azonosítóját a /models, a bridge naplóját a /logs paranccsal.",
   "telegram.model_ready": "A modell kész: {model}",
   "telegram.models_error": "Hiba a modellek lekérésekor: {error}",
   "telegram.models_title": "Elérhető modellek:",

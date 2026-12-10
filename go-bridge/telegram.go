@@ -274,8 +274,7 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 
 	case strings.HasPrefix(text, "/load "):
 		modelID := strings.TrimSpace(strings.TrimPrefix(text, "/load "))
-		b.ensureModelRunning(ctx, modelID)
-		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.model_ready", "model", modelID))
+		b.tgSendMessage(ctx, tgClient, chatID, b.tgLoadModel(ctx, modelID))
 
 	case strings.HasPrefix(text, "/unload "):
 		modelID := strings.TrimSpace(strings.TrimPrefix(text, "/unload "))
@@ -437,6 +436,25 @@ func (b *Bridge) tgControlModel(ctx context.Context, modelID, action string) str
 		return trCtx(ctx, "telegram.error", "error", err.Error())
 	}
 	return fmt.Sprintf("%s %s -> HTTP %d\n%s", action, modelID, code, strings.TrimSpace(string(raw)))
+}
+
+// tgLoadModel starts a model and reports what really happened: "ready" only
+// when the device lists the model as running afterwards. An unknown model, a
+// refused name or a failed start is reported as a failure.
+func (b *Bridge) tgLoadModel(ctx context.Context, modelID string) string {
+	base := b.activeDeviceURL()
+	if base == nil {
+		return trCtx(ctx, "telegram.control_needs_device")
+	}
+	if modelID == "" {
+		return trCtx(ctx, "telegram.model_id_required")
+	}
+	b.ensureModelRunning(ctx, modelID)
+	code, raw, err := b.tgCallTiiny(ctx, http.MethodGet, "/api/v1/models/running", base.Host, nil)
+	if err == nil && code < http.StatusBadRequest && isModelRunning(raw, modelID) {
+		return trCtx(ctx, "telegram.model_ready", "model", modelID)
+	}
+	return trCtx(ctx, "telegram.model_load_failed", "model", modelID)
 }
 
 func (b *Bridge) tgPickModel(ctx context.Context) string {

@@ -88,6 +88,7 @@
   "telegram.menu.status": "Status",
   "telegram.menu.title": "Tiiny Bridge Menu — choose an action or send any message to chat:",
   "telegram.model_id_required": "Please provide a model ID.",
+  "telegram.model_load_failed": "Could not start model {model}. Check the model ID with /models and the bridge log with /logs.",
   "telegram.model_ready": "Model ready: {model}",
   "telegram.models_error": "Error fetching models: {error}",
   "telegram.models_title": "Available models:",
