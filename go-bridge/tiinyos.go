@@ -9,6 +9,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -190,7 +191,13 @@ func (b *Bridge) newTiinyOSUpgradeHandler(upstreamPort string) http.Handler {
 	return b.newTiinyOSRelayHandler(upstreamPort, tiinyOSNeverAddDeviceToken)
 }
 
+// tiinyOSTunnelLimit caps the WebSocket tunnels each relay keeps open. A
+// tunnel holds two goroutines, two sockets and two copy buffers; the
+// desktop opens only a few (NPU load, running models).
+const tiinyOSTunnelLimit = 8
+
 func (b *Bridge) newTiinyOSRelayHandler(upstreamPort string, mayAddToken func(*http.Request) bool) http.Handler {
+	tunnels := make(chan struct{}, tiinyOSTunnelLimit)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		targetHostPort, ok := b.resolveUpstreamTarget(upstreamPort)
 		if !ok {
@@ -198,6 +205,15 @@ func (b *Bridge) newTiinyOSRelayHandler(upstreamPort string, mayAddToken func(*h
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write(normalizeErrorBytes(http.StatusServiceUnavailable, []byte(`{"error":"device_unconfigured","message":"TiinyOS compat requires --device-ip or --wifi-ip"}`)))
 			return
+		}
+		if r.Header.Get("Upgrade") != "" {
+			select {
+			case tunnels <- struct{}{}:
+				defer func() { <-tunnels }()
+			default:
+				writeOpenAIError(w, http.StatusServiceUnavailable, "server_error", "tiinyos_tunnels_busy", "too many open TiinyOS WebSocket tunnels")
+				return
+			}
 		}
 		b.proxyTiinyOSCompat(w, r, targetHostPort, mayAddToken)
 	})
@@ -369,19 +385,87 @@ func (b *Bridge) startTiinyOSCompat(ctx context.Context) []*http.Server {
 		if l.addr == "" {
 			continue
 		}
-		s := &http.Server{
-			Addr:              l.addr,
-			Handler:           l.handler,
-			ReadHeaderTimeout: 10 * time.Second,
-		}
+		s := newTiinyOSCompatServer(l.addr, l.handler)
 		srvs = append(srvs, s)
 		name, addr, server := l.name, l.addr, s
 		b.goSafe("tiinyos-"+name+"-listener", func() {
 			log.Printf("[tiinyos] %s listener starting on %s", name, addr)
-			if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			if err := serveWithConnLimit(server, tiinyOSCompatConnLimit); err != nil && err != http.ErrServerClosed {
 				log.Printf("[tiinyos] %s listener failed on %s: %v", name, addr, err)
 			}
 		}, GoSafeOptions{Restart: true})
 	}
 	return srvs
+}
+
+// tiinyOSCompatConnLimit caps the open connections of each compat TCP
+// listener. The listeners take no bridge credential, so without a cap any
+// client that reaches them could hold connections until the router runs
+// out of memory. Further connections wait in the kernel's accept queue.
+const tiinyOSCompatConnLimit = 32
+
+// newTiinyOSCompatServer mirrors the main server's limits. It sets no
+// ReadTimeout or WriteTimeout: the deadline would stay on a hijacked
+// connection and cut WebSocket tunnels, and firmware uploads are long.
+func newTiinyOSCompatServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+	}
+}
+
+func serveWithConnLimit(server *http.Server, limit int) error {
+	ln, err := net.Listen("tcp", server.Addr)
+	if err != nil {
+		return err
+	}
+	return server.Serve(newConnLimitListener(ln, limit))
+}
+
+// connLimitListener accepts a connection only while fewer than cap(slots)
+// accepted connections are open.
+type connLimitListener struct {
+	net.Listener
+	slots chan struct{}
+	done  chan struct{}
+	once  sync.Once
+}
+
+func newConnLimitListener(ln net.Listener, limit int) net.Listener {
+	return &connLimitListener{Listener: ln, slots: make(chan struct{}, limit), done: make(chan struct{})}
+}
+
+func (l *connLimitListener) Accept() (net.Conn, error) {
+	select {
+	case l.slots <- struct{}{}:
+	case <-l.done:
+		return nil, net.ErrClosed
+	}
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		<-l.slots
+		return nil, err
+	}
+	return &limitedConn{Conn: conn, release: func() { <-l.slots }}, nil
+}
+
+func (l *connLimitListener) Close() error {
+	l.once.Do(func() { close(l.done) })
+	return l.Listener.Close()
+}
+
+// limitedConn frees its listener slot once, on the first Close.
+type limitedConn struct {
+	net.Conn
+	release func()
+	once    sync.Once
+}
+
+func (c *limitedConn) Close() error {
+	err := c.Conn.Close()
+	c.once.Do(c.release)
+	return err
 }
