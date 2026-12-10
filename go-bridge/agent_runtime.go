@@ -536,59 +536,16 @@ func (b *Bridge) runAgentLoop(ctx context.Context, agentName, task, modelOverrid
 		if def.MaxTokens > 0 {
 			reqMap["max_tokens"] = def.MaxTokens
 		}
-		payload, _ := json.Marshal(reqMap)
-		upReq, err := http.NewRequestWithContext(runCtx, http.MethodPost, targetURL, bytes.NewReader(payload))
+		msg, err := b.callAgentModel(runCtx, targetURL, hostHeader, reqMap)
 		if err != nil {
 			trace.Status = "failed"
 			trace.Error = err.Error()
 			break
 		}
-		upReq.Header.Set("Content-Type", "application/json")
-		upReq.Host = hostHeader
-		b.applyUpstreamAuth(upReq, upReq)
-
-		resp, err := b.httpClient.Do(upReq)
-		if err != nil {
-			trace.Status = "failed"
-			trace.Error = err.Error()
-			break
-		}
-		rawResp, _ := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
-		_ = resp.Body.Close()
-		if resp.StatusCode >= 400 {
-			trace.Status = "failed"
-			trace.Error = fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(rawResp))
-			break
-		}
-		b.tokens.RecordUsageFromBytes(rawResp)
-
-		var parsed struct {
-			Choices []struct {
-				Message struct {
-					Content   string `json:"content"`
-					ToolCalls []struct {
-						ID       string `json:"id"`
-						Function struct {
-							Name      string `json:"name"`
-							Arguments string `json:"arguments"`
-						} `json:"function"`
-					} `json:"tool_calls"`
-				} `json:"message"`
-			} `json:"choices"`
-			Usage struct {
-				TotalTokens int `json:"total_tokens"`
-			} `json:"usage"`
-		}
-		if err := json.Unmarshal(rawResp, &parsed); err != nil || len(parsed.Choices) == 0 {
-			trace.Status = "failed"
-			trace.Error = "invalid upstream chat response"
-			break
-		}
-		trace.TotalTokens += parsed.Usage.TotalTokens
-		msg := parsed.Choices[0].Message
+		trace.TotalTokens += msg.Tokens
 
 		if len(msg.ToolCalls) == 0 {
-			st := AgentStep{Step: stepNum, Kind: "llm", Output: msg.Content, Tokens: parsed.Usage.TotalTokens}
+			st := AgentStep{Step: stepNum, Kind: "llm", Output: msg.Content, Tokens: msg.Tokens}
 			trace.Steps = append(trace.Steps, st)
 			if onStep != nil {
 				onStep(st)
@@ -643,6 +600,9 @@ func (b *Bridge) handleTiinyAgentChat(w http.ResponseWriter, r *http.Request, bo
 	}
 	stream, _ := reqMap["stream"].(bool)
 	reqID := w.Header().Get("X-Tiiny-Request-Id")
+	// The proxy took the inference slot for this request, but the agent loop
+	// takes it per model call so that its tools can run inference too.
+	releaseRequestInferenceSlot(r.Context())
 
 	if stream {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -691,4 +651,87 @@ func extractLastUserMessage(reqMap map[string]any) string {
 		}
 	}
 	return ""
+}
+
+type agentToolCall struct {
+	ID       string `json:"id"`
+	Function struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
+}
+
+type agentModelReply struct {
+	Content   string
+	ToolCalls []agentToolCall
+	Tokens    int
+}
+
+// callAgentModel sends one chat request of an agent run. The inference slot
+// is held for this call only: tools that run inference themselves (local_*,
+// tiiny_chat, a nested agent_run) take the slot again, so a caller that kept
+// it across the whole loop blocked them until the run timed out.
+func (b *Bridge) callAgentModel(ctx context.Context, targetURL, hostHeader string, reqMap map[string]any) (agentModelReply, error) {
+	release, ok := b.acquireInferenceSlot(ctx)
+	if !ok {
+		return agentModelReply{}, fmt.Errorf("cancelled while waiting for the inference slot")
+	}
+	defer release()
+	payload, _ := json.Marshal(reqMap)
+	upReq, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(payload))
+	if err != nil {
+		return agentModelReply{}, err
+	}
+	upReq.Header.Set("Content-Type", "application/json")
+	upReq.Host = hostHeader
+	b.applyUpstreamAuth(upReq, upReq)
+	resp, err := b.httpClient.Do(upReq)
+	if err != nil {
+		return agentModelReply{}, err
+	}
+	rawResp, _ := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	_ = resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return agentModelReply{}, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(rawResp))
+	}
+	b.tokens.RecordUsageFromBytes(rawResp)
+	return parseAgentModelReply(rawResp)
+}
+
+func parseAgentModelReply(raw []byte) (agentModelReply, error) {
+	var parsed struct {
+		Choices []struct {
+			Message struct {
+				Content   string          `json:"content"`
+				ToolCalls []agentToolCall `json:"tool_calls"`
+			} `json:"message"`
+		} `json:"choices"`
+		Usage struct {
+			TotalTokens int `json:"total_tokens"`
+		} `json:"usage"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil || len(parsed.Choices) == 0 {
+		return agentModelReply{}, fmt.Errorf("invalid upstream chat response")
+	}
+	message := parsed.Choices[0].Message
+	return agentModelReply{Content: message.Content, ToolCalls: message.ToolCalls, Tokens: parsed.Usage.TotalTokens}, nil
+}
+
+type requestInferenceSlotKey struct{}
+
+// shareRequestInferenceSlot stores the release of the slot a proxied request
+// holds in the request context, so a handler that does not need the slot for
+// its whole lifetime (the agent loop takes it per model call) can hand it back
+// early. The returned release is safe to call more than once.
+func shareRequestInferenceSlot(r *http.Request, release func()) func() {
+	var once sync.Once
+	shared := func() { once.Do(release) }
+	*r = *r.WithContext(context.WithValue(r.Context(), requestInferenceSlotKey{}, shared))
+	return shared
+}
+
+func releaseRequestInferenceSlot(ctx context.Context) {
+	if release, ok := ctx.Value(requestInferenceSlotKey{}).(func()); ok {
+		release()
+	}
 }

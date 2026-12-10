@@ -44,6 +44,9 @@ func (b *Bridge) acquireInferenceSlot(ctx context.Context) (func(), bool) {
 	if b.npuSem == nil {
 		return func() {}, true
 	}
+	if ctx.Err() != nil {
+		return func() {}, false // a caller that already gave up must not take the slot
+	}
 	select {
 	case b.npuSem <- struct{}{}:
 	default:

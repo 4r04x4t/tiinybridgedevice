@@ -152,16 +152,9 @@ func (b *Bridge) executeDurableAgentJob(j *AgentJob, approvedPending bool) {
 		saveAgentJobCheckpoint(j)
 	}
 
-	release, acquired := b.acquireInferenceSlot(ctx)
-	if !acquired {
-		j.mu.Lock()
-		j.Status = "cancelled"
-		j.mu.Unlock()
-		saveAgentJobCheckpoint(j)
-		return
-	}
+	// The loop takes the inference slot per model call; holding it here as
+	// well would block every tool that runs inference itself.
 	trace, _ := b.runAgentLoop(ctx, j.Agent, j.Task, j.Model, j.ID, nil)
-	release()
 
 	j.mu.Lock()
 	if j.Status != "cancelled" {

@@ -61,6 +61,8 @@ func (b *Bridge) acquireProxyInferenceSlot(w http.ResponseWriter, r *http.Reques
 	}
 	release, ok := b.acquireInferenceSlot(r.Context())
 	if ok {
+		// An agent run hands the slot back early: see handleTiinyAgentChat.
+		release = shareRequestInferenceSlot(r, release)
 		b.ensureAuthFromRequest(r.Context(), r)
 		return release, true
 	}
