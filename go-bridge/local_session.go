@@ -17,6 +17,9 @@ const (
 	maxLocalSessionMessages = 24
 	maxLocalSessionBytes    = 128 * 1024
 	maxLocalToolResultBytes = 32 * 1024
+	// maxLocalSessionPromptBytes bounds one prompt: the first prompt of a session
+	// is never trimmed away, so it must not be able to fill the session alone.
+	maxLocalSessionPromptBytes = 64 * 1024
 )
 
 type LocalToolCall struct {
@@ -150,19 +153,58 @@ func copyLocalSession(session *LocalSession) *LocalSession {
 	return &copy
 }
 
+// trimLocalSessionMessages keeps a session within its message and byte
+// limits. The system messages and the first user message (the task) always
+// stay; after them whole groups are dropped from the oldest end. A group is
+// one message plus the tool results that answer it, so no tool result is ever
+// left without the assistant tool call it belongs to. The newest group stays
+// even when it alone is over the limit: it is the turn being answered.
 func trimLocalSessionMessages(messages []map[string]any) []map[string]any {
-	result := append([]map[string]any(nil), messages...)
-	for len(result) > maxLocalSessionMessages || localSessionBytes(result) > maxLocalSessionBytes {
-		remove := 0
-		if len(result) > 1 && result[0]["role"] == "system" {
-			remove = 1
-		}
-		if remove >= len(result) {
+	head := localSessionHeadLen(messages)
+	sizes := make([]int, len(messages))
+	total := 0
+	for i, message := range messages {
+		raw, _ := json.Marshal(message)
+		sizes[i] = len(raw) + 1 // + the separating comma
+		total += sizes[i]
+	}
+	start, count := head, len(messages)
+	for count > maxLocalSessionMessages || total > maxLocalSessionBytes {
+		end := localSessionGroupEnd(messages, start)
+		if end >= len(messages) {
 			break
 		}
-		result = append(result[:remove], result[remove+1:]...)
+		for i := start; i < end; i++ {
+			total -= sizes[i]
+		}
+		count -= end - start
+		start = end
 	}
-	return result
+	result := make([]map[string]any, 0, count)
+	result = append(result, messages[:head]...)
+	return append(result, messages[start:]...)
+}
+
+// localSessionHeadLen counts the leading system messages and the first user
+// message that follows them.
+func localSessionHeadLen(messages []map[string]any) int {
+	head := 0
+	for head < len(messages) && messages[head]["role"] == "system" {
+		head++
+	}
+	if head < len(messages) && messages[head]["role"] == "user" {
+		head++
+	}
+	return head
+}
+
+// localSessionGroupEnd returns the index after the group that starts at start.
+func localSessionGroupEnd(messages []map[string]any, start int) int {
+	end := start + 1
+	for end < len(messages) && messages[end]["role"] == "tool" {
+		end++
+	}
+	return end
 }
 
 func localSessionBytes(messages []map[string]any) int {
@@ -190,6 +232,11 @@ func (b *Bridge) handleRouterLocalSession(w http.ResponseWriter, r *http.Request
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&request); err != nil {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_json", "invalid local session JSON")
+		return
+	}
+	if len(request.Prompt) > maxLocalSessionPromptBytes {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "prompt_too_large",
+			fmt.Sprintf("a local session prompt may be at most %d bytes", maxLocalSessionPromptBytes))
 		return
 	}
 	messages, model, preset := b.localSessionMessages(id, request.Prompt, request.Model, request.Preset, request.ToolResults)
