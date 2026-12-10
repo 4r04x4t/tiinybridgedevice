@@ -64,6 +64,7 @@
     label + .row, .item .row { margin-top:0; }
     .row > input { flex:1 1 8rem; width:auto; min-width:0; }
     .end { margin-inline-start:auto; }
+    .row.end { justify-content:flex-end; }
     .sep { margin-top:var(--s4); padding-top:var(--s3); border-top:1px dashed var(--line); }
     pre { margin:var(--s3) 0 0; padding:var(--s3); max-height:280px; overflow:auto; background:var(--sunk); border:1px solid var(--border); border-radius:6px; font-size:var(--fs-s); white-space:pre-wrap; word-break:break-word; }
     pre:empty, .list:empty { display:none; }
@@ -182,7 +183,7 @@
           <button data-i18n="webui.action.selftest" data-action="runSelfTest">Run self-test</button>
         </div>
         <pre id="selftestOut"></pre>
-        <details id="statusRaw">
+        <details>
           <summary data-i18n="webui.summary.status_raw">Details and raw data</summary>
           <div id="healthBadges" class="row"></div>
           <h3 data-i18n="webui.heading.bridge_health_system_check">Bridge health</h3>
@@ -2063,7 +2064,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         };
         micRec.start();
         setLabel(btn, 'webui.action.rec_stop', t('webui.action.rec_stop', null, 'Stop and transcribe'));
-        setPre('asrOut', 'Recording...');
+        setPre('asrOut', t('webui.status.recording', null, 'Recording. Press the button again to stop and transcribe.'));
       } catch (e) { setPre('asrOut', 'Microphone error: ' + e); }
     }
     async function benchmarkModel() {

@@ -451,6 +451,7 @@
   "webui.stat.up": "elérhető",
   "webui.status.form_not_loaded": "Nincs mentve. A jelenlegi beállításokat nem sikerült betölteni, a mentés most üres értékekkel írná felül őket. Ellenőrizd a kapcsolatot, és próbáld újra.",
   "webui.status.no_telemetry": "Nincs elérhető telemetria.",
+  "webui.status.recording": "Felvétel folyamatban. A leállításhoz és az átíráshoz nyomd meg újra a gombot.",
   "webui.status.request_failed": "A kérés sikertelen (HTTP {status}): {error}",
   "webui.status.unreachable": "A bridge nem érhető el: {error}",
   "webui.summary.export_compare": "Exportálás és összehasonlítás",
