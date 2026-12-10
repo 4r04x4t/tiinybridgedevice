@@ -276,17 +276,19 @@ func (s *agentScheduler) recordLocked(run ScheduledAgentRun, now time.Time) uint
 
 // setOutcomeLocked updates a record found by its number, or by its job ID
 // when seq is 0. A record that already left the ring is not touched.
-func (s *agentScheduler) setOutcomeLocked(seq uint64, jobID, outcome string) {
+func (s *agentScheduler) setOutcomeLocked(seq uint64, jobID, outcome string) (previous string) {
 	for i := range s.runs {
 		run := &s.runs[i]
 		if (seq != 0 && run.seq == seq) || (seq == 0 && jobID != "" && run.JobID == jobID) {
 			if jobID != "" {
 				run.JobID = jobID
 			}
+			previous = run.Outcome
 			run.Outcome = outcome
-			return
+			return previous
 		}
 	}
+	return ""
 }
 
 func (s *agentScheduler) snapshot() []ScheduledAgentRun {
@@ -366,9 +368,11 @@ func (b *Bridge) noteScheduledJobState(j *AgentJob) {
 	}
 	s := &b.agents.sched
 	s.mu.Lock()
-	s.setOutcomeLocked(0, id, status)
+	previous := s.setOutcomeLocked(0, id, status)
 	s.mu.Unlock()
-	if finishedAgentJobStatus[status] {
+	// Several paths can report the same end (the job's own goroutine, a
+	// deny, an expiry). Only the first one that records it sends the message.
+	if finishedAgentJobStatus[status] && previous != status {
 		b.sendScheduledRunResult(trigger, agent, id, status)
 	}
 	b.dispatchScheduledRun()
