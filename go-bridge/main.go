@@ -654,8 +654,9 @@ func lastErrorLogLine() string {
 }
 
 func (b *Bridge) handleHealth(w http.ResponseWriter, r *http.Request) {
-	b.refreshTransport(r.Context())
-
+	// /health is unauthenticated: it only reports the state the monitor loop
+	// last recorded. It must not probe the device or start discovery, which
+	// would let any caller trigger network activity and skew failover counters.
 	b.state.mu.RLock()
 	active := b.state.activeTransport
 	usbOK := b.state.usbReachable

@@ -20,11 +20,16 @@ type DiscoveredDevice struct {
 	UserName   string `json:"user_name,omitempty"`
 	DataState  string `json:"data_state,omitempty"`
 	Reachable  bool   `json:"reachable"`
+	// Trusted is true only for the configured device address and for the peer
+	// of a directly connected USB /30 link. Only trusted devices may be
+	// selected automatically; the others are listed for the admin to choose.
+	Trusted bool `json:"trusted"`
 }
 
 type candidateIP struct {
 	ip        string
 	transport string
+	trusted   bool
 }
 
 // usbSlash30Peer returns the peer IPv4 address if ipNet is a /30 point-to-point USB subnet.
@@ -156,36 +161,55 @@ func probeTiinyMetadata(ctx context.Context, client *http.Client, ip, transport 
 	return dev
 }
 
-func (b *Bridge) discoverTiinyDevices(ctx context.Context) []DiscoveredDevice {
+// buildDiscoveryCandidates lists the addresses to probe, first occurrence wins.
+// Only the configured device address and peers of a directly connected USB /30
+// link are trusted. Well-known defaults and hosts that answered the UDP
+// broadcast are not: any machine on the LAN can answer that broadcast.
+func buildDiscoveryCandidates(cfgDev, cfgWifi string, usbPeers, udpReplies []candidateIP) []candidateIP {
 	seen := map[string]bool{}
 	var candidates []candidateIP
-	add := func(ip, tr string) {
+	add := func(ip, transport string, trusted bool) {
 		ip = strings.TrimSpace(ip)
 		if ip == "" || seen[ip] {
 			return
 		}
 		seen[ip] = true
-		candidates = append(candidates, candidateIP{ip: ip, transport: tr})
+		candidates = append(candidates, candidateIP{ip: ip, transport: transport, trusted: trusted})
 	}
+	add(cfgDev, "usb", true)
+	for _, c := range usbPeers {
+		add(c.ip, c.transport, true)
+	}
+	add("172.27.3.45", "usb", false)
+	add("172.29.41.121", "usb", false)
+	add(cfgWifi, "wifi", false)
+	for _, c := range udpReplies {
+		add(c.ip, c.transport, false)
+	}
+	return candidates
+}
 
+// pickAutoSelectableDevice returns the first reachable, trusted USB device.
+func pickAutoSelectableDevice(devices []DiscoveredDevice) (DiscoveredDevice, bool) {
+	for _, dev := range devices {
+		if dev.Reachable && dev.Trusted && dev.Transport == "usb" {
+			return dev, true
+		}
+	}
+	return DiscoveredDevice{}, false
+}
+
+func (b *Bridge) discoverTiinyDevices(ctx context.Context) []DiscoveredDevice {
 	b.state.mu.RLock()
 	cfgDev, cfgWifi := b.cfg.DeviceIP, b.cfg.WifiIP
 	b.state.mu.RUnlock()
 
-	add(cfgDev, "usb")
-	for _, c := range collectUSBPeerCandidates() {
-		add(c.ip, c.transport)
-	}
-	add("172.27.3.45", "usb")
-	add("172.29.41.121", "usb")
-	add(cfgWifi, "wifi")
-	for _, c := range probeUDPDiscovery(450 * time.Millisecond) {
-		add(c.ip, c.transport)
-	}
+	candidates := buildDiscoveryCandidates(cfgDev, cfgWifi, collectUSBPeerCandidates(), probeUDPDiscovery(450*time.Millisecond))
 
 	var results []DiscoveredDevice
 	for _, c := range candidates {
 		dev := probeTiinyMetadata(ctx, b.httpClient, c.ip, c.transport)
+		dev.Trusted = c.trusted
 		if dev.Reachable || c.ip == cfgDev || c.ip == cfgWifi {
 			results = append(results, dev)
 		}

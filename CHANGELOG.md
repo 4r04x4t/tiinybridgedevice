@@ -39,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `X-Tiiny-Served-By` always uses `local:<model>` or `cloud:<provider>`.
 
 ### Security
+- The bridge no longer adopts a device automatically just because a host answered the LAN discovery broadcast: only the configured address or the peer of a directly connected USB link can be auto-selected (other hosts are listed for the admin to choose), so the device token is not sent to an arbitrary LAN machine. The unauthenticated `/health` no longer probes the device or starts discovery; it reports the state recorded by the monitor loop.
 - Admin routes are now closed to client, kiosk and ephemeral tokens even when no admin bridge token is configured; previously every client token became an admin in that setup (router token, route changes, cloud-scoped ephemeral tokens, factory reset). The bridge logs a warning at start in that configuration.
 - `/v1/batch` items now run with the caller's own token instead of the admin token, so the caller's quota, cloud scope and usage accounting apply to every item.
 - The SSRF guard compares the private OpenWebUI backend port numerically, so `:09891` or `:+9891` can no longer slip past it when private URLs are allowed.

@@ -96,15 +96,16 @@ func (b *Bridge) refreshTransport(ctx context.Context) {
 	usbOK := b.probeDeviceURL(ctx, devURL)
 	wifiOK := b.probeDeviceURL(ctx, wifiURL)
 
-	// If primary USB link is unreachable, auto-discover Tiiny on USB /30 peer or LAN/UDP.
+	// If the primary USB link is unreachable, look for the Tiiny again. Only a
+	// trusted address (the configured one or a directly connected USB /30 peer)
+	// is adopted automatically: every later request carries the device token,
+	// so a host that merely answered the LAN broadcast must never be chosen
+	// without the admin selecting it.
 	if !usbOK {
-		for _, dev := range b.discoverTiinyDevices(ctx) {
-			if dev.Reachable && dev.Transport != "wifi" {
-				if err := b.applyDiscoveredDevice(dev.IP, dev.Transport); err == nil {
-					log.Printf("[discover] auto-selected Tiiny %s (%s) at %s", dev.DeviceName, dev.DeviceID, dev.IP)
-					usbOK = true
-					break
-				}
+		if dev, ok := pickAutoSelectableDevice(b.discoverTiinyDevices(ctx)); ok {
+			if err := b.applyDiscoveredDevice(dev.IP, dev.Transport); err == nil {
+				log.Printf("[discover] auto-selected Tiiny %s (%s) at %s", dev.DeviceName, dev.DeviceID, dev.IP)
+				usbOK = true
 			}
 		}
 	}
