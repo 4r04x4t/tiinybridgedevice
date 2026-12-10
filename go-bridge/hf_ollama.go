@@ -781,6 +781,9 @@ func (b *Bridge) handleRouterHFOllamaChat(w http.ResponseWriter, r *http.Request
 		}})
 		return
 	}
+	if b.refuseTooManyJSONValues(w, r, raw) {
+		return
+	}
 	if err := json.Unmarshal(raw, &payload); err != nil || len(payload.Messages) == 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{
 			"message": "A JSON body with model and messages is required", "type": "invalid_request_error", "code": "invalid_json",

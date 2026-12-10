@@ -24,7 +24,7 @@ Pitfall catalogue with repo examples: [reference.md](reference.md).
 | Toolchain | `docker.io/library/golang:1.22-alpine`, `go 1.22` | `go-bridge/go.mod` (go 1.22); `scripts/verify.sh`, `GO_IMAGE` in the build script (image) |
 | Runtime | `GOMEMLIMIT=8MiB GOGC=50` | `go-bridge/tiiny-bridge.openwrt` (procd env) |
 | Body cap | `--max-body-bytes` / `TIINY_MAX_BODY_BYTES`: 4 MiB by default, 1 MiB in the init script, every route except streamed uploads; route mode `cloud` keeps 4 MiB for bodies streamed to the cloud unread | `go-bridge/body_limit.go` (`requestBodyCap`), `go-bridge/http_dispatch.go` (`isLargeUploadPath`) |
-| Decoded JSON values | `--max-json-values` / `TIINY_MAX_JSON_VALUES`: body cap / 16 (65,536 at 1 MiB), an object counts 4 (`jsonObjectWeight`); counted before every decode of a client body into `map[string]any`, more get 413 | `go-bridge/json_budget.go` (`refuseTooManyJSONValues`, `decodeJSONWithin`) |
+| Decoded JSON values | `--max-json-values` / `TIINY_MAX_JSON_VALUES`: body cap / 16 (65,536 at 1 MiB), an object counts 4 (`jsonObjectWeight`); counted before a client body is decoded into maps on the inference proxy, `/v1/responses` (translate), web-tools chat, `tiiny-agent:*`, `/anthropic/v1/messages`, detached Telegram jobs, `/mcp` and `/router/hf/ollama/chat`; more get 413 | `go-bridge/json_budget.go` (`refuseTooManyJSONValues`, `decodeJSONWithin`) |
 | Firmware partition | 8,192,000 bytes (`0x7d0000`) | `FIRMWARE_PARTITION_SIZE` in the build script |
 
 ## Checklist for a change in go-bridge/*.go

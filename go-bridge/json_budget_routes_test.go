@@ -177,3 +177,12 @@ func TestJSONValueCheckIsCheapOnALargeOrdinaryBody(t *testing.T) {
 		t.Fatalf("ten checks of a %d-byte body took %v", len(body), elapsed)
 	}
 }
+
+// The admin chat with a Hugging Face model decodes up to 1 MiB of messages
+// into maps, so it counts the values first like the inference routes.
+func TestRouterHFOllamaChatRefusesTooManyJSONValues(t *testing.T) {
+	bridge := newRouteTestBridge(t, Config{MaxJSONValues: jsonValuesTestLimit})
+	rec := httptest.NewRecorder()
+	bridge.ServeHTTP(rec, lanTestRequest(http.MethodPost, "/router/hf/ollama/chat", strings.NewReader(manyValuesChat())))
+	assertTooManyJSONValues(t, rec, "HF Ollama chat")
+}
