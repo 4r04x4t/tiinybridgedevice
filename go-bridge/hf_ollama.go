@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -54,90 +55,157 @@ func openWebUICredFilePath() string {
 	return filepath.Join(openWebUICredDir, "openwebui.cred")
 }
 
-func writeOpenWebUICredAtomic(email, password string) error {
-	credBytes, err := json.Marshal(map[string]string{"email": email, "password": password})
+// openWebUICred is the stored admin credential. While a rotation is unsettled
+// it holds both the password that worked last and the one OpenWebUI was asked
+// to switch to; the next successful sign-in decides which of them survives.
+type openWebUICred struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+	Pending  string `json:"pending_password,omitempty"`
+}
+
+var (
+	openWebUIRotateTimeout       = 45 * time.Second
+	openWebUIRotateRetryInterval = 15 * time.Minute
+)
+
+func writeOpenWebUICred(cred openWebUICred) error {
+	credBytes, err := json.Marshal(cred)
 	if err != nil {
 		return err
 	}
 	return writeFileAtomic(openWebUICredFilePath(), credBytes, 0600)
 }
 
-func (b *Bridge) loadOpenWebUICreds() (string, string) {
-	if strings.TrimSpace(b.cfg.OpenWebUIEmail) != "" && b.cfg.OpenWebUIPassword != "" {
-		return strings.TrimSpace(b.cfg.OpenWebUIEmail), b.cfg.OpenWebUIPassword
+func readOpenWebUICred() (openWebUICred, bool) {
+	var saved openWebUICred
+	raw, err := os.ReadFile(openWebUICredFilePath())
+	if err != nil || json.Unmarshal(raw, &saved) != nil {
+		return openWebUICred{}, false
 	}
-	if raw, err := os.ReadFile(openWebUICredFilePath()); err == nil {
-		var saved struct {
-			Email    string `json:"email"`
-			Password string `json:"password"`
-		}
-		if json.Unmarshal(raw, &saved) == nil && saved.Email != "" && saved.Password != "" {
-			return saved.Email, saved.Password
-		}
-	}
-	return "", ""
+	return saved, saved.Email != "" && (saved.Password != "" || saved.Pending != "")
 }
 
-func (b *Bridge) rotateOpenWebUIBootstrap(ctx context.Context, base *url.URL) (string, string, error) {
-	bEmail := strings.TrimSpace(b.cfg.OpenWebUIBootstrapEmail)
-	bPass := b.cfg.OpenWebUIBootstrapPassword
-	if bEmail == "" || bPass == "" {
-		return "", "", &upstreamStatusError{status: http.StatusServiceUnavailable, message: "OpenWebUI credentials not configured (set OPENWEBUI_BOOTSTRAP_EMAIL/PASSWORD or OPENWEBUI_EMAIL/PASSWORD in secrets.env)"}
+func (b *Bridge) configuredOpenWebUICred() (openWebUICred, bool) {
+	email := strings.TrimSpace(b.cfg.OpenWebUIEmail)
+	return openWebUICred{Email: email, Password: b.cfg.OpenWebUIPassword}, email != "" && b.cfg.OpenWebUIPassword != ""
+}
+
+func (b *Bridge) bootstrapOpenWebUICred() (openWebUICred, bool) {
+	email := strings.TrimSpace(b.cfg.OpenWebUIBootstrapEmail)
+	password := b.cfg.OpenWebUIBootstrapPassword
+	return openWebUICred{Email: email, Password: password}, email != "" && password != ""
+}
+
+// isDefiniteAuthRejection reports whether OpenWebUI clearly refused the
+// request. Anything else (transport errors, 5xx, timeouts, rate limits) says
+// nothing about which password is in force.
+func isDefiniteAuthRejection(status int) bool {
+	return status >= 400 && status < 500 && status != http.StatusRequestTimeout && status != http.StatusTooManyRequests
+}
+
+func (b *Bridge) openWebUISignInOnce(ctx context.Context, base *url.URL, email, password string) (string, error) {
+	body, err := json.Marshal(map[string]string{"email": email, "password": password})
+	if err != nil {
+		return "", err
 	}
-	body, _ := json.Marshal(map[string]string{"email": bEmail, "password": bPass})
 	status, raw, err := b.callDevice(ctx, base, http.MethodPost, "/api/v1/auths/signin", base.Host, body)
-	if err != nil || status >= 400 {
-		return "", "", &upstreamStatusError{status: http.StatusBadGateway, message: "OpenWebUI bootstrap sign-in failed"}
+	if err != nil {
+		return "", err
 	}
-	var res struct {
+	if status >= 400 {
+		return "", &upstreamStatusError{status: status, message: string(raw)}
+	}
+	var response struct {
 		Token string `json:"token"`
 	}
-	if json.Unmarshal(raw, &res) != nil || res.Token == "" {
-		return "", "", &upstreamStatusError{status: http.StatusBadGateway, message: "OpenWebUI bootstrap did not return token"}
+	if err := json.Unmarshal(raw, &response); err != nil || response.Token == "" {
+		return "", &upstreamStatusError{status: http.StatusBadGateway, message: "OpenWebUI did not return an access token"}
 	}
+	return response.Token, nil
+}
+
+func (b *Bridge) updateOpenWebUIPassword(ctx context.Context, base *url.URL, token, current, next string) (int, error) {
+	updBody, err := json.Marshal(map[string]string{"password": current, "new_password": next})
+	if err != nil {
+		return 0, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, joinUpstreamURL(base, "/api/v1/auths/update/password", ""), bytes.NewReader(updBody))
+	if err != nil {
+		return 0, err
+	}
+	req.Host = base.Host
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := b.httpClient.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode, nil
+}
+
+func newOpenWebUIPassword() (string, error) {
 	rnd := make([]byte, 24)
 	if _, err := rand.Read(rnd); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(rnd), nil
+}
+
+// rotateOpenWebUIBootstrap replaces the bootstrap password with a random one.
+// It returns the credential to try next; the credential file keeps the
+// previous and the pending password until a sign-in proves one of them.
+func (b *Bridge) rotateOpenWebUIBootstrap(ctx context.Context, base *url.URL) (string, string, error) {
+	boot, ok := b.bootstrapOpenWebUICred()
+	if !ok {
+		return "", "", &upstreamStatusError{status: http.StatusServiceUnavailable, message: "OpenWebUI credentials not configured (set OPENWEBUI_BOOTSTRAP_EMAIL/PASSWORD or OPENWEBUI_EMAIL/PASSWORD in secrets.env)"}
+	}
+	// The caller is usually an HTTP request whose client may hang up at any
+	// moment. A rotation cut off between writing the file and changing the
+	// password leaves the two out of step, so it runs on its own deadline.
+	rotateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), openWebUIRotateTimeout)
+	defer cancel()
+	token, err := b.openWebUISignInOnce(rotateCtx, base, boot.Email, boot.Password)
+	if err != nil {
+		return "", "", &upstreamStatusError{status: http.StatusBadGateway, message: "OpenWebUI bootstrap sign-in failed"}
+	}
+	newPass, err := newOpenWebUIPassword()
+	if err != nil {
 		return "", "", &upstreamStatusError{status: http.StatusInternalServerError, message: "failed to generate random OpenWebUI password"}
 	}
-	newPass := hex.EncodeToString(rnd)
-
-	// Persist the new credential BEFORE calling OpenWebUI password update to prevent lockout.
-	if err := writeOpenWebUICredAtomic(bEmail, newPass); err != nil {
+	// Persist the pending password BEFORE asking OpenWebUI to adopt it, so a
+	// crash in between can never lose the only copy.
+	if err := writeOpenWebUICred(openWebUICred{Email: boot.Email, Password: boot.Password, Pending: newPass}); err != nil {
 		recordAudit(nil, "openwebui_cred_rotate", "aborted", err.Error())
 		return "", "", &upstreamStatusError{status: http.StatusInternalServerError, message: "aborted OpenWebUI rotation: " + err.Error()}
 	}
+	status, err := b.updateOpenWebUIPassword(rotateCtx, base, token, boot.Password, newPass)
+	return settleOpenWebUIRotation(boot, newPass, status, err)
+}
 
-	updBody, _ := json.Marshal(map[string]string{"password": bPass, "new_password": newPass})
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, joinUpstreamURL(base, "/api/v1/auths/update/password", ""), strings.NewReader(string(updBody)))
-	req.Host = base.Host
-	req.Header.Set("Authorization", "Bearer "+res.Token)
-	req.Header.Set("Content-Type", "application/json")
-	uResp, uErr := b.httpClient.Do(req)
-	if uErr != nil {
-		// Keep the new credential on ambiguous network failure and alert.
-		logEvent("error", "openwebui_cred", "password update request failed after writing cred; keeping new cred on disk", map[string]any{"err": uErr.Error()})
-		recordAudit(nil, "openwebui_cred_rotate", "alert", uErr.Error())
-		return bEmail, newPass, nil
+func settleOpenWebUIRotation(boot openWebUICred, newPass string, status int, updateErr error) (string, string, error) {
+	if updateErr != nil || (status >= 400 && !isDefiniteAuthRejection(status)) {
+		// The change may or may not have been applied: keep both passwords.
+		detail := fmt.Sprintf("http=%d", status)
+		if updateErr != nil {
+			detail = updateErr.Error()
+		}
+		logEvent("error", "openwebui_cred", "password update outcome unknown; keeping the previous and the pending password", map[string]any{"detail": detail})
+		recordAudit(nil, "openwebui_cred_rotate", "alert", detail)
+		return boot.Email, newPass, nil
 	}
-	_ = uResp.Body.Close()
-	if uResp.StatusCode >= 400 {
-		rollbackErr := writeOpenWebUICredAtomic(bEmail, bPass)
-		var removeErr error
-		if rollbackErr != nil {
-			removeErr = os.Remove(openWebUICredFilePath())
-		}
-		message := fmt.Sprintf("password update rejected with HTTP %d; restored bootstrap credential", uResp.StatusCode)
-		if rollbackErr != nil && removeErr == nil {
-			message = fmt.Sprintf("password update rejected with HTTP %d; removed the rejected credential file", uResp.StatusCode)
-		} else if rollbackErr != nil {
-			message = fmt.Sprintf("password update rejected with HTTP %d; credential rollback and removal failed", uResp.StatusCode)
-		}
+	if status >= 400 {
+		message := fmt.Sprintf("password update rejected with HTTP %d; staying on the bootstrap credential", status)
+		// A failed rewrite is harmless: the file then still lists the
+		// bootstrap password next to the pending one that will not work.
+		rollbackErr := writeOpenWebUICred(boot)
 		logEvent("error", "openwebui_cred", message, nil)
-		recordAudit(nil, "openwebui_cred_rotate", "rejected", fmt.Sprintf("http=%d rollback_err=%v remove_err=%v", uResp.StatusCode, rollbackErr, removeErr))
-		return "", "", &upstreamStatusError{status: uResp.StatusCode, message: message}
+		recordAudit(nil, "openwebui_cred_rotate", "rejected", fmt.Sprintf("http=%d rollback_err=%v", status, rollbackErr))
+		return "", "", &upstreamStatusError{status: status, message: message}
 	}
 	recordAudit(nil, "openwebui_cred_rotate", "ok", "")
-	return bEmail, newPass, nil
+	return boot.Email, newPass, nil
 }
 
 func (b *Bridge) enforceOpenWebUILockdown(ctx context.Context, base *url.URL, tok string) {
@@ -154,60 +222,129 @@ func (b *Bridge) enforceOpenWebUILockdown(ctx context.Context, base *url.URL, to
 	}
 }
 
-func (b *Bridge) openWebUIToken(ctx context.Context, base *url.URL) (string, error) {
+// cachedOpenWebUIToken returns the session token and whether it can be used
+// as is. A token obtained with the bootstrap login stops being enough once
+// the next rotation attempt is due.
+func (b *Bridge) cachedOpenWebUIToken() (string, bool) {
 	b.owuiMu.Lock()
-	cachedTok := b.owuiSessionToken
-	b.owuiMu.Unlock()
-	if cachedTok != "" {
+	defer b.owuiMu.Unlock()
+	rotationDue := b.owuiOnBootstrap && !time.Now().Before(b.owuiRotateAfter)
+	return b.owuiSessionToken, b.owuiSessionToken != "" && !rotationDue
+}
+
+func (b *Bridge) openWebUIToken(ctx context.Context, base *url.URL) (string, error) {
+	if cachedTok, usable := b.cachedOpenWebUIToken(); usable {
 		return cachedTok, nil
 	}
 
 	// One sign-in at a time: two concurrent first uses would each rotate the
-	// bootstrap password, and the loser's rollback would overwrite the only
-	// stored copy of the password that actually took effect.
+	// bootstrap password and overwrite each other's pending credential.
 	b.owuiSignInMu.Lock()
 	defer b.owuiSignInMu.Unlock()
-	b.owuiMu.Lock()
-	cachedTok = b.owuiSessionToken
-	b.owuiMu.Unlock()
-	if cachedTok != "" {
+	cachedTok, usable := b.cachedOpenWebUIToken()
+	if usable {
 		return cachedTok, nil
 	}
 
-	email, password := b.loadOpenWebUICreds()
-	if email == "" || password == "" {
-		var rErr error
-		email, password, rErr = b.rotateOpenWebUIBootstrap(ctx, base)
-		if rErr != nil {
-			return "", rErr
+	token, err := b.openWebUISignIn(ctx, base)
+	if err != nil && cachedTok != "" {
+		// Only the rotation retry failed; the session in use is unaffected.
+		return cachedTok, nil
+	}
+	var statusErr *upstreamStatusError
+	b.owuiMu.Lock()
+	if err == nil {
+		b.owuiSessionToken = token
+		b.owuiAuthOK = true
+	} else if errors.As(err, &statusErr) {
+		b.owuiAuthOK = false
+	}
+	b.owuiMu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	b.enforceOpenWebUILockdown(ctx, base, token)
+	return token, nil
+}
+
+// openWebUISignIn must run under owuiSignInMu.
+func (b *Bridge) openWebUISignIn(ctx context.Context, base *url.URL) (string, error) {
+	if cred, ok := b.configuredOpenWebUICred(); ok {
+		return b.openWebUISignInOnce(ctx, base, cred.Email, cred.Password)
+	}
+	cred, stored := readOpenWebUICred()
+	if !stored || b.openWebUIRotationDue(cred) {
+		_, _, rotateErr := b.rotateOpenWebUIBootstrap(ctx, base)
+		b.owuiMu.Lock()
+		b.owuiRotateAfter = time.Now().Add(openWebUIRotateRetryInterval)
+		b.owuiMu.Unlock()
+		if cred, stored = readOpenWebUICred(); !stored {
+			if rotateErr == nil {
+				rotateErr = &upstreamStatusError{status: http.StatusInternalServerError, message: "OpenWebUI credential file is missing after rotation"}
+			}
+			return "", rotateErr
 		}
 	}
-	body, err := json.Marshal(map[string]string{"email": email, "password": password})
+	token, proven, err := b.openWebUISignInAny(ctx, base, cred)
 	if err != nil {
 		return "", err
 	}
-	status, raw, err := b.callDevice(ctx, base, http.MethodPost, "/api/v1/auths/signin", base.Host, body)
-	if err != nil {
-		return "", err
-	}
-	if status >= 400 {
-		b.owuiMu.Lock()
-		b.owuiAuthOK = false
-		b.owuiMu.Unlock()
-		return "", &upstreamStatusError{status: status, message: string(raw)}
-	}
-	var response struct {
-		Token string `json:"token"`
-	}
-	if err := json.Unmarshal(raw, &response); err != nil || response.Token == "" {
-		return "", &upstreamStatusError{status: http.StatusBadGateway, message: "OpenWebUI did not return an access token"}
+	b.settleOpenWebUICred(cred, proven)
+	return token, nil
+}
+
+// openWebUIRotationDue reports whether the stored credential is still the
+// bootstrap login and enough time has passed since the last attempt.
+func (b *Bridge) openWebUIRotationDue(cred openWebUICred) bool {
+	boot, ok := b.bootstrapOpenWebUICred()
+	if !ok || cred.Pending != "" || cred.Email != boot.Email || cred.Password != boot.Password {
+		return false
 	}
 	b.owuiMu.Lock()
-	b.owuiSessionToken = response.Token
-	b.owuiAuthOK = true
+	defer b.owuiMu.Unlock()
+	return !time.Now().Before(b.owuiRotateAfter)
+}
+
+// openWebUISignInAny tries the pending password, then the previous one, then
+// the bootstrap login. Only a definite rejection moves on to the next
+// candidate; an unclear failure must not be read as "wrong password".
+func (b *Bridge) openWebUISignInAny(ctx context.Context, base *url.URL, cred openWebUICred) (string, openWebUICred, error) {
+	candidates := []openWebUICred{{Email: cred.Email, Password: cred.Pending}, {Email: cred.Email, Password: cred.Password}}
+	if boot, ok := b.bootstrapOpenWebUICred(); ok {
+		candidates = append(candidates, boot)
+	}
+	var lastErr error
+	tried := map[openWebUICred]bool{}
+	for _, candidate := range candidates {
+		if candidate.Password == "" || tried[candidate] {
+			continue
+		}
+		tried[candidate] = true
+		token, err := b.openWebUISignInOnce(ctx, base, candidate.Email, candidate.Password)
+		if err == nil {
+			return token, candidate, nil
+		}
+		var statusErr *upstreamStatusError
+		if !errors.As(err, &statusErr) || !isDefiniteAuthRejection(statusErr.status) {
+			return "", openWebUICred{}, err
+		}
+		lastErr = err
+	}
+	return "", openWebUICred{}, lastErr
+}
+
+// settleOpenWebUICred records the credential a sign-in has just proven and
+// notes whether the bridge is still on the bootstrap login.
+func (b *Bridge) settleOpenWebUICred(stored, proven openWebUICred) {
+	if stored != proven {
+		if err := writeOpenWebUICred(proven); err != nil {
+			logEvent("error", "openwebui_cred", "could not record the proven credential", map[string]any{"err": err.Error()})
+		}
+	}
+	boot, ok := b.bootstrapOpenWebUICred()
+	b.owuiMu.Lock()
+	b.owuiOnBootstrap = ok && proven == boot
 	b.owuiMu.Unlock()
-	b.enforceOpenWebUILockdown(ctx, base, response.Token)
-	return response.Token, nil
 }
 
 type upstreamStatusError struct {

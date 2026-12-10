@@ -112,6 +112,8 @@ type Bridge struct {
 	owuiStarting     chan struct{}
 	owuiSessionToken string
 	owuiAuthOK       bool
+	owuiOnBootstrap  bool      // signed in with the bootstrap login; rotation is still owed
+	owuiRotateAfter  time.Time // earliest time for the next rotation attempt
 	tokens           *TokenStats
 	auth             *AuthStore
 	routes           *ClientRouteStore

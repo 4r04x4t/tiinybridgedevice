@@ -113,7 +113,9 @@ func TestOpenWebUIRotationNetworkErrorKeepsWrittenCredential(t *testing.T) {
 	if err := json.Unmarshal(raw, &saved); err != nil {
 		t.Fatal(err)
 	}
-	if saved["email"] != email || saved["password"] != password {
-		t.Fatalf("saved credential differs from retained rotation: %#v", saved)
+	// The outcome is unknown, so the file must keep the previous password next
+	// to the pending one until a sign-in proves which of them is in force.
+	if saved["email"] != email || saved["pending_password"] != password || saved["password"] != "bootstrap-password" {
+		t.Fatal("saved credential does not hold both the previous and the pending password")
 	}
 }
