@@ -1,0 +1,84 @@
+package main
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// webuiFunction returns the source of a top-level function of the page
+// script. Top-level functions are indented by four spaces and end with a
+// closing brace at the same indentation.
+func webuiFunction(t *testing.T, page, name string) string {
+	t.Helper()
+	pattern := regexp.MustCompile(`(?s)\n    (?:async )?function ` + regexp.QuoteMeta(name) + `\(.*?\n    }\n`)
+	body := pattern.FindString(page)
+	if body == "" {
+		t.Fatalf("WebUI script has no top-level function %s", name)
+	}
+	return body
+}
+
+// Every t('key', params, 'fallback') call must carry the English text of
+// en.json, so the page reads the same before the catalog has arrived.
+func TestWebUIScriptFallbacksMatchEnglish(t *testing.T) {
+	page := servedWebUI(t)
+	english, _ := i18n.merged(i18nBaseLang)
+	calls := regexp.MustCompile(`\bt\('(webui\.[a-z0-9_.]+)', [a-zA-Z{}:, ]+, '((?:[^'\\]|\\.)*)'\)`).FindAllStringSubmatch(page, -1)
+	if len(calls) == 0 {
+		t.Fatal("no t('webui.…', params, 'fallback') call found")
+	}
+	for _, call := range calls {
+		fallback := strings.NewReplacer(`\'`, `'`, `\\`, `\`).Replace(call[2])
+		if english[call[1]] != fallback {
+			t.Errorf("fallback of %s is %q, en.json says %q", call[1], fallback, english[call[1]])
+		}
+	}
+}
+
+// Finding 1: destructive actions go through the confirmation dialog, each
+// with its own message, and the API call sits behind the confirmation.
+func TestWebUIDestructiveActionsAskFirst(t *testing.T) {
+	page := servedWebUI(t)
+	gated := map[string]string{
+		"deleteVaultFile":     "confirmDestructive('vaultDelete'",
+		"deleteHFOllama":      "confirmDestructive('ollamaDelete'",
+		"coolDownTiiny":       "confirmDestructive('unloadAll'",
+		"controlModel":        "'unload_all' ? 'unloadAll'",
+		"clearLogs":           "confirmDestructive('clearLogs'",
+		"setRouterWifi":       "enabled ? '' : 'wifiOff'",
+		"saveDynDNS":          "restart ? 'restartDynDNS'",
+		"saveTelegram":        "restart ? 'restartTelegram'",
+		"saveSettings":        "restart ? 'restartSettings'",
+		"saveServerlessToken": "confirmDestructive('restartToken'",
+	}
+	for name, gate := range gated {
+		body := webuiFunction(t, page, name)
+		at := strings.Index(body, gate)
+		if at < 0 {
+			t.Errorf("%s does not ask for confirmation (%s)", name, gate)
+			continue
+		}
+		if call := strings.Index(body, "api("); call >= 0 && call < at {
+			t.Errorf("%s calls the API before asking for confirmation", name)
+		}
+	}
+	kinds := page
+	for _, kind := range []string{"vaultDelete", "ollamaDelete", "unloadAll", "clearLogs", "wifiOff", "restartDynDNS", "restartTelegram", "restartSettings", "restartToken"} {
+		if !strings.Contains(kinds, "\n      "+kind+": p => [t('webui.confirm.") {
+			t.Errorf("confirmation %q has no translatable title and message", kind)
+		}
+	}
+	for _, marker := range []string{
+		"{ enabled: false, confirm: 'WIFI_OFF' }",
+		`<dialog id="confirmDlg" aria-labelledby="dlgTitle" aria-describedby="dlgMsg">`,
+		"delB.addEventListener('click', () => deleteVaultFile(sid, name))",
+	} {
+		if !strings.Contains(page, marker) {
+			t.Errorf("WebUI lacks %q", marker)
+		}
+	}
+	if strings.Contains(page, "delB.onclick = async () => { await api(") {
+		t.Error("Vault file Delete still calls the API directly")
+	}
+}

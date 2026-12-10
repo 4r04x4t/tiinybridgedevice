@@ -698,11 +698,11 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     </section>
   </main>
 
-  <dialog id="confirmDlg">
+  <dialog id="confirmDlg" aria-labelledby="dlgTitle" aria-describedby="dlgMsg">
     <h3 id="dlgTitle" style="margin-top:0;color:var(--warn)">Confirm</h3>
     <p id="dlgMsg" style="font-size:13px"></p>
     <div class="row" style="justify-content:flex-end">
-      <button class="sec" data-i18n="webui.dialog.cancel" onclick="document.getElementById('confirmDlg').close()">Cancel</button>
+      <button type="button" class="sec" data-i18n="webui.dialog.cancel" autofocus onclick="document.getElementById('confirmDlg').close()">Cancel</button>
       <button id="dlgOk" class="danger" data-i18n="webui.dialog.proceed">Proceed</button>
     </div>
   </dialog>
@@ -909,9 +909,11 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       s.textContent = label;
       parent.appendChild(s);
     }
-    async function coolDownTiiny() {
-      await api('/api/v1/models/unload_all', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' });
-      refreshAll();
+    function coolDownTiiny() {
+      confirmDestructive('unloadAll', null, async () => {
+        await api('/api/v1/models/unload_all', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' });
+        refreshAll();
+      });
     }
     let logES = null;
     async function loadLogs() {
@@ -991,9 +993,11 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         alert('Download failed: ' + (err.message || err));
       }
     });
-    async function clearLogs() {
-      await api('/router/logs', { method:'DELETE' });
-      loadLogs();
+    function clearLogs() {
+      confirmDestructive('clearLogs', null, async () => {
+        await api('/router/logs', { method:'DELETE' });
+        loadLogs();
+      });
     }
     function renderMeter(label, pct, sub) {
       const p = Math.max(0, Math.min(100, Number(pct) || 0));
@@ -1315,11 +1319,13 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const res = await api('/api/v1/models/online_models');
       setPre('onlineModelsOut', res.data);
     }
-    async function controlModel(action) {
-      const id = document.getElementById('modelId').value.trim();
-      const path = (action === 'interrupt_all' || action === 'unload_all') ? `/api/v1/models/${action}` : `/api/v1/models/${encodeURIComponent(id)}/${action}`;
-      const res = await api(path, { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' });
-      setPre('modelsOut', res.data); loadModels();
+    function controlModel(action) {
+      confirmIf(action === 'unload_all' ? 'unloadAll' : '', null, async () => {
+        const id = document.getElementById('modelId').value.trim();
+        const path = (action === 'interrupt_all' || action === 'unload_all') ? `/api/v1/models/${action}` : `/api/v1/models/${encodeURIComponent(id)}/${action}`;
+        const res = await api(path, { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' });
+        setPre('modelsOut', res.data); loadModels();
+      });
     }
     async function sendChat(overridePrompt) {
       setPre('chatOut', 'Waiting for Tiiny...');
@@ -1512,11 +1518,13 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const res = await api('/router/hf/ollama/chat', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ model, messages:[{role:'user', content:'Reply with just: OK'}], stream:false }) });
       setPre('hfOllamaOut', res.data?.message?.content || res.data);
     }
-    async function deleteHFOllama(model) {
-      setPre('hfOllamaOut', `Deleting ${model}...`);
-      const res = await api('/router/hf/ollama/delete', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ model }) });
-      setPre('hfOllamaOut', res.data);
-      await loadHFOllamaModels();
+    function deleteHFOllama(model) {
+      confirmDestructive('ollamaDelete', { model }, async () => {
+        setPre('hfOllamaOut', `Deleting ${model}...`);
+        const res = await api('/router/hf/ollama/delete', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ model }) });
+        setPre('hfOllamaOut', res.data);
+        await loadHFOllamaModels();
+      });
     }
     async function askHFOllama() {
       const model = document.getElementById('hfOllamaModel').value.trim() || document.getElementById('hfImportURL').value.trim();
@@ -1967,24 +1975,26 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         document.getElementById('setOffline').checked = !!res.data.offline_mode;
       }
     }
-    async function saveSettings(restart) {
-      const res = await api('/router/settings', {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({
-          idle_unload_minutes: Number(document.getElementById('setIdle').value) || 0,
-          max_output_tokens: Number(document.getElementById('setMaxOut').value) || 0,
-          max_context_chars: Number(document.getElementById('setMaxCtx').value) || 0,
-          default_model: document.getElementById('setDefModel').value,
-          helper_model: document.getElementById('setHelperModel').value,
-          client_tokens: document.getElementById('setClientTokens').value.trim(),
-          web_tools: document.getElementById('setWebTools').checked,
-          tiinyos_compat: document.getElementById('setTiinyOS').checked,
-          lan_passthrough: document.getElementById('setLanPass').checked,
-          offline_mode: document.getElementById('setOffline').checked,
-          restart
-        })
+    function saveSettings(restart) {
+      confirmIf(restart ? 'restartSettings' : '', null, async () => {
+        const res = await api('/router/settings', {
+          method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({
+            idle_unload_minutes: Number(document.getElementById('setIdle').value) || 0,
+            max_output_tokens: Number(document.getElementById('setMaxOut').value) || 0,
+            max_context_chars: Number(document.getElementById('setMaxCtx').value) || 0,
+            default_model: document.getElementById('setDefModel').value,
+            helper_model: document.getElementById('setHelperModel').value,
+            client_tokens: document.getElementById('setClientTokens').value.trim(),
+            web_tools: document.getElementById('setWebTools').checked,
+            tiinyos_compat: document.getElementById('setTiinyOS').checked,
+            lan_passthrough: document.getElementById('setLanPass').checked,
+            offline_mode: document.getElementById('setOffline').checked,
+            restart
+          })
+        });
+        setPre('settingsOut', res.data);
       });
-      setPre('settingsOut', res.data);
     }
     async function loadDynDNS() {
       const res = await api('/router/dyndns');
@@ -1995,22 +2005,28 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       }
       if (res.data) document.getElementById('tlsAuto').checked = !!res.data.tls_auto;
     }
-    async function saveDynDNS(restart) {
-      const res = await api('/router/dyndns', {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({
-          provider: document.getElementById('dynProv').value,
-          domain: document.getElementById('dynDom').value,
-          token: document.getElementById('dynTok').value,
-          tls_auto: document.getElementById('tlsAuto').checked,
-          restart
-        })
+    function saveDynDNS(restart) {
+      confirmIf(restart ? 'restartDynDNS' : '', null, async () => {
+        const res = await api('/router/dyndns', {
+          method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({
+            provider: document.getElementById('dynProv').value,
+            domain: document.getElementById('dynDom').value,
+            token: document.getElementById('dynTok').value,
+            tls_auto: document.getElementById('tlsAuto').checked,
+            restart
+          })
+        });
+        setPre('dynOut', res.data);
       });
-      setPre('dynOut', res.data);
     }
     async function loadRouterWifi() { setPre('routerWifiOut', (await api('/router/wifi')).data); }
-    async function setRouterWifi(enabled) {
-      setPre('routerWifiOut', (await api('/router/wifi', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({enabled}) })).data);
+    function setRouterWifi(enabled) {
+      // The server refuses to switch the radio off without this confirm word.
+      const body = enabled ? { enabled: true } : { enabled: false, confirm: 'WIFI_OFF' };
+      confirmIf(enabled ? '' : 'wifiOff', null, async () => {
+        setPre('routerWifiOut', (await api('/router/wifi', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) })).data);
+      });
     }
     async function wifiStatus() { setPre('wifiOut', humanText((await api('/manage/wifi/sys/wifi/connection_status')).data)); }
     async function wifiScan() {
@@ -2055,8 +2071,14 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         const openA = document.createElement('a'); openA.href = `/manage/vault/kb/files/${encodeURIComponent(sid)}`; openA.dataset.authDownload = String(name || sid);
         openA.style.cssText = 'color:var(--accent);font-size:11px;text-decoration:none'; openA.textContent = 'Open';
         const delB = document.createElement('button'); delB.className = 'danger'; delB.style.cssText = 'margin:0;padding:3px 8px;font-size:11px'; delB.textContent = 'Delete';
-        delB.onclick = async () => { await api(`/manage/vault/kb/sources/${encodeURIComponent(sid)}`, { method:'DELETE' }); listVaultFiles(); };
+        delB.addEventListener('click', () => deleteVaultFile(sid, name));
         btns.append(prevB, openA, delB); row.appendChild(btns); box.appendChild(row);
+      });
+    }
+    function deleteVaultFile(sid, name) {
+      confirmDestructive('vaultDelete', { name }, async () => {
+        await api(`/manage/vault/kb/sources/${encodeURIComponent(sid)}`, { method:'DELETE' });
+        listVaultFiles();
       });
     }
     async function viewVault(path) {
@@ -2139,35 +2161,39 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
           `Deploy tgcloud-bot: cd tgcloud-bot && npx tgcloud push && npx tgcloud migrate`);
       }
     }
-    async function saveServerlessToken() {
+    function saveServerlessToken() {
       const tok = document.getElementById('tgBridgeToken').value.trim();
       if (!tok) { setPre('serverlessOut', 'Enter a Bridge Auth Token first.'); return; }
-      const res = await api('/router/telegram', {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({
-          allowed_users: document.getElementById('tgUsers').value,
-          model: document.getElementById('tgModel').value,
-          bridge_token: tok,
-          restart: true
-        })
+      confirmDestructive('restartToken', null, async () => {
+        const res = await api('/router/telegram', {
+          method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({
+            allowed_users: document.getElementById('tgUsers').value,
+            model: document.getElementById('tgModel').value,
+            bridge_token: tok,
+            restart: true
+          })
+        });
+        setPre('serverlessOut', res.data);
       });
-      setPre('serverlessOut', res.data);
     }
-    async function saveTelegram(restart) {
-      const res = await api('/router/telegram', {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({
-          bot_token: document.getElementById('tgToken').value,
-          allowed_users: document.getElementById('tgUsers').value,
-          admin_users: document.getElementById('tgAdmins').value,
-          model: document.getElementById('tgModel').value,
-          mode: document.getElementById('tgMode').value,
-          webhook_secret: document.getElementById('tgSecret').value,
-          offline_mode: !document.getElementById('tgOnline').checked,
-          restart
-        })
+    function saveTelegram(restart) {
+      confirmIf(restart ? 'restartTelegram' : '', null, async () => {
+        const res = await api('/router/telegram', {
+          method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({
+            bot_token: document.getElementById('tgToken').value,
+            allowed_users: document.getElementById('tgUsers').value,
+            admin_users: document.getElementById('tgAdmins').value,
+            model: document.getElementById('tgModel').value,
+            mode: document.getElementById('tgMode').value,
+            webhook_secret: document.getElementById('tgSecret').value,
+            offline_mode: !document.getElementById('tgOnline').checked,
+            restart
+          })
+        });
+        setPre('tgOut', res.data);
       });
-      setPre('tgOut', res.data);
     }
     async function scanDevices() {
       const box = document.getElementById('devicesList');
@@ -2194,6 +2220,27 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       document.getElementById('confirmDlg').showModal();
     }
     document.getElementById('dlgOk').onclick = () => { document.getElementById('confirmDlg').close(); if (pendingAction) pendingAction(); };
+    // Destructive actions ask first. Each entry returns [title, message] for one kind of action.
+    const CONFIRM_TEXTS = {
+      vaultDelete: p => [t('webui.confirm.vault_delete_title', null, 'Delete Vault file'), t('webui.confirm.vault_delete', p, 'Delete "{name}" from the Tiiny Vault? This cannot be undone.')],
+      ollamaDelete: p => [t('webui.confirm.ollama_delete_title', null, 'Delete fallback model'), t('webui.confirm.ollama_delete', p, 'Delete the fallback model "{model}" from the Tiiny? It has to be downloaded again before it can be used.')],
+      unloadAll: p => [t('webui.confirm.unload_all_title', null, 'Unload all models'), t('webui.confirm.unload_all', p, 'Unload every model from the Tiiny NPU? Requests that are running now will fail.')],
+      clearLogs: p => [t('webui.confirm.clear_logs_title', null, 'Clear bridge logs'), t('webui.confirm.clear_logs', p, 'Delete all buffered bridge log lines? This cannot be undone.')],
+      wifiOff: p => [t('webui.confirm.wifi_off_title', null, 'Disable router Wi-Fi'), t('webui.confirm.wifi_off', p, 'Turn the router Wi-Fi radio off? Devices connected over Wi-Fi, possibly including this one, lose the connection to the router.')],
+      restartDynDNS: p => [t('webui.confirm.restart_title', null, 'Save and restart the bridge'), t('webui.confirm.restart_dyndns', p, 'Save the DynDNS and HTTPS settings and restart the bridge? Running requests are cut off and this console is unreachable for a few seconds.')],
+      restartTelegram: p => [t('webui.confirm.restart_title', null, 'Save and restart the bridge'), t('webui.confirm.restart_telegram', p, 'Save the Telegram settings and restart the bridge? Running requests are cut off and this console is unreachable for a few seconds.')],
+      restartSettings: p => [t('webui.confirm.restart_title', null, 'Save and restart the bridge'), t('webui.confirm.restart_settings', p, 'Save the settings to the router boot configuration and restart the bridge? Running requests are cut off and this console is unreachable for a few seconds.')],
+      restartToken: p => [t('webui.confirm.restart_title', null, 'Save and restart the bridge'), t('webui.confirm.restart_token', p, 'Save the new bridge token and restart the bridge? Every client, including this console, has to send the new token afterwards. Running requests are cut off.')]
+    };
+    function confirmDestructive(kind, params, fn) {
+      const [title, msg] = CONFIRM_TEXTS[kind](params);
+      confirmAction(title, msg, fn);
+    }
+    // Runs fn at once, or behind the confirmation dialog when kind names a destructive action.
+    function confirmIf(kind, params, fn) {
+      if (kind) confirmDestructive(kind, params, fn);
+      else fn();
+    }
     async function doFactoryReset() {
       const res = await api('/router/factory-reset', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({confirm:'RESET'}) });
       setPre('resetOut', res.data);
