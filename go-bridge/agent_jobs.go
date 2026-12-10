@@ -34,6 +34,9 @@ type AgentJob struct {
 	// runTask is the task as submitted. The recorded Task is redacted, so a job
 	// loaded from flash after a restart only has the redacted text to run.
 	runTask string
+	// ToolsUnavailable is copied from the run: tools the agent lists but the
+	// job could not use.
+	ToolsUnavailable []AgentToolUnavailable `json:"tools_unavailable,omitempty"`
 }
 
 var (
@@ -251,6 +254,7 @@ func (b *Bridge) executeDurableAgentJob(j *AgentJob, approvedPending bool) {
 		j.Result = truncateForRecord(trace.Result, maxAgentResultRecordBytes)
 		j.Error = trace.Error
 		j.Steps = append(j.Steps, trace.Steps...)
+		j.ToolsUnavailable = trace.ToolsUnavailable
 		j.Step = len(j.Steps)
 	}
 	j.mu.Unlock()

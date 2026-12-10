@@ -81,7 +81,7 @@ type AgentDefinition struct {
 
 type AgentStep struct {
 	Step         int    `json:"step"`
-	Kind         string `json:"kind"` // "llm" | "tool" | "approval" | "error"
+	Kind         string `json:"kind"` // "llm" | "tool" | "approval" | "error" | "notice"
 	Tool         string `json:"tool,omitempty"`
 	ArgsRedacted string `json:"args_redacted,omitempty"`
 	Output       string `json:"output,omitempty"`
@@ -101,6 +101,8 @@ type AgentRunTrace struct {
 	TotalTokens int         `json:"total_tokens"`
 	DurationMS  int64       `json:"duration_ms"`
 	StartedAt   string      `json:"started_at"`
+	// ToolsUnavailable lists the tools of the agent that this run could not use.
+	ToolsUnavailable []AgentToolUnavailable `json:"tools_unavailable,omitempty"`
 }
 
 type AgentStore struct {
@@ -577,6 +579,7 @@ func (b *Bridge) runAgent(ctx context.Context, agentName string, in agentRunInpu
 	}
 	ctx = context.WithValue(ctx, agentDepthKey, depth+1)
 	def := b.agentDefinitionFor(agentName)
+	unavailable := b.agentToolsUnavailable(ctx, def)
 	def.Egress = b.effectiveEgress(ctx, def)
 	if def.Egress == "local" {
 		ctx = withLocalEgress(ctx) // nested agent_run calls inherit it
@@ -605,6 +608,7 @@ func (b *Bridge) runAgent(ctx context.Context, agentName string, in agentRunInpu
 		Status:    "running",
 		StartedAt: start.UTC().Format(time.RFC3339),
 	}
+	noteUnavailableTools(&trace, unavailable, onStep)
 	b.stepAgentLoop(runCtx, run, &trace, onStep)
 	trace.DurationMS = time.Since(start).Milliseconds()
 	stored := trace // the caller keeps the whole answer, the store a bounded one
@@ -853,7 +857,7 @@ func (b *Bridge) handleTiinyAgentChat(w http.ResponseWriter, r *http.Request, bo
 		writeAgentRunError(w, trace)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	writeJSON(w, http.StatusOK, addToolsUnavailable(map[string]any{
 		"id":     trace.ID,
 		"object": "chat.completion",
 		"model":  "tiiny-agent:" + agentName,
@@ -861,7 +865,7 @@ func (b *Bridge) handleTiinyAgentChat(w http.ResponseWriter, r *http.Request, bo
 			{"index": 0, "finish_reason": agentFinishReason(trace), "message": map[string]any{"role": "assistant", "content": trace.Result}},
 		},
 		"usage": map[string]any{"total_tokens": trace.TotalTokens},
-	})
+	}, trace))
 }
 
 func writeAgentRunError(w http.ResponseWriter, trace *AgentRunTrace) {
@@ -900,8 +904,16 @@ func (b *Bridge) streamAgentChat(w http.ResponseWriter, r *http.Request, agentNa
 		return map[string]any{"object": "chat.completion.chunk", "model": "tiiny-agent:" + agentName,
 			"choices": []map[string]any{{"index": 0, "delta": delta, "finish_reason": finish}}}
 	}
+	var held []AgentStep // a notice alone does not start the stream, so a failed run keeps its HTTP error
 	trace, _ := b.runAgent(r.Context(), agentName, input, func(st AgentStep) {
-		send(chunk(map[string]any{"content": fmt.Sprintf("[%s] %s\n", st.Kind, st.Output)}, nil))
+		if st.Kind == "notice" && !started {
+			held = append(held, st)
+			return
+		}
+		for _, step := range append(held, st) {
+			send(chunk(map[string]any{"content": fmt.Sprintf("[%s] %s\n", step.Kind, step.Output)}, nil))
+		}
+		held = nil
 	})
 	switch {
 	case trace.Status == "failed" && !started:
@@ -910,7 +922,7 @@ func (b *Bridge) streamAgentChat(w http.ResponseWriter, r *http.Request, agentNa
 	case trace.Status == "failed":
 		send(map[string]any{"error": map[string]any{"message": "agent run failed: " + trace.Error, "type": "server_error", "code": "agent_run_failed"}})
 	default:
-		send(chunk(map[string]any{}, agentFinishReason(trace)))
+		send(addToolsUnavailable(chunk(map[string]any{}, agentFinishReason(trace)), trace))
 	}
 	_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
 	if flusher != nil {

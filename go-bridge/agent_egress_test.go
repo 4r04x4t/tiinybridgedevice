@@ -127,10 +127,14 @@ func TestNestedAgentRunInheritsTheParentsLocalEgress(t *testing.T) {
 		if trace.Agent != "fetcher" {
 			continue
 		}
-		if len(trace.Steps) == 0 || !strings.Contains(trace.Steps[0].Output, "egress policy") {
-			t.Fatalf("the nested agent reached the web under a local parent: %+v", trace.Steps)
+		// The first step is the notice that lists the removed tools; the tool
+		// call itself must still be refused.
+		for _, step := range trace.Steps {
+			if step.Kind == "tool" && strings.Contains(step.Output, "egress policy") {
+				return
+			}
 		}
-		return
+		t.Fatalf("the nested agent reached the web under a local parent: %+v", trace.Steps)
 	}
 	t.Fatal("the nested agent did not run")
 }

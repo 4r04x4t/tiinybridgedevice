@@ -48,12 +48,12 @@ func (b *Bridge) handleA2ATask(w http.ResponseWriter, r *http.Request) {
 		req.Agent = "web"
 	}
 	tr, _ := b.runAgentLoop(r.Context(), req.Agent, req.Task, "", req.ID, nil)
-	writeJSON(w, http.StatusOK, map[string]any{
+	writeJSON(w, http.StatusOK, addToolsUnavailable(map[string]any{
 		"id":     tr.ID,
 		"status": tr.Status,
 		"result": tr.Result,
 		"tokens": tr.TotalTokens,
-	})
+	}, tr))
 }
 
 func (b *Bridge) handleRouterTiinyNativeAgents(w http.ResponseWriter, r *http.Request) {
