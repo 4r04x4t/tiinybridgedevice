@@ -17,11 +17,13 @@ const (
 	waitingAgentJobTTL  = 24 * time.Hour
 )
 
-// pruneAgentJobs bounds the job store in memory and on flash.
-func pruneAgentJobs() {
+// pruneAgentJobs bounds the job store in memory and on flash. It returns the
+// jobs it expired, so a caller with a bridge can report them.
+func pruneAgentJobs() []*AgentJob {
 	adoptAgentJobFiles()
-	expireWaitingAgentJobs(time.Now())
+	expired := expireWaitingAgentJobs(time.Now())
 	evictFinishedAgentJobs()
+	return expired
 }
 
 type agedAgentJob struct {
@@ -46,24 +48,33 @@ func agentJobsByAge(match func(status string) bool) []agedAgentJob {
 	return matched
 }
 
-// expireWaitingAgentJobs ends the waiting jobs that are too old or too many.
-func expireWaitingAgentJobs(now time.Time) {
+// expireWaitingAgentJobs ends the waiting jobs that are too old or too many
+// and returns them. No goroutine runs a waiting job, so the caller reports
+// them (Bridge.noteExpiredAgentJobs).
+func expireWaitingAgentJobs(now time.Time) []*AgentJob {
+	var expired []*AgentJob
 	waiting := agentJobsByAge(func(status string) bool { return status == "waiting_approval" })
 	surplus := len(waiting) - maxWaitingAgentJobs
 	for i, entry := range waiting {
+		reason := ""
 		switch {
 		case now.Sub(entry.updated) > waitingAgentJobTTL:
-			entry.job.expire(fmt.Sprintf("expired: not approved within %d hours", int(waitingAgentJobTTL.Hours())))
+			reason = fmt.Sprintf("expired: not approved within %d hours", int(waitingAgentJobTTL.Hours()))
 		case i < surplus:
-			entry.job.expire(fmt.Sprintf("expired: more than %d jobs were waiting for approval", maxWaitingAgentJobs))
+			reason = fmt.Sprintf("expired: more than %d jobs were waiting for approval", maxWaitingAgentJobs)
+		}
+		if reason != "" && entry.job.expire(reason) {
+			expired = append(expired, entry.job)
 		}
 	}
+	return expired
 }
 
 // expire ends a job that still waits for approval. The check and the change
 // happen under the job's lock, so an approval that arrives at the same moment
-// either wins or finds the job expired; it never does both.
-func (j *AgentJob) expire(reason string) {
+// either wins or finds the job expired; it never does both. It reports
+// whether this call expired the job.
+func (j *AgentJob) expire(reason string) bool {
 	j.mu.Lock()
 	waiting := j.Status == "waiting_approval"
 	if waiting {
@@ -75,6 +86,7 @@ func (j *AgentJob) expire(reason string) {
 	if waiting {
 		saveAgentJobCheckpoint(j)
 	}
+	return waiting
 }
 
 // evictFinishedAgentJobs keeps the newest maxFinishedAgentJobs finished jobs

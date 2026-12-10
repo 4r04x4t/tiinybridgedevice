@@ -185,7 +185,11 @@ func (b *Bridge) startAgentJobWithTrigger(ctx context.Context, agentName, task, 
 	agentJobsMap[j.ID] = j
 	agentJobsMu.Unlock()
 	saveAgentJobCheckpoint(j)
-	pruneAgentJobs()
+	if expired := pruneAgentJobs(); len(expired) > 0 {
+		// The scheduler may call this with its lock held, and reporting an
+		// expired scheduled job takes that lock, so it is reported apart.
+		b.goSafe("agent-jobs-expired", func() { b.noteExpiredAgentJobs(expired) })
+	}
 	b.runAgentJobAsync("agent_job_"+j.ID, j, false)
 	return j
 }
@@ -236,7 +240,7 @@ func (b *Bridge) executeDurableAgentJob(j *AgentJob, approvedPending bool) {
 	}
 	j.mu.Unlock()
 	saveAgentJobCheckpoint(j)
-	pruneAgentJobs()
+	b.noteExpiredAgentJobs(pruneAgentJobs())
 	b.noteScheduledJobState(j)
 }
 
@@ -291,7 +295,7 @@ func (j *AgentJob) recordStepIfRunning(step AgentStep) {
 func (b *Bridge) handleRouterAgentJobs(w http.ResponseWriter, r *http.Request, rest string) {
 	sub := strings.Trim(strings.TrimPrefix(rest, "jobs"), "/")
 	if sub == "" {
-		expireWaitingAgentJobs(time.Now())
+		b.noteExpiredAgentJobs(expireWaitingAgentJobs(time.Now()))
 		switch r.Method {
 		case http.MethodGet:
 			agentJobsMu.RLock()
@@ -314,7 +318,7 @@ func (b *Bridge) handleRouterAgentJobs(w http.ResponseWriter, r *http.Request, r
 		writeOpenAIError(w, http.StatusNotFound, "invalid_request_error", "job_not_found", "job not found")
 		return
 	}
-	expireWaitingAgentJobs(time.Now()) // an approval must not revive a job that waited too long
+	b.noteExpiredAgentJobs(expireWaitingAgentJobs(time.Now())) // an approval must not revive a job that waited too long
 	if len(parts) == 2 && r.Method == http.MethodPost {
 		switch parts[1] {
 		case "approve", "resume":
@@ -332,27 +336,38 @@ func (b *Bridge) handleRouterAgentJobs(w http.ResponseWriter, r *http.Request, r
 			writeJSON(w, http.StatusOK, map[string]any{"id": j.ID, "status": "resuming"})
 			return
 		case "deny", "cancel":
-			j.mu.Lock()
-			finished := finishedAgentJobStatus[j.Status]
-			if !finished {
-				if j.cancel != nil {
-					j.cancel()
-				}
-				j.Status = "cancelled"
-			}
-			j.mu.Unlock()
-			if finished {
-				// The stored result says what happened; a late deny must not rewrite it.
-				writeOpenAIError(w, http.StatusConflict, "invalid_request_error", "job_finished", "the job has already finished")
-				return
-			}
-			saveAgentJobCheckpoint(j)
-			pruneAgentJobs()
-			writeJSON(w, http.StatusOK, map[string]any{"id": j.ID, "status": "cancelled"})
+			b.cancelAgentJob(w, j)
 			return
 		}
 	}
 	writeJSON(w, http.StatusOK, j.snapshotJSON())
+}
+
+// cancelAgentJob handles POST /router/agents/jobs/<id>/deny and /cancel.
+func (b *Bridge) cancelAgentJob(w http.ResponseWriter, j *AgentJob) {
+	j.mu.Lock()
+	before := j.Status
+	finished := finishedAgentJobStatus[before]
+	if !finished {
+		if j.cancel != nil {
+			j.cancel()
+		}
+		j.Status = "cancelled"
+	}
+	j.mu.Unlock()
+	if finished {
+		// The stored result says what happened; a late deny must not rewrite it.
+		writeOpenAIError(w, http.StatusConflict, "invalid_request_error", "job_finished", "the job has already finished")
+		return
+	}
+	saveAgentJobCheckpoint(j)
+	b.noteExpiredAgentJobs(pruneAgentJobs())
+	if before != "running" {
+		// A running job reports its own end; a waiting, queued or resuming
+		// one does no more work, so the cancel reports it here.
+		b.noteScheduledJobState(j)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": j.ID, "status": "cancelled"})
 }
 
 // createAgentJob handles POST /router/agents/jobs.

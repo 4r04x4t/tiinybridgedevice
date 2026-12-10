@@ -67,7 +67,7 @@ func TestScheduledRunResultWithoutTelegramIsOnlyRecorded(t *testing.T) {
 }
 
 func TestScheduledRunResultTextIsTranslated(t *testing.T) {
-	for _, status := range []string{"completed", "incomplete", "failed", "cancelled"} {
+	for _, status := range []string{"completed", "incomplete", "failed", "cancelled", "expired"} {
 		key := scheduledRunOutcomeKeys[status]
 		if key == "" || tr("hu", key) == tr("en", key) {
 			t.Errorf("outcome %q has no Hungarian text (key %q)", status, key)

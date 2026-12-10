@@ -116,6 +116,9 @@ func (b *Bridge) agentSchedulerTick(now time.Time) *AgentJob {
 	if err != nil {
 		return nil // newBridge refuses a bad offset; this is only a guard
 	}
+	// A waiting scheduled run blocks its trigger, so the tick expires the
+	// waiting jobs on time instead of when somebody next opens the job list.
+	b.noteExpiredAgentJobs(expireWaitingAgentJobs(now))
 	for _, minute := range s.dueMinutes(now) {
 		b.enqueueDueSchedules(minute.In(loc), now)
 	}
@@ -368,6 +371,14 @@ func (b *Bridge) noteScheduledJobState(j *AgentJob) {
 		b.sendScheduledRunResult(trigger, agent, id, status)
 	}
 	b.dispatchScheduledRun()
+}
+
+// noteExpiredAgentJobs reports the jobs an expiry ended. A waiting job has no
+// goroutine that could report it. The caller must not hold the scheduler lock.
+func (b *Bridge) noteExpiredAgentJobs(jobs []*AgentJob) {
+	for _, j := range jobs {
+		b.noteScheduledJobState(j)
+	}
 }
 
 // scheduledRunOutcomeKeys names the translated text of each end status.
