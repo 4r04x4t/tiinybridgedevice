@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -338,6 +339,10 @@ func (b *Bridge) writeProxyPipelineResponse(
 		b.writeProxyStreamResponse(w, r, response, contentType, start)
 		return
 	}
+	if !proxyReplyIsInspected(contentType) {
+		streamProxyBody(w, r, response, nil, start)
+		return
+	}
 	raw, contentType, ok := b.readAndRepairProxyResponse(w, r, pipeline, contentType, start)
 	if !ok {
 		return
@@ -361,7 +366,7 @@ func (b *Bridge) writeProxyErrorResponse(
 	if response.StatusCode < http.StatusBadRequest {
 		return false
 	}
-	raw, _ := io.ReadAll(response.Body)
+	raw, _ := io.ReadAll(io.LimitReader(response.Body, maxProxyErrorResponseBytes))
 	if b.cfg.Debug {
 		log.Printf("%s %s -> %d (%s)", r.Method, r.URL.Path, response.StatusCode,
 			time.Since(start).Round(time.Millisecond))
@@ -427,10 +432,15 @@ func (b *Bridge) readAndRepairProxyResponse(
 	contentType string,
 	start time.Time,
 ) ([]byte, string, bool) {
-	raw, err := io.ReadAll(pipeline.response.Body)
+	raw, err := io.ReadAll(io.LimitReader(pipeline.response.Body, maxProxyJSONResponseBytes+1))
 	if err != nil {
 		logDisconnect(r, start, "upstream_read", err)
 		writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
+		return nil, contentType, false
+	}
+	if len(raw) > maxProxyJSONResponseBytes {
+		// Too large to inspect: pass it through as it is.
+		streamProxyBody(w, r, pipeline.response, raw, start)
 		return nil, contentType, false
 	}
 	if !b.repairProxyToolResponse(w, r, pipeline, &raw, &contentType) {
@@ -461,7 +471,7 @@ func (b *Bridge) repairProxyToolResponse(
 		writeOpenAIError(w, http.StatusBadGateway, "server_error", "tool_repair_error", err.Error())
 		return false
 	}
-	updated, err := io.ReadAll(repair.Body)
+	updated, err := io.ReadAll(io.LimitReader(repair.Body, maxProxyJSONResponseBytes))
 	_ = repair.Body.Close()
 	if err != nil {
 		writeOpenAIError(w, http.StatusBadGateway, "server_error", "tool_repair_read_error", err.Error())
@@ -571,4 +581,37 @@ func logProxyFinalResponse(
 	}
 	log.Printf("[%s] %s %s (host=%s) -> %d (%s): %s", detectClientName(r),
 		r.Method, r.URL.Path, hostHeader, response.StatusCode, elapsed, preview)
+}
+
+const (
+	// maxProxyJSONResponseBytes is how much of an upstream reply is held in
+	// memory for normalisation and usage accounting. Larger replies and
+	// replies that are not text are streamed through untouched.
+	maxProxyJSONResponseBytes  = 4 * 1024 * 1024
+	maxProxyErrorResponseBytes = 256 * 1024
+)
+
+// proxyReplyIsInspected reports whether a reply of this type is read into
+// memory so the bridge can normalise it. Audio, images and file downloads are
+// not: on the router they would not fit in RAM.
+func proxyReplyIsInspected(contentType string) bool {
+	lower := strings.ToLower(contentType)
+	return lower == "" || strings.Contains(lower, "json") || strings.HasPrefix(lower, "text/")
+}
+
+// streamProxyBody sends an upstream reply to the client without buffering.
+// prefix holds bytes that were already read from the body.
+func streamProxyBody(w http.ResponseWriter, r *http.Request, response *http.Response, prefix []byte, start time.Time) {
+	for _, header := range []string{"Content-Type", "Content-Disposition"} {
+		if value := response.Header.Get(header); value != "" {
+			w.Header().Set(header, value)
+		}
+	}
+	if response.ContentLength >= 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(response.ContentLength, 10))
+	}
+	w.WriteHeader(response.StatusCode)
+	if _, err := copyAndFlush(w, io.MultiReader(bytes.NewReader(prefix), response.Body)); err != nil {
+		logDisconnect(r, start, "upstream_body", err)
+	}
 }
