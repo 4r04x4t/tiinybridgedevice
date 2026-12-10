@@ -22,14 +22,6 @@ func recordBridgePanic(name string, recovered any, stack []byte) {
 	)))
 }
 
-func bridgeStatePath() string {
-	dir, err := ensurePrivateStateDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(dir, "bridge-state.json")
-}
-
 func ensurePrivateStateDir() (string, error) {
 	dir := bridgePrivateStateDir
 	if err := os.MkdirAll(dir, 0700); err != nil {

@@ -25,10 +25,7 @@ func TestPrivateStateFilesAreAtomicAndSecretSafe(t *testing.T) {
 		t.Fatal(err)
 	}
 	bridge.saveBridgeState()
-	statePath := bridgeStatePath()
-	if statePath == "" || filepath.Dir(statePath) != bridgePrivateStateDir {
-		t.Fatalf("state path = %q", statePath)
-	}
+	statePath := filepath.Join(bridgePrivateStateDir, "bridge-state.json")
 	stateInfo, err := os.Stat(statePath)
 	if err != nil {
 		t.Fatal(err)
@@ -60,8 +57,8 @@ func TestPrivateStateUnavailableSkipsTmpFallback(t *testing.T) {
 	originalDir := bridgePrivateStateDir
 	bridgePrivateStateDir = "/dev/null/private-state"
 	t.Cleanup(func() { bridgePrivateStateDir = originalDir })
-	if path := bridgeStatePath(); path != "" {
-		t.Fatalf("private state fell back to %q", path)
+	if err := writePrivateStateAtomic("bridge-state.json", []byte("{}")); err == nil {
+		t.Fatal("private state was written without a usable state directory")
 	}
 	recordBridgePanic("unavailable", errors.New("secret"), []byte("stack"))
 }
