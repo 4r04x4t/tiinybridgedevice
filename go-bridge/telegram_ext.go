@@ -427,7 +427,21 @@ func (b *Bridge) handleTGAgentCommand(ctx context.Context, argument string) stri
 	}
 	// The bot only answers whitelisted users, who already hold admin commands.
 	trace, _ := b.runAgentLoop(withAgentAdmin(ctx), parts[0], parts[1], "", "", nil)
-	return fmt.Sprintf("[agent:%s | %s | %d tok]\n%s", trace.Agent, trace.Status, trace.TotalTokens, trace.Result)
+	reply := fmt.Sprintf("[agent:%s | %s | %d tok]\n%s", trace.Agent, trace.Status, trace.TotalTokens, trace.Result)
+	return reply + tgToolsUnavailableLine(ctx, trace.ToolsUnavailable)
+}
+
+// tgToolsUnavailableLine is the line under an agent reply that names the tools
+// the run could not use and why, or "" when it had them all.
+func tgToolsUnavailableLine(ctx context.Context, unavailable []AgentToolUnavailable) string {
+	if len(unavailable) == 0 {
+		return ""
+	}
+	entries := make([]string, 0, len(unavailable))
+	for _, entry := range unavailable {
+		entries = append(entries, entry.Tool+" ("+entry.Reason+")")
+	}
+	return "\n" + trCtx(ctx, "telegram.agent_tools_unavailable", "tools", strings.Join(entries, "; "))
 }
 
 func (b *Bridge) handleTGLocalCommand(ctx context.Context, kind tgExtendedCommandKind, argument string) string {

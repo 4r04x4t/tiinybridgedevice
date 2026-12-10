@@ -110,6 +110,7 @@
   "telegram.restarting": "Restarting tiiny-bridge...",
   "telegram.admin_only": "This command is only for bot admins, in a private chat with the bot.",
   "telegram.agent_model_admin_only": "Agent models (tiiny-agent:...) can only be selected by a bot admin, in a private chat with the bot.",
+  "telegram.agent_tools_unavailable": "Tools unavailable in this run: {tools}",
   "telegram.route_admin_only": "Permission denied: /route is admin-only.",
   "telegram.route_current": "Route: {mode}",
   "telegram.route_for_client": "Route for {client}: {mode}",
