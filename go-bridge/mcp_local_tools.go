@@ -136,11 +136,11 @@ func isLocalTokenTool(name string) bool {
 	}
 }
 
+// resolveProjectRoot is the root for a local caller (stdio MCP, the CLI hook):
+// TIINY_MCP_ROOT when set, otherwise the directory the user started in.
 func resolveProjectRoot() string {
-	if env := strings.TrimSpace(os.Getenv("TIINY_MCP_ROOT")); env != "" {
-		if abs, err := filepath.Abs(env); err == nil {
-			return abs
-		}
+	if root := explicitProjectRoot(); root != "" {
+		return root
 	}
 	wd, err := os.Getwd()
 	if err != nil {
@@ -149,28 +149,91 @@ func resolveProjectRoot() string {
 	return wd
 }
 
+// explicitProjectRoot returns TIINY_MCP_ROOT as an absolute path, or "" when
+// it is not set.
+func explicitProjectRoot() string {
+	env := strings.TrimSpace(os.Getenv("TIINY_MCP_ROOT"))
+	if env == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(env)
+	if err != nil {
+		return ""
+	}
+	return abs
+}
+
+type localStdioCallerKey struct{}
+
+// withLocalStdioCaller marks a call that comes from the user's own stdio MCP
+// process, where the working directory is the project the user opened.
+func withLocalStdioCaller(ctx context.Context) context.Context {
+	return context.WithValue(ctx, localStdioCallerKey{}, true)
+}
+
+// localToolRootFor picks the root of the local_* file tools. On the HTTP
+// server and in agent runs the process working directory is the bridge host's
+// own (/ on the router), so only an explicit TIINY_MCP_ROOT counts there; ""
+// means no root is configured and every file access is refused.
+func localToolRootFor(ctx context.Context) string {
+	if stdio, _ := ctx.Value(localStdioCallerKey{}).(bool); stdio {
+		return resolveProjectRoot()
+	}
+	return explicitProjectRoot()
+}
+
+var (
+	deniedPathDirs     = map[string]bool{".git": true, ".ssh": true, ".gnupg": true}
+	deniedFileNames    = map[string]bool{".env": true, ".envrc": true, "secrets.env": true, "id_rsa": true, "id_ed25519": true, "id_ecdsa": true, ".git-credentials": true, ".netrc": true, ".npmrc": true}
+	deniedFilePrefixes = []string{".env.", "credentials"}
+	deniedFileSuffixes = []string{".pem", ".key", ".p12", ".pfx", ".cred"}
+	deniedSystemRoots  = []string{"/proc", "/sys", "/dev"}
+)
+
 func isDeniedSecretPath(rel string) bool {
 	clean := filepath.ToSlash(filepath.Clean(rel))
-	parts := strings.Split(clean, "/")
-	for _, p := range parts {
-		if p == ".git" || p == ".ssh" || p == ".gnupg" {
-			return true
-		}
-		lower := strings.ToLower(p)
-		if lower == ".env" || strings.HasPrefix(lower, ".env.") ||
-			lower == "secrets.env" || strings.HasPrefix(lower, "credentials") ||
-			lower == "id_rsa" || lower == "id_ed25519" ||
-			strings.HasSuffix(lower, ".pem") || strings.HasSuffix(lower, ".key") ||
-			strings.HasSuffix(lower, ".p12") || strings.HasSuffix(lower, ".cred") {
+	for _, part := range strings.Split(clean, "/") {
+		if deniedPathDirs[part] || isDeniedSecretName(strings.ToLower(part)) {
 			return true
 		}
 	}
 	return false
 }
 
-func safeProjectPath(root, rel string) (string, error) {
-	if strings.TrimSpace(rel) == "" {
-		return "", fmt.Errorf("path is required")
+func isDeniedSecretName(lower string) bool {
+	if deniedFileNames[lower] {
+		return true
+	}
+	for _, prefix := range deniedFilePrefixes {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	for _, suffix := range deniedFileSuffixes {
+		if strings.HasSuffix(lower, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// isDeniedSystemPath reports whether an absolute path lies in a kernel
+// pseudo-filesystem: those expose process environments, memory and devices.
+func isDeniedSystemPath(abs string) bool {
+	clean := filepath.ToSlash(filepath.Clean(abs))
+	for _, root := range deniedSystemRoots {
+		if clean == root || strings.HasPrefix(clean, root+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveLocalRoot returns the symlink-free absolute root, refusing a missing
+// root and the filesystem root itself.
+func resolveLocalRoot(root string) (string, error) {
+	if strings.TrimSpace(root) == "" {
+		return "", fmt.Errorf("local file tools are disabled on the bridge host: set TIINY_MCP_ROOT to a project directory")
 	}
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
@@ -178,6 +241,20 @@ func safeProjectPath(root, rel string) (string, error) {
 	}
 	if realRoot, err := filepath.EvalSymlinks(absRoot); err == nil {
 		absRoot = realRoot
+	}
+	if filepath.Dir(absRoot) == absRoot {
+		return "", fmt.Errorf("the filesystem root is not allowed as the project root")
+	}
+	return absRoot, nil
+}
+
+func safeProjectPath(root, rel string) (string, error) {
+	if strings.TrimSpace(rel) == "" {
+		return "", fmt.Errorf("path is required")
+	}
+	absRoot, err := resolveLocalRoot(root)
+	if err != nil {
+		return "", err
 	}
 	candidate := rel
 	if !filepath.IsAbs(candidate) {
@@ -194,16 +271,25 @@ func safeProjectPath(root, rel string) (string, error) {
 	if err != nil || relFromRoot == ".." || strings.HasPrefix(relFromRoot, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("path escapes project root")
 	}
-	if isDeniedSecretPath(relFromRoot) {
-		return "", fmt.Errorf("access to secret or VCS path denied")
+	if isDeniedSecretPath(relFromRoot) || isDeniedSystemPath(absPath) {
+		return "", fmt.Errorf("access to secret, VCS or system path denied")
 	}
 	return absPath, nil
 }
 
+// readProjectFileBounded reads at most limit bytes of a regular file. FIFOs
+// and device nodes are refused: opening one can block forever or never end.
 func readProjectFileBounded(root, rel string, limit int) (string, error) {
 	target, err := safeProjectPath(root, rel)
 	if err != nil {
 		return "", err
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%s is not a regular file", filepath.ToSlash(rel))
 	}
 	f, err := os.Open(target)
 	if err != nil {
@@ -217,29 +303,65 @@ func readProjectFileBounded(root, rel string, limit int) (string, error) {
 	return string(data), nil
 }
 
-func readProjectDirBounded(root, rel, globPattern string) (string, error) {
+// walkProjectFiles calls visit with the root-relative path of every regular,
+// non-secret file under rel. visit returns io.EOF to stop early; a cancelled
+// context stops the walk with the context's error.
+func walkProjectFiles(ctx context.Context, root, rel string, visit func(relPath string) error) error {
 	target, err := safeProjectPath(root, rel)
 	if err != nil {
-		return "", err
+		return err
 	}
-	var sb strings.Builder
+	realRoot, err := resolveLocalRoot(root)
+	if err != nil {
+		return err
+	}
 	err = filepath.WalkDir(target, func(p string, d fs.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if walkErr != nil {
 			return nil
 		}
-		relPath, err := filepath.Rel(root, p)
+		relPath, err := filepath.Rel(realRoot, p)
 		if err != nil || isDeniedSecretPath(relPath) {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
+			return skipWalkEntry(d)
+		}
+		if !isRegularWalkEntry(p, d) {
 			return nil
 		}
-		if d.IsDir() {
-			return nil
-		}
+		return visit(relPath)
+	})
+	if err == io.EOF {
+		return nil
+	}
+	return err
+}
+
+func skipWalkEntry(d fs.DirEntry) error {
+	if d.IsDir() {
+		return filepath.SkipDir
+	}
+	return nil
+}
+
+// isRegularWalkEntry follows a symlink once, so a link to a regular file is
+// still read while directories, FIFOs, sockets and devices are skipped.
+func isRegularWalkEntry(path string, d fs.DirEntry) bool {
+	if d.Type().IsRegular() {
+		return true
+	}
+	if d.Type()&fs.ModeSymlink == 0 {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+func readProjectDirBounded(ctx context.Context, root, rel, globPattern string) (string, error) {
+	var sb strings.Builder
+	err := walkProjectFiles(ctx, root, rel, func(relPath string) error {
 		if globPattern != "" {
-			matched, _ := filepath.Match(globPattern, d.Name())
-			if !matched {
+			if matched, _ := filepath.Match(globPattern, filepath.Base(relPath)); !matched {
 				return nil
 			}
 		}
@@ -256,52 +378,46 @@ func readProjectDirBounded(root, rel, globPattern string) (string, error) {
 		sb.WriteByte('\n')
 		return nil
 	})
-	if err != nil && err != io.EOF {
+	if err != nil {
 		return "", err
 	}
 	return sb.String(), nil
 }
 
-func grepProjectBounded(root, rel, pattern string) (string, error) {
-	target, err := safeProjectPath(root, rel)
-	if err != nil {
-		return "", err
-	}
+func grepProjectBounded(ctx context.Context, root, rel, pattern string) (string, error) {
 	needle := strings.ToLower(strings.TrimSpace(pattern))
 	if needle == "" {
 		return "", fmt.Errorf("pattern is required")
 	}
 	var sb strings.Builder
-	err = filepath.WalkDir(target, func(p string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil || d.IsDir() {
-			return nil
-		}
-		relPath, err := filepath.Rel(root, p)
-		if err != nil || isDeniedSecretPath(relPath) {
-			return nil
-		}
+	err := walkProjectFiles(ctx, root, rel, func(relPath string) error {
 		data, err := readProjectFileBounded(root, relPath, maxLocalFileBytes)
 		if err != nil {
 			return nil
 		}
-		for i, line := range strings.Split(data, "\n") {
-			if strings.Contains(strings.ToLower(line), needle) {
-				entry := fmt.Sprintf("%s:%d: %s\n", filepath.ToSlash(relPath), i+1, strings.TrimSpace(line))
-				if sb.Len()+len(entry) > maxLocalDirBytes {
-					return io.EOF
-				}
-				sb.WriteString(entry)
-			}
-		}
-		return nil
+		return appendGrepMatches(&sb, filepath.ToSlash(relPath), data, needle)
 	})
-	if err != nil && err != io.EOF {
+	if err != nil {
 		return "", err
 	}
 	if sb.Len() == 0 {
 		return "(no matches found)", nil
 	}
 	return sb.String(), nil
+}
+
+func appendGrepMatches(sb *strings.Builder, name, data, needle string) error {
+	for i, line := range strings.Split(data, "\n") {
+		if !strings.Contains(strings.ToLower(line), needle) {
+			continue
+		}
+		entry := fmt.Sprintf("%s:%d: %s\n", name, i+1, strings.TrimSpace(line))
+		if sb.Len()+len(entry) > maxLocalDirBytes {
+			return io.EOF
+		}
+		sb.WriteString(entry)
+	}
+	return nil
 }
 
 func estimateTokenCount(text string) int {
@@ -417,7 +533,7 @@ func executeLocalMCPTool(ctx context.Context, root, name string, args map[string
 	case "local_summarize_dir":
 		rel, _ := args["path"].(string)
 		glob, _ := args["glob"].(string)
-		data, err := readProjectDirBounded(root, rel, glob)
+		data, err := readProjectDirBounded(ctx, root, rel, glob)
 		if err != nil {
 			return mcpTextResult(err.Error(), true)
 		}
@@ -428,7 +544,7 @@ func executeLocalMCPTool(ctx context.Context, root, name string, args map[string
 	case "local_grep_explain":
 		pattern, _ := args["pattern"].(string)
 		rel, _ := args["path"].(string)
-		matches, err := grepProjectBounded(root, rel, pattern)
+		matches, err := grepProjectBounded(ctx, root, rel, pattern)
 		if err != nil {
 			return mcpTextResult(err.Error(), true)
 		}

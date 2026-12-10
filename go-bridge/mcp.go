@@ -318,7 +318,7 @@ func (b *Bridge) executeMCPTool(ctx context.Context, name string, args map[strin
 	kind, ok := mcpToolKinds[name]
 	if !ok {
 		if isLocalTokenTool(name) {
-			return executeLocalMCPTool(ctx, resolveProjectRoot(), name, args, b.runBridgeChatForLocalMCP, b.tokens)
+			return executeLocalMCPTool(ctx, localToolRootFor(ctx), name, args, b.runBridgeChatForLocalMCP, b.tokens)
 		}
 		return mcpTextResult("Unknown tool: "+name, true)
 	}
@@ -484,7 +484,7 @@ func runMCPStdio(b *Bridge, remoteURL, bridgeToken string) {
 			continue
 		}
 		// Local stdio: the caller is the user who started the process.
-		resp := b.dispatchMCP(withAgentAdmin(context.Background()), req)
+		resp := b.dispatchMCP(withAgentAdmin(withLocalStdioCaller(context.Background())), req)
 		if resp != nil {
 			out, _ := json.Marshal(resp)
 			fmt.Println(string(out))

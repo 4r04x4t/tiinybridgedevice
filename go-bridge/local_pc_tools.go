@@ -28,7 +28,7 @@ func executeLocalPCTool(root string, call LocalToolCall) (string, error) {
 	case "grep":
 		path, _ := call.Arguments["path"].(string)
 		pattern, _ := call.Arguments["pattern"].(string)
-		return grepProjectBounded(root, path, pattern)
+		return grepProjectBounded(context.Background(), root, path, pattern)
 	case "git_diff":
 		return executeLocalGitDiff(root, call.Arguments)
 	case "git_log":

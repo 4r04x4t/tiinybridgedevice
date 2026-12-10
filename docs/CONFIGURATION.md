@@ -84,5 +84,5 @@
 | — | `TIINY_LOCAL_ON_FAIL` | unset | Hook failure policy: `block` or `cloud`. |
 | — | `TIINY_LOCAL_MODEL` | unset | Preferred model for local hook sessions. |
 | — | `TIINY_LOCAL_PRESET` | unset | Preferred preset for local hook sessions. |
-| — | `TIINY_MCP_ROOT` | project root | Read-only MCP local-tool root override. |
+| — | `TIINY_MCP_ROOT` | unset | Root directory of the read-only `local_*` MCP file tools. With `--mcp-stdio` it defaults to the working directory. On the HTTP server (`POST /mcp`) and in agent runs the file tools are refused until it is set explicitly; `/` is never accepted. |
 | — | `CLAUDE_BIN` | `claude` | Executable used by `claude-tiiny`. |
