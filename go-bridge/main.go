@@ -49,7 +49,6 @@ type Config struct {
 	OpenWebUIBootstrapEmail    string
 	OpenWebUIBootstrapPassword string
 	AllowPrivateURLs           bool
-	AllowWANAdmin              bool
 	ComputePlan                string
 	TiinyAPIKey                string
 	TiinyPassword              string
@@ -960,10 +959,6 @@ func isGuardrailPath(path string) bool {
 		strings.Contains(path, "/messages") ||
 		strings.Contains(path, "/api/chat") ||
 		strings.Contains(path, "/api/generate")
-}
-
-func (b *Bridge) prepareInferenceMap(r *http.Request, reqMap map[string]any) bool {
-	return b.prepareInferenceMapWithWriter(nil, r, reqMap)
 }
 
 func (b *Bridge) prepareInferenceMapWithWriter(w http.ResponseWriter, r *http.Request, reqMap map[string]any) bool {

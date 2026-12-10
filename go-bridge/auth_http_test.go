@@ -65,15 +65,6 @@ func TestBridgeAuthAdminAndWANPolicies(t *testing.T) {
 		})
 	}
 
-	bridge.cfg.AllowWANAdmin = true
-	req := lanTestRequest(http.MethodGet, "/router/route", nil)
-	req.RemoteAddr = "198.51.100.20:4000"
-	req.Header.Set("Authorization", "Bearer admin-token")
-	rec := httptest.NewRecorder()
-	bridge.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("allowed WAN admin status = %d: %s", rec.Code, rec.Body.String())
-	}
 }
 
 func TestAuthLockoutAlertUsesAllowedChats(t *testing.T) {
