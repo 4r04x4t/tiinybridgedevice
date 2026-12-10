@@ -118,8 +118,8 @@ AUTH=(-H "Authorization: Bearer ${TIINY_API_KEY}")
 ## P-DEV — On-device memory budget
 - **Why:** The numbers in [BUDGET.md](BUDGET.md) were measured in the development container, not on the TL-WR1043ND. This check replaces them with real ones.
 - **Prerequisites:** Bridge running on the router for at least 10 minutes, one small loaded model, and an owner SSH session to the router (read-only commands only).
-- **Check (idle):** `curl -fsS "${BRIDGE_URL}/health" "${AUTH[@]}"` and note `free_ram_kb`; on the router run `grep -E 'VmRSS|VmHWM|Threads' /proc/$(pidof tiiny-bridge)/status` and `free`.
+- **Check (idle):** `curl -fsS "${BRIDGE_URL}/health" "${AUTH[@]}"` and note `free_ram_kb`; on the router run `grep -E 'VmRSS|VmHWM|RssAnon|Threads' /proc/$(pidof tiiny-bridge)/status` and `free`.
 - **Check (load):** From the PC start five short streaming chat requests at the same time (`timeout 60s curl -N ... /v1/chat/completions` with `"stream":true`), and while they run repeat the two router commands. Repeat them once more one minute after the last stream ends.
-- **Expected:** `VmRSS` stays below the `GOMEMLIMIT` set in the init script, `free_ram_kb` does not fall below about 3000, the bridge process ID is the same before and after (no OOM restart), and `Threads` returns to the idle value.
+- **Expected:** `RssAnon` stays below the `GOMEMLIMIT` set in the init script (`VmRSS` also counts the file-backed pages of the 9.3 MB binary, so it is not compared with the limit), `free_ram_kb` does not fall below about 3000, the bridge process ID is the same before and after (no OOM restart), and `Threads` returns to the idle value.
 - **Record:** Add the idle, load and after-load values to the "Measured results" table in `BUDGET.md` in a new "On device" column.
 - **Rollback:** None; observation only. Stop the client requests with Ctrl-C if the router becomes unresponsive.

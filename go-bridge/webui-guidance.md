@@ -3,7 +3,7 @@
 Baseline audit of [`webui.html`](webui.html) against `modern-web-guidance@1.0.4` (run via `pnpx modern-web-guidance@latest`), respecting repository constraints:
 - **Offline router constraint:** Single embedded HTML file (`//go:embed webui.html`), no CDN, no npm build step, no external fonts.
 - **Plain HTTP LAN constraint:** Must work over `http://192.168.1.1:11435` where `navigator.clipboard` and secure-context-only APIs may be unavailable (provide `document.execCommand('copy')` fallback).
-- **Binary size constraint:** Embedded in a MIPS OpenWrt binary (`GOMEMLIMIT=14MiB`).
+- **Binary size and memory constraint:** Embedded in a MIPS OpenWrt binary that the init script runs with `GOMEMLIMIT=8MiB` on a router with about 7.9 MB free for it (see `docs/tasks/BUDGET.md`).
 
 | Guide ID | Requirement | Current State in `webui.html` | Target Proposal Item |
 | :--- | :--- | :--- | :--- |
