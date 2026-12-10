@@ -65,6 +65,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added read-only router firewall check [preflight.sh](scripts/preflight.sh) (`G-BLOCK 7`) and removed Python from all scripts (`G-BLOCK 8`).
 
 ### Fixed
+- OpenWebUI sign-in and first-use credential rotation are serialized: two concurrent first requests each rotated the bootstrap password, and the loser's rollback overwrote the stored copy of the password that had taken effect (lockout after the next restart).
 - A client that disconnects from a reverse-proxied stream is no longer recorded as a bridge panic (crash log write, stack in the log buffer, 500 body appended to the half-sent response).
 - The per-client daily token quota (`tpd=`) now resets every 24 hours; it compared against the never-reset lifetime total, so a client stayed blocked until the bridge restarted. Client tokens are compared in constant time on this path as well.
 - CI now syntax-checks every shell script; `bash -n a b` only ever checked the first file.

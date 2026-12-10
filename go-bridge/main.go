@@ -105,6 +105,7 @@ type Bridge struct {
 	adminSem         chan struct{}
 	pullSem          chan struct{}
 	owuiMu           sync.Mutex
+	owuiSignInMu     sync.Mutex // serializes credential load, first-use rotation and sign-in
 	owuiKnownUp      time.Time
 	owuiStarting     chan struct{}
 	owuiSessionToken string

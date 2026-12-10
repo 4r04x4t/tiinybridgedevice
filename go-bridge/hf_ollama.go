@@ -162,6 +162,18 @@ func (b *Bridge) openWebUIToken(ctx context.Context, base *url.URL) (string, err
 		return cachedTok, nil
 	}
 
+	// One sign-in at a time: two concurrent first uses would each rotate the
+	// bootstrap password, and the loser's rollback would overwrite the only
+	// stored copy of the password that actually took effect.
+	b.owuiSignInMu.Lock()
+	defer b.owuiSignInMu.Unlock()
+	b.owuiMu.Lock()
+	cachedTok = b.owuiSessionToken
+	b.owuiMu.Unlock()
+	if cachedTok != "" {
+		return cachedTok, nil
+	}
+
 	email, password := b.loadOpenWebUICreds()
 	if email == "" || password == "" {
 		var rErr error
