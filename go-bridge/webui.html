@@ -120,6 +120,7 @@
       <div class="card" id="routePanel">
         <h2 data-i18n="webui.heading.routing">Routing (Local / Cloud / Auto)</h2>
         <p style="font-size:12px;color:var(--muted);margin:0 0 8px">Cloud mode uses the bridge-managed paid API key. The optional duration expires the route back to local.</p>
+        <p style="font-size:12px;color:var(--muted);margin:0 0 8px" data-i18n="webui.route.webui_hint">Agents and claude-* models started from this page follow the "webui" row.</p>
         <button type="button" class="sec" data-action="loadRoutes">Refresh Routes</button>
         <div id="routeList" class="route-list" aria-label="Client route modes"></div>
         <p id="routeStatus" class="route-status" role="status" aria-live="polite">Loading route modes...</p>
@@ -866,9 +867,12 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     function currentToken() {
       return kioskMode ? kioskToken : tokenEl.value.trim();
     }
+    // Every request names this page, so the bridge routes it by the "webui" row of the
+    // routing panel instead of treating it as an unnamed caller.
     function hdrs(extra = {}) {
       const token = currentToken();
-      return token ? Object.assign({ 'Authorization': 'Bearer ' + token }, extra) : extra;
+      const named = Object.assign({ 'X-Tiiny-Client': 'webui' }, extra);
+      return token ? Object.assign({ 'Authorization': 'Bearer ' + token }, named) : named;
     }
     function kioskRefusal() {
       return { ok: false, status: 0, data: { error: { message: 'The kiosk view is read-only.', type: 'permission_error', code: 'kiosk_read_only' } } };
@@ -1206,18 +1210,23 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       if (error.code === 'cloud_budget_exceeded' || error.code === 'cloud_budget_exhausted') return 'The daily cloud token budget is used up. Switch this client to local or try again after reset.';
       return error.message ? String(error.message) : humanText(data);
     }
+    const ROUTE_MODES = ['local', 'cloud', 'auto'];
+    // A client the bridge lists without an explicit mode is in the default mode: local.
+    function routeModeOf(route) {
+      return ROUTE_MODES.includes(route.mode) ? route.mode : 'local';
+    }
     function createRouteRow(route) {
       const row = document.createElement('div');
+      const mode = routeModeOf(route);
       row.className = 'route-row';
       row.dataset.client = String(route.client || '');
-      row.dataset.currentMode = String(route.mode || 'local');
+      row.dataset.currentMode = mode;
 
       const identity = document.createElement('div');
       const client = document.createElement('div');
       client.className = 'route-client';
       client.innerHTML = esc(route.client || 'unknown');
       const badge = document.createElement('span');
-      const mode = String(route.mode || 'local');
       badge.className = 'badge ' + (mode === 'cloud' ? 'warn' : (mode === 'local' ? 'ok' : ''));
       badge.innerHTML = esc(mode);
       const expiry = document.createElement('div');
@@ -1231,7 +1240,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       toolbar.setAttribute('role', 'toolbar');
       toolbar.setAttribute('focusgroup', 'toolbar wrap');
       toolbar.setAttribute('aria-label', 'Route mode for ' + String(route.client || 'client'));
-      ['local', 'cloud', 'auto'].forEach(value => {
+      ROUTE_MODES.forEach(value => {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'route-mode';
@@ -1263,7 +1272,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       if (!routes.length) {
         const empty = document.createElement('p');
         empty.style.cssText = 'margin:6px 0;color:var(--muted);font-size:12px';
-        empty.textContent = 'No explicit client routes yet. Clients default to local.';
+        empty.textContent = t('webui.route.none', null, 'The bridge lists no clients yet. Every client uses local.');
         list.appendChild(empty);
       }
       routes.forEach(route => list.appendChild(createRouteRow(route)));

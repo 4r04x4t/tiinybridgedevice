@@ -213,6 +213,8 @@
   "webui.label.wg_server_address": "WireGuard szerver címe (CIDR)",
   "webui.label.wg_server_port": "WireGuard port",
   "webui.modeltest.best": "(legjobb)",
+  "webui.route.none": "A bridge még egyetlen klienst sem sorol fel. Minden kliens a helyi modellt használja.",
+  "webui.route.webui_hint": "Az erről az oldalról indított ügynökök és claude-* modellek a „webui” sort követik.",
   "webui.status.form_not_loaded": "Nincs mentve. A jelenlegi beállításokat nem sikerült betölteni, a mentés most üres értékekkel írná felül őket. Ellenőrizd a kapcsolatot, és próbáld újra.",
   "webui.status.no_telemetry": "Nincs elérhető telemetria.",
   "webui.status.request_failed": "A kérés sikertelen (HTTP {status}): {error}",

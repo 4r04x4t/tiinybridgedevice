@@ -292,6 +292,8 @@
   "webui.label.wg_server_address": "WireGuard server address (CIDR)",
   "webui.label.wg_server_port": "WireGuard listen port",
   "webui.modeltest.best": "(best)",
+  "webui.route.none": "The bridge lists no clients yet. Every client uses local.",
+  "webui.route.webui_hint": "Agents and claude-* models started from this page follow the \"webui\" row.",
   "webui.status.form_not_loaded": "Not saved. The current settings could not be loaded, and saving now would overwrite them with empty values. Check the connection and try again.",
   "webui.status.no_telemetry": "No telemetry available.",
   "webui.status.request_failed": "Request failed (HTTP {status}): {error}",
