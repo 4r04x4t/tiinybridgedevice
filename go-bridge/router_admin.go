@@ -914,6 +914,7 @@ type routerSettingsRequest struct {
 	TiinyOSCompat     *bool   `json:"tiinyos_compat"`
 	LanPassthrough    *bool   `json:"lan_passthrough"`
 	OfflineMode       *bool   `json:"offline_mode"`
+	AgentScheduler    *bool   `json:"agent_scheduler"`
 	Restart           bool    `json:"restart"`
 }
 
@@ -955,6 +956,7 @@ func applyRouterSettings(cfg *Config, req routerSettingsRequest) map[string]stri
 		{req.TiinyOSCompat, &cfg.TiinyOSCompat, "TIINYOS_COMPAT"},
 		{req.LanPassthrough, &cfg.LanPassthrough, "BRIDGE_LAN_PASSTHROUGH"},
 		{req.OfflineMode, &cfg.OfflineMode, "BRIDGE_OFFLINE"},
+		{req.AgentScheduler, &cfg.AgentScheduler, "TIINY_AGENT_SCHEDULER"},
 	} {
 		if field.value != nil {
 			*field.target = *field.value
@@ -989,6 +991,8 @@ func (b *Bridge) writeRouterSettings(w http.ResponseWriter) {
 		"tiinyos_compat":      cfg.TiinyOSCompat,
 		"lan_passthrough":     cfg.LanPassthrough,
 		"offline_mode":        cfg.OfflineMode,
+		"agent_scheduler":     cfg.AgentScheduler,
+		"schedule_utc_offset": cfg.ScheduleUTCOffset,
 	})
 }
 

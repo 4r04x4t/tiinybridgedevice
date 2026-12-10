@@ -60,6 +60,8 @@ type Config struct {
 	PinInterval                time.Duration
 	PinForceReload             bool
 	WebTools                   bool
+	AgentScheduler             bool   // run agent schedule:* and event:* triggers (opt-in)
+	ScheduleUTCOffset          string // fixed "+HH:MM" offset for schedule times; the router has no tzdata
 	MaxOutputTokens            int
 	MaxContextChars            int
 	MaxBodyBytes               int64
@@ -157,6 +159,9 @@ func newBridge(cfg Config) (*Bridge, error) {
 		if err != nil {
 			return nil, fmt.Errorf("invalid wifi ip: %w", err)
 		}
+	}
+	if _, err := parseScheduleUTCOffset(cfg.ScheduleUTCOffset); err != nil {
+		return nil, err
 	}
 
 	transport := &http.Transport{
@@ -1354,6 +1359,8 @@ func main() {
 	flag.IntVar(&pinIntervalSec, "pin-interval", 20, "Model watchdog check interval in seconds")
 	flag.BoolVar(&cfg.PinForceReload, "pin-force-reload", os.Getenv("TIINY_PIN_FORCE_RELOAD") == "true", "If start fails, call unload_all then start again")
 	flag.BoolVar(&cfg.WebTools, "web-tools", os.Getenv("TIINY_WEB_TOOLS") == "true", "Inject web_search/web_fetch tools for non-streaming chat without client tools")
+	flag.BoolVar(&cfg.AgentScheduler, "agent-scheduler", os.Getenv("TIINY_AGENT_SCHEDULER") == "true", "Run agent schedule:* and event:* triggers (a scheduled run takes the inference slot)")
+	flag.StringVar(&cfg.ScheduleUTCOffset, "schedule-utc-offset", envOr("TIINY_SCHEDULE_UTC_OFFSET", "+00:00"), "Fixed UTC offset for agent schedule times, e.g. +01:00 or -05:30 (no time zone data on the router)")
 	flag.IntVar(&cfg.MaxOutputTokens, "max-output-tokens", 0, "Optional cap on max_tokens / max_output_tokens (0 = unlimited)")
 	flag.IntVar(&cfg.MaxContextChars, "max-context-chars", 0, "Optional max prompt/messages char budget before trimming oldest turns (0 = disabled)")
 	registerBodyLimitFlag(flag.CommandLine, &cfg)

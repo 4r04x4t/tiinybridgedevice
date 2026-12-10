@@ -25,6 +25,8 @@ TIINY_MODEL_MAP=""               # Optional model rewrites, e.g. "deepseek-chat=
 TIINY_FALLBACK_CHAIN=""          # Optional fallback model chain, e.g. "model-a>model-b"
 TIINY_RESPONSES_MODE="translate" # /v1/responses handling: "translate" (via chat completions) or "passthrough"
 TIINY_WEB_TOOLS="true"           # Enable built-in web_search/web_fetch tools
+TIINY_AGENT_SCHEDULER=""         # "true" = run agent schedule:* and event:* triggers (each run takes the inference slot)
+TIINY_SCHEDULE_UTC_OFFSET=""     # Fixed UTC offset for agent schedule times, e.g. "+01:00" (empty = +00:00; no time zone data on the router)
 TIINY_MAX_OUTPUT_TOKENS="4096"   # Optional output token cap (0 = unlimited)
 TIINY_MAX_CONTEXT_CHARS="48000"  # Optional context char budget before trimming (0 = disabled)
 TIINY_MAX_BODY_BYTES="1048576"   # Request body cap in bytes, uploads excepted (empty = 4 MiB); larger bodies get 413
@@ -91,6 +93,8 @@ start_service() {
     [ -n "$TIINY_INSECURE_NO_AUTH" ] && procd_append_param env "TIINY_INSECURE_NO_AUTH=$TIINY_INSECURE_NO_AUTH"
     [ -n "$BRIDGE_CLIENT_TOKENS" ] && procd_append_param env "BRIDGE_CLIENT_TOKENS=$BRIDGE_CLIENT_TOKENS"
     [ -n "$TIINY_WEB_TOOLS" ] && procd_append_param env "TIINY_WEB_TOOLS=$TIINY_WEB_TOOLS"
+    [ -n "$TIINY_AGENT_SCHEDULER" ] && procd_append_param env "TIINY_AGENT_SCHEDULER=$TIINY_AGENT_SCHEDULER"
+    [ -n "$TIINY_SCHEDULE_UTC_OFFSET" ] && procd_append_param env "TIINY_SCHEDULE_UTC_OFFSET=$TIINY_SCHEDULE_UTC_OFFSET"
     [ -n "$TIINY_API_KEY" ] && procd_append_param env "TIINY_API_KEY=$TIINY_API_KEY"
     [ -n "$TIINY_PASSWORD" ] && procd_append_param env "TIINY_PASSWORD=$TIINY_PASSWORD"
     [ -n "$BRIDGE_AUTH_TOKEN" ] && procd_append_param env "BRIDGE_AUTH_TOKEN=$BRIDGE_AUTH_TOKEN"
