@@ -88,7 +88,9 @@ func validateResponsesInput(w http.ResponseWriter, reqMap map[string]any) bool {
 // upstream. It returns false, with a 400 written, when no model results.
 func (b *Bridge) newResponsesChatCall(w http.ResponseWriter, r *http.Request, reqMap map[string]any) (*responsesChatCall, bool) {
 	chatReq := responsesToChatRequest(reqMap)
-	b.prepareInferenceMapWithWriter(w, r, chatReq)
+	if _, ok := b.prepareInferenceMapWithWriter(w, r, chatReq); !ok {
+		return nil, false
+	}
 	model, _ := chatReq["model"].(string)
 	if model == "" {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "missing_model",

@@ -976,8 +976,10 @@ func isGuardrailPath(path string) bool {
 		strings.Contains(path, "/api/generate")
 }
 
-func (b *Bridge) prepareInferenceMapWithWriter(w http.ResponseWriter, r *http.Request, reqMap map[string]any) bool {
-	changed := false
+// prepareInferenceMapWithWriter rewrites the request for the local model and
+// makes sure that model runs. ok is false when an error reply was written
+// because the model cannot be started.
+func (b *Bridge) prepareInferenceMapWithWriter(w http.ResponseWriter, r *http.Request, reqMap map[string]any) (changed, ok bool) {
 	if model, _ := reqMap["model"].(string); model != "" {
 		if aliased, ok := b.routes.ResolveAlias(b.clientTokenName(r), model); ok {
 			reqMap["model"] = aliased
@@ -1020,10 +1022,13 @@ func (b *Bridge) prepareInferenceMapWithWriter(w http.ResponseWriter, r *http.Re
 			}
 		}
 		if !strings.HasPrefix(trimmed, "hf.co/") {
-			b.ensureModelRunning(r.Context(), trimmed)
+			if err := b.ensureModelRunning(r.Context(), trimmed); err != nil {
+				writeModelStartError(w, err)
+				return changed, false
+			}
 		}
 	}
-	return changed
+	return changed, true
 }
 
 type inferencePrefixRoute struct {

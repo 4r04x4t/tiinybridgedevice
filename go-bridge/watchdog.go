@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -43,6 +42,7 @@ type TransportState struct {
 	watchdog        WatchdogStats
 	modelMu         sync.Mutex
 	pinRetry        pinRetryState
+	modelAlias      modelAliasCache // guarded by modelMu
 }
 
 // acquireInferenceSlot serializes NPU inference requests so concurrent clients never collide on Tiiny.
@@ -373,54 +373,6 @@ var (
 	modelPollInterval = 1500 * time.Millisecond
 )
 
-func (b *Bridge) ensureModelRunning(ctx context.Context, model string) {
-	model = strings.TrimSpace(model)
-	if model == "" || !isSafeDeviceModelName(model) {
-		return
-	}
-	b.state.modelMu.Lock()
-	defer b.state.modelMu.Unlock()
-
-	base := b.activeDeviceURL()
-	if base == nil {
-		return
-	}
-	code, raw, err := b.callDevice(ctx, base, http.MethodGet, "/api/v1/models/running", base.Host, nil)
-	if err == nil && code < 400 && isModelRunning(raw, model) {
-		return
-	}
-
-	log.Printf("[autoload] model %q not running; starting on Tiiny...", model)
-	startPath := fmt.Sprintf("/api/v1/models/%s/start", model)
-	sCode, _, sErr := b.callDevice(ctx, base, http.MethodPost, startPath, base.Host, []byte("{}"))
-	if (sErr != nil || sCode >= 400) && !b.deviceHasModel(ctx, base, model) {
-		// Not installed (a typo, or a model that only exists elsewhere): leave
-		// the running models alone and let the request fail on its own.
-		log.Printf("[autoload] model %q is not installed on the device; not unloading other models", model)
-		return
-	}
-	if sErr != nil || sCode >= 400 {
-		log.Printf("[autoload] start failed (http=%d err=%v); swapping via unload_all -> start...", sCode, sErr)
-		_, _, _ = b.callDevice(ctx, base, http.MethodPost, "/api/v1/models/unload_all", base.Host, []byte("{}"))
-		time.Sleep(modelSwapPause)
-		_, _, _ = b.callDevice(ctx, base, http.MethodPost, startPath, base.Host, []byte("{}"))
-	}
-
-	deadline := time.Now().Add(120 * time.Second)
-	for time.Now().Before(deadline) {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(modelPollInterval):
-		}
-		c, r, e := b.callDevice(ctx, base, http.MethodGet, "/api/v1/models/running", base.Host, nil)
-		if e == nil && c < 400 && isModelRunning(r, model) {
-			log.Printf("[autoload] model %q is now running", model)
-			return
-		}
-	}
-}
-
 // pinRetryState paces the pinned-model watchdog. A model that cannot start
 // (not installed, device out of memory, device rebooting) used to be started
 // again on every tick forever, with an unload_all each time.
@@ -693,41 +645,4 @@ func isSafeDeviceModelName(model string) bool {
 		}
 	}
 	return true
-}
-
-// deviceHasModel reports whether the device lists the model as installed. If
-// the list cannot be read the answer is false, so nothing gets unloaded on a
-// guess.
-func (b *Bridge) deviceHasModel(ctx context.Context, base *url.URL, model string) bool {
-	code, raw, err := b.callDevice(ctx, base, http.MethodGet, "/api/v1/models", base.Host, nil)
-	if err != nil || code >= 400 {
-		return false
-	}
-	var parsed any
-	if json.Unmarshal(raw, &parsed) != nil {
-		return bytes.Contains(raw, []byte(model))
-	}
-	return jsonHasString(parsed, model)
-}
-
-// jsonHasString reports whether any string value in a decoded JSON document
-// equals target (decoding also undoes escapes such as "\/").
-func jsonHasString(value any, target string) bool {
-	switch typed := value.(type) {
-	case string:
-		return typed == target
-	case []any:
-		for _, item := range typed {
-			if jsonHasString(item, target) {
-				return true
-			}
-		}
-	case map[string]any:
-		for _, item := range typed {
-			if jsonHasString(item, target) {
-				return true
-			}
-		}
-	}
-	return false
 }

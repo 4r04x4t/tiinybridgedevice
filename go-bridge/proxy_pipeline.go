@@ -159,7 +159,11 @@ func (b *Bridge) applyProxyInferenceTransforms(
 	// The tool instruction is part of the prompt: it goes in before the
 	// context guardrail so that the guardrail counts it.
 	changed := prepareToolCallingProtocol(request)
-	if b.prepareInferenceMapWithWriter(w, r, request) {
+	mapChanged, ok := b.prepareInferenceMapWithWriter(w, r, request)
+	if !ok {
+		return false
+	}
+	if mapChanged {
 		changed = true
 	}
 	if r.Context().Err() != nil {
