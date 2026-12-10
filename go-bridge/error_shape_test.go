@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -123,7 +124,7 @@ func finishedResearchJob(t *testing.T, bridge *Bridge) ResearchJob {
 	researchJobs[job.ID] = job
 	researchOrder = append(researchOrder, job.ID)
 	researchMu.Unlock()
-	bridge.runResearchJob(job, "")
+	bridge.runResearchJob(context.Background(), job, "")
 
 	rec := serveHandler(bridge.handleRouterResearch, http.MethodGet, "/router/research/"+job.ID, "")
 	var got ResearchJob

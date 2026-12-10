@@ -45,8 +45,14 @@ var tgServeLocalOverride func(b *Bridge, w http.ResponseWriter, r *http.Request)
 // start of the reply. The request goes straight to the handler, in process:
 // no socket is opened, so it works whatever address and port the bridge
 // listens on. It carries the admin token when one is configured and counts as
-// a loopback caller.
+// a loopback caller. For a sender who is not an admin its context says that
+// no admin privilege may be derived from it, as on the chat path
+// (tgChatCompletion): a user-level command such as /research must not run an
+// agent as an admin.
 func (b *Bridge) tgLocalJSON(ctx context.Context, method, path string, payload any) string {
+	if tgSenderIsNonAdmin(ctx) {
+		ctx = withoutAgentAdmin(ctx)
+	}
 	var body io.Reader = http.NoBody
 	if payload != nil {
 		raw, _ := json.Marshal(payload)

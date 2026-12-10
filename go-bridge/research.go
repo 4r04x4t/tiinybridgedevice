@@ -98,12 +98,25 @@ func (b *Bridge) startResearchJob(w http.ResponseWriter, r *http.Request) {
 	researchOrder = append(researchOrder, job.ID)
 	researchMu.Unlock()
 
-	b.goSafe("research_"+job.ID, func() { b.runResearchJob(job, strings.TrimSpace(req.Model)) })
+	base := researchJobContext(r.Context())
+	b.goSafe("research_"+job.ID, func() { b.runResearchJob(base, job, strings.TrimSpace(req.Model)) })
 	writeJSON(w, http.StatusAccepted, accepted)
 }
 
-func (b *Bridge) runResearchJob(job *ResearchJob, model string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+// researchJobContext is the context a research job starts from. The job outlives
+// the request, so it does not inherit the request context; it keeps only the
+// mark that the request acts for someone who is not an admin (a Telegram user
+// without admin rights), so the job's own chat call cannot run an agent with
+// admin privilege.
+func researchJobContext(requestCtx context.Context) context.Context {
+	if withheld, _ := requestCtx.Value(agentAdminWithheldKey{}).(bool); withheld {
+		return withoutAgentAdmin(context.Background())
+	}
+	return context.Background()
+}
+
+func (b *Bridge) runResearchJob(base context.Context, job *ResearchJob, model string) {
+	ctx, cancel := context.WithTimeout(base, 2*time.Minute)
 	defer cancel()
 
 	var contextNote string
