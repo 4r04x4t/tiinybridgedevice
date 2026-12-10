@@ -29,7 +29,7 @@ Per-client `local`, `cloud`, and `auto` modes are controlled through `POST /rout
 - **[go-bridge/wireguard-setup.md](go-bridge/wireguard-setup.md)** — Optional WireGuard split-tunnel guide
 - **[go-bridge/tailscale-setup.md](go-bridge/tailscale-setup.md)** — Optional Tailscale guide (no port-forwarding required)
 - **[tgcloud-bot/README.md](tgcloud-bot/README.md)** — Optional Telegram Serverless (`tgcloud`) bot & Mini App frontend
-- **[skills/](skills/)** — Reusable agent skills (`agile-clean-code`, `tiiny-bridge-ops`, `tiiny-token-budget`, `tiiny-client-setup`)
+- **[skills/](skills/)** — Reusable agent skills (`agile-clean-code`, `tiiny-bridge-ops`, `tiiny-client-setup`, `tiiny-local-delegate`, `tiiny-token-budget`)
 
 ## Capabilities
 

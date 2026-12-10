@@ -188,7 +188,7 @@ Authentication classes (decided in `go-bridge/main.go` and `go-bridge/http_dispa
 - [go-bridge/router-restore.md](go-bridge/router-restore.md) — Router restore & rollback guide
 - [scripts/setup-direct-lan-pc.sh](scripts/setup-direct-lan-pc.sh) — Linux workstation static Ethernet & `/etc/hosts` helper
 - [scripts/router-restore.sh](scripts/router-restore.sh) — Safe router restore script (`factory-reset`, `stock-openwrt`, `tplink-stock`)
-- [skills/](skills/) — Reusable agent skills (`tiiny-bridge-ops`, `tiiny-token-budget`, `tiiny-client-setup`)
+- [skills/](skills/) — Reusable agent skills (`agile-clean-code`, `tiiny-bridge-ops`, `tiiny-client-setup`, `tiiny-local-delegate`, `tiiny-token-budget`)
 
 ---
 
