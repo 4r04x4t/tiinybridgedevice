@@ -15,6 +15,10 @@ import (
 
 const maxProxyStreamLineBytes = 32 * 1024
 
+// proxyReplyReadHook runs when the pipeline starts to read the upstream reply.
+// Tests use it to see what the pipeline still holds at that point.
+var proxyReplyReadHook = func(*proxyPipeline) {}
+
 type proxyPipeline struct {
 	targetURL        string
 	hostHeader       string
@@ -392,6 +396,7 @@ func (b *Bridge) writeProxyPipelineResponse(
 ) {
 	response := pipeline.response
 	pipeline.releaseRequest()
+	proxyReplyReadHook(pipeline)
 	if b.writeProxyErrorResponse(w, r, response, start) {
 		return
 	}
