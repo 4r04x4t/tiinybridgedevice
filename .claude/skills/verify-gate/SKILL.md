@@ -56,6 +56,7 @@ in the log is the stage that failed.
 | `=== 3. Shell syntax checks ===` | `bash -n` (bash shebang) or `sh -n` on `scripts/*.sh`, `scripts/claude-tiiny`, `go-bridge/*.sh`, `test_bridge.sh`, `go-bridge/tiiny-bridge.openwrt`; a missing one fails |
 | `=== 3b. Firmware build script tests (offline, stubbed tools) ===` | `sh scripts/test-build-script.sh` |
 | `=== 4. Go fmt, vet, test, coverage, and MIPS build ===` | in `podman run --rm --no-hosts` with `docker.io/library/golang:1.22-alpine`, repo at `/repo`, workdir `/repo/go-bridge`: `gofmt -l .` (any file = fail), `go vet ./...`, `go test -count=1 -cover ./...`, `CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -ldflags="-s -w" -o /tmp/tb .` |
+| `=== 4b. Go vet and test on 32-bit int (GOARCH=386) ===` | same container with `GOARCH=386`: `go vet` and `go test -count=1`, so 32-bit `int` truncation fails on the host |
 | `=== 5. Go race detector (VERIFY_RACE=1) ===` | only with `VERIFY_RACE=1`: read-only mount, `apk add gcc musl-dev`, `CGO_ENABLED=1 GOFLAGS=-buildvcs=false go test -race -count=1 ./...` |
 
 Success ends with the line `VERIFY OK`.

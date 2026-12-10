@@ -113,12 +113,12 @@ bytes, so the test passes on both hosts.
 
 ## 5. Memory
 
-- Runtime: `GOMEMLIMIT=14MiB GOGC=50` from `go-bridge/tiiny-bridge.openwrt`.
+- Runtime: `GOMEMLIMIT=8MiB GOGC=50` from `go-bridge/tiiny-bridge.openwrt`.
   GOMEMLIMIT is a soft limit; live data above it makes the GC run
   constantly instead of failing.
 - `/tmp` on the router is tmpfs in RAM (`go-bridge/tiiny-discovery.md`):
   files written there count against the same 32 MB.
-- Request bodies: 4 MiB `http.MaxBytesReader` in
+- Request bodies: `http.MaxBytesReader` with `requestBodyCap` (`go-bridge/body_limit.go`; 4 MiB by default, 1 MiB on the router through `TIINY_MAX_BODY_BYTES`) in
   `handleBridgePreAuthPolicy` (`go-bridge/http_dispatch.go`); only
   `isLargeUploadPath` routes skip it, and they must stream. Covered by
   `TestOnlyStreamedUploadPathsSkipTheBodyLimit` and

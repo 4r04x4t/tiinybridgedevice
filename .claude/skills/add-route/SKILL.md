@@ -24,7 +24,7 @@ unless named otherwise.
 2. `handleBridgeMetadataRoute`: `/router/about`, `/metrics`, `/stats`,
    `POST /telegram/webhook`. Also before every gate.
 3. `handleBridgePreAuthPolicy`: 400 `invalid_path` (`hasAmbiguousControlPath`),
-   4 MiB `http.MaxBytesReader` unless `isLargeUploadPath`, 403 `admin_lan_only`
+   the `requestBodyCap` `http.MaxBytesReader` (4 MiB default, 1 MiB on the router) unless `isLargeUploadPath`, 403 `admin_lan_only`
    when `isAdminRoute` and the peer is not `isLANOrLoopback`, 403
    `kiosk_read_only` when a kiosk token asks for more than `kioskRequestAllowed`.
 4. `handleBridgeAuthentication`: backoff, `checkBridgeAuth` (main.go), 401, 429.
@@ -83,7 +83,7 @@ func (b *Bridge) handleRouterThing(w http.ResponseWriter, r *http.Request) {
    msg)` (route_mode.go); 405 through `writeMethodNotAllowed(w, "GET, POST")`
    (router_admin.go), which sets `Allow`. `/anthropic/*` uses
    `writeAnthropicError`. Do not copy `handleRouterAbout` (bare 405, no body).
-4. Body: decode `r.Body`; the 4 MiB cap is already on. A streamed upload needs
+4. Body: decode `r.Body`; the body cap (`requestBodyCap`) is already on. A streamed upload needs
    `isLargeUploadPath` plus a row in `TestOnlyStreamedUploadPathsSkipTheBodyLimit`
    (auth_throttle_test.go) and [mips-router-budget](../mips-router-budget/SKILL.md).
    A stream or long job goes into `longRunningRouteLimits`, or it holds an admin slot.

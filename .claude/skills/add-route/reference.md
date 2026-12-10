@@ -63,7 +63,7 @@ Everything else reaches `dispatchModelProtocolRoute` (:539): `/api/v1/*`,
 
 ## Limits
 
-- Body cap: `http.MaxBytesReader(w, r.Body, 4*1024*1024)` at http_dispatch.go:74.
+- Body cap: `http.MaxBytesReader(w, r.Body, b.requestBodyCap(r))` at http_dispatch.go:74; `requestBodyCap` is in body_limit.go (`--max-body-bytes`, cloud passthrough keeps 4 MiB).
   Exempt: `isLargeUploadPath` (http_dispatch.go:62) = `proxyLargeUploadPath`
   (proxy_pipeline.go:35: `/v1/files`, `/v1/audio/transcriptions`,
   `/v1/audio/translations`, `/manage/vault/`) plus the two firmware uploads.
