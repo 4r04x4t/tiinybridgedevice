@@ -102,6 +102,8 @@ type extRegistry struct {
 	tiinyHost string
 	store     *extStore
 	sem       chan struct{}
+	// fetchSlot lets one tools/list fetch run at a time, over all servers.
+	fetchSlot chan struct{}
 	now       func() time.Time
 	mu        sync.Mutex
 	runtimes  map[string]*extRuntime
@@ -116,8 +118,9 @@ func newExtRegistry(mode extMCPMode, tiinyHost string, store *extStore) *extRegi
 	return &extRegistry{
 		mode: mode, tiinyHost: tiinyHost, store: store,
 		sem: make(chan struct{}, extGlobalCalls), now: time.Now,
-		runtimes: map[string]*extRuntime{},
-		life:     life, close: closeFn,
+		fetchSlot: make(chan struct{}, 1),
+		runtimes:  map[string]*extRuntime{},
+		life:      life, close: closeFn,
 	}
 }
 
@@ -262,19 +265,39 @@ func (r *extRegistry) fetch(ctx context.Context, entry extServerEntry) error {
 	rt.refresh = done
 	rt.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(ctx, extFetchTimeout)
-	tools, dropped, err := r.conn(entry, rt).listTools(ctx)
-	cancel()
+	tools, dropped, err := r.listInFetchSlot(ctx, entry, rt)
 	r.storeFetch(rt, tools, err)
 	close(done)
 	r.logFetch(entry.Name, dropped, err)
 	return err
 }
 
+// errExtFetchQueued: the caller gave up while another server's tool list was
+// being fetched. It says nothing about this server, so it is no failure.
+var errExtFetchQueued = extUpstream("timed out waiting for another tool list fetch")
+
+// listInFetchSlot lists one server's tools while it holds the single fetch
+// slot, so at most one tools/list reply is read and parsed at a time. The
+// fetch timeout starts once the slot is taken.
+func (r *extRegistry) listInFetchSlot(ctx context.Context, entry extServerEntry, rt *extRuntime) ([]extListedTool, int, error) {
+	select {
+	case r.fetchSlot <- struct{}{}:
+	case <-ctx.Done():
+		return nil, 0, errExtFetchQueued
+	}
+	defer func() { <-r.fetchSlot }()
+	ctx, cancel := context.WithTimeout(ctx, extFetchTimeout)
+	defer cancel()
+	return r.conn(entry, rt).listTools(ctx)
+}
+
 func (r *extRegistry) storeFetch(rt *extRuntime, tools []extListedTool, err error) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	rt.refresh, rt.lastErr = nil, err
+	if errors.Is(err, errExtFetchQueued) {
+		return
+	}
 	if err != nil {
 		rt.fail(err, r.now())
 		return
