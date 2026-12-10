@@ -69,6 +69,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added read-only router firewall check [preflight.sh](scripts/preflight.sh) (`G-BLOCK 7`) and removed Python from all scripts (`G-BLOCK 8`).
 
 ### Fixed
+- Firmware uploads are streamed straight to the flash image file: the old code spooled the whole upload into extra temp files in `/tmp` (RAM on the router) before checking its size and never removed them. A partial or rejected image is removed, the image is removed if the flash command fails, and a second upload while a flash is running is refused with `flash_in_progress`.
 - Settings saved from the WebUI, CLI or Telegram now survive a restart: the OpenWrt init script defines every setting the bridge saves (Telegram allowed users, model and mode, DynDNS provider and domain, TLS, helper model) and forwards the kiosk token, cloud API keys and OpenWebUI credentials from `secrets.env`. A setting the init script cannot carry is reported as not saved instead of silently lost.
 - The test suite no longer touches `/etc` (state directory, credentials, init script, secrets file) when run as root.
 - Telegram inline buttons (Confirm, Cancel, menu) now work in webhook mode; the webhook handler dropped every `callback_query`. The sender whitelist applies as in polling mode.

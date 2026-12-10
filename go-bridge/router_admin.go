@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -884,135 +885,173 @@ func (b *Bridge) handleRouterFactoryReset(w http.ResponseWriter, r *http.Request
 	})
 }
 
+// Temporary files for uploaded firmware. On OpenWrt /tmp is RAM, so an image
+// must exist there only once and only while it is being flashed.
+var (
+	sysupgradeUploadPath = "/tmp/sysupgrade.bin"
+	tplinkUploadPath     = "/tmp/tplink-upload.bin"
+	tplinkStrippedPath   = "/tmp/tplink-stripped.bin"
+)
+
+// flashInProgress is set from the moment a firmware upload is accepted until
+// the flash command returns. A second upload would otherwise truncate the
+// image while it is being written to flash.
+var flashInProgress atomic.Bool
+
+const firmwareFormSlackBytes = 1 << 20
+
+// streamUploadedFile copies the "firmware" part of a multipart upload straight
+// to destPath. Nothing is spooled to memory or to other temp files, the body
+// is cut off shortly after maxBytes, and destPath is removed on any failure.
 func streamUploadedFile(r *http.Request, destPath string, maxBytes int64) (string, int64, error) {
-	if err := r.ParseMultipartForm(1 << 20); err != nil {
+	r.Body = http.MaxBytesReader(nil, r.Body, maxBytes+firmwareFormSlackBytes)
+	reader, err := r.MultipartReader()
+	if err != nil {
 		return "", 0, fmt.Errorf("invalid multipart upload: %w", err)
 	}
-	file, header, err := r.FormFile("firmware")
-	if err != nil {
-		return "", 0, fmt.Errorf("missing 'firmware' form field: %w", err)
+	for {
+		part, err := reader.NextPart()
+		if err == io.EOF {
+			return "", 0, fmt.Errorf("missing 'firmware' form field")
+		}
+		if err != nil {
+			return "", 0, fmt.Errorf("invalid multipart upload: %w", err)
+		}
+		if part.FormName() != "firmware" {
+			continue
+		}
+		n, err := copyFirmwarePart(part, destPath, maxBytes)
+		if err != nil {
+			_ = os.Remove(destPath)
+			return "", 0, err
+		}
+		return part.FileName(), n, nil
 	}
-	defer file.Close()
+}
 
-	out, err := os.Create(destPath)
+func copyFirmwarePart(part io.Reader, destPath string, maxBytes int64) (int64, error) {
+	out, err := os.OpenFile(destPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {
-		return "", 0, err
+		return 0, err
 	}
-	defer out.Close()
-
-	n, err := io.Copy(out, io.LimitReader(file, maxBytes+1))
-	if err != nil {
-		return "", 0, err
+	n, copyErr := io.Copy(out, io.LimitReader(part, maxBytes+1))
+	closeErr := out.Close()
+	if copyErr != nil {
+		return 0, copyErr
+	}
+	if closeErr != nil {
+		return 0, closeErr
 	}
 	if n == 0 || n > maxBytes {
-		_ = os.Remove(destPath)
-		return "", 0, fmt.Errorf("firmware size %d bytes is out of valid range (1..%d)", n, maxBytes)
+		return 0, fmt.Errorf("firmware size %d bytes is out of valid range (1..%d)", n, maxBytes)
 	}
-	return header.Filename, n, nil
+	return n, nil
+}
+
+// beginFirmwareUpload performs the checks shared by both flash routes and
+// takes the flash lock. It reports whether the handler may continue.
+func beginFirmwareUpload(w http.ResponseWriter, r *http.Request, tool string) bool {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method_not_allowed", "method not allowed")
+		return false
+	}
+	if r.Header.Get("X-Confirm-Restore") != "yes" {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "confirmation_required", "Set X-Confirm-Restore: yes header")
+		return false
+	}
+	if _, err := exec.LookPath(tool); err != nil {
+		writeOpenAIError(w, http.StatusNotImplemented, "invalid_request_error", "unsupported", tool+" binary not found (not running on OpenWrt)")
+		return false
+	}
+	if !flashInProgress.CompareAndSwap(false, true) {
+		writeOpenAIError(w, http.StatusConflict, "invalid_request_error", "flash_in_progress", "a firmware flash is already in progress")
+		return false
+	}
+	return true
+}
+
+// runFlashCommand runs the flash tool. A successful flash reboots the router,
+// so if the command returns at all the image is removed and the lock released.
+func (b *Bridge) runFlashCommand(name, imagePath string, command ...string) {
+	b.goSafe(name, func() {
+		defer flashInProgress.Store(false)
+		defer os.Remove(imagePath)
+		time.Sleep(500 * time.Millisecond)
+		if err := exec.Command(command[0], command[1:]...).Run(); err != nil {
+			logEvent("error", "firmware", name+" command failed; the image was removed", map[string]any{"err": err.Error()})
+		}
+	})
 }
 
 func (b *Bridge) handleRouterUploadSysupgrade(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		w.WriteHeader(http.StatusMethodNotAllowed)
+	if !beginFirmwareUpload(w, r, "sysupgrade") {
 		return
 	}
-	if r.Header.Get("X-Confirm-Restore") != "yes" {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(`{"error":"confirmation_required","message":"Set X-Confirm-Restore: yes header"}`)))
-		return
-	}
-	if _, err := exec.LookPath("sysupgrade"); err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusNotImplemented)
-		_, _ = w.Write(normalizeErrorBytes(http.StatusNotImplemented, []byte(`{"error":"unsupported","message":"sysupgrade binary not found (not running on OpenWrt)"}`)))
-		return
-	}
-
-	const tmpPath = "/tmp/sysupgrade.bin"
-	name, n, err := streamUploadedFile(r, tmpPath, 16<<20)
+	name, n, err := streamUploadedFile(r, sysupgradeUploadPath, 16<<20)
 	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(err.Error())))
+		flashInProgress.Store(false)
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_firmware_upload", err.Error())
 		return
 	}
-
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"status":   "accepted",
 		"filename": name,
 		"bytes":    n,
-		"message":  "Running sysupgrade -n /tmp/sysupgrade.bin. Do not power off the router!",
+		"message":  "Running sysupgrade -n " + sysupgradeUploadPath + ". Do not power off the router!",
 	})
-	b.goSafe("sysupgrade", func() {
-		time.Sleep(500 * time.Millisecond)
-		_ = exec.Command("sysupgrade", "-n", tmpPath).Run()
-	})
+	b.runFlashCommand("sysupgrade", sysupgradeUploadPath, "sysupgrade", "-n", sysupgradeUploadPath)
 }
 
 func (b *Bridge) handleRouterUploadTPLink(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		w.WriteHeader(http.StatusMethodNotAllowed)
+	if !beginFirmwareUpload(w, r, "mtd") {
 		return
 	}
-	if r.Header.Get("X-Confirm-Restore") != "yes" {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(`{"error":"confirmation_required","message":"Set X-Confirm-Restore: yes header"}`)))
-		return
-	}
-	if _, err := exec.LookPath("mtd"); err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusNotImplemented)
-		_, _ = w.Write(normalizeErrorBytes(http.StatusNotImplemented, []byte(`{"error":"unsupported","message":"mtd binary not found (not running on OpenWrt)"}`)))
-		return
-	}
-
-	const rawPath = "/tmp/tplink-upload.bin"
-	const flashPath = "/tmp/tplink-stripped.bin"
-	name, n, err := streamUploadedFile(r, rawPath, 16<<20)
+	image, err := prepareTPLinkImage(r)
 	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(err.Error())))
+		flashInProgress.Store(false)
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_firmware_upload", err.Error())
 		return
 	}
-
-	needStrip := strings.Contains(strings.ToLower(name), "boot") || n > maxTPLinkFirmwareBytes
-	targetPath := rawPath
-	finalSize := n
-	if needStrip {
-		if err := stripBootloaderHeader(rawPath, flashPath, tpLinkBootloaderBytes); err != nil {
-			_ = os.Remove(rawPath)
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(err.Error())))
-			return
-		}
-		_ = os.Remove(rawPath)
-		targetPath = flashPath
-		finalSize = n - tpLinkBootloaderBytes
-	}
-
-	if finalSize <= 0 || finalSize > maxTPLinkFirmwareBytes {
-		_ = os.Remove(targetPath)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(fmt.Sprintf("final firmware size %d exceeds 0x7C0000 (%d bytes)", finalSize, maxTPLinkFirmwareBytes))))
-		return
-	}
-
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"status":   "accepted",
-		"filename": name,
-		"stripped": needStrip,
-		"bytes":    finalSize,
+		"filename": image.name,
+		"stripped": image.stripped,
+		"bytes":    image.size,
 		"message":  "Running mtd -r write firmware. Do not power off the router!",
 	})
-	b.goSafe("tplink-flash", func() {
-		time.Sleep(500 * time.Millisecond)
-		_ = exec.Command("mtd", "-r", "write", targetPath, "firmware").Run()
-	})
+	b.runFlashCommand("tplink-flash", image.path, "mtd", "-r", "write", image.path, "firmware")
+}
+
+type tplinkImage struct {
+	name     string
+	path     string
+	size     int64
+	stripped bool
+}
+
+// prepareTPLinkImage stores the upload, strips the bootloader when needed and
+// checks the final size. It leaves no file behind when it returns an error.
+func prepareTPLinkImage(r *http.Request) (tplinkImage, error) {
+	name, n, err := streamUploadedFile(r, tplinkUploadPath, 16<<20)
+	if err != nil {
+		return tplinkImage{}, err
+	}
+	image := tplinkImage{name: name, path: tplinkUploadPath, size: n}
+	if strings.Contains(strings.ToLower(name), "boot") || n > maxTPLinkFirmwareBytes {
+		stripErr := stripBootloaderHeader(tplinkUploadPath, tplinkStrippedPath, tpLinkBootloaderBytes)
+		_ = os.Remove(tplinkUploadPath)
+		if stripErr != nil {
+			_ = os.Remove(tplinkStrippedPath)
+			return tplinkImage{}, stripErr
+		}
+		image.path, image.size, image.stripped = tplinkStrippedPath, n-tpLinkBootloaderBytes, true
+	}
+	if image.size <= 0 || image.size > maxTPLinkFirmwareBytes {
+		_ = os.Remove(image.path)
+		return tplinkImage{}, fmt.Errorf("final firmware size %d exceeds 0x7C0000 (%d bytes)", image.size, maxTPLinkFirmwareBytes)
+	}
+	return image, nil
 }
 
 func stripBootloaderHeader(srcPath, dstPath string, skipBytes int64) error {
