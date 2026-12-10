@@ -847,34 +847,16 @@ func (b *Bridge) handleAnthropicMessages(w http.ResponseWriter, r *http.Request,
 	defer release()
 
 	oaiBody, _ := json.Marshal(oai)
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(oaiBody))
-	if err != nil {
-		writeAnthropicError(w, http.StatusBadGateway, "api_error", err.Error(), 0)
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if targetHost != "" {
-		req.Host = targetHost
-	}
-	b.applyTargetAuth(req, r, authKind)
-
-	resp, err := b.httpClient.Do(req)
-	if err != nil {
-		writeAnthropicError(w, http.StatusBadGateway, "api_error", err.Error(), 2)
+	resp, ok := b.sendAnthropicLocalChat(w, r, targetURL, targetHost, authKind, oaiBody)
+	if !ok {
 		return
 	}
 	defer resp.Body.Close()
 	if authKind == "openwebui" {
 		b.dropRejectedOpenWebUIToken(resp) // the next request signs in again
 	}
-
-	if resp.StatusCode == 529 || resp.StatusCode == http.StatusTooManyRequests {
-		writeAnthropicError(w, resp.StatusCode, "overloaded_error", "upstream overloaded", 5)
-		return
-	}
-	if resp.StatusCode >= 400 {
-		rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
-		writeAnthropicError(w, resp.StatusCode, "api_error", string(rawErr), 0)
+	if resp.StatusCode == 529 || resp.StatusCode >= 400 {
+		writeAnthropicUpstreamError(w, resp, model, authKind)
 		return
 	}
 

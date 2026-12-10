@@ -156,3 +156,23 @@ func openWebUITransportError(authKind string, err error) error {
 	}
 	return err
 }
+
+func (p hfProblem) writeAnthropic(w http.ResponseWriter) {
+	errType := "api_error"
+	switch p.status {
+	case http.StatusBadRequest:
+		errType = "invalid_request_error"
+	case http.StatusNotFound:
+		errType = "not_found_error"
+	}
+	writeAnthropicError(w, p.status, errType, p.message, 0)
+}
+
+// writeHFSendErrorAnthropic is writeHFSendError for the Anthropic protocol.
+func writeHFSendErrorAnthropic(w http.ResponseWriter, err error) bool {
+	problem, ok := openWebUISendProblem(err)
+	if ok {
+		problem.writeAnthropic(w)
+	}
+	return ok
+}

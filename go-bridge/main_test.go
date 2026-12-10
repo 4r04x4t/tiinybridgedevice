@@ -2292,6 +2292,8 @@ func TestAnthropicMessagesAdapter(t *testing.T) {
 	}
 
 	// hf.co/ Ollama model via Anthropic endpoint
+	// It is signed for OpenWebUI or not sent: give the bridge a session.
+	b.owuiSessionToken = "owui-test-session"
 	r3 := httptest.NewRecorder()
 	b.ServeHTTP(r3, httptest.NewRequest(http.MethodPost, "/anthropic/v1/messages", strings.NewReader(`{"model":"hf.co/org/repo:Q4_K_M","messages":[{"role":"user","content":"hi"}]}`)))
 	if r3.Code != http.StatusOK || !strings.Contains(r3.Body.String(), "Ollama OK") {
