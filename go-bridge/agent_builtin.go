@@ -25,17 +25,19 @@ func (s *AgentStore) seedBuiltinAgents() {
 			Version:      1,
 			Builtin:      true,
 		},
+		// The repair tool of ops, tiiny_model_control, is offered to the model but
+		// only runs inside a durable job that an admin approved.
 		{
 			Name:         "ops",
 			Description:  "Reads health, logs, and audit to diagnose issues and propose allowlisted repairs with approval.",
 			Model:        "tiiny-auto",
 			SystemPrompt: "Diagnose bridge/device issues from health and stats. Never run destructive actions without approval.",
-			Tools:        []string{"tiiny_health", "tiiny_stats", "tiiny_list_models"},
+			Tools:        []string{"tiiny_health", "tiiny_stats", "tiiny_list_models", "tiiny_model_control"},
 			Approvals:    []string{"tiiny_model_control"},
 			MaxSteps:     5,
 			Egress:       "local",
 			Triggers:     []string{"event:device_down", "schedule:hourly"},
-			Version:      1,
+			Version:      2,
 			Builtin:      true,
 		},
 		{
