@@ -78,31 +78,31 @@
       <select id="langSel" style="width:auto" autocomplete="off">
         <option value="en" lang="en">English</option>
       </select>
-      <select id="themeSel" aria-label="Color theme" data-i18n-attr="aria-label:webui.header.theme" style="width:auto" onchange="setTheme(this.value)">
+      <select id="themeSel" aria-label="Color theme" data-i18n-attr="aria-label:webui.header.theme" style="width:auto">
         <option value="classic">Classic</option>
         <option value="pastel-night">Pastel Night</option>
       </select>
       <input id="bridgeToken" class="kiosk-keep" type="password" placeholder="Optional Bridge Token" aria-label="Bridge token" data-i18n-attr="placeholder:webui.header.token_placeholder;aria-label:webui.header.token_label" style="width:180px" />
-      <button class="sec kiosk-keep" data-i18n="webui.header.save_token" style="margin-top:0" onclick="saveToken()">Save Token</button>
-      <button data-i18n="webui.header.refresh" style="margin-top:0" onclick="refreshAll()">Refresh</button>
+      <button class="sec kiosk-keep" data-i18n="webui.header.save_token" style="margin-top:0" data-action="saveToken">Save Token</button>
+      <button data-i18n="webui.header.refresh" style="margin-top:0" data-action="refreshAll">Refresh</button>
       <button type="button" class="sec" id="supportBtn" data-i18n="webui.header.support" commandfor="supportDlg" command="show-modal" style="margin-top:0">❤️ Support</button>
     </div>
   </header>
 
   <nav class="tabs">
-    <button class="tab active" data-i18n="webui.tab.overview" onclick="showTab('overview', this)">Overview & Telemetry</button>
-    <button class="tab" data-i18n="webui.tab.auth" onclick="showTab('auth', this)">Auth & Token</button>
-    <button class="tab" data-i18n="webui.tab.models" onclick="showTab('models', this)">Models & NPU</button>
-    <button class="tab" data-i18n="webui.tab.chat" onclick="showTab('chat', this)">Quick Chat</button>
-    <button class="tab" data-i18n="webui.tab.ocr" onclick="showTab('ocr', this)">Multimodal (OCR / Image / Speech)</button>
-    <button class="tab" data-i18n="webui.tab.network" onclick="showTab('network', this)">Wi-Fi & Vault</button>
-    <button class="tab" data-i18n="webui.tab.telegram" onclick="showTab('telegram', this)">Telegram Bot</button>
-    <button class="tab" data-i18n="webui.tab.agents" onclick="showTab('agents', this)">Agents</button>
-    <button class="tab" data-i18n="webui.tab.firmware" onclick="showTab('firmware', this)">Router & Firmware Restore</button>
-    <button class="tab" data-i18n="webui.tab.features" onclick="showTab('features', this)">All Features &amp; API</button>
+    <button class="tab active" data-i18n="webui.tab.overview" data-action="showTab" data-arg="overview">Overview & Telemetry</button>
+    <button class="tab" data-i18n="webui.tab.auth" data-action="showTab" data-arg="auth">Auth & Token</button>
+    <button class="tab" data-i18n="webui.tab.models" data-action="showTab" data-arg="models">Models & NPU</button>
+    <button class="tab" data-i18n="webui.tab.chat" data-action="showTab" data-arg="chat">Quick Chat</button>
+    <button class="tab" data-i18n="webui.tab.ocr" data-action="showTab" data-arg="ocr">Multimodal (OCR / Image / Speech)</button>
+    <button class="tab" data-i18n="webui.tab.network" data-action="showTab" data-arg="network">Wi-Fi & Vault</button>
+    <button class="tab" data-i18n="webui.tab.telegram" data-action="showTab" data-arg="telegram">Telegram Bot</button>
+    <button class="tab" data-i18n="webui.tab.agents" data-action="showTab" data-arg="agents">Agents</button>
+    <button class="tab" data-i18n="webui.tab.firmware" data-action="showTab" data-arg="firmware">Router & Firmware Restore</button>
+    <button class="tab" data-i18n="webui.tab.features" data-action="showTab" data-arg="features">All Features &amp; API</button>
   </nav>
   <div id="authBanner" style="display:none;background:#7f1d1d;color:#fecaca;padding:10px 20px;font-size:13px;border-bottom:1px solid #ef4444">
-    <b>Tiiny Token is MISSING (401 on Models/Vault/Chat).</b> Go to <a href="#" onclick="document.querySelectorAll('.tab')[1].click();return false" style="color:#fff;text-decoration:underline">Auth &amp; Token</a> and log in once (enable "Save auto-login to router boot").
+    <b>Tiiny Token is MISSING (401 on Models/Vault/Chat).</b> Go to <a href="#" data-action="openAuthTab" style="color:#fff;text-decoration:underline">Auth &amp; Token</a> and log in once (enable "Save auto-login to router boot").
   </div>
 
   <main>
@@ -110,7 +110,7 @@
       <div class="card">
         <h2 data-i18n="webui.heading.bridge_health_system_check">Bridge Health &amp; System Check</h2>
         <div id="healthBadges" class="row" style="margin-bottom:8px"></div>
-        <button class="sec" onclick="runSelfTest()" style="margin-bottom:8px">Run System Self-Test (/router/selftest)</button>
+        <button class="sec" data-action="runSelfTest" style="margin-bottom:8px">Run System Self-Test (/router/selftest)</button>
         <pre id="healthOut">Loading...</pre>
       </div>
       <div class="card">
@@ -120,7 +120,7 @@
       <div class="card" id="routePanel">
         <h2 data-i18n="webui.heading.routing">Routing (Local / Cloud / Auto)</h2>
         <p style="font-size:12px;color:var(--muted);margin:0 0 8px">Cloud mode uses the bridge-managed paid API key. The optional duration expires the route back to local.</p>
-        <button type="button" class="sec" onclick="loadRoutes()">Refresh Routes</button>
+        <button type="button" class="sec" data-action="loadRoutes">Refresh Routes</button>
         <div id="routeList" class="route-list" aria-label="Client route modes"></div>
         <p id="routeStatus" class="route-status" role="status" aria-live="polite">Loading route modes...</p>
       </div>
@@ -130,13 +130,13 @@
       </div>
       <div class="card">
         <h2 data-i18n="webui.heading.discovered_tiiny_devices">Discovered Tiiny Devices (/router/devices)</h2>
-        <button data-i18n="webui.action.scan_available_tiiny_devices" onclick="scanDevices()">Scan Available Tiiny Devices</button>
+        <button data-i18n="webui.action.scan_available_tiiny_devices" data-action="scanDevices">Scan Available Tiiny Devices</button>
         <div id="devicesList" style="margin-top:8px;display:grid;gap:6px">Click "Scan Available Tiiny Devices" or Refresh.</div>
       </div>
       <div class="card">
         <h2 data-i18n="webui.heading.npu_cpu_ram_telemetry">NPU, CPU &amp; RAM Telemetry</h2>
         <div id="metersBox" style="display:grid;gap:8px;margin-bottom:8px;font-size:12px">Loading...</div>
-        <button class="sec" onclick="coolDownTiiny()" style="margin-bottom:8px">Cool Down Tiiny (Unload All Models)</button>
+        <button class="sec" data-action="coolDownTiiny" style="margin-bottom:8px">Cool Down Tiiny (Unload All Models)</button>
         <details><summary style="font-size:12px;color:var(--muted);cursor:pointer">Raw NPU JSON (/api/v1/npu/status)</summary><pre id="npuOut">Loading...</pre></details>
       </div>
       <div class="card" style="grid-column:1 / -1">
@@ -144,16 +144,16 @@
         <pre id="clientConnectOut">Loading...</pre>
         <h3 data-i18n="webui.heading.model_aware_client_config_generator" style="margin:12px 0 6px;font-size:14px">Model-Aware Client Config Generator</h3>
         <div class="row">
-          <select id="cfgClient" aria-label="Client to configure" data-i18n-attr="aria-label:webui.label.cfg_client" style="max-width:220px" onchange="generateClientConfig()">
+          <select id="cfgClient" aria-label="Client to configure" data-i18n-attr="aria-label:webui.label.cfg_client" style="max-width:220px">
             <option value="codex">Codex CLI (~/.codex/config.toml)</option>
             <option value="claude">Claude Code (~/.claude/tiiny.json — unsupported by Anthropic)</option>
             <option value="opencode">OpenCode (opencode.json)</option>
             <option value="mcp">MCP (mcp_config.json)</option>
             <option value="tiiny-desktop">Tiiny Desktop App (Remote Relay)</option>
           </select>
-          <select id="cfgModel" aria-label="Model for the client configuration" data-i18n-attr="aria-label:webui.label.cfg_model" style="flex:1;min-width:220px" onchange="generateClientConfig(true)"></select>
-          <button data-i18n="webui.action.generate" style="margin-top:0" onclick="generateClientConfig(false)">Generate</button>
-          <button class="sec" style="margin-top:0" onclick="copyPre('clientCfgOut')">Copy</button>
+          <select id="cfgModel" aria-label="Model for the client configuration" data-i18n-attr="aria-label:webui.label.cfg_model" style="flex:1;min-width:220px"></select>
+          <button data-i18n="webui.action.generate" style="margin-top:0" data-action="generateClientConfig" data-arg="false">Generate</button>
+          <button class="sec" style="margin-top:0" data-action="copyPre" data-arg="clientCfgOut">Copy</button>
           <a id="clientCfgDl" class="sec" style="display:none;padding:6px 10px;border:1px solid var(--border);border-radius:6px;color:var(--accent);text-decoration:none;font-size:12px">Download</a>
         </div>
         <div class="row" style="margin-top:6px">
@@ -176,11 +176,11 @@
             <option value="info">info</option>
             <option value="debug">debug</option>
           </select>
-          <button type="button" class="sec" onclick="loadLogs()">Refresh Logs</button>
-          <button type="button" class="sec" id="logSseBtn" onclick="toggleLogStream()">Live SSE</button>
-          <button type="button" class="sec" onclick="document.getElementById('logFilter').value='disconnect';loadLogs()">Disconnects</button>
+          <button type="button" class="sec" data-action="loadLogs">Refresh Logs</button>
+          <button type="button" class="sec" id="logSseBtn" data-action="toggleLogStream">Live SSE</button>
+          <button type="button" class="sec" data-action="showDisconnects">Disconnects</button>
           <a href="/router/logs/report" data-auth-download="tiiny-bridge-log-report.txt" style="color:var(--accent);font-size:12px">Download Report</a>
-          <button type="button" class="sec" onclick="clearLogs()">Clear Logs</button>
+          <button type="button" class="sec" data-action="clearLogs">Clear Logs</button>
         </div>
         <pre id="logsOut">Loading...</pre>
       </div>
@@ -192,14 +192,14 @@
         <label for="tiinyPass">Tiiny Device Password</label>
         <input id="tiinyPass" type="password" placeholder="Device password" />
         <label for="authPersist" style="display:flex;align-items:center;gap:6px;margin-top:8px"><input id="authPersist" type="checkbox" checked style="width:auto" /> Save auto-login to router boot (/etc/init.d/tiiny-bridge)</label>
-        <button data-i18n="webui.action.login_fetch_token" onclick="loginTiiny()">Login & Fetch Token</button>
+        <button data-i18n="webui.action.login_fetch_token" data-action="loginTiiny">Login & Fetch Token</button>
         <pre id="authOut"></pre>
       </div>
       <div class="card">
         <h2 data-i18n="webui.heading.account_info_reveal_api_key">Account Info &amp; Reveal API Key</h2>
         <div class="row">
-          <button data-i18n="webui.action.check_account" onclick="checkConnect()">Check Account</button>
-          <button class="sec" onclick="revealToken()">Reveal / Copy API Key</button>
+          <button data-i18n="webui.action.check_account" data-action="checkConnect">Check Account</button>
+          <button class="sec" data-action="revealToken">Reveal / Copy API Key</button>
         </div>
         <pre id="connectOut"></pre>
       </div>
@@ -209,16 +209,16 @@
       <div class="card">
         <h2 data-i18n="webui.heading.models_npu_control">Models & NPU Control</h2>
         <div class="row">
-          <button data-i18n="webui.action.refresh_models" onclick="loadModels()">Refresh Models</button>
-          <button data-i18n="webui.action.interrupt_all" class="warn" onclick="controlModel('interrupt_all')">Interrupt All</button>
-          <button data-i18n="webui.action.unload_all" class="danger" onclick="controlModel('unload_all')">Unload All</button>
+          <button data-i18n="webui.action.refresh_models" data-action="loadModels">Refresh Models</button>
+          <button data-i18n="webui.action.interrupt_all" class="warn" data-action="controlModel" data-arg="interrupt_all">Interrupt All</button>
+          <button data-i18n="webui.action.unload_all" class="danger" data-action="controlModel" data-arg="unload_all">Unload All</button>
         </div>
         <label for="modelId">Model ID</label>
         <select id="modelId"></select>
         <div class="row">
-          <button data-i18n="webui.action.start_model" onclick="controlModel('start')">Start Model</button>
-          <button class="sec" onclick="controlModel('stop')">Stop Model</button>
-          <button class="sec" onclick="benchmarkModel()">Benchmark (tok/s)</button>
+          <button data-i18n="webui.action.start_model" data-action="controlModel" data-arg="start">Start Model</button>
+          <button class="sec" data-action="controlModel" data-arg="stop">Stop Model</button>
+          <button class="sec" data-action="benchmarkModel">Benchmark (tok/s)</button>
         </div>
         <pre id="modelsOut"></pre>
       </div>
@@ -229,8 +229,8 @@
         <select id="pinModelId"></select>
         <label for="pinPersist" style="display:flex;align-items:center;gap:6px;margin-top:8px"><input id="pinPersist" type="checkbox" checked style="width:auto" /> Save to router boot (/etc/init.d/tiiny-bridge)</label>
         <div class="row">
-          <button data-i18n="webui.action.enable_auto_start" onclick="setAutoStart(document.getElementById('pinModelId').value)">Enable Auto-Start</button>
-          <button class="sec" onclick="setAutoStart('')">Disable Auto-Start</button>
+          <button data-i18n="webui.action.enable_auto_start" data-action="enableAutoStart">Enable Auto-Start</button>
+          <button class="sec" data-action="disableAutoStart">Disable Auto-Start</button>
         </div>
         <pre id="autostartOut">Loading...</pre>
       </div>
@@ -245,9 +245,9 @@
       <div class="card" style="grid-column:1 / -1">
         <h2 data-i18n="webui.heading.downloadable_online_models">Downloadable / Online Models (/api/v1/models/online_models)</h2>
         <div class="row">
-          <button data-i18n="webui.action.fetch_online_model_store" onclick="loadOnlineModels()">Fetch Online Model Store</button>
+          <button data-i18n="webui.action.fetch_online_model_store" data-action="loadOnlineModels">Fetch Online Model Store</button>
           <input id="dlModelId" aria-label="Model ID to download" data-i18n-attr="aria-label:webui.label.download_model" placeholder="Model ID to download (e.g. zai-org/GLM-4.7-Flash)" style="flex:1" />
-          <button class="sec" onclick="downloadStoreModel()">Download Model</button>
+          <button class="sec" data-action="downloadStoreModel">Download Model</button>
         </div>
         <pre id="onlineModelsOut">Click "Fetch Online Model Store" (requires Tiiny internet / Wi-Fi).</pre>
       </div>
@@ -256,8 +256,8 @@
         <p style="font-size:12px;color:var(--muted);margin-top:0">Find a HuggingFace model, inspect it through Tiiny's importer, install a required store base, then install the custom model. Store download remains useful for already-compatible models.</p>
         <div class="row">
           <input id="hfSearchInput" aria-label="HuggingFace search" data-i18n-attr="aria-label:webui.label.hf_search" placeholder="Search HuggingFace (e.g. tiiny, Qwen, gguf)" style="flex:1" />
-          <button data-i18n="webui.action.search_huggingface" onclick="searchHF()">Search HuggingFace</button>
-          <button class="sec" onclick="document.getElementById('hfSearchInput').value='tiiny';searchHF()">Search &quot;tiiny&quot;</button>
+          <button data-i18n="webui.action.search_huggingface" data-action="searchHF">Search HuggingFace</button>
+          <button class="sec" data-action="searchHFTiiny">Search &quot;tiiny&quot;</button>
         </div>
         <div id="hfResults" style="margin-top:8px;display:grid;gap:6px"></div>
         <pre id="hfOut">Enter a search query and click Search HuggingFace.</pre>
@@ -270,13 +270,13 @@
         </div>
         <div class="row" style="margin-top:8px">
           <label for="hfImportForce" style="display:flex;align-items:center;gap:6px"><input id="hfImportForce" type="checkbox" style="width:auto" /> Force</label>
-          <button data-i18n="webui.action.inspect" onclick="hfImport('inspect')">Inspect</button>
-          <button data-i18n="webui.action.import" onclick="hfImport('import')">Import</button>
-          <button class="sec" onclick="loadHFImportToolkits()">Load Toolkit Catalog</button>
-          <button class="sec" onclick="loadHFImportJobs()">Jobs</button>
-          <button class="sec" onclick="loadHFImportEvents()">Events</button>
-          <button class="sec" onclick="loadHFImportResiduals()">Residuals</button>
-          <button class="sec" onclick="loadHFImportConfig()">Config</button>
+          <button data-i18n="webui.action.inspect" data-action="hfImport" data-arg="inspect">Inspect</button>
+          <button data-i18n="webui.action.import" data-action="hfImport" data-arg="import">Import</button>
+          <button class="sec" data-action="loadHFImportToolkits">Load Toolkit Catalog</button>
+          <button class="sec" data-action="loadHFImportJobs">Jobs</button>
+          <button class="sec" data-action="loadHFImportEvents">Events</button>
+          <button class="sec" data-action="loadHFImportResiduals">Residuals</button>
+          <button class="sec" data-action="loadHFImportConfig">Config</button>
         </div>
         <pre id="hfImportOut">Enter an HTTPS HuggingFace repository URL.</pre>
         <h3 data-i18n="webui.heading.gguf_ollama_runtime_fallback" style="font-size:16px;margin:16px 0 8px">GGUF / Ollama Runtime Fallback</h3>
@@ -284,12 +284,12 @@
         <div class="row">
           <input id="hfOllamaModel" aria-label="Fallback model reference" data-i18n-attr="aria-label:webui.label.fallback_model" placeholder="hf.co/bartowski/Llama-3.2-1B-Instruct-GGUF:Q4_K_M" style="flex:2" />
           <input id="hfOllamaQuant" aria-label="Quantization (optional)" data-i18n-attr="aria-label:webui.label.fallback_quant" placeholder="Q4_K_M (optional)" style="max-width:180px" />
-          <button data-i18n="webui.action.install_via_fallback" onclick="pullHFOllama()">Install via Fallback</button>
-          <button class="sec" onclick="loadHFOllamaModels()">Refresh Models</button>
+          <button data-i18n="webui.action.install_via_fallback" data-action="pullHFOllama">Install via Fallback</button>
+          <button class="sec" data-action="loadHFOllamaModels">Refresh Models</button>
         </div>
         <div class="row" style="margin-top:6px">
           <input id="hfOllamaPrompt" aria-label="Prompt for the fallback model" data-i18n-attr="aria-label:webui.label.fallback_prompt" placeholder="Ask the installed fallback model..." style="flex:3" />
-          <button class="sec" onclick="askHFOllama()">Ask Fallback</button>
+          <button class="sec" data-action="askHFOllama">Ask Fallback</button>
         </div>
         <div id="hfOllamaModels" style="margin-top:8px;display:grid;gap:6px"></div>
         <pre id="hfOllamaOut">The fallback runtime is useful for Llama, Mistral, Phi, Gemma, gpt-oss, and other GGUF repositories.</pre>
@@ -304,8 +304,8 @@
             <option value="reasoning">reasoning</option>
           </select>
           <input id="mtModels" aria-label="Models to benchmark, comma-separated" data-i18n-attr="aria-label:webui.label.benchmark_models" placeholder="Comma-separated models (e.g. Qwen/Qwen3-Coder-Next, hf.co/...)" style="flex:2;min-width:240px" />
-          <button data-i18n="webui.action.run_suite" type="button" onclick="startModelTest()">Run Suite</button>
-          <button type="button" class="sec" onclick="refreshModelTest()">Refresh</button>
+          <button data-i18n="webui.action.run_suite" type="button" data-action="startModelTest">Run Suite</button>
+          <button type="button" class="sec" data-action="refreshModelTest">Refresh</button>
           <button type="button" class="sec" id="mtExportMd">Export Markdown</button>
           <button type="button" class="sec" id="mtExportCsv">Export CSV</button>
           <button type="button" class="sec" id="mtExportJson">Export JSON</button>
@@ -347,9 +347,9 @@
         <textarea id="chatPrompt" rows="3" placeholder="Ask Tiiny..."></textarea>
         <label for="chatThink" style="display:flex;align-items:center;gap:6px;margin-top:6px"><input id="chatThink" type="checkbox" checked style="width:auto" /> Enable Thinking (for reasoning models)</label>
         <div class="row">
-          <button data-i18n="webui.action.send_prompt" onclick="sendChat()">Send Prompt</button>
-          <button class="sec" onclick="translateChat('Hungarian')">Translate -&gt; HU</button>
-          <button class="sec" onclick="translateChat('English')">Translate -&gt; EN</button>
+          <button data-i18n="webui.action.send_prompt" data-action="sendChat">Send Prompt</button>
+          <button class="sec" data-action="translateChat" data-arg="Hungarian">Translate -&gt; HU</button>
+          <button class="sec" data-action="translateChat" data-arg="English">Translate -&gt; EN</button>
         </div>
         <pre id="chatOut"></pre>
       </div>
@@ -365,13 +365,13 @@
         <label for="ocrFile">Image / Scanned Page (PNG / JPG / WebP)</label>
         <input id="ocrFile" type="file" accept="image/*" />
         <div class="row">
-          <button data-i18n="webui.action.run_ocr" onclick="runOCR()">Run OCR</button>
-          <button class="sec" onclick="startSpecificModel('ocrModel','ocrOut')">Start OCR Model</button>
+          <button data-i18n="webui.action.run_ocr" data-action="runOCR">Run OCR</button>
+          <button class="sec" data-action="startSpecificModel" data-arg="ocrModel" data-arg2="ocrOut">Start OCR Model</button>
         </div>
         <div class="row">
-          <button class="sec" onclick="downloadText('ocrOut', (document.getElementById('ocrFile').files[0]?.name || 'document') + '.ocr.txt')">Save .txt</button>
-          <button class="sec" onclick="downloadText('ocrOut', (document.getElementById('ocrFile').files[0]?.name || 'document') + '.ocr.md')">Save .md</button>
-          <button class="sec" onclick="saveOCRToVault()">Save OCR Doc to Vault</button>
+          <button class="sec" data-action="saveOcrText" data-arg=".ocr.txt">Save .txt</button>
+          <button class="sec" data-action="saveOcrText" data-arg=".ocr.md">Save .md</button>
+          <button class="sec" data-action="saveOCRToVault">Save OCR Doc to Vault</button>
         </div>
         <pre id="ocrOut">Select an image and click Run OCR.</pre>
       </div>
@@ -384,8 +384,8 @@
         <label for="imgPrompt">Prompt</label>
         <textarea id="imgPrompt" rows="2" placeholder="Describe the image to generate..."></textarea>
         <div class="row">
-          <button data-i18n="webui.action.generate_image" onclick="generateImage()">Generate Image</button>
-          <button class="sec" onclick="startSpecificModel('imgModel','imgOut')">Start Image Model</button>
+          <button data-i18n="webui.action.generate_image" data-action="generateImage">Generate Image</button>
+          <button class="sec" data-action="startSpecificModel" data-arg="imgModel" data-arg2="imgOut">Start Image Model</button>
           <a id="imgDl" style="display:none;color:var(--accent);font-size:12px;margin-top:8px" download="tiiny-image.png">Download PNG</a>
         </div>
         <img id="imgPreview" alt="Generated image" style="display:none;max-width:100%;border-radius:8px;margin-top:10px;border:1px solid var(--border)" />
@@ -402,12 +402,12 @@
         <label for="asrFile">Audio / Video File (WAV / MP3 / M4A / OGG / WebM)</label>
         <input id="asrFile" type="file" accept="audio/*,video/*" />
         <div class="row">
-          <button data-i18n="webui.action.transcribe_generate_subtitles" onclick="runASR()">Transcribe / Generate Subtitles</button>
-          <button class="sec" id="recBtn" onclick="toggleMic()">Record Mic</button>
-          <button class="sec" onclick="startSpecificModel('asrModel','asrOut')">Start ASR Model</button>
+          <button data-i18n="webui.action.transcribe_generate_subtitles" data-action="runASR">Transcribe / Generate Subtitles</button>
+          <button class="sec" id="recBtn" data-action="toggleMic">Record Mic</button>
+          <button class="sec" data-action="startSpecificModel" data-arg="asrModel" data-arg2="asrOut">Start ASR Model</button>
         </div>
         <div class="row">
-          <button class="sec" onclick="downloadSubtitles()">Download Subtitles / Text</button>
+          <button class="sec" data-action="downloadSubtitles">Download Subtitles / Text</button>
         </div>
         <pre id="asrOut">Select an audio/video file or record from microphone.</pre>
       </div>
@@ -418,8 +418,8 @@
         <label for="ttsText">Text to Speak</label>
         <textarea id="ttsText" rows="2" placeholder="Enter text to synthesize..."></textarea>
         <div class="row">
-          <button data-i18n="webui.action.generate_speech" onclick="runTTS()">Generate Speech</button>
-          <button class="sec" onclick="startSpecificModel('ttsModel','ttsOut')">Start TTS Model</button>
+          <button data-i18n="webui.action.generate_speech" data-action="runTTS">Generate Speech</button>
+          <button class="sec" data-action="startSpecificModel" data-arg="ttsModel" data-arg2="ttsOut">Start TTS Model</button>
           <a id="ttsDl" style="display:none;color:var(--accent);font-size:12px;margin-top:8px" download="speech.wav">Download Audio</a>
         </div>
         <audio id="ttsAudio" aria-label="Generated speech" data-i18n-attr="aria-label:webui.label.tts_audio" controls style="display:none;width:100%;margin-top:10px"></audio>
@@ -432,14 +432,14 @@
         <label for="embText">Text to Embed</label>
         <input id="embText" placeholder="Enter text for vector embedding..." />
         <div class="row">
-          <button class="sec" onclick="runEmbedding()">Compute Embedding</button>
-          <button class="sec" onclick="startSpecificModel('embModel','embOut')">Start Embedding Model</button>
+          <button class="sec" data-action="runEmbedding">Compute Embedding</button>
+          <button class="sec" data-action="startSpecificModel" data-arg="embModel" data-arg2="embOut">Start Embedding Model</button>
         </div>
         <label for="videoModel" style="margin-top:10px">Video Generation (/v1/videos/generations)</label>
         <select id="videoModel"></select>
         <div class="row">
           <input id="vidPrompt" aria-label="Video prompt" data-i18n-attr="aria-label:webui.label.video_prompt" placeholder="Describe short video clip..." style="flex:1" />
-          <button class="sec" style="margin-top:0" onclick="runVideo()">Generate Video</button>
+          <button class="sec" style="margin-top:0" data-action="runVideo">Generate Video</button>
         </div>
         <pre id="embOut">Run an embedding or video generation request.</pre>
       </div>
@@ -450,8 +450,8 @@
         <h2 data-i18n="webui.heading.router_wi_fi_radio">Router Wi-Fi Radio (OFF by default)</h2>
         <p style="font-size:12px;color:var(--muted);margin:0 0 8px">Wi-Fi is disabled by default on the router to save RAM. Enable only if needed (requires KEEP_WIFI=1 build).</p>
         <div class="row">
-          <button data-i18n="webui.action.enable_router_wi_fi" onclick="setRouterWifi(true)">Enable Router Wi-Fi</button>
-          <button class="sec" onclick="setRouterWifi(false)">Disable Router Wi-Fi</button>
+          <button data-i18n="webui.action.enable_router_wi_fi" data-action="setRouterWifi" data-arg="true">Enable Router Wi-Fi</button>
+          <button class="sec" data-action="setRouterWifi" data-arg="false">Disable Router Wi-Fi</button>
         </div>
         <pre id="routerWifiOut">Checking...</pre>
       </div>
@@ -460,8 +460,8 @@
         <div class="row">
           <input id="wgServerAddr" aria-label="WireGuard server address (CIDR)" data-i18n-attr="aria-label:webui.label.wg_server_address" value="10.66.66.1/24" placeholder="wg0 CIDR" style="max-width:150px" />
           <input id="wgServerPort" aria-label="WireGuard listen port" data-i18n-attr="aria-label:webui.label.wg_server_port" type="number" value="51820" placeholder="Port" style="max-width:95px" />
-          <button data-i18n="webui.action.setup_wg_server" style="margin-top:0" onclick="setupWGServer()">Setup WG Server (wg0)</button>
-          <button class="sec" onclick="loadVPN()">Refresh VPN</button>
+          <button data-i18n="webui.action.setup_wg_server" style="margin-top:0" data-action="setupWGServer">Setup WG Server (wg0)</button>
+          <button class="sec" data-action="loadVPN">Refresh VPN</button>
         </div>
         <div class="group-label" id="wgPeerGroup">Add WireGuard Client Peer (leave pubkey blank to auto-generate config)</div>
         <div class="row" role="group" aria-labelledby="wgPeerGroup">
@@ -471,9 +471,9 @@
         </div>
         <input id="wgPeerPub" aria-label="Client public key (optional)" data-i18n-attr="aria-label:webui.label.wg_peer_public_key" placeholder="Optional client public key (auto-generated if empty)" style="margin-top:6px" />
         <div class="row">
-          <button class="sec" onclick="addWGPeer()">Add Peer &amp; Generate .conf</button>
+          <button class="sec" data-action="addWGPeer">Add Peer &amp; Generate .conf</button>
           <a id="wgConfDl" class="sec" style="display:none;padding:6px 10px;border:1px solid var(--border);border-radius:6px;color:var(--accent);text-decoration:none;font-size:12px">Download .conf</a>
-          <button class="sec" onclick="copyPre('vpnOut')">Copy .conf</button>
+          <button class="sec" data-action="copyPre" data-arg="vpnOut">Copy .conf</button>
         </div>
         <pre id="vpnOut">Checking...</pre>
         <div id="wgQR" style="margin-top:8px"></div>
@@ -488,21 +488,21 @@
         <input id="dynTok" type="password" placeholder="Update token" />
         <label for="tlsAuto" style="display:flex;align-items:center;gap:6px;margin-top:8px"><input id="tlsAuto" type="checkbox" style="width:auto" /> Enable HTTPS Proxy (auto self-signed TLS cert)</label>
         <div class="row">
-          <button data-i18n="webui.action.save_update_dyndns" onclick="saveDynDNS(false)">Save &amp; Update DynDNS</button>
-          <button class="sec" onclick="saveDynDNS(true)">Save &amp; Restart (apply HTTPS)</button>
+          <button data-i18n="webui.action.save_update_dyndns" data-action="saveDynDNS" data-arg="false">Save &amp; Update DynDNS</button>
+          <button class="sec" data-action="saveDynDNS" data-arg="true">Save &amp; Restart (apply HTTPS)</button>
         </div>
         <pre id="dynOut">Loading...</pre>
       </div>
       <div class="card">
         <h2 data-i18n="webui.heading.tiiny_wi_fi">Tiiny Wi-Fi</h2>
         <div class="row">
-          <button data-i18n="webui.action.wi_fi_status" onclick="wifiStatus()">Wi-Fi Status</button>
-          <button class="sec" onclick="wifiScan()">Scan Wi-Fi</button>
+          <button data-i18n="webui.action.wi_fi_status" data-action="wifiStatus">Wi-Fi Status</button>
+          <button class="sec" data-action="wifiScan">Scan Wi-Fi</button>
         </div>
         <div id="wifiList" style="margin-top:8px;display:grid;gap:4px"></div>
         <label for="wifiSsid">SSID</label><input id="wifiSsid" placeholder="Click a scanned network or type SSID" />
         <label for="wifiPass">Password</label><input id="wifiPass" type="password" />
-        <button data-i18n="webui.action.connect_wi_fi" onclick="wifiConnect()">Connect Wi-Fi</button>
+        <button data-i18n="webui.action.connect_wi_fi" data-action="wifiConnect">Connect Wi-Fi</button>
         <pre id="wifiOut"></pre>
       </div>
       <div class="card" style="grid-column:1 / -1">
@@ -510,25 +510,25 @@
         <label for="vaultFile">Upload File to Tiiny Knowledge Base</label>
         <div class="row">
           <input id="vaultFile" type="file" style="flex:1" />
-          <button data-i18n="webui.action.upload" style="margin-top:0" onclick="uploadVaultFile()">Upload</button>
+          <button data-i18n="webui.action.upload" style="margin-top:0" data-action="uploadVaultFile">Upload</button>
         </div>
         <div class="row" style="margin-top:10px;justify-content:space-between">
           <span style="font-size:12px;color:var(--muted)">Stored Files</span>
-          <button class="sec" style="margin-top:0;padding:4px 10px;font-size:11px" onclick="listVaultFiles()">Refresh Files</button>
+          <button class="sec" style="margin-top:0;padding:4px 10px;font-size:11px" data-action="listVaultFiles">Refresh Files</button>
         </div>
         <div id="vaultFilesList" style="margin-top:6px;display:grid;gap:6px">Open this tab or click Refresh Files.</div>
         <div class="group-label" id="vaultBrowseGroup" style="margin-top:12px">Browse Vault Content (Memories, Facts, Conversations, Profile)</div>
         <div class="row" role="group" aria-labelledby="vaultBrowseGroup">
-          <button class="sec" onclick="viewVault('/manage/vault/kb/memories')">Memories</button>
-          <button class="sec" onclick="viewVault('/manage/vault/kb/memory/facts')">Facts</button>
-          <button class="sec" onclick="viewVault('/manage/vault/kb/sources/conversations')">Conversations</button>
-          <button class="sec" onclick="viewVault('/manage/vault/kb/user-context')">User Context</button>
+          <button class="sec" data-action="viewVault" data-arg="/manage/vault/kb/memories">Memories</button>
+          <button class="sec" data-action="viewVault" data-arg="/manage/vault/kb/memory/facts">Facts</button>
+          <button class="sec" data-action="viewVault" data-arg="/manage/vault/kb/sources/conversations">Conversations</button>
+          <button class="sec" data-action="viewVault" data-arg="/manage/vault/kb/user-context">User Context</button>
           <a href="/manage/vault/v1/backup" data-auth-download="tiiny-vault-backup" style="color:var(--accent);font-size:12px;margin-top:8px">Download Vault Backup</a>
         </div>
         <label for="vaultQuery" style="margin-top:12px">Ask Your Files / Vault (RAG Search)</label>
         <div class="row">
           <input id="vaultQuery" placeholder="Ask a question about your uploaded files &amp; memories..." style="flex:1" />
-          <button data-i18n="webui.action.ask" style="margin-top:0" onclick="queryVault()">Ask</button>
+          <button data-i18n="webui.action.ask" style="margin-top:0" data-action="queryVault">Ask</button>
         </div>
         <pre id="vaultOut"></pre>
       </div>
@@ -553,8 +553,8 @@
         <input id="tgSecret" type="password" placeholder="Optional X-Telegram-Bot-Api-Secret-Token" />
         <label for="tgOnline" style="display:flex;align-items:center;gap:6px;margin-top:8px"><input id="tgOnline" type="checkbox" style="width:auto" /> Disable Offline Mode (allow outbound Telegram polling)</label>
         <div class="row">
-          <button data-i18n="webui.action.save_restart_bridge" onclick="saveTelegram(true)">Save &amp; Restart Bridge</button>
-          <button class="sec" onclick="loadTelegram()">Refresh Status</button>
+          <button data-i18n="webui.action.save_restart_bridge" data-action="saveTelegram" data-arg="true">Save &amp; Restart Bridge</button>
+          <button class="sec" data-action="loadTelegram">Refresh Status</button>
         </div>
         <pre id="tgOut">Loading...</pre>
       </div>
@@ -579,7 +579,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         <label for="tgBridgeToken">Bridge Auth Token (--bridge-token / BRIDGE_AUTH_TOKEN)</label>
         <div class="row">
           <input id="tgBridgeToken" type="password" placeholder="Secret bearer token for tunnel clients" style="flex:1" />
-          <button data-i18n="webui.action.save_token_restart" style="margin-top:0" onclick="saveServerlessToken()">Save Token &amp; Restart</button>
+          <button data-i18n="webui.action.save_token_restart" style="margin-top:0" data-action="saveServerlessToken">Save Token &amp; Restart</button>
         </div>
         <pre id="serverlessOut" style="margin-top:8px">Loading...</pre>
       </div>
@@ -589,7 +589,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       <div class="card">
         <h2 data-i18n="webui.heading.bridge_agents">Bridge Agents (/router/agents)</h2>
         <div class="row" style="margin-bottom:8px">
-          <button data-i18n="webui.action.refresh_agents_traces" onclick="loadAgentsTab()">Refresh Agents &amp; Traces</button>
+          <button data-i18n="webui.action.refresh_agents_traces" data-action="loadAgentsTab">Refresh Agents &amp; Traces</button>
         </div>
         <div id="agentsList"></div>
       </div>
@@ -602,33 +602,33 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     <section id="firmware" class="panel">
       <div class="card">
         <h2 data-i18n="webui.heading.router_system_info">Router System Info (/router/info)</h2>
-        <button data-i18n="webui.action.refresh_router_info" onclick="loadRouterInfo()">Refresh Router Info</button>
+        <button data-i18n="webui.action.refresh_router_info" data-action="loadRouterInfo">Refresh Router Info</button>
         <pre id="routerOut">Loading...</pre>
       </div>
       <div class="card">
         <h2 data-i18n="webui.heading.tiiny_hardware_storage_webapps">Tiiny Hardware, Storage &amp; WebApps</h2>
         <div class="row">
-          <button class="sec" onclick="viewTiinySys('/api/v1/sys/status')">Sys Status (CPU/GPU/NPU)</button>
-          <button class="sec" onclick="viewTiinySys('/api/v1/sys/ac_power/')">AC Power</button>
-          <button class="sec" onclick="viewTiinySys('/api/v1/sys/ac_power/', 'POST', {ac_power:true,enabled:true})">AC Power ON</button>
-          <button class="sec" onclick="viewTiinySys('/api/v1/sys/storage')">Storage</button>
-          <button class="sec" onclick="viewTiinySys('/api/v1/sys/storage/llm')">LLM Disk</button>
-          <button class="sec" onclick="viewTiinySys('/api/v1/sys/storage/agent')">Agent Disk</button>
-          <button class="sec" onclick="viewTiinySys('/api/v1/sys/performance')">Performance</button>
-          <button class="sec" onclick="viewTiinySys('/api/v1/device_info'); viewTiinySys('/api/v1/sys/device_info')">Device Info</button>
-          <button class="sec" onclick="viewTiinySys('/api/v1/apps')">Installed Apps</button>
-          <button class="sec" onclick="viewTiinySys('/api/v1/webapp/')">All WebApps</button>
-          <button class="sec" onclick="viewTiinySys('/api/v1/webapp/running')">Running WebApps</button>
-          <button class="sec" onclick="viewTiinySys('/api/v1/chat/history/')">Chat History</button>
-          <button class="sec" onclick="viewTiinySys('/api/v1/chat/history/sessions')">Chat Sessions</button>
-          <button data-i18n="webui.action.reboot_tiiny" class="warn" onclick="confirmAction('Reboot Tiiny', 'This will reboot the Tiiny AI Pocket Lab device.', () => viewTiinySys('/api/v1/sys/reboot/', 'POST'))">Reboot Tiiny</button>
-          <button data-i18n="webui.action.power_off_tiiny" class="danger" onclick="confirmAction('Power Off Tiiny', 'This will shut down the Tiiny AI Pocket Lab device.', () => viewTiinySys('/api/v1/sys/shutdown/', 'POST'))">Power Off Tiiny</button>
+          <button class="sec" data-action="viewTiinySys" data-arg="/api/v1/sys/status">Sys Status (CPU/GPU/NPU)</button>
+          <button class="sec" data-action="viewTiinySys" data-arg="/api/v1/sys/ac_power/">AC Power</button>
+          <button class="sec" data-action="acPowerOn">AC Power ON</button>
+          <button class="sec" data-action="viewTiinySys" data-arg="/api/v1/sys/storage">Storage</button>
+          <button class="sec" data-action="viewTiinySys" data-arg="/api/v1/sys/storage/llm">LLM Disk</button>
+          <button class="sec" data-action="viewTiinySys" data-arg="/api/v1/sys/storage/agent">Agent Disk</button>
+          <button class="sec" data-action="viewTiinySys" data-arg="/api/v1/sys/performance">Performance</button>
+          <button class="sec" data-action="deviceInfo">Device Info</button>
+          <button class="sec" data-action="viewTiinySys" data-arg="/api/v1/apps">Installed Apps</button>
+          <button class="sec" data-action="viewTiinySys" data-arg="/api/v1/webapp/">All WebApps</button>
+          <button class="sec" data-action="viewTiinySys" data-arg="/api/v1/webapp/running">Running WebApps</button>
+          <button class="sec" data-action="viewTiinySys" data-arg="/api/v1/chat/history/">Chat History</button>
+          <button class="sec" data-action="viewTiinySys" data-arg="/api/v1/chat/history/sessions">Chat Sessions</button>
+          <button data-i18n="webui.action.reboot_tiiny" class="warn" data-action="rebootTiiny">Reboot Tiiny</button>
+          <button data-i18n="webui.action.power_off_tiiny" class="danger" data-action="powerOffTiiny">Power Off Tiiny</button>
         </div>
         <div class="row" style="margin-top:6px">
-          <button class="sec" style="margin-top:0" onclick="loadWebApps()">List &amp; Open WebApps</button>
+          <button class="sec" style="margin-top:0" data-action="loadWebApps">List &amp; Open WebApps</button>
           <input id="webappName" aria-label="App or WebApp name" data-i18n-attr="aria-label:webui.label.webapp_name" placeholder="App/WebApp name (e.g. wa-openwebui)" style="flex:1" />
-          <button class="sec" style="margin-top:0" onclick="controlWebApp('start')">Start WebApp</button>
-          <button class="sec" style="margin-top:0" onclick="controlWebApp('stop')">Stop WebApp</button>
+          <button class="sec" style="margin-top:0" data-action="controlWebApp" data-arg="start">Start WebApp</button>
+          <button class="sec" style="margin-top:0" data-action="controlWebApp" data-arg="stop">Stop WebApp</button>
         </div>
         <div id="webappCards" style="margin-top:8px;display:grid;gap:6px"></div>
         <pre id="tiinySysOut">Select a Tiiny system action above.</pre>
@@ -653,29 +653,29 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
           <label for="setOffline" style="display:flex;align-items:center;gap:5px"><input id="setOffline" type="checkbox" style="width:auto" /> Offline Mode</label>
         </div>
         <div class="row">
-          <button data-i18n="webui.action.apply_live" onclick="saveSettings(false)">Apply Live</button>
-          <button class="sec" onclick="saveSettings(true)">Save to Boot &amp; Restart</button>
+          <button data-i18n="webui.action.apply_live" data-action="saveSettings" data-arg="false">Apply Live</button>
+          <button class="sec" data-action="saveSettings" data-arg="true">Save to Boot &amp; Restart</button>
         </div>
         <pre id="settingsOut">Loading...</pre>
       </div>
       <div class="card">
         <h2 data-i18n="webui.heading.factory_reset">Factory Reset (OpenWrt Overlay Wipe)</h2>
         <p style="font-size:12px;color:var(--muted)">Runs <code>firstboot -y &amp;&amp; reboot</code>. Wipes writable overlay and resets to the flashed image defaults.</p>
-        <button data-i18n="webui.action.factory_reset_router" class="warn" onclick="confirmAction('Factory Reset', 'This will wipe /overlay and reboot the router.', doFactoryReset)">Factory Reset Router</button>
+        <button data-i18n="webui.action.factory_reset_router" class="warn" data-action="factoryReset">Factory Reset Router</button>
         <pre id="resetOut"></pre>
       </div>
       <div class="card">
         <h2 data-i18n="webui.heading.flash_openwrt_firmware">Flash OpenWrt Firmware (sysupgrade -n)</h2>
         <p style="font-size:12px;color:var(--muted)">Upload an official <code>*-squashfs-sysupgrade.bin</code> (e.g. stock OpenWrt 22.03.5 with LuCI &amp; DHCP).</p>
         <input id="sysupgradeFile" aria-label="OpenWrt sysupgrade image file" data-i18n-attr="aria-label:webui.label.sysupgrade_file" type="file" accept=".bin" />
-        <button data-i18n="webui.action.upload_flash_openwrt" class="warn" onclick="confirmAction('Flash OpenWrt (sysupgrade -n)', 'Do NOT power off the router for 3-4 minutes during flash!', () => uploadFirmware('/router/upload-sysupgrade', 'sysupgradeFile', 'sysupgradeOut'))">Upload &amp; Flash OpenWrt</button>
+        <button data-i18n="webui.action.upload_flash_openwrt" class="warn" data-action="flashOpenwrt">Upload &amp; Flash OpenWrt</button>
         <pre id="sysupgradeOut"></pre>
       </div>
       <div class="card">
         <h2 data-i18n="webui.heading.flash_tp_link_stock_firmware">Flash TP-Link Stock Firmware (mtd -r write)</h2>
         <p style="font-size:12px;color:var(--err)">HIGH RISK: Confirm router label is TL-WR1043ND Ver: 1.x. Images with "boot" in the filename will have the first 0x20200 bytes stripped automatically.</p>
         <input id="tplinkFile" aria-label="TP-Link stock firmware file" data-i18n-attr="aria-label:webui.label.tplink_file" type="file" accept=".bin" />
-        <button data-i18n="webui.action.upload_flash_tp_link_stock" class="danger" onclick="confirmAction('Flash TP-Link Stock Firmware', 'HIGHEST RISK: Verify TL-WR1043ND Ver: 1.x hardware and NEVER power off during write!', () => uploadFirmware('/router/upload-tplink', 'tplinkFile', 'tplinkOut'))">Upload &amp; Flash TP-Link Stock</button>
+        <button data-i18n="webui.action.upload_flash_tp_link_stock" class="danger" data-action="flashTplink">Upload &amp; Flash TP-Link Stock</button>
         <pre id="tplinkOut"></pre>
       </div>
     </section>
@@ -691,8 +691,8 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         <div class="row">
           <select id="testMethod" aria-label="HTTP method" data-i18n-attr="aria-label:webui.label.test_method" style="width:100px"><option>GET</option><option>POST</option></select>
           <input id="testPath" aria-label="Request path" data-i18n-attr="aria-label:webui.label.test_path" value="/mcp" style="flex:1;min-width:200px" />
-          <button data-i18n="webui.action.send_request" style="margin-top:0" onclick="runCustomApi()">Send Request</button>
-          <button class="sec" style="margin-top:0" onclick="listMcpTools()">MCP tools/list</button>
+          <button data-i18n="webui.action.send_request" style="margin-top:0" data-action="runCustomApi">Send Request</button>
+          <button class="sec" style="margin-top:0" data-action="listMcpTools">MCP tools/list</button>
         </div>
         <label for="testBody">JSON Body (for POST)</label>
         <textarea id="testBody" rows="3">{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}</textarea>
@@ -705,7 +705,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     <h3 id="dlgTitle" style="margin-top:0;color:var(--warn)">Confirm</h3>
     <p id="dlgMsg" style="font-size:13px"></p>
     <div class="row" style="justify-content:flex-end">
-      <button type="button" class="sec" data-i18n="webui.dialog.cancel" autofocus onclick="document.getElementById('confirmDlg').close()">Cancel</button>
+      <button type="button" class="sec" data-i18n="webui.dialog.cancel" autofocus data-action="closeConfirm">Cancel</button>
       <button id="dlgOk" class="danger" data-i18n="webui.dialog.proceed">Proceed</button>
     </div>
   </dialog>
@@ -2562,6 +2562,54 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       document.getElementById('testBody').value = '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}';
       runCustomApi();
     }
+    // The markup has no inline event-handler attributes, so the Content-Security-Policy can
+    // forbid them. A control names its handler in data-action and passes fixed arguments
+    // in data-arg / data-arg2; one delegated listener below runs it.
+    const ACTIONS = Object.create(null);
+    // Handlers that take no argument.
+    [saveToken, refreshAll, runSelfTest, loadRoutes, scanDevices, coolDownTiiny, loadLogs, toggleLogStream, clearLogs,
+      loginTiiny, checkConnect, revealToken, loadModels, benchmarkModel, loadOnlineModels, downloadStoreModel, searchHF,
+      loadHFImportToolkits, loadHFImportJobs, loadHFImportEvents, loadHFImportResiduals, loadHFImportConfig, pullHFOllama,
+      loadHFOllamaModels, askHFOllama, startModelTest, refreshModelTest, sendChat, runOCR, saveOCRToVault, generateImage,
+      runASR, toggleMic, downloadSubtitles, runTTS, runEmbedding, runVideo, setupWGServer, loadVPN, addWGPeer, wifiStatus,
+      wifiScan, wifiConnect, uploadVaultFile, listVaultFiles, queryVault, loadTelegram, saveServerlessToken, loadAgentsTab,
+      loadRouterInfo, loadWebApps, runCustomApi, listMcpTools
+    ].forEach(fn => { ACTIONS[fn.name] = () => fn(); });
+    // Handlers that take data-arg as their one text argument.
+    [viewVault, viewTiinySys, translateChat, hfImport, controlModel, controlWebApp, copyPre
+    ].forEach(fn => { ACTIONS[fn.name] = el => fn(el.dataset.arg); });
+    // Handlers that take data-arg="true|false" as their one yes/no argument.
+    [saveSettings, saveDynDNS, saveTelegram, setRouterWifi, generateClientConfig
+    ].forEach(fn => { ACTIONS[fn.name] = el => fn(el.dataset.arg === 'true'); });
+    Object.assign(ACTIONS, {
+      showTab: el => showTab(el.dataset.arg, el),
+      startSpecificModel: el => startSpecificModel(el.dataset.arg, el.dataset.arg2),
+      openAuthTab: () => document.querySelectorAll('.tab')[1].click(),
+      enableAutoStart: () => setAutoStart(document.getElementById('pinModelId').value),
+      disableAutoStart: () => setAutoStart(''),
+      showDisconnects: () => { document.getElementById('logFilter').value = 'disconnect'; loadLogs(); },
+      searchHFTiiny: () => { document.getElementById('hfSearchInput').value = 'tiiny'; searchHF(); },
+      saveOcrText: el => downloadText('ocrOut', (document.getElementById('ocrFile').files[0]?.name || 'document') + el.dataset.arg),
+      closeConfirm: () => document.getElementById('confirmDlg').close(),
+      acPowerOn: () => viewTiinySys('/api/v1/sys/ac_power/', 'POST', {ac_power:true,enabled:true}),
+      deviceInfo: () => { viewTiinySys('/api/v1/device_info'); viewTiinySys('/api/v1/sys/device_info'); },
+      rebootTiiny: () => confirmAction('Reboot Tiiny', 'This will reboot the Tiiny AI Pocket Lab device.', () => viewTiinySys('/api/v1/sys/reboot/', 'POST')),
+      powerOffTiiny: () => confirmAction('Power Off Tiiny', 'This will shut down the Tiiny AI Pocket Lab device.', () => viewTiinySys('/api/v1/sys/shutdown/', 'POST')),
+      factoryReset: () => confirmAction('Factory Reset', 'This will wipe /overlay and reboot the router.', doFactoryReset),
+      flashOpenwrt: () => confirmAction('Flash OpenWrt (sysupgrade -n)', 'Do NOT power off the router for 3-4 minutes during flash!', () => uploadFirmware('/router/upload-sysupgrade', 'sysupgradeFile', 'sysupgradeOut')),
+      flashTplink: () => confirmAction('Flash TP-Link Stock Firmware', 'HIGHEST RISK: Verify TL-WR1043ND Ver: 1.x hardware and NEVER power off during write!', () => uploadFirmware('/router/upload-tplink', 'tplinkFile', 'tplinkOut'))
+    });
+    // End of the action registry.
+    document.addEventListener('click', ev => {
+      const el = ev.target.closest('[data-action]');
+      const handler = el && !el.disabled ? ACTIONS[el.dataset.action] : null;
+      if (!handler) return;
+      if (el.tagName === 'A') ev.preventDefault();
+      handler(el);
+    });
+    themeSel.addEventListener('change', () => setTheme(themeSel.value));
+    document.getElementById('cfgClient').addEventListener('change', () => generateClientConfig());
+    document.getElementById('cfgModel').addEventListener('change', () => generateClientConfig(true));
     renderFeatures();
     refreshAll();
     loadHFOllamaModels();

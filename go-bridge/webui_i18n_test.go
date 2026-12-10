@@ -145,7 +145,7 @@ func TestWebUIKeysExistAndMatchInlineEnglish(t *testing.T) {
 func TestWebUIStaticShellIsTranslatable(t *testing.T) {
 	page := string(webUIHTML)
 	for _, tab := range []string{"overview", "auth", "models", "chat", "ocr", "network", "telegram", "agents", "firmware", "features"} {
-		if !strings.Contains(page, `data-i18n="webui.tab.`+tab+`" onclick="showTab('`+tab+`', this)"`) {
+		if !strings.Contains(page, `data-i18n="webui.tab.`+tab+`" data-action="showTab" data-arg="`+tab+`"`) {
 			t.Errorf("tab %q has no data-i18n key", tab)
 		}
 	}
