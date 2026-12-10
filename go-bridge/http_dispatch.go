@@ -71,7 +71,7 @@ func (b *Bridge) handleBridgePreAuthPolicy(w http.ResponseWriter, r *http.Reques
 		capRequestBody(w, r, b.requestBodyCap(r))
 	}
 	if isAdminRoute(r.URL.Path) && !isLANOrLoopback(r.RemoteAddr) {
-		recordAudit(r, "admin_wan_block", "denied", r.RemoteAddr)
+		recordAudit(r, "admin_wan_block", "denied", "")
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": map[string]any{
 			"message": "admin routes are restricted to LAN/RFC1918/VPN clients",
 			"type":    "permission_error",

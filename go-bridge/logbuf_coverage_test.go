@@ -89,7 +89,7 @@ func TestLogAndAuditHandlersUseBoundedState(t *testing.T) {
 	for i := 0; i < maxAuditItems+5; i++ {
 		recordAudit(nil, "test", "ok", fmt.Sprint(i))
 	}
-	if got := len(auditSnapshot()); got != maxAuditItems {
+	if got := len(auditSnapshotClass(auditClassAdmin)); got != maxAuditItems {
 		t.Fatalf("audit records = %d", got)
 	}
 	assertHandlerStatus(t, http.MethodGet, "/router/audit", "", http.StatusOK, bridge.handleRouterAudit)

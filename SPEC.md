@@ -76,7 +76,7 @@ Authentication classes (decided in `go-bridge/main.go` and `go-bridge/http_dispa
 | `/router/config/export`, `/router/config/import` | admin | no | Configuration backup and restore |
 | `/router/factory-reset`, `/router/upload-sysupgrade`, `/router/upload-tplink` | admin | no | Factory reset and firmware restore |
 | `/router/route`, `/router/route/aliases`, `/router/tokens/ephemeral`, `/router/client-config` | admin | `/router/route` | Per-client route modes (default `local`: nothing leaves the bridge, `claude-*` models are refused unless aliased to a local model), durations and aliases (exact match first, then longest prefix); short-lived tokens; client configuration generator |
-| `/router/logs`, `/router/logs/level`, `/router/logs/stream`, `/router/logs/report`, `/router/audit` | admin | `/router/logs` | Log ring, log level, live stream, diagnostic report, audit trail |
+| `/router/logs`, `/router/logs/level`, `/router/logs/stream`, `/router/logs/report`, `/router/audit` | admin | `/router/logs` | Log ring, log level, live stream, diagnostic report, audit trail (`?class=admin\|denial\|all`) |
 | `/router/telegram`, `/router/telegram/command`, `/router/telegram/approvals*` | admin | `/router/telegram` | Telegram bot settings, command forwarding, pending approvals |
 | `/router/hf/search`, `/router/hf/files`, `/router/hf/resolve`, `/router/hf/compatible` | admin | no | HuggingFace search, file list and compatibility check |
 | `/router/hf/import`, `/router/hf/import/{toolkits,inspect,status,jobs,config,events,residuals}` | admin | no | Aliases of the native importer |

@@ -108,7 +108,7 @@ Each bound is a constant in the code; the last column names the test that exerci
 | Ephemeral client tokens | 256 live entries; oldest expiry evicted | `TestEphemeralTokenStoreIsBounded` |
 | Auth failure entries | 256; oldest entry evicted | `TestAuthFailureLimiterIsBounded` |
 | Log ring buffer | 250 lines / 128 KiB | `TestRingLogBufferTrimsAndNotifies` |
-| Audit records | 100 | `TestLogAndAuditHandlersUseBoundedState` |
+| Audit records | 100 admin records and 64 denials in separate rings; a run of identical denials is one record with a count; each field 160 bytes | `TestLogAndAuditHandlersUseBoundedState`, `TestAuditWANBlockFloodKeepsAdminRecords`, `TestAuditDistinctDenialsStayInTheirOwnRing`, `TestAuditRecordFieldsAreBoundedAndPrintable` |
 | Per-client usage counters | 256 client entries, including cloud counters | `TestCloudBudgetStatsAndAlerts` |
 | Route modes and aliases | 256 clients, 256 aliases, 4 MiB state file | `TestRouteStorePersistsAndDropsExpired` |
 | Prompt presets (`presets.json` on flash) | 32 presets, 32 KiB each; file 128 KiB, a larger file is ignored at start | `TestPresetFileStaysWithinItsFlashBudget`, `TestPresetLargerThanItsSavedCapIsRefused`, `TestPresetStateDropsEntriesTheAPIRefuses`, `TestStateFilesOverTheFlashBudgetAreIgnored` |

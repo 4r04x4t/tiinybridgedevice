@@ -41,11 +41,8 @@ type ringLogBuffer struct {
 }
 
 var (
-	globalLogBuf  = &ringLogBuffer{max: 250, maxBytes: 128 * 1024, subscribers: map[chan LogRecord]struct{}{}}
-	globalLogLvl  atomic.Value
-	auditMu       sync.Mutex
-	auditRecords  []AuditRecord
-	maxAuditItems = 100
+	globalLogBuf = &ringLogBuffer{max: 250, maxBytes: 128 * 1024, subscribers: map[chan LogRecord]struct{}{}}
+	globalLogLvl atomic.Value
 )
 
 func init() {
@@ -179,46 +176,6 @@ func logEvent(level, event, msg string, fields map[string]any) {
 		parts = append(parts, fmt.Sprintf("%s=%v", k, v))
 	}
 	log.Print(strings.Join(parts, " "))
-}
-
-type AuditRecord struct {
-	TS     string `json:"ts"`
-	Actor  string `json:"actor"`
-	IP     string `json:"ip"`
-	Action string `json:"action"`
-	Result string `json:"result"`
-	Reason string `json:"reason,omitempty"`
-}
-
-func recordAudit(r *http.Request, action, result, reason string) {
-	actor := "anonymous"
-	ip := ""
-	if r != nil {
-		actor = detectClientName(r)
-		ip = r.RemoteAddr
-	}
-	rec := AuditRecord{
-		TS:     time.Now().UTC().Format(time.RFC3339),
-		Actor:  actor,
-		IP:     ip,
-		Action: action,
-		Result: result,
-		Reason: reason,
-	}
-	auditMu.Lock()
-	auditRecords = append(auditRecords, rec)
-	if len(auditRecords) > maxAuditItems {
-		auditRecords = auditRecords[len(auditRecords)-maxAuditItems:]
-	}
-	auditMu.Unlock()
-}
-
-func auditSnapshot() []AuditRecord {
-	auditMu.Lock()
-	defer auditMu.Unlock()
-	out := make([]AuditRecord, len(auditRecords))
-	copy(out, auditRecords)
-	return out
 }
 
 func (l *ringLogBuffer) Subscribe() (chan LogRecord, func()) {
@@ -378,11 +335,6 @@ func (b *Bridge) handleRouterLogsStream(w http.ResponseWriter, r *http.Request) 
 			flusher.Flush()
 		}
 	}
-}
-
-func (b *Bridge) handleRouterAudit(w http.ResponseWriter, r *http.Request) {
-	recs := auditSnapshot()
-	writeJSON(w, http.StatusOK, map[string]any{"count": len(recs), "records": recs})
 }
 
 func (b *Bridge) handleMetrics(w http.ResponseWriter, r *http.Request) {
