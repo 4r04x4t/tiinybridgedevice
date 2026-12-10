@@ -56,9 +56,9 @@ func (b *Bridge) handleBridgeMetadataRoute(w http.ResponseWriter, r *http.Reques
 	return true
 }
 
-// isLargeUploadPath lists the only routes exempt from the 4 MiB request body
-// limit. It must stay in step with the routes that really stream their body:
-// everything else is read into memory.
+// isLargeUploadPath lists the only routes exempt from the request body cap
+// (--max-body-bytes, 4 MiB by default). It must stay in step with the routes
+// that really stream their body: everything else is read into memory.
 func isLargeUploadPath(path string) bool {
 	return proxyLargeUploadPath(path) ||
 		path == "/router/upload-sysupgrade" ||
@@ -71,7 +71,7 @@ func (b *Bridge) handleBridgePreAuthPolicy(w http.ResponseWriter, r *http.Reques
 		return true
 	}
 	if r.Body != nil && !isLargeUploadPath(r.URL.Path) {
-		r.Body = http.MaxBytesReader(w, r.Body, 4*1024*1024)
+		r.Body = http.MaxBytesReader(w, r.Body, b.maxBodyBytes())
 	}
 	if isAdminRoute(r.URL.Path) && !isLANOrLoopback(r.RemoteAddr) {
 		recordAudit(r, "admin_wan_block", "denied", r.RemoteAddr)

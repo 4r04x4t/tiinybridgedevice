@@ -116,7 +116,7 @@ func (b *Bridge) prepareProxyPipeline(w http.ResponseWriter, r *http.Request, pi
 	}
 	raw, err := io.ReadAll(r.Body)
 	if err != nil {
-		writeProxyNormalizedError(w, http.StatusBadRequest, err.Error())
+		writeBodyReadError(w, err)
 		return false
 	}
 	pipeline.rawRequest = raw
@@ -146,17 +146,22 @@ func (b *Bridge) applyProxyInferenceTransforms(
 	request := pipeline.inferenceRequest
 	// The tool instruction is part of the prompt: it goes in before the
 	// context guardrail so that the guardrail counts it.
-	if prepareToolCallingProtocol(request) {
-		pipeline.rawRequest, _ = json.Marshal(request)
-	}
+	changed := prepareToolCallingProtocol(request)
 	if b.prepareInferenceMapWithWriter(w, r, request) {
-		pipeline.rawRequest, _ = json.Marshal(request)
+		changed = true
 	}
 	// Smart routing sets the served-by header while resolving the model; it is
 	// set again by markServed, once a model reply is actually being written.
 	w.Header().Del("X-Tiiny-Served-By")
 	if prepareStructuredOutput(request, r.URL.Path) {
-		pipeline.rawRequest, _ = json.Marshal(request)
+		changed = true
+	}
+	if changed {
+		// Encode once, and only when something changed: an untouched request is
+		// forwarded as the client sent it. The old buffer is dropped first so it
+		// can be collected while the new one is built.
+		pipeline.rawRequest = nil
+		pipeline.rawRequest, _ = marshalProxyRequest(request)
 	}
 	if model, _ := request["model"].(string); model != "" {
 		pipeline.localModel = model
@@ -253,13 +258,13 @@ func (b *Bridge) ensureProxyCircuit(w http.ResponseWriter, r *http.Request, pipe
 }
 
 func (b *Bridge) newProxyPipelineRequest(r *http.Request, pipeline *proxyPipeline) (*http.Request, error) {
-	var body io.Reader
+	var request *http.Request
+	var err error
 	if pipeline.isLargeUpload {
-		body = r.Body
-	} else if pipeline.rawRequest != nil {
-		body = bytes.NewReader(pipeline.rawRequest)
+		request, err = http.NewRequestWithContext(r.Context(), r.Method, pipeline.targetURL, r.Body)
+	} else {
+		request, err = newBufferedUpstreamRequest(r, r.Method, pipeline.targetURL, pipeline.rawRequest)
 	}
-	request, err := http.NewRequestWithContext(r.Context(), r.Method, pipeline.targetURL, body)
 	if err != nil {
 		return nil, err
 	}
@@ -383,6 +388,7 @@ func (b *Bridge) writeProxyPipelineResponse(
 	start time.Time,
 ) {
 	response := pipeline.response
+	pipeline.releaseRequest()
 	if b.writeProxyErrorResponse(w, r, response, start) {
 		return
 	}

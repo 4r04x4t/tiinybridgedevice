@@ -734,7 +734,13 @@ func compactAnthropicMessages(msgs []map[string]any, maxChars int) ([]map[string
 }
 
 func readLimitedJSONBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, 4*1024*1024))
+	// ServeHTTP already applies the configured body cap; this one bounds a
+	// direct call and keeps the old 4 MiB maximum for this route.
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, defaultMaxBodyBytes))
+	if limit, tooLarge := bodyTooLarge(err); tooLarge {
+		writeAnthropicError(w, http.StatusRequestEntityTooLarge, "request_too_large", bodyTooLargeMessage(limit), 0)
+		return nil, false
+	}
 	if err != nil {
 		writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", "failed to read request body", 0)
 		return nil, false

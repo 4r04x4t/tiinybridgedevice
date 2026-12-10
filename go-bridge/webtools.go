@@ -170,9 +170,7 @@ func executeBridgeWebTool(ctx context.Context, name string, argsJSON string) str
 func (b *Bridge) handleChatWithWebTools(w http.ResponseWriter, r *http.Request, start time.Time) {
 	rawReq, err := io.ReadAll(r.Body)
 	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(err.Error())))
+		writeBodyReadError(w, err)
 		return
 	}
 

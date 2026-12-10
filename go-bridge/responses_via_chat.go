@@ -49,7 +49,7 @@ func (call *responsesChatCall) markServed(w http.ResponseWriter) {
 func readResponsesRequest(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
 	rawReq, err := io.ReadAll(r.Body)
 	if err != nil {
-		writeProxyNormalizedError(w, http.StatusBadRequest, err.Error())
+		writeBodyReadError(w, err)
 		return nil, false
 	}
 	var reqMap map[string]any

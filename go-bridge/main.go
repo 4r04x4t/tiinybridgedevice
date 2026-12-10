@@ -62,6 +62,7 @@ type Config struct {
 	WebTools                   bool
 	MaxOutputTokens            int
 	MaxContextChars            int
+	MaxBodyBytes               int64
 	ModelMap                   string
 	DefaultModel               string
 	HelperModel                string
@@ -980,10 +981,9 @@ func (b *Bridge) prepareInferenceMapWithWriter(w http.ResponseWriter, r *http.Re
 		changed = true
 	}
 	if (b.cfg.MaxOutputTokens > 0 || b.cfg.MaxContextChars > 0) && isGuardrailPath(r.URL.Path) {
-		if applyTokenGuardrails(reqMap, b.cfg.MaxOutputTokens, b.cfg.MaxContextChars) {
-			b.tokens.RecordTrim()
+		if b.applyRequestGuardrails(reqMap) {
+			changed = true
 		}
-		changed = true
 	}
 	if b.applyComputePlan(r, reqMap) {
 		changed = true
@@ -1362,6 +1362,7 @@ func main() {
 	flag.BoolVar(&cfg.WebTools, "web-tools", os.Getenv("TIINY_WEB_TOOLS") == "true", "Inject web_search/web_fetch tools for non-streaming chat without client tools")
 	flag.IntVar(&cfg.MaxOutputTokens, "max-output-tokens", 0, "Optional cap on max_tokens / max_output_tokens (0 = unlimited)")
 	flag.IntVar(&cfg.MaxContextChars, "max-context-chars", 0, "Optional max prompt/messages char budget before trimming oldest turns (0 = disabled)")
+	registerBodyLimitFlag(flag.CommandLine, &cfg)
 	flag.StringVar(&cfg.ModelMap, "model-map", os.Getenv("TIINY_MODEL_MAP"), "Comma-separated model rewrites (e.g. deepseek-chat=Qwen/Qwen3-Coder-Next,*=Qwen/Qwen3-Coder-Next)")
 	flag.StringVar(&cfg.DefaultModel, "default-model", os.Getenv("TIINY_DEFAULT_MODEL"), "Fallback model ID when request model is empty")
 	flag.StringVar(&cfg.HelperModel, "helper-model", os.Getenv("TIINY_HELPER_MODEL"), "Optional fast helper model ID when X-Tiiny-Helper: true or model=helper/fast")
