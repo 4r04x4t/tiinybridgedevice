@@ -1145,50 +1145,16 @@ func responsesToChatRequest(req map[string]any) map[string]any {
 	return out
 }
 
+// chatToResponsesResponse translates a chat-completions reply into a
+// Responses API response; its parts live in responses_via_chat.go.
 func chatToResponsesResponse(chatResp map[string]any, fallbackModel string) map[string]any {
-	var msg map[string]any
-	if choices, ok := chatResp["choices"].([]any); ok && len(choices) > 0 {
-		if c0, ok := choices[0].(map[string]any); ok {
-			msg, _ = c0["message"].(map[string]any)
-		}
-	}
+	msg := chatResponseMessage(chatResp)
 	text, _ := msg["content"].(string)
-	respID := randID("resp")
-	msgID := randID("msg")
-
 	output := []any{} // never nil: clients iterate over it
 	if text != "" {
-		output = append(output, map[string]any{
-			"id":     msgID,
-			"type":   "message",
-			"status": "completed",
-			"role":   "assistant",
-			"content": []any{
-				map[string]any{"type": "output_text", "text": text, "annotations": []any{}},
-			},
-		})
+		output = append(output, responsesOutputMessage(randID("msg"), "completed", []any{responsesOutputText(text)}))
 	}
-	if tcs, ok := msg["tool_calls"].([]any); ok {
-		for _, tc := range tcs {
-			tcm, ok := tc.(map[string]any)
-			if !ok {
-				continue
-			}
-			fn, _ := tcm["function"].(map[string]any)
-			id, _ := tcm["id"].(string)
-			if id == "" {
-				id = randID("call")
-			}
-			output = append(output, map[string]any{
-				"id":        id,
-				"type":      "function_call",
-				"call_id":   id,
-				"name":      fn["name"],
-				"arguments": fn["arguments"],
-				"status":    "completed",
-			})
-		}
-	}
+	output = append(output, responsesOutputToolCalls(msg)...)
 
 	model, _ := chatResp["model"].(string)
 	if model == "" {
@@ -1196,7 +1162,7 @@ func chatToResponsesResponse(chatResp map[string]any, fallbackModel string) map[
 	}
 	usage, _ := chatResp["usage"].(map[string]any)
 	return map[string]any{
-		"id":          respID,
+		"id":          randID("resp"),
 		"object":      "response",
 		"created_at":  time.Now().Unix(),
 		"status":      "completed",

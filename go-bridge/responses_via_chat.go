@@ -250,6 +250,101 @@ func (b *Bridge) streamResponsesReply(w http.ResponseWriter, r *http.Request, re
 	}
 }
 
+// --- Responses output items and usage -----------------------------------------
+
+func responsesOutputMessage(id, status string, content []any) map[string]any {
+	return map[string]any{"id": id, "type": "message", "status": status, "role": "assistant", "content": content}
+}
+
+func responsesOutputText(text string) map[string]any {
+	return map[string]any{"type": "output_text", "text": text, "annotations": []any{}}
+}
+
+// responsesOutputFunctionCall builds a function_call item. The item id is the
+// bridge's own (fc_ prefix); call_id is the upstream tool call id that the
+// client echoes back in function_call_output.
+func responsesOutputFunctionCall(itemID, callID, name, arguments, status string) map[string]any {
+	return map[string]any{
+		"id":        itemID,
+		"type":      "function_call",
+		"status":    status,
+		"call_id":   callID,
+		"name":      name,
+		"arguments": arguments,
+	}
+}
+
+// chatResponseMessage returns the first choice's message, or nil.
+func chatResponseMessage(chatResp map[string]any) map[string]any {
+	choices, _ := chatResp["choices"].([]any)
+	if len(choices) == 0 {
+		return nil
+	}
+	choice, _ := choices[0].(map[string]any)
+	return mapFromAny(choice["message"])
+}
+
+// responsesOutputToolCalls converts the tool calls of a complete chat message
+// into function_call items; a call without an id gets a generated one.
+func responsesOutputToolCalls(msg map[string]any) []any {
+	toolCalls, _ := msg["tool_calls"].([]any)
+	var items []any
+	for _, rawToolCall := range toolCalls {
+		toolCall, ok := rawToolCall.(map[string]any)
+		if !ok {
+			continue
+		}
+		callID, _ := toolCall["id"].(string)
+		if callID == "" {
+			callID = randID("call")
+		}
+		fn, _ := toolCall["function"].(map[string]any)
+		name, _ := fn["name"].(string)
+		items = append(items, responsesOutputFunctionCall(randID("fc"), callID, name, chatToolCallArguments(fn["arguments"]), "completed"))
+	}
+	return items
+}
+
+// chatToolCallArguments returns the arguments string of an upstream tool call;
+// an upstream that sends a JSON object instead of a string is tolerated.
+func chatToolCallArguments(arguments any) string {
+	if arguments == nil {
+		return ""
+	}
+	return responsesArgumentsString(arguments)
+}
+
+// responsesStreamUsage converts chat usage for response.completed. It returns
+// nil when the upstream reported none; a missing total is the sum.
+func responsesStreamUsage(usage map[string]any) map[string]any {
+	if len(usage) == 0 {
+		return nil
+	}
+	input := int64FromAny(usage["prompt_tokens"])
+	output := int64FromAny(usage["completion_tokens"])
+	total := int64FromAny(usage["total_tokens"])
+	if total == 0 {
+		total = input + output
+	}
+	return map[string]any{"input_tokens": input, "output_tokens": output, "total_tokens": total}
+}
+
+// --- streaming: chat-completions chunks -> Responses events -------------------
+
+// responsesStreamItem is an output item being streamed. close emits its
+// closing events and returns the completed item for response.completed.
+type responsesStreamItem interface {
+	close(s *responsesStream) map[string]any
+}
+
+// responsesStreamMessage is the assistant text item; it is opened by the
+// first text delta, so a tool-only reply has none.
+type responsesStreamMessage struct {
+	outIdx int
+	itemID string
+	text   strings.Builder
+}
+
 // responsesStreamToolCall accumulates one streamed function call.
 type responsesStreamToolCall struct {
 	outIdx int
@@ -260,17 +355,18 @@ type responsesStreamToolCall struct {
 }
 
 // responsesStream turns chat-completions SSE chunks into Responses events.
-// Output index 0 is the assistant message; tool calls follow in the order
-// their upstream index first appears.
+// Items get their output_index in the order they first appear upstream.
 type responsesStream struct {
 	w         http.ResponseWriter
 	flusher   http.Flusher
 	respID    string
-	msgID     string
 	model     string
-	text      strings.Builder
-	toolCalls map[int]*responsesStreamToolCall
-	toolOrder []int
+	createdAt int64
+	sequence  int
+	message   *responsesStreamMessage
+	toolCalls map[int]*responsesStreamToolCall // by upstream tool call index
+	items     []responsesStreamItem            // by output_index
+	usage     map[string]any
 }
 
 // newResponsesStream commits the 200 SSE response; errors can no longer be
@@ -284,13 +380,17 @@ func newResponsesStream(w http.ResponseWriter, model string) *responsesStream {
 		w:         w,
 		flusher:   flusher,
 		respID:    randID("resp"),
-		msgID:     randID("msg"),
 		model:     model,
+		createdAt: time.Now().Unix(),
 		toolCalls: map[int]*responsesStreamToolCall{},
 	}
 }
 
-func (s *responsesStream) send(event string, data any) {
+// send writes one event; every event carries the next sequence_number.
+func (s *responsesStream) send(event string, data map[string]any) {
+	data["type"] = event
+	data["sequence_number"] = s.sequence
+	s.sequence++
 	payload, _ := json.Marshal(data)
 	_, _ = fmt.Fprintf(s.w, "event: %s\ndata: %s\n\n", event, payload)
 	if s.flusher != nil {
@@ -298,16 +398,20 @@ func (s *responsesStream) send(event string, data any) {
 	}
 }
 
+func (s *responsesStream) response(status string, output []any) map[string]any {
+	return map[string]any{
+		"id":         s.respID,
+		"object":     "response",
+		"created_at": s.createdAt,
+		"status":     status,
+		"model":      s.model,
+		"output":     output,
+	}
+}
+
 func (s *responsesStream) sendOpening() {
-	s.send("response.created", map[string]any{
-		"type":     "response.created",
-		"response": map[string]any{"id": s.respID, "object": "response", "status": "in_progress", "model": s.model},
-	})
-	s.send("response.output_item.added", map[string]any{
-		"type":         "response.output_item.added",
-		"output_index": 0,
-		"item":         map[string]any{"id": s.msgID, "type": "message", "status": "in_progress", "role": "assistant", "content": []any{}},
-	})
+	s.send("response.created", map[string]any{"response": s.response("in_progress", []any{})})
+	s.send("response.in_progress", map[string]any{"response": s.response("in_progress", []any{})})
 }
 
 // handleLine consumes one upstream SSE line. It returns false at [DONE];
@@ -324,6 +428,9 @@ func (s *responsesStream) handleLine(line string) bool {
 	if err := json.Unmarshal([]byte(dataStr), &chunk); err != nil {
 		return true
 	}
+	if usage := responsesStreamUsage(mapFromAny(chunk["usage"])); usage != nil {
+		s.usage = usage
+	}
 	choices, _ := chunk["choices"].([]any)
 	if len(choices) == 0 {
 		return true
@@ -334,16 +441,14 @@ func (s *responsesStream) handleLine(line string) bool {
 	return true
 }
 
+func mapFromAny(value any) map[string]any {
+	m, _ := value.(map[string]any)
+	return m
+}
+
 func (s *responsesStream) handleDelta(delta map[string]any) {
 	if textDelta, ok := delta["content"].(string); ok && textDelta != "" {
-		s.text.WriteString(textDelta)
-		s.send("response.output_text.delta", map[string]any{
-			"type":          "response.output_text.delta",
-			"item_id":       s.msgID,
-			"output_index":  0,
-			"content_index": 0,
-			"delta":         textDelta,
-		})
+		s.handleTextDelta(textDelta)
 	}
 	toolCalls, _ := delta["tool_calls"].([]any)
 	for _, rawToolCall := range toolCalls {
@@ -351,6 +456,54 @@ func (s *responsesStream) handleDelta(delta map[string]any) {
 			s.handleToolCallDelta(toolCall)
 		}
 	}
+}
+
+func (s *responsesStream) handleTextDelta(textDelta string) {
+	if s.message == nil {
+		s.openMessage()
+	}
+	s.message.text.WriteString(textDelta)
+	s.send("response.output_text.delta", map[string]any{
+		"item_id":       s.message.itemID,
+		"output_index":  s.message.outIdx,
+		"content_index": 0,
+		"delta":         textDelta,
+	})
+}
+
+func (s *responsesStream) openMessage() {
+	msg := &responsesStreamMessage{outIdx: len(s.items), itemID: randID("msg")}
+	s.message = msg
+	s.items = append(s.items, msg)
+	s.send("response.output_item.added", map[string]any{
+		"output_index": msg.outIdx,
+		"item":         responsesOutputMessage(msg.itemID, "in_progress", []any{}),
+	})
+	s.send("response.content_part.added", map[string]any{
+		"item_id":       msg.itemID,
+		"output_index":  msg.outIdx,
+		"content_index": 0,
+		"part":          responsesOutputText(""),
+	})
+}
+
+func (msg *responsesStreamMessage) close(s *responsesStream) map[string]any {
+	text := msg.text.String()
+	s.send("response.output_text.done", map[string]any{
+		"item_id":       msg.itemID,
+		"output_index":  msg.outIdx,
+		"content_index": 0,
+		"text":          text,
+	})
+	s.send("response.content_part.done", map[string]any{
+		"item_id":       msg.itemID,
+		"output_index":  msg.outIdx,
+		"content_index": 0,
+		"part":          responsesOutputText(text),
+	})
+	item := responsesOutputMessage(msg.itemID, "completed", []any{responsesOutputText(text)})
+	s.send("response.output_item.done", map[string]any{"output_index": msg.outIdx, "item": item})
+	return item
 }
 
 func (s *responsesStream) handleToolCallDelta(toolCall map[string]any) {
@@ -366,7 +519,6 @@ func (s *responsesStream) handleToolCallDelta(toolCall map[string]any) {
 	}
 	st.args.WriteString(argDelta)
 	s.send("response.function_call_arguments.delta", map[string]any{
-		"type":         "response.function_call_arguments.delta",
 		"item_id":      st.itemID,
 		"output_index": st.outIdx,
 		"delta":        argDelta,
@@ -380,85 +532,40 @@ func (s *responsesStream) openToolCall(idx int, toolCall map[string]any) *respon
 	}
 	fn, _ := toolCall["function"].(map[string]any)
 	fnName, _ := fn["name"].(string)
-	st := &responsesStreamToolCall{
-		outIdx: 1 + len(s.toolOrder),
-		itemID: randID("fc"),
-		callID: callID,
-		name:   fnName,
-	}
+	st := &responsesStreamToolCall{outIdx: len(s.items), itemID: randID("fc"), callID: callID, name: fnName}
 	s.toolCalls[idx] = st
-	s.toolOrder = append(s.toolOrder, idx)
+	s.items = append(s.items, st)
 	s.send("response.output_item.added", map[string]any{
-		"type":         "response.output_item.added",
 		"output_index": st.outIdx,
-		"item":         st.item("in_progress", ""),
+		"item":         responsesOutputFunctionCall(st.itemID, st.callID, st.name, "", "in_progress"),
 	})
 	return st
 }
 
-func (st *responsesStreamToolCall) item(status, arguments string) map[string]any {
-	return map[string]any{
-		"id":        st.itemID,
-		"type":      "function_call",
-		"status":    status,
-		"call_id":   st.callID,
-		"name":      st.name,
-		"arguments": arguments,
-	}
-}
-
-func (s *responsesStream) sendClosing() {
-	joined := s.text.String()
-	s.send("response.output_text.done", map[string]any{
-		"type":          "response.output_text.done",
-		"item_id":       s.msgID,
-		"output_index":  0,
-		"content_index": 0,
-		"text":          joined,
-	})
-	outputItems := []any{
-		map[string]any{
-			"id":     s.msgID,
-			"type":   "message",
-			"status": "completed",
-			"role":   "assistant",
-			"content": []any{
-				map[string]any{"type": "output_text", "text": joined, "annotations": []any{}},
-			},
-		},
-	}
-	for _, idx := range s.toolOrder {
-		outputItems = append(outputItems, s.sendToolCallDone(s.toolCalls[idx]))
-	}
-	s.send("response.completed", map[string]any{
-		"type": "response.completed",
-		"response": map[string]any{
-			"id":     s.respID,
-			"object": "response",
-			"status": "completed",
-			"model":  s.model,
-			"output": outputItems,
-		},
-	})
-}
-
-// sendToolCallDone emits the two closing events of a function call and
-// returns its completed output item.
-func (s *responsesStream) sendToolCallDone(st *responsesStreamToolCall) map[string]any {
-	argStr := st.args.String()
+func (st *responsesStreamToolCall) close(s *responsesStream) map[string]any {
+	arguments := st.args.String()
 	s.send("response.function_call_arguments.done", map[string]any{
-		"type":         "response.function_call_arguments.done",
 		"item_id":      st.itemID,
 		"output_index": st.outIdx,
-		"arguments":    argStr,
+		"arguments":    arguments,
 	})
-	fcItem := st.item("completed", argStr)
-	s.send("response.output_item.done", map[string]any{
-		"type":         "response.output_item.done",
-		"output_index": st.outIdx,
-		"item":         fcItem,
-	})
-	return fcItem
+	item := responsesOutputFunctionCall(st.itemID, st.callID, st.name, arguments, "completed")
+	s.send("response.output_item.done", map[string]any{"output_index": st.outIdx, "item": item})
+	return item
+}
+
+// sendClosing closes every open item in output order and completes the
+// response with the full output list and, when reported, the usage.
+func (s *responsesStream) sendClosing() {
+	output := []any{}
+	for _, item := range s.items {
+		output = append(output, item.close(s))
+	}
+	response := s.response("completed", output)
+	if s.usage != nil {
+		response["usage"] = s.usage
+	}
+	s.send("response.completed", map[string]any{"response": response})
 }
 
 // --- Responses input -> chat messages ---------------------------------------

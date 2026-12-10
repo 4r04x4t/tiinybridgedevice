@@ -569,8 +569,9 @@ func rvcParameterCases() []rvcCase {
 		{
 			// Flat Responses tools are wrapped, nested ones pass through, other
 			// tool types and non-objects are dropped, a string tool_choice passes through.
-			// A tool call without an id gets a generated one; the reply has no
-			// text, so there is no message item.
+			// Function call items get an fc_ id and keep the upstream call id (one
+			// is generated when missing); a call without a function has an empty
+			// name and arguments. The reply has no text, so no message item.
 			name: "tools and tool call reply",
 			body: `{"model":"test-model","input":"What is the weather in Paris?","tool_choice":"auto","tools":[
 				{"type":"function","name":"get_weather","description":"Look up weather",
@@ -597,9 +598,9 @@ func rvcParameterCases() []rvcCase {
 			want: rvcWant{status: http.StatusOK, header: rvcJSONHeader, json: `{
 				"id":"resp_GEN1","object":"response","created_at":0,"status":"completed","model":"test-model",
 				"output":[
-					{"id":"call_abc","type":"function_call","call_id":"call_abc","name":"get_weather","arguments":"{\"city\":\"Paris\"}","status":"completed"},
-					{"id":"call_GEN1","type":"function_call","call_id":"call_GEN1","name":"get_time","arguments":"{}","status":"completed"},
-					{"id":"call_nofn","type":"function_call","call_id":"call_nofn","name":null,"arguments":null,"status":"completed"}],
+					{"id":"fc_GEN1","type":"function_call","call_id":"call_abc","name":"get_weather","arguments":"{\"city\":\"Paris\"}","status":"completed"},
+					{"id":"fc_GEN2","type":"function_call","call_id":"call_GEN1","name":"get_time","arguments":"{}","status":"completed"},
+					{"id":"fc_GEN3","type":"function_call","call_id":"call_nofn","name":"","arguments":"","status":"completed"}],
 				"output_text":"",
 				"usage":{"input_tokens":10,"output_tokens":7,"total_tokens":null}}`},
 			usage: rvcUsage{requests: 1, prompt: 10, completion: 7, total: 17},
@@ -1350,12 +1351,7 @@ func TestResponsesViaChatDegradedFallbackToLocalModel(t *testing.T) {
 
 // --- streaming --------------------------------------------------------------
 
-const (
-	rvcEventCreated      = `{"type":"response.created","response":{"id":"resp_GEN1","object":"response","status":"in_progress","model":"test-model"}}`
-	rvcEventMessageAdded = `{"type":"response.output_item.added","output_index":0,
-		"item":{"id":"msg_GEN1","type":"message","status":"in_progress","role":"assistant","content":[]}}`
-	rvcStreamChat = `{"model":"test-model","messages":[{"role":"user","content":"Hello"}],"stream":true}`
-)
+const rvcStreamChat = `{"model":"test-model","messages":[{"role":"user","content":"Hello"}],"stream":true}`
 
 var (
 	rvcSSEReplyHeader = map[string]string{"Content-Type": "text/event-stream"}
@@ -1364,15 +1360,98 @@ var (
 		"Cache-Control":     "no-cache",
 		"X-Tiiny-Served-By": "local:test-model",
 	}
+	rvcEventType = regexp.MustCompile(`^\{"type":"([a-z_.]+)"`)
 )
 
-func rvcStreamCase(name, upstreamSSE string, usage rvcUsage, events []rvcEvent) rvcCase {
+// rvcEvents turns event payloads into the expected SSE sequence: the event
+// name is the payload's "type" and sequence_number counts up from 0.
+func rvcEvents(payloads ...string) []rvcEvent {
+	events := make([]rvcEvent, 0, len(payloads))
+	for i, payload := range payloads {
+		name := rvcEventType.FindStringSubmatch(payload)[1]
+		events = append(events, rvcEvent{name, fmt.Sprintf(`{"sequence_number":%d,%s`, i, payload[1:])})
+	}
+	return events
+}
+
+// The builders below spell out the Responses streaming event schema once.
+
+func rvcOpening(model string) []string {
+	response := fmt.Sprintf(`"response":{"id":"resp_GEN1","object":"response","created_at":0,"status":"in_progress","model":%q,"output":[]}}`, model)
+	return []string{`{"type":"response.created",` + response, `{"type":"response.in_progress",` + response}
+}
+
+func rvcCompleted(model, usage string, items ...string) string {
+	if usage != "" {
+		usage = `,"usage":` + usage
+	}
+	return fmt.Sprintf(`{"type":"response.completed","response":{"id":"resp_GEN1","object":"response","created_at":0,"status":"completed","model":%q,"output":[%s]%s}}`,
+		model, strings.Join(items, ","), usage)
+}
+
+func rvcMessageItem(text string) string {
+	return fmt.Sprintf(`{"id":"msg_GEN1","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":%q,"annotations":[]}]}`, text)
+}
+
+func rvcMessageOpen(index int) []string {
+	return []string{
+		fmt.Sprintf(`{"type":"response.output_item.added","output_index":%d,"item":{"id":"msg_GEN1","type":"message","status":"in_progress","role":"assistant","content":[]}}`, index),
+		fmt.Sprintf(`{"type":"response.content_part.added","item_id":"msg_GEN1","output_index":%d,"content_index":0,"part":{"type":"output_text","text":"","annotations":[]}}`, index),
+	}
+}
+
+func rvcTextDelta(index int, delta string) string {
+	return fmt.Sprintf(`{"type":"response.output_text.delta","item_id":"msg_GEN1","output_index":%d,"content_index":0,"delta":%q}`, index, delta)
+}
+
+func rvcMessageClose(index int, text string) []string {
+	return []string{
+		fmt.Sprintf(`{"type":"response.output_text.done","item_id":"msg_GEN1","output_index":%d,"content_index":0,"text":%q}`, index, text),
+		fmt.Sprintf(`{"type":"response.content_part.done","item_id":"msg_GEN1","output_index":%d,"content_index":0,"part":{"type":"output_text","text":%q,"annotations":[]}}`, index, text),
+		fmt.Sprintf(`{"type":"response.output_item.done","output_index":%d,"item":%s}`, index, rvcMessageItem(text)),
+	}
+}
+
+// rvcCall describes one streamed function call: its fc_ item id, the upstream
+// (or generated) call id, the function name and the full arguments.
+type rvcCall struct {
+	item, call, name, args string
+}
+
+func (c rvcCall) json(status, args string) string {
+	return fmt.Sprintf(`{"id":%q,"type":"function_call","status":%q,"call_id":%q,"name":%q,"arguments":%q}`, c.item, status, c.call, c.name, args)
+}
+
+func (c rvcCall) open(index int) string {
+	return fmt.Sprintf(`{"type":"response.output_item.added","output_index":%d,"item":%s}`, index, c.json("in_progress", ""))
+}
+
+func (c rvcCall) delta(index int, delta string) string {
+	return fmt.Sprintf(`{"type":"response.function_call_arguments.delta","item_id":%q,"output_index":%d,"delta":%q}`, c.item, index, delta)
+}
+
+func (c rvcCall) close(index int) []string {
+	return []string{
+		fmt.Sprintf(`{"type":"response.function_call_arguments.done","item_id":%q,"output_index":%d,"arguments":%q}`, c.item, index, c.args),
+		fmt.Sprintf(`{"type":"response.output_item.done","output_index":%d,"item":%s}`, index, c.json("completed", c.args)),
+	}
+}
+
+func rvcJoin(groups ...[]string) []string {
+	var all []string
+	for _, group := range groups {
+		all = append(all, group...)
+	}
+	return all
+}
+
+func rvcStreamCase(name, upstreamSSE string, usage rvcUsage, payloads []string) rvcCase {
 	return rvcCase{
 		name:     name,
 		body:     `{"model":"test-model","input":"Hello","stream":true}`,
 		replies:  []rvcReply{{header: rvcSSEReplyHeader, body: upstreamSSE}},
 		upstream: rvcWantUpstream{bodies: []string{rvcStreamChat}},
-		want:     rvcWant{status: http.StatusOK, header: rvcSSEWantHeader, events: events},
+		want:     rvcWant{status: http.StatusOK, header: rvcSSEWantHeader, events: rvcEvents(payloads...)},
 		usage:    usage,
 	}
 }
@@ -1380,8 +1459,7 @@ func rvcStreamCase(name, upstreamSSE string, usage rvcUsage, events []rvcEvent) 
 // Comment lines, other SSE fields, CRLF endings, "data:" without a space,
 // invalid JSON, role-only or empty deltas and usage-only chunks produce no
 // event; everything after [DONE] is ignored. Text is HTML-escaped by
-// encoding/json. The message item gets no output_item.done event and the
-// completed response carries no usage: both are current behaviour.
+// encoding/json. The usage chunk ends up in response.completed.
 func rvcTextStreamCase() rvcCase {
 	upstream := rvcSSEBody(
 		`: keepalive`,
@@ -1406,24 +1484,21 @@ func rvcTextStreamCase() rvcCase {
 		`data: {"id":"c1","choices":[{"index":0,"delta":{"content":"ignored after DONE"}}]}`,
 		``,
 	)
-	tc := rvcStreamCase("text deltas", upstream, rvcUsage{requests: 1, prompt: 4, completion: 3, total: 7}, []rvcEvent{
-		{"response.created", rvcEventCreated},
-		{"response.output_item.added", rvcEventMessageAdded},
-		{"response.output_text.delta", `{"type":"response.output_text.delta","item_id":"msg_GEN1","output_index":0,"content_index":0,"delta":"Hél"}`},
-		{"response.output_text.delta", `{"type":"response.output_text.delta","item_id":"msg_GEN1","output_index":0,"content_index":0,"delta":"lo <b>"}`},
-		{"response.output_text.done", `{"type":"response.output_text.done","item_id":"msg_GEN1","output_index":0,"content_index":0,"text":"Héllo <b>"}`},
-		{"response.completed", `{"type":"response.completed","response":{"id":"resp_GEN1","object":"response","status":"completed","model":"test-model",
-			"output":[{"id":"msg_GEN1","type":"message","status":"completed","role":"assistant",
-				"content":[{"type":"output_text","text":"Héllo <b>","annotations":[]}]}]}}`},
-	})
+	tc := rvcStreamCase("text deltas", upstream, rvcUsage{requests: 1, prompt: 4, completion: 3, total: 7}, rvcJoin(
+		rvcOpening("test-model"),
+		rvcMessageOpen(0),
+		[]string{rvcTextDelta(0, "Hél"), rvcTextDelta(0, "lo <b>")},
+		rvcMessageClose(0, "Héllo <b>"),
+		[]string{rvcCompleted("test-model", `{"input_tokens":4,"output_tokens":3,"total_tokens":7}`, rvcMessageItem("Héllo <b>"))},
+	))
 	tc.cfg = Config{Debug: true}
 	return tc
 }
 
-// Each tool call index opens a function_call item (output_index counts from 1
-// in order of first appearance). A missing id is generated, a missing function
-// gives an empty name, non-object entries are skipped. The message item is
-// still emitted with empty text.
+// A tool-only reply has no message item. Each tool call index opens a
+// function_call item; a missing call id is generated, a missing function
+// gives an empty name, non-object entries are skipped. The usage chunk has no
+// total, so the total is the sum.
 func rvcToolStreamCase() rvcCase {
 	upstream := rvcSSEBody(
 		`data: {"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_abc","type":"function","function":{"name":"get_weather","arguments":""}}]}}]}`,
@@ -1434,42 +1509,31 @@ func rvcToolStreamCase() rvcCase {
 		``,
 		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":2}]}}]}`,
 		``,
-		`data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+		`data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":9,"completion_tokens":5}}`,
 		``,
 		`data: [DONE]`,
 		``,
 	)
-	weather := `"id":"fc_GEN1","type":"function_call","call_id":"call_abc","name":"get_weather"`
-	clock := `"id":"fc_GEN2","type":"function_call","call_id":"call_GEN1","name":"get_time"`
-	unnamed := `"id":"fc_GEN3","type":"function_call","call_id":"call_GEN2","name":""`
-	return rvcStreamCase("tool calls", upstream, rvcUsage{}, []rvcEvent{
-		{"response.created", rvcEventCreated},
-		{"response.output_item.added", rvcEventMessageAdded},
-		{"response.output_item.added", `{"type":"response.output_item.added","output_index":1,"item":{` + weather + `,"status":"in_progress","arguments":""}}`},
-		{"response.function_call_arguments.delta", `{"type":"response.function_call_arguments.delta","item_id":"fc_GEN1","output_index":1,"delta":"{\"city\":"}`},
-		{"response.function_call_arguments.delta", `{"type":"response.function_call_arguments.delta","item_id":"fc_GEN1","output_index":1,"delta":"\"Paris\"}"}`},
-		{"response.output_item.added", `{"type":"response.output_item.added","output_index":2,"item":{` + clock + `,"status":"in_progress","arguments":""}}`},
-		{"response.function_call_arguments.delta", `{"type":"response.function_call_arguments.delta","item_id":"fc_GEN2","output_index":2,"delta":"{}"}`},
-		{"response.output_item.added", `{"type":"response.output_item.added","output_index":3,"item":{` + unnamed + `,"status":"in_progress","arguments":""}}`},
-		{"response.output_text.done", `{"type":"response.output_text.done","item_id":"msg_GEN1","output_index":0,"content_index":0,"text":""}`},
-		{"response.function_call_arguments.done", `{"type":"response.function_call_arguments.done","item_id":"fc_GEN1","output_index":1,"arguments":"{\"city\":\"Paris\"}"}`},
-		{"response.output_item.done", `{"type":"response.output_item.done","output_index":1,"item":{` + weather + `,"status":"completed","arguments":"{\"city\":\"Paris\"}"}}`},
-		{"response.function_call_arguments.done", `{"type":"response.function_call_arguments.done","item_id":"fc_GEN2","output_index":2,"arguments":"{}"}`},
-		{"response.output_item.done", `{"type":"response.output_item.done","output_index":2,"item":{` + clock + `,"status":"completed","arguments":"{}"}}`},
-		{"response.function_call_arguments.done", `{"type":"response.function_call_arguments.done","item_id":"fc_GEN3","output_index":3,"arguments":""}`},
-		{"response.output_item.done", `{"type":"response.output_item.done","output_index":3,"item":{` + unnamed + `,"status":"completed","arguments":""}}`},
-		{"response.completed", `{"type":"response.completed","response":{"id":"resp_GEN1","object":"response","status":"completed","model":"test-model","output":[
-			{"id":"msg_GEN1","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"","annotations":[]}]},
-			{` + weather + `,"status":"completed","arguments":"{\"city\":\"Paris\"}"},
-			{` + clock + `,"status":"completed","arguments":"{}"},
-			{` + unnamed + `,"status":"completed","arguments":""}]}}`},
-	})
+	weather := rvcCall{"fc_GEN1", "call_abc", "get_weather", `{"city":"Paris"}`}
+	clock := rvcCall{"fc_GEN2", "call_GEN1", "get_time", `{}`}
+	unnamed := rvcCall{"fc_GEN3", "call_GEN2", "", ``}
+	return rvcStreamCase("tool calls only", upstream, rvcUsage{requests: 1, prompt: 9, completion: 5, total: 14}, rvcJoin(
+		rvcOpening("test-model"),
+		[]string{
+			weather.open(0), weather.delta(0, `{"city":`), weather.delta(0, `"Paris"}`),
+			clock.open(1), clock.delta(1, `{}`),
+			unnamed.open(2),
+		},
+		weather.close(0), clock.close(1), unnamed.close(2),
+		[]string{rvcCompleted("test-model", `{"input_tokens":9,"output_tokens":5,"total_tokens":14}`,
+			weather.json("completed", weather.args), clock.json("completed", clock.args), unnamed.json("completed", ""))},
+	))
 }
 
 // Text and tool calls interleave in upstream order; within one chunk the text
 // delta comes first. Output indexes follow first appearance, not the upstream
-// tool index (a missing index counts as 0). The stream ends at EOF without
-// [DONE].
+// tool index (a missing index counts as 0). Items are closed in output order
+// once the stream ends.
 func rvcMixedStreamCase() rvcCase {
 	upstream := rvcSSEBody(
 		`data: {"choices":[{"delta":{"content":"Let me check. ","tool_calls":[{"index":1,"id":"call_second","function":{"name":"get_time","arguments":"{"}}]}}]}`,
@@ -1479,36 +1543,60 @@ func rvcMixedStreamCase() rvcCase {
 		`data: {"choices":[{"delta":{"tool_calls":[{"index":1,"function":{"arguments":"}"}},{"index":0,"function":{"arguments":"{\"city\":\"Paris\"}"}}]}}]}`,
 		``,
 		`data: {"choices":[{"delta":{"content":"Done."}}]}`,
+		``,
+		`data: [DONE]`,
 	)
-	clock := `"id":"fc_GEN1","type":"function_call","call_id":"call_second","name":"get_time"`
-	weather := `"id":"fc_GEN2","type":"function_call","call_id":"call_first","name":"get_weather"`
-	return rvcStreamCase("text and tool calls interleaved", upstream, rvcUsage{}, []rvcEvent{
-		{"response.created", rvcEventCreated},
-		{"response.output_item.added", rvcEventMessageAdded},
-		{"response.output_text.delta", `{"type":"response.output_text.delta","item_id":"msg_GEN1","output_index":0,"content_index":0,"delta":"Let me check. "}`},
-		{"response.output_item.added", `{"type":"response.output_item.added","output_index":1,"item":{` + clock + `,"status":"in_progress","arguments":""}}`},
-		{"response.function_call_arguments.delta", `{"type":"response.function_call_arguments.delta","item_id":"fc_GEN1","output_index":1,"delta":"{"}`},
-		{"response.output_item.added", `{"type":"response.output_item.added","output_index":2,"item":{` + weather + `,"status":"in_progress","arguments":""}}`},
-		{"response.function_call_arguments.delta", `{"type":"response.function_call_arguments.delta","item_id":"fc_GEN1","output_index":1,"delta":"}"}`},
-		{"response.function_call_arguments.delta", `{"type":"response.function_call_arguments.delta","item_id":"fc_GEN2","output_index":2,"delta":"{\"city\":\"Paris\"}"}`},
-		{"response.output_text.delta", `{"type":"response.output_text.delta","item_id":"msg_GEN1","output_index":0,"content_index":0,"delta":"Done."}`},
-		{"response.output_text.done", `{"type":"response.output_text.done","item_id":"msg_GEN1","output_index":0,"content_index":0,"text":"Let me check. Done."}`},
-		{"response.function_call_arguments.done", `{"type":"response.function_call_arguments.done","item_id":"fc_GEN1","output_index":1,"arguments":"{}"}`},
-		{"response.output_item.done", `{"type":"response.output_item.done","output_index":1,"item":{` + clock + `,"status":"completed","arguments":"{}"}}`},
-		{"response.function_call_arguments.done", `{"type":"response.function_call_arguments.done","item_id":"fc_GEN2","output_index":2,"arguments":"{\"city\":\"Paris\"}"}`},
-		{"response.output_item.done", `{"type":"response.output_item.done","output_index":2,"item":{` + weather + `,"status":"completed","arguments":"{\"city\":\"Paris\"}"}}`},
-		{"response.completed", `{"type":"response.completed","response":{"id":"resp_GEN1","object":"response","status":"completed","model":"test-model","output":[
-			{"id":"msg_GEN1","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"Let me check. Done.","annotations":[]}]},
-			{` + clock + `,"status":"completed","arguments":"{}"},
-			{` + weather + `,"status":"completed","arguments":"{\"city\":\"Paris\"}"}]}}`},
-	})
+	clock := rvcCall{"fc_GEN1", "call_second", "get_time", `{}`}
+	weather := rvcCall{"fc_GEN2", "call_first", "get_weather", `{"city":"Paris"}`}
+	return rvcStreamCase("text and tool calls interleaved", upstream, rvcUsage{}, rvcJoin(
+		rvcOpening("test-model"),
+		rvcMessageOpen(0),
+		[]string{
+			rvcTextDelta(0, "Let me check. "),
+			clock.open(1), clock.delta(1, `{`),
+			weather.open(2),
+			clock.delta(1, `}`), weather.delta(2, `{"city":"Paris"}`),
+			rvcTextDelta(0, "Done."),
+		},
+		rvcMessageClose(0, "Let me check. Done."), clock.close(1), weather.close(2),
+		[]string{rvcCompleted("test-model", "", rvcMessageItem("Let me check. Done."),
+			clock.json("completed", clock.args), weather.json("completed", weather.args))},
+	))
+}
+
+// When the tool call comes first it gets output index 0 and the message 1.
+func rvcToolThenTextStreamCase() rvcCase {
+	upstream := rvcSSEBody(
+		`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_abc","function":{"name":"get_time","arguments":"{}"}}]}}]}`,
+		``,
+		`data: {"choices":[{"delta":{"content":"Asking the clock."}}]}`,
+		``,
+		`data: [DONE]`,
+	)
+	clock := rvcCall{"fc_GEN1", "call_abc", "get_time", `{}`}
+	return rvcStreamCase("tool call before text", upstream, rvcUsage{}, rvcJoin(
+		rvcOpening("test-model"),
+		[]string{clock.open(0), clock.delta(0, `{}`)},
+		rvcMessageOpen(1),
+		[]string{rvcTextDelta(1, "Asking the clock.")},
+		clock.close(0), rvcMessageClose(1, "Asking the clock."),
+		[]string{rvcCompleted("test-model", "", clock.json("completed", clock.args), rvcMessageItem("Asking the clock."))},
+	))
+}
+
+// A stream with no content completes with an empty output list.
+func rvcEmptyStreamCase() rvcCase {
+	upstream := rvcSSEBody(`data: {"choices":[{"delta":{"role":"assistant"},"finish_reason":"stop"}]}`, ``, `data: [DONE]`)
+	return rvcStreamCase("empty reply", upstream, rvcUsage{}, rvcJoin(
+		rvcOpening("test-model"),
+		[]string{rvcCompleted("test-model", "")},
+	))
 }
 
 // Current behaviour: when the upstream answers a streaming request with plain
-// JSON, its usage is still counted but its text is lost; the client gets an
-// empty completed response. The event model is the resolved request model.
+// JSON, its usage is counted but its text is lost; the client gets an empty
+// completed response. The event model is the resolved request model.
 func rvcNonSSEStreamCase() rvcCase {
-	created := strings.Replace(rvcEventCreated, "test-model", "default-model", 1)
 	return rvcCase{
 		name:     "upstream answers a streaming request with plain JSON",
 		cfg:      Config{DefaultModel: "default-model"},
@@ -1518,13 +1606,7 @@ func rvcNonSSEStreamCase() rvcCase {
 		want: rvcWant{
 			status: http.StatusOK,
 			header: map[string]string{"Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache", "X-Tiiny-Served-By": "local:default-model"},
-			events: []rvcEvent{
-				{"response.created", created},
-				{"response.output_item.added", rvcEventMessageAdded},
-				{"response.output_text.done", `{"type":"response.output_text.done","item_id":"msg_GEN1","output_index":0,"content_index":0,"text":""}`},
-				{"response.completed", `{"type":"response.completed","response":{"id":"resp_GEN1","object":"response","status":"completed","model":"default-model",
-					"output":[{"id":"msg_GEN1","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"","annotations":[]}]}]}}`},
-			},
+			events: rvcEvents(rvcJoin(rvcOpening("default-model"), []string{rvcCompleted("default-model", "")})...),
 		},
 		usage: rvcUsage{requests: 1, prompt: 2, completion: 1, total: 3},
 	}
@@ -1535,6 +1617,8 @@ func TestResponsesViaChatStreaming(t *testing.T) {
 		rvcTextStreamCase(),
 		rvcToolStreamCase(),
 		rvcMixedStreamCase(),
+		rvcToolThenTextStreamCase(),
+		rvcEmptyStreamCase(),
 		rvcNonSSEStreamCase(),
 	})
 }
