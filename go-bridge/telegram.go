@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -208,6 +209,10 @@ func splitTelegramChunks(text string, maxUnits int) []string {
 	return chunks
 }
 
+// sendBridgeAlert tells the admins about a bridge incident (component health,
+// auth lockouts, cloud budget). Alerts carry admin information, so they go
+// only to the private chats of the users tgIsAdminUser accepts, never to every
+// allowed user.
 func (b *Bridge) sendBridgeAlert(name, message string) {
 	if b.bridgeAlertSink != nil {
 		b.bridgeAlertSink(name, message)
@@ -216,14 +221,30 @@ func (b *Bridge) sendBridgeAlert(name, message string) {
 	if b.cfg.TGToken == "" {
 		return
 	}
-	allowed := parseAllowedUsers(b.cfg.TGAllowedUsers)
+	recipients := b.tgAlertRecipients()
+	if len(recipients) == 0 {
+		return
+	}
 	b.goSafe("bridge-alert-"+name, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		for chatID := range allowed {
+		for _, chatID := range recipients {
 			b.tgSendMessage(ctx, b.httpClient, chatID, message)
 		}
 	})
+}
+
+// tgAlertRecipients lists the admin users in a stable order. A user's private
+// chat with the bot has the user's id as its chat id.
+func (b *Bridge) tgAlertRecipients() []int64 {
+	var recipients []int64
+	for userID := range parseAllowedUsers(b.cfg.TGAllowedUsers) {
+		if b.tgIsAdminUser(userID) {
+			recipients = append(recipients, userID)
+		}
+	}
+	sort.Slice(recipients, func(i, j int) bool { return recipients[i] < recipients[j] })
+	return recipients
 }
 
 // tgHandleAttachment handles a message that is not a text message of its own:
