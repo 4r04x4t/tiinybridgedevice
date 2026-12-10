@@ -127,31 +127,20 @@ func (b *Bridge) startTelegramBot(ctx context.Context) {
 	tgClient := newTelegramHTTPClient()
 	b.tgSetMyCommands(ctx, tgClient)
 	var offset int64
+	var monitor tgPollMonitor
 
-	for {
-		select {
-		case <-ctx.Done():
-			log.Println("[telegram] bot stopped.")
-			return
-		default:
-		}
-
+	for ctx.Err() == nil {
 		updates, err := b.tgGetUpdates(ctx, tgClient, offset)
+		if ctx.Err() != nil {
+			break
+		}
 		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			if b.cfg.Debug {
-				log.Printf("[telegram] poll error: %v", err)
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(3 * time.Second):
+			if !tgWait(ctx, monitor.failed(err)) {
+				break
 			}
 			continue
 		}
-
+		monitor.succeeded()
 		for _, u := range updates {
 			if u.UpdateID >= offset {
 				offset = u.UpdateID + 1
@@ -159,28 +148,7 @@ func (b *Bridge) startTelegramBot(ctx context.Context) {
 			b.tgDispatchUpdate(ctx, tgClient, u)
 		}
 	}
-}
-
-func (b *Bridge) tgGetUpdates(ctx context.Context, client *http.Client, offset int64) ([]tgUpdate, error) {
-	url := fmt.Sprintf("https://api.telegram.org/bot%s/getUpdates?timeout=30&offset=%d", b.cfg.TGToken, offset)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	var parsed tgUpdateResponse
-	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
-		return nil, err
-	}
-	if !parsed.OK {
-		return nil, fmt.Errorf("telegram API returned ok=false (status %d)", resp.StatusCode)
-	}
-	return parsed.Result, nil
+	log.Println("[telegram] bot stopped.")
 }
 
 func utf16RuneUnits(r rune) int {
@@ -239,29 +207,6 @@ func splitTelegramChunks(text string, maxUnits int) []string {
 		text = text[cutByte:]
 	}
 	return chunks
-}
-
-func (b *Bridge) tgSendMessage(ctx context.Context, client *http.Client, chatID int64, text string) {
-	if b.cfg.TGToken == "" || client == nil {
-		return
-	}
-	text = b.scrubOwnSecrets(scrubTelegramURLs(text))
-	for _, chunk := range splitTelegramChunks(text, 4000) {
-		payload, _ := json.Marshal(map[string]any{
-			"chat_id": chatID,
-			"text":    chunk,
-		})
-		url := fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", b.cfg.TGToken)
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
-		if err != nil {
-			return
-		}
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := client.Do(req)
-		if err == nil {
-			_ = resp.Body.Close()
-		}
-	}
 }
 
 func (b *Bridge) sendBridgeAlert(name, message string) {
