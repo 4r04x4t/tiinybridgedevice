@@ -15,11 +15,17 @@ KEEP_WIFI="${KEEP_WIFI:-1}"
 WITH_MDNS="${WITH_MDNS:-1}"
 WITH_WIREGUARD="${WITH_WIREGUARD:-1}"
 UCI_HOSTNAME="${UCI_HOSTNAME:-tiiny-bridge}"
+GO_BUILD="${GO_BUILD:-container}"
+GO_IMAGE="${GO_IMAGE:-docker.io/library/golang:1.22-alpine}"
 
 # The hostname is written into a shell script on the image, so only plain
 # host name characters are accepted.
 if [[ ! "${UCI_HOSTNAME}" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,62}$ ]]; then
   echo "Error: UCI_HOSTNAME must be letters, digits and hyphens (got '${UCI_HOSTNAME}')." >&2
+  exit 1
+fi
+if [[ "${GO_BUILD}" != "container" && "${GO_BUILD}" != "host" ]]; then
+  echo "Error: GO_BUILD must be 'container' or 'host' (got '${GO_BUILD}')." >&2
   exit 1
 fi
 
@@ -41,6 +47,42 @@ fi
 
 PACKAGES="-ppp -ppp-mod-pppoe -dnsmasq -odhcpd-ipv6only -odhcp6c -nftables -firewall4 -kmod-nft-offload kmod-usb-net-rndis kmod-usb-net-cdc-ether kmod-usb-net-cdc-ncm ca-bundle ${EXTRA_PKGS}"
 PACKAGES="$(echo "${PACKAGES}" | xargs)"
+
+# GO_MIPS_BUILD is the build command inside the container; the host build
+# below runs the same command.
+GO_MIPS_BUILD='CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -ldflags="-s -w"'
+
+# container_engine prints podman or docker, whichever is installed first.
+container_engine() {
+  local engine
+  for engine in podman docker; do
+    if command -v "${engine}" >/dev/null 2>&1; then
+      echo "${engine}"
+      return 0
+    fi
+  done
+  echo "Error: neither podman nor docker found; install one or set GO_BUILD=host." >&2
+  return 1
+}
+
+# build_bridge_binary builds the MIPS binary into the directory $1. By default
+# it uses the pinned container image (GO_IMAGE), the toolchain the gate and CI
+# test with; the host's go, whose version may differ, only with GO_BUILD=host.
+build_bridge_binary() {
+  local out_dir="$1" engine
+  local -a opts
+  if [[ "${GO_BUILD}" == "host" ]]; then
+    command -v go >/dev/null 2>&1 || { echo "Error: GO_BUILD=host, but go is not on PATH." >&2; exit 1; }
+    echo "==> Go toolchain (host): $(go version)"
+    (cd "${SCRIPT_DIR}" && CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -ldflags="-s -w" -o "${out_dir}/tiiny-bridge" .)
+    return
+  fi
+  engine="$(container_engine)" || exit 1
+  echo "==> Go toolchain: ${GO_IMAGE} (${engine}):"
+  opts=(--rm -v "${SCRIPT_DIR}:/src:Z" -v "${out_dir}:/out:Z" -w /src)
+  if [[ "${engine}" == "podman" ]]; then opts+=(--no-hosts); fi
+  "${engine}" run "${opts[@]}" "${GO_IMAGE}" sh -c "go version && ${GO_MIPS_BUILD} -o /out/tiiny-bridge ."
+}
 
 FIRST_BOOT_SCRIPT="/etc/uci-defaults/99-tiiny-bridge-hostname"
 
@@ -87,6 +129,8 @@ if [[ "${DRY_RUN}" == "1" ]]; then
   echo "[dry-run] KEEP_WIFI=${KEEP_WIFI}"
   echo "[dry-run] WITH_MDNS=${WITH_MDNS}"
   echo "[dry-run] UCI_HOSTNAME=${UCI_HOSTNAME}"
+  echo "[dry-run] GO_BUILD=${GO_BUILD}"
+  echo "[dry-run] GO_IMAGE=${GO_IMAGE}"
   echo "[dry-run] PACKAGES=${PACKAGES}"
   echo "[dry-run] first-boot script ${FIRST_BOOT_SCRIPT}:"
   first_boot_script | sed 's/^/[dry-run]   /'
@@ -96,18 +140,7 @@ fi
 mkdir -p "${WORK_DIR}/files/usr/bin" "${WORK_DIR}/files/etc/init.d" "${WORK_DIR}/files/etc/uci-defaults"
 
 echo "==> Building tiiny-bridge-mips (GOARCH=mips GOMIPS=softfloat)..."
-if command -v go >/dev/null 2>&1; then
-  (cd "${SCRIPT_DIR}" && CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -ldflags="-s -w" -o "${WORK_DIR}/files/usr/bin/tiiny-bridge" .)
-elif command -v podman >/dev/null 2>&1; then
-  podman run --rm --no-hosts -v "${SCRIPT_DIR}:/src:Z" -w /src docker.io/library/golang:1.22-alpine \
-    sh -c 'CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -ldflags="-s -w" -o /src/openwrt-build/files/usr/bin/tiiny-bridge .'
-elif command -v docker >/dev/null 2>&1; then
-  docker run --rm -v "${SCRIPT_DIR}:/src" -w /src golang:1.22-alpine \
-    sh -c 'CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -ldflags="-s -w" -o /src/openwrt-build/files/usr/bin/tiiny-bridge .'
-else
-  echo "Error: neither go, podman, nor docker found." >&2
-  exit 1
-fi
+build_bridge_binary "${WORK_DIR}/files/usr/bin"
 
 if [[ "${USE_UPX}" == "1" ]]; then
   if ! command -v upx >/dev/null 2>&1; then

@@ -65,7 +65,7 @@ exit 0'
 
 # run_build <name> [script args...]: runs the build script with the stubs in a
 # fresh work directory $TMP/<name>/work; output in $TMP/<name>/out, exit
-# status in $TMP/<name>/status.
+# status in $TMP/<name>/status. Set T_GO_BUILD to pass GO_BUILD.
 run_build() {
     name="$1"
     shift
@@ -75,6 +75,7 @@ run_build() {
     : > "$dir/stub.log"
     rc=0
     env PATH="$TMP/stubs:$PATH" STUB_LOG="$dir/stub.log" WORK_DIR="$dir/work" OPENWRT_VER=22.03.5 \
+        GO_BUILD="${T_GO_BUILD:-}" \
         bash "$BUILD" "$@" > "$dir/out" 2>&1 || rc=$?
     echo "$rc" > "$dir/status"
 }
@@ -170,6 +171,34 @@ test_hostname_is_checked() {
     [ "$rc" != 0 ] && pass "a hostname with a quote is refused" || fail "a hostname with a quote was accepted"
 }
 
+test_go_build_uses_pinned_container_by_default() {
+    run_build gocontainer
+    log="$TMP/gocontainer/stub.log"
+    [ "$(status_of gocontainer)" = 0 ] && pass "container build exits 0" || fail "container build exit status $(status_of gocontainer)"
+    expect_grep "default build runs the pinned container image" "podman run" "$log"
+    expect_grep "the container image is golang 1.22" "docker.io/library/golang:1.22-alpine" "$log"
+    if grep -q "^go " "$log"; then fail "default build ran the host go"; else pass "default build ignores the host go"; fi
+    expect_grep "the Go version is printed" "go version go0.0-stub-container" "$TMP/gocontainer/out"
+    [ -s "$TMP/gocontainer/work/files/usr/bin/tiiny-bridge" ] && pass "the container build writes into WORK_DIR" \
+        || fail "the container build wrote no binary into WORK_DIR"
+}
+
+test_go_build_host_needs_opt_in() {
+    T_GO_BUILD=host
+    run_build gohost
+    T_GO_BUILD=
+    log="$TMP/gohost/stub.log"
+    expect_grep "GO_BUILD=host uses the host go" "go build" "$log"
+    expect_no_grep "GO_BUILD=host starts no container" "podman" "$log"
+    expect_grep "GO_BUILD=host prints the Go version" "go version go0.0-stub linux/amd64" "$TMP/gohost/out"
+    T_GO_BUILD=bogus
+    run_build gobogus
+    T_GO_BUILD=
+    [ "$(status_of gobogus)" != 0 ] && pass "an unknown GO_BUILD is refused" || fail "GO_BUILD=bogus was accepted"
+    expect_grep "dry-run prints GO_BUILD" "[dry-run] GO_BUILD=container" "$TMP/dry/out"
+    expect_grep "dry-run prints GO_IMAGE" "[dry-run] GO_IMAGE=docker.io/library/golang:1.22-alpine" "$TMP/dry/out"
+}
+
 make_stubs
 test_dry_run_shows_first_boot_script
 run_build full
@@ -178,6 +207,8 @@ test_first_boot_first_install
 test_first_boot_upgrade_keeps_settings
 test_first_boot_upgrade_from_older_build
 test_hostname_is_checked
+test_go_build_uses_pinned_container_by_default
+test_go_build_host_needs_opt_in
 
 if [ "$FAILS" -ne 0 ]; then
     echo "test-build-script: $FAILS check(s) failed" >&2
