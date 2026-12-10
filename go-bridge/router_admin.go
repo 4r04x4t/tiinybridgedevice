@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -51,8 +53,39 @@ var (
 // script; by default it goes through systemCommand, so the guard above still
 // sees every attempt.
 var routerExec = func(name string, args ...string) ([]byte, error) {
-	return systemCommand(name, args...).CombinedOutput()
+	return runWithTimeout(systemCommand(name, args...), routerExecTimeout)
 }
+
+// routerExecTimeout bounds every program routerExec runs. The uci sequences
+// hold routerUCIMu while they reload the network, the firewall or the Wi-Fi;
+// a reload that hangs must not keep every later VPN and Wi-Fi request (and
+// the Telegram handlers behind them) waiting on that mutex for ever.
+var routerExecTimeout = 60 * time.Second
+
+// runWithTimeout runs cmd and returns its combined output, like CombinedOutput,
+// but kills it once timeout has passed. WaitDelay keeps Wait from waiting on
+// a child the program started that still holds the output pipe open.
+func runWithTimeout(cmd *exec.Cmd, timeout time.Duration) ([]byte, error) {
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	cmd.WaitDelay = time.Second
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	var timedOut atomic.Bool
+	timer := time.AfterFunc(timeout, func() {
+		timedOut.Store(true)
+		_ = cmd.Process.Kill()
+	})
+	err := cmd.Wait()
+	timer.Stop()
+	if err != nil && timedOut.Load() {
+		return out.Bytes(), fmt.Errorf("stopped after %s: %w", timeout, errRouterExecTimeout)
+	}
+	return out.Bytes(), err
+}
+
+var errRouterExecTimeout = errors.New("the program did not finish in time")
 
 // routerWifiInstalled reports whether this firmware build ships the Wi-Fi
 // tools; a variable for the same reason as routerExec.
