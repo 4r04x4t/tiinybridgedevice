@@ -87,7 +87,7 @@ func (b *Bridge) handleBridgePreAuthPolicy(w http.ResponseWriter, r *http.Reques
 		writeKioskForbidden(w)
 		return true
 	}
-	return false
+	return b.refuseDeclaredOversizedBody(w, r)
 }
 
 func (b *Bridge) handleBridgeAuthentication(w http.ResponseWriter, r *http.Request) bool {

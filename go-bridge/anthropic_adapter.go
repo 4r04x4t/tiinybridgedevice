@@ -794,7 +794,7 @@ func (b *Bridge) handleAnthropicMessages(w http.ResponseWriter, r *http.Request,
 				client, client), 0)
 			return
 		}
-		b.handleAnthropicCloudPassthrough(w, r, body, model)
+		b.handleAnthropicCloudPassthrough(w, r, body, model, releaseBudget)
 		return
 	}
 	if agentName, isAgent := parseTiinyAgentModel(model); isAgent {
@@ -1268,7 +1268,10 @@ func (b *Bridge) cloudDailyBudgetExceeded() bool {
 	return b.tokens.cloudTotal() >= limit
 }
 
-func (b *Bridge) handleAnthropicCloudPassthrough(w http.ResponseWriter, r *http.Request, body []byte, model string) {
+// handleAnthropicCloudPassthrough sends a claude-* request to the cloud. sent runs
+// once the cloud has the request, so the caller can give back its body budget
+// while the reply streams; the buffered body is dropped at the same point.
+func (b *Bridge) handleAnthropicCloudPassthrough(w http.ResponseWriter, r *http.Request, body []byte, model string, sent func()) {
 	if !b.clientAllowsCloud(r) {
 		writeAnthropicError(w, http.StatusForbidden, "permission_error", "client token does not have cloud permission", 0)
 		return
@@ -1286,7 +1289,7 @@ func (b *Bridge) handleAnthropicCloudPassthrough(w http.ResponseWriter, r *http.
 	if cloudBase == "" {
 		cloudBase = "https://api.anthropic.com"
 	}
-	upReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, cloudBase+"/v1/messages", bytes.NewReader(body))
+	upReq, releaseBody, err := newBufferedUpstreamRequest(r, http.MethodPost, cloudBase+"/v1/messages", body)
 	if err != nil {
 		writeAnthropicError(w, http.StatusBadGateway, "api_error", err.Error(), 0)
 		return
@@ -1302,6 +1305,8 @@ func (b *Bridge) handleAnthropicCloudPassthrough(w http.ResponseWriter, r *http.
 		upReq.Header.Add("anthropic-beta", beta)
 	}
 	resp, err := b.cloudHTTPClient(upReq.URL).Do(upReq)
+	releaseBody()
+	sent()
 	if err != nil {
 		writeAnthropicError(w, http.StatusBadGateway, "api_error", err.Error(), 2)
 		return

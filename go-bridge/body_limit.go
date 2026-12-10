@@ -65,6 +65,26 @@ func bodyTooLargeMessage(limit int64) string {
 	return fmt.Sprintf("request body is larger than the bridge accepts (%d bytes)", limit)
 }
 
+// refuseDeclaredOversizedBody answers 413 at once when the declared body size
+// is already over the cap, so the request does not first wait for the body
+// budget or the inference slot only to be refused afterwards.
+func (b *Bridge) refuseDeclaredOversizedBody(w http.ResponseWriter, r *http.Request) bool {
+	if r.Body == nil || isLargeUploadPath(r.URL.Path) {
+		return false
+	}
+	limit := b.maxBodyBytes()
+	if r.ContentLength <= limit {
+		return false
+	}
+	if strings.HasPrefix(r.URL.Path, "/anthropic/") || strings.HasPrefix(strings.ToLower(r.Host), "anthropic.") {
+		writeAnthropicError(w, http.StatusRequestEntityTooLarge, "request_too_large", bodyTooLargeMessage(limit), 0)
+		return true
+	}
+	writeOpenAIError(w, http.StatusRequestEntityTooLarge, "invalid_request_error", "request_too_large",
+		bodyTooLargeMessage(limit))
+	return true
+}
+
 // writeBodyReadError answers a failed body read: 413 when the body went past
 // the cap, otherwise 400 as before, both in the OpenAI error shape.
 func writeBodyReadError(w http.ResponseWriter, err error) {
