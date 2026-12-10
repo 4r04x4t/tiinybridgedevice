@@ -1,8 +1,13 @@
 import { api } from 'sdk';
 import { callBridge, isDuplicateUpdate, isUserWhitelisted, setupBridge } from '../lib/bridge.js';
 import { enqueueInference } from '../lib/queue.js';
-import { splitMessage } from '../lib/utils.js';
-import { isDangerousCommand } from '../lib/utils.js';
+import {
+  commandWord,
+  confirmationCommand,
+  isDangerousCommand,
+  normalizeCommand,
+  splitMessage,
+} from '../lib/utils.js';
 import { requestServerlessApproval } from '../lib/approval.js';
 
 async function sendReply(chatId, text) {
@@ -24,13 +29,15 @@ export default async function (message, ctx) {
   }
 
   const chatId = message.chat.id;
-  const text = (message.text || '').trim();
+  // The same canonical form as the bridge dispatcher, so "/Status@my_bot" is
+  // "/status" here too and no spelling slips past the checks below.
+  const text = normalizeCommand(message.text);
   if (!text) {
     return;
   }
 
   try {
-    if (text === '/setup' || text.startsWith('/setup ')) {
+    if (commandWord(text) === '/setup') {
       const fields = text.split(/\s+/);
       if (fields.length !== 3) {
         await sendReply(chatId, 'Usage: /setup <https-url> <token>');
@@ -74,10 +81,10 @@ export default async function (message, ctx) {
       return;
     }
 
-    const prompt = text.startsWith('/ask ') ? text.slice(5).trim() : text;
+    const prompt = text.startsWith('/ask ') ? normalizeCommand(text.slice(5)) : text;
     if (prompt.startsWith('/')) {
       if (isDangerousCommand(prompt)) {
-        await requestServerlessApproval(chatId, prompt);
+        await requestServerlessApproval(chatId, confirmationCommand(prompt));
         return;
       }
       const data = await callBridge('/router/telegram/command', 'POST', { chat_id: chatId, text: prompt });

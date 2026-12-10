@@ -32,16 +32,67 @@ export function parseModelCommand(raw) {
   return match ? `/${match[1]} ${match[2]}` : null;
 }
 
+// The bridge splits and trims commands with Go's unicode.IsSpace (strings.Fields,
+// strings.TrimSpace). JavaScript's \s differs (it lacks U+0085 and has U+FEFF),
+// so the same set is spelled out here to see a command exactly as the bridge does.
+const GO_SPACE = '\t\n\v\f\r \u0085   -     　';
+const GO_SPACES = new RegExp(`[${GO_SPACE}]+`, 'u');
+const GO_EDGE_SPACES = new RegExp(`^[${GO_SPACE}]+|[${GO_SPACE}]+$`, 'gu');
+
+function goTrim(text) {
+  return String(text || '').replace(GO_EDGE_SPACES, '');
+}
+
+function goFields(text) {
+  return goTrim(text).split(GO_SPACES).filter(Boolean);
+}
+
+// goLower lowercases like Go's strings.ToLower: one rune at a time, so U+0130
+// becomes a plain "i" as on the bridge, not "i" plus a combining dot.
+function goLower(word) {
+  return Array.from(word, (ch) => (ch === 'İ' ? 'i' : ch.toLowerCase())).join('');
+}
+
+// commandWord returns the lower-case command of a message ("/logs" for
+// "/Logs@my_bot error"), or '' when the text is not a command (Go tgCommandWord).
+export function commandWord(text) {
+  const first = goFields(text)[0] || '';
+  if (!first.startsWith('/')) return '';
+  return goLower(first).split('@')[0];
+}
+
+// normalizeCommand returns the text with its command word in the canonical form
+// the bridge dispatcher uses (Go tgNormalizeCommand): lower case and without the
+// "@botname" suffix. The arguments are not changed.
+export function normalizeCommand(text) {
+  const trimmed = goTrim(text);
+  const word = commandWord(trimmed);
+  if (!word) return trimmed;
+  return word + trimmed.slice(goFields(trimmed)[0].length);
+}
+
+// Commands that must be confirmed before they run: the same lists as Go
+// tgConfirmCommands and tgConfirmPrefixes.
+const CONFIRM_COMMANDS = new Set([
+  '/unload_all',
+  '/tiiny_reboot',
+  '/tiiny_shutdown',
+  '/power off',
+  '/restart',
+  '/router_wifi off',
+]);
+const CONFIRM_PREFIXES = ['/hf_del '];
+
+// confirmationCommand returns the canonical command with single spaces, the
+// form that is checked, stored for the approval and forwarded once approved.
+export function confirmationCommand(raw) {
+  return goFields(normalizeCommand(raw)).join(' ');
+}
+
 export function isDangerousCommand(raw) {
-  const command = String(raw || '').trim();
-  return new Set([
-    '/unload_all',
-    '/tiiny_reboot',
-    '/tiiny_shutdown',
-    '/power off',
-    '/restart',
-    '/router_wifi off',
-  ]).has(command);
+  const command = confirmationCommand(raw);
+  return CONFIRM_COMMANDS.has(command) ||
+    CONFIRM_PREFIXES.some((prefix) => command.startsWith(prefix));
 }
 
 export function parseApprovalCallback(raw) {
