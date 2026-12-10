@@ -160,7 +160,7 @@ func (b *Bridge) updateDynDNSOnce(ctx context.Context) {
 	defer dynDNSState.mu.Unlock()
 	dynDNSState.status.LastUpdate = nowStr
 	if err != nil {
-		dynDNSState.status.LastError = err.Error()
+		dynDNSState.status.LastError = scrubSecrets(err.Error())
 		dynDNSState.status.LastResult = ""
 		log.Printf("[dyndns] %s update failed: %v", provider, err)
 		return

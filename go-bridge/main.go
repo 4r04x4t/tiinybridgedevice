@@ -1694,7 +1694,7 @@ func main() {
 		os.Exit(runRemoteCLI(cliURL, tok, args))
 	}
 
-	log.SetOutput(io.MultiWriter(os.Stderr, globalLogBuf))
+	log.SetOutput(scrubbingWriter{dst: io.MultiWriter(os.Stderr, globalLogBuf)})
 
 	cfg.Timeout = time.Duration(timeoutSec) * time.Second
 	cfg.PinInterval = time.Duration(pinIntervalSec) * time.Second

@@ -292,6 +292,7 @@ func (b *Bridge) tgSendMessage(ctx context.Context, client *http.Client, chatID 
 	if b.cfg.TGToken == "" || client == nil {
 		return
 	}
+	text = b.scrubOwnSecrets(scrubTelegramURLs(text))
 	for _, chunk := range splitTelegramChunks(text, 4000) {
 		payload, _ := json.Marshal(map[string]any{
 			"chat_id": chatID,

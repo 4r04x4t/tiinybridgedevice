@@ -113,7 +113,7 @@ func (l *ringLogBuffer) trimLocked() {
 }
 
 func (l *ringLogBuffer) Write(p []byte) (int, error) {
-	text := strings.TrimRight(string(p), "\r\n")
+	text := scrubSecrets(strings.TrimRight(string(p), "\r\n"))
 	if text == "" {
 		return len(p), nil
 	}

@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `X-Tiiny-Served-By` always uses `local:<model>` or `cloud:<provider>`.
 
 ### Security
+- Tokens can no longer leak through request URLs in error texts: log output, the log ring buffer, the DynDNS status on `/health`, and Telegram messages are scrubbed of the Telegram bot token, DynDNS token and the bridge's own configured secrets.
 - Bounded SSE line parsing to 32 KiB and ephemeral client-token state to 256 live entries.
 - WireGuard peer fields are validated before they reach `uci`.
 - `X-Tiiny-Client` is honoured only for admin-token requests.
