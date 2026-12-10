@@ -152,6 +152,12 @@ The serverless bot no longer reads the bridge address and token from placeholder
 - **Vault subdomain:** requests to `vault.*` / `kb.*` are exempt from `--max-body-bytes` like `/manage/vault/*`, so an oversized request without a token now gets `401` instead of an early `413`. Bridge routes under that Host keep the cap.
 - **GC tuning:** the shipped init script sets `GOMEMLIMIT=14MiB` and `GOGC=400` (it was `GOGC=50`). On this router every GC cycle re-reads megabytes of the 10 MB binary from compressed flash, so a frequent GC kept the single core in the kernel and requests took seconds to minutes. **Do this:** a kept `/etc/init.d/tiiny-bridge` from an older build still says `GOGC=50` (or `GOMEMLIMIT=8MiB` from a build of 2026-12-10): set `GOMEMLIMIT=14MiB` and `GOGC=400` there and restart the bridge.
 
+## hf.co model loading (0.3.1)
+
+- hf.co requests wait up to `TIINY_HF_TIMEOUT` (900 s) for the first byte instead of 240 s.
+- With `TIINY_HF_MAKE_ROOM` unset (`ollama`), a refused hf.co request now unloads other loaded hf.co models automatically. **Do this:** set it to `off` to keep the old behaviour; `all` also stops NPU models (the pinned one too; its watchdog reloads it) and other web apps.
+- **Do this:** replace `/etc/init.d/tiiny-bridge` with the shipped one to set and save these two settings; with an older init script the defaults apply and saving `hf_make_room` reports "not saved".
+
 ## OpenWebUI account
 
 Instead of adding `OPENWEBUI_EMAIL` / `OPENWEBUI_PASSWORD` to `/etc/tiiny-bridge/secrets.env` over ssh, use WebUI → System → OpenWebUI account. Accounts already in secrets.env keep working and show up there; the init script does not need replacing.

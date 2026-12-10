@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-10
+
+### Added
+- **HuggingFace:** Ollama model state and memory: `GET /router/hf/ollama/ps`, `POST /router/hf/ollama/load`, `POST /router/hf/ollama/unload` (also `{"all":true}`), `GET /router/hf/memory`; MCP `tiiny_hf_ps`, `tiiny_hf_load`, `tiiny_hf_unload`, `tiiny_memory`; CLI `hf-ps`, `hf-mem`, `hf-load`, `hf-unload`; WebUI Load / Unload / Memory / Free memory.
+- **HuggingFace:** `--hf-make-room` / `TIINY_HF_MAKE_ROOM` (`off` | `ollama` | `all`, default `ollama`): when the Tiiny refuses an hf.co model for lack of RAM, the bridge frees memory (other Ollama models; with `all` also NPU models and idle web apps except OpenWebUI) and retries once, reporting what it freed in `X-Tiiny-Freed` / `tiiny_freed`.
+
+### Changed
+- **HuggingFace:** Ollama's out-of-memory refusal answers `507 model_too_large_for_memory` with the required and available sizes.
+
+### Fixed
+- **HuggingFace:** hf.co models get their own response-header timeout `--hf-timeout` / `TIINY_HF_TIMEOUT` (default 900 s); a timeout answers `504 model_loading_timeout` with a hint instead of a raw `http_502`. MCP `tiiny_chat` streams hf.co models and assembles the reply.
+
 ## [0.3.0] - 2026-12-10
 
 See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check before upgrading a running bridge.
@@ -387,7 +399,8 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - Tiiny device control-plane routing (`/api/v1/*`, `/manage/auth/*`, `/manage/wifi/*`, `/device.json`, `/health`) with automatic virtual `Host:` header injection via `--device-ip`.
 - Service definitions and VPN documentation: [tiiny-bridge.service](go-bridge/tiiny-bridge.service), [tiiny-bridge.openwrt](go-bridge/tiiny-bridge.openwrt), and [wireguard-setup.md](go-bridge/wireguard-setup.md).
 
-[Unreleased]: https://github.com/4r04x4t/tiinybridgedevice/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/4r04x4t/tiinybridgedevice/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/4r04x4t/tiinybridgedevice/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/4r04x4t/tiinybridgedevice/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/4r04x4t/tiinybridgedevice/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/4r04x4t/tiinybridgedevice/releases/tag/v0.1.0
