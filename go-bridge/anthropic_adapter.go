@@ -778,17 +778,7 @@ func (b *Bridge) handleAnthropicMessages(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if agentName, isAgent := parseTiinyAgentModel(model); isAgent {
-		task := extractLastUserMessage(reqMap)
-		trace, _ := b.runAgentLoop(r.Context(), agentName, task, "", w.Header().Get("X-Tiiny-Request-Id"), nil)
-		writeJSON(w, http.StatusOK, map[string]any{
-			"id":          trace.ID,
-			"type":        "message",
-			"role":        "assistant",
-			"model":       "tiiny-agent:" + agentName,
-			"content":     []map[string]any{{"type": "text", "text": trace.Result}},
-			"stop_reason": "end_turn",
-			"usage":       map[string]any{"input_tokens": 1, "output_tokens": trace.TotalTokens},
-		})
+		b.handleAnthropicAgentChat(w, r, reqMap, agentName)
 		return
 	}
 	if model == "" {
@@ -1311,4 +1301,45 @@ func (b *Bridge) handleAnthropicCloudPassthrough(w http.ResponseWriter, r *http.
 		b.recordCloudUsage(r, inTok, outTok)
 	}
 	_, _ = w.Write(rawResp)
+}
+
+// handleAnthropicAgentChat runs a "tiiny-agent:<name>" model for a request in
+// the Anthropic format: the conversation is passed to the agent and a failed
+// run is reported as an error instead of an empty successful message.
+func (b *Bridge) handleAnthropicAgentChat(w http.ResponseWriter, r *http.Request, reqMap map[string]any, agentName string) {
+	body, _ := json.Marshal(anthropicAgentChatBody(reqMap))
+	request, err := parseAgentChatRequest(body)
+	if err != nil {
+		writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", err.Error(), 0)
+		return
+	}
+	request.input.RequestID = w.Header().Get("X-Tiiny-Request-Id")
+	trace, _ := b.runAgent(r.Context(), agentName, request.input, nil)
+	if trace.Status == "failed" {
+		writeAnthropicError(w, http.StatusBadGateway, "api_error", "agent run failed: "+trace.Error, 0)
+		return
+	}
+	stopReason := "end_turn"
+	if trace.Status == "incomplete" {
+		stopReason = "max_tokens"
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id":          trace.ID,
+		"type":        "message",
+		"role":        "assistant",
+		"model":       "tiiny-agent:" + agentName,
+		"content":     []map[string]any{{"type": "text", "text": trace.Result}},
+		"stop_reason": stopReason,
+		"usage":       map[string]any{"input_tokens": 1, "output_tokens": trace.TotalTokens},
+	})
+}
+
+// anthropicAgentChatBody turns an Anthropic request into the chat form the
+// agent chat parser reads: the top-level system prompt becomes a message.
+func anthropicAgentChatBody(reqMap map[string]any) map[string]any {
+	messages, _ := reqMap["messages"].([]any)
+	if system, _ := reqMap["system"].(string); strings.TrimSpace(system) != "" {
+		messages = append([]any{map[string]any{"role": "system", "content": system}}, messages...)
+	}
+	return map[string]any{"messages": messages, "max_tokens": reqMap["max_tokens"]}
 }
