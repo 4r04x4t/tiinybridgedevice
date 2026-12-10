@@ -131,7 +131,7 @@ func (b *Bridge) resolveClientConfigProfile(ctx context.Context, opts clientConf
 	model, prof := b.lookupLiveModelMetadata(ctx, pick.str(opts.Model, "model", b.cfg.DefaultModel))
 	prof.ContextWindow = pick.num(opts.ContextWindow, "context_window", prof.ContextWindow)
 	// The auto-compact default follows an overridden context window, so it is derived after it.
-	prof.AutoCompactLimit = pick.num(opts.AutoCompactLimit, "auto_compact_limit", (prof.ContextWindow*68)/100)
+	prof.AutoCompactLimit = pick.num(opts.AutoCompactLimit, "auto_compact_limit", defaultAutoCompactLimit(prof.ContextWindow))
 	prof.ToolOutputLimit = pick.num(opts.ToolOutputLimit, "tool_output_limit", prof.ToolOutputLimit)
 	prof.ReasoningEffort = pick.str(opts.ReasoningEffort, "reasoning_effort", prof.ReasoningEffort)
 	prof.ReasoningSummary = pick.str(opts.ReasoningSummary, "reasoning_summary", prof.ReasoningSummary)

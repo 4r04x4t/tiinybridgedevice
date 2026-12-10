@@ -1538,8 +1538,14 @@ func (b *Bridge) lookupLiveModelMetadata(ctx context.Context, requestedModel str
 		}
 	}
 	prof.ReasoningSummary = "concise"
-	prof.AutoCompactLimit = (prof.ContextWindow * 68) / 100
+	prof.AutoCompactLimit = defaultAutoCompactLimit(prof.ContextWindow)
 	return model, prof
+}
+
+// defaultAutoCompactLimit is 68% of the context window, computed in int64 so
+// that a large window does not overflow the 32-bit int of the router build.
+func defaultAutoCompactLimit(contextWindow int) int {
+	return int(int64(contextWindow) * 68 / 100)
 }
 
 type clientConfigOptions struct {
