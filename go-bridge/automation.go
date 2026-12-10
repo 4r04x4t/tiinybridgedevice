@@ -118,7 +118,9 @@ func (b *Bridge) handleRouterWebhooks(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"webhooks": out})
 	case http.MethodPost:
 		var req WebhookSub
-		if err := json.NewDecoder(io.LimitReader(r.Body, maxWebhookBytes)).Decode(&req); err != nil || req.URL == "" {
+		err := json.NewDecoder(io.LimitReader(r.Body, maxWebhookBytes)).Decode(&req)
+		req.URL = strings.TrimSpace(req.URL)
+		if err != nil || req.URL == "" {
 			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "webhook_url_required", "webhook url is required")
 			return
 		}
@@ -129,7 +131,7 @@ func (b *Bridge) handleRouterWebhooks(w http.ResponseWriter, r *http.Request) {
 		if req.ID == "" {
 			req.ID = randID("wh")
 		}
-		err := commitAutomationChange(&webhooksMu, &webhookStore, webhooksFile, func(store map[string]WebhookSub) error {
+		err = commitAutomationChange(&webhooksMu, &webhookStore, webhooksFile, func(store map[string]WebhookSub) error {
 			if len(store) >= maxWebhooks {
 				return errWebhookLimit
 			}
@@ -159,8 +161,10 @@ func (b *Bridge) handleRouterWebhooks(w http.ResponseWriter, r *http.Request) {
 
 // redactURLUserInfo hides the user-info part of a webhook URL (a password or a
 // token used as user name) in replies; the store keeps the full URL for
-// delivery. A URL without user info is returned unchanged.
+// delivery. A URL without user info is returned unchanged apart from surrounding
+// spaces, which a URL stored by an older build may still have.
 func redactURLUserInfo(raw string) string {
+	raw = strings.TrimSpace(raw)
 	u, err := url.Parse(raw)
 	if err != nil {
 		return "[unparsable url]"

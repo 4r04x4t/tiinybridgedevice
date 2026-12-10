@@ -284,7 +284,9 @@ func (b *Bridge) validSavedWebhook(raw json.RawMessage, loaded map[string]Webhoo
 	if len(raw) > maxWebhookBytes {
 		return sub, "larger than the API body cap"
 	}
-	if err := json.Unmarshal(raw, &sub); err != nil || sub.URL == "" {
+	err := json.Unmarshal(raw, &sub)
+	sub.URL = strings.TrimSpace(sub.URL)
+	if err != nil || sub.URL == "" {
 		return sub, "no valid webhook url"
 	}
 	if _, err := validatePublicFetchURL(sub.URL, b.cfg.AllowPrivateURLs); err != nil {
