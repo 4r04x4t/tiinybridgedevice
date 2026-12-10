@@ -71,7 +71,7 @@ An agent run started over HTTP (`tiiny-agent:<name>` models, `/a2a/tasks`, MCP `
 On the HTTP MCP endpoint and inside agent runs, the `local_*` tools that read files are refused unless `TIINY_MCP_ROOT` names the directory they may read; `/` is never accepted. The stdio MCP server on a PC keeps using its working directory.
 
 ### Durable agent jobs
-Job ids are random strings, a non-admin token can read only the jobs it created, a job task longer than 8 KiB is rejected, and at most 20 finished jobs are kept. A job found running or queued on disk after a restart is reported as failed.
+Job ids are random strings, a non-admin token can read only the jobs it created, a job task longer than 8 KiB is rejected, and at most 20 finished jobs are kept. A job found running or queued on disk after a restart is reported as failed. Jobs waiting for approval are bounded too: only the newest 20 keep waiting, none longer than 24 hours; the others become `expired` and can no longer be approved. An admin can name the client that may poll a job with `"client": "<name>"`. Runs report the tools they could not use in `tools_unavailable`. The MCP methods `resources/read` and `prompts/get` need the admin token over HTTP.
 
 ### Device system paths are admin-only on every spelling
 `/manage/auth/sys/...` and `/manage/wifi/sys/...` are treated like `/api/v1/sys/...`, and control-plane paths with empty or dot segments are rejected with `400`.
@@ -90,6 +90,8 @@ The bridge no longer switches to a device just because a host answered the LAN d
 - **Confirmations:** `/hf_del` now asks for confirmation, and a Confirm button only works for the user who requested the action.
 - **`/use_device`:** it accepts only a bare IP address from a private, link-local or CGNAT range. A host name, an address with a port, a public address or loopback is refused.
 - **`/route`:** a change needs a client name and a mode (`/route <client> <local|cloud|auto> [duration]`), it is an admin command, and every change asks for confirmation. `/route` alone shows the bot's own mode and `/route <client>` shows that client's mode.
+- **Roles in what users see:** `/help`, the command menu and the pinned dashboard show non-admins only the user-level commands; the last error line and the Logs button appear only in admin chats. `/model tiiny-agent:<name>` is admin-only. `/about` is open to all users.
+- **Long requests:** a handler may run for twice the request timeout (480 seconds by default); after that the user gets a "took too long" message.
 - **Size limits:** photos above 2 MiB, audio above 8 MiB and forwarded text documents above 128 KiB are refused or cut with a message. Detached Telegram jobs (`X-Tiiny-Telegram-Chat-ID`) are limited to two at a time and a 512 KiB request body.
 
 ### Telegram Serverless (`tgcloud-bot`)

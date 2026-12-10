@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check before upgrading a running bridge.
 
 ### Added
+- **Agents and MCP:** Agent runs report `tools_unavailable` (tool and reason) when the egress or privilege rule took tools away, in the trace, the chat and Anthropic-format replies, the A2A reply and the job record.
+- **Agents and MCP:** `"client"` on the admin job routes names the client that may poll the job with `job_status` / `job_result`.
+- **Agents and MCP:** MCP `resources/read` and `prompts/get` for the listed agent entries (admin token over HTTP).
+- **Development:** `VERIFY_RACE=1 sh scripts/verify.sh` also runs the Go race detector.
 - **Routing:** Every client has a route mode, `local` (the default), `cloud` or `auto`, set through `GET`/`POST /router/route`, the CLI `route` command, the MCP `route_set` tool and the Telegram `/route` command. A mode can carry a duration and reverts to `local` when it ends; modes and aliases survive a restart.
 - **Routing:** In `cloud` mode the inference paths (`/v1/chat/completions`, `/v1/responses`, `/v1/completions`, `/v1/embeddings`, `/v1/models`, `/anthropic/v1/messages`, `/anthropic/v1/messages/count_tokens`, `/anthropic/v1/models`) are streamed to the configured cloud upstream (`--cloud-openai-upstream`, `--cloud-anthropic-upstream`) with the bridge's own keys (`CLOUD_OPENAI_API_KEY`, `CLOUD_ANTHROPIC_API_KEY`). The client token needs the `cloud=true` scope, and `TIINY_CLOUD_DAILY_TOKEN_BUDGET` limits the cloud tokens used per UTC day.
 - **Routing:** Per-client model aliases (`GET`/`POST /router/route/aliases`): an exact alias wins, then the longest matching prefix alias.
@@ -97,6 +101,8 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - **Build and deployment:** `WITH_WIREGUARD=1` and `WITH_MDNS=1` options and the `kmod-usb-net-cdc-ncm` driver in `build-openwrt-wr1043nd-v1.sh`; `scripts/setup-direct-lan-pc.sh` for a PC connected straight to the router; `scripts/router-restore.sh` for factory reset and firmware restore; `scripts/preflight.sh`, a read-only firewall and exposure check to run on the router.
 
 ### Changed
+- **Telegram bot:** `/help`, the command menu and the pinned dashboard are filtered by role: non-admins see the user-level commands only, and the last error line and the Logs button only appear in admin chats. Admin commands appear in Telegram's command menu only in admin chats. `/about` is open to all users.
+- **Telegram bot:** A handler may run for twice the request timeout; when that passes, the user gets a "took too long" message instead of nothing.
 - **Routing:** Callers without a client token have fixed client names: a request with the admin bridge token is `admin` unless it sends `X-Tiiny-Client`, the CLI sends `cli`, the WebUI `webui` and the Telegram bot `telegram`; on a bridge without tokens the header is honoured and a caller without it is `local`. These names are always listed by `GET /router/route` and in the WebUI Routing panel, so their route can be set.
 - **Routing:** The `403` for a `claude-*` model in `local` route mode names the client whose route has to change.
 - **Settings:** The responses mode is saved as `TIINY_RESPONSES_MODE`, which the shipped init script forwards instead of passing `--responses-mode translate`.
@@ -116,6 +122,14 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - **Prototype:** The Python prototype `bridge.py`. The Go bridge is the only implementation and the repository contains no Python.
 
 ### Fixed
+- **Telegram bot:** A reply was lost when a request waited long for the inference slot or a cold model start.
+- **Telegram bot:** `/interrupt`, `/status`, `/menu`, `/help` and button presses are answered while chat messages hold every handler.
+- **Telegram bot:** `/hf_del` works after the confirmation (it sent the wrong field name); `/start` works; bare commands answer with their usage; `/help` lists every command; `/cmd@botname` is recognised.
+- **Telegram bot:** Pressing a forward action repeatedly no longer starts one waiting job per press.
+- **Telegram bot:** Failed keyboard, button-answer and command-menu calls are retried after a rate limit and logged; the bot shows "typing" while a request is processed.
+- **Models:** A device reply over the size limit is reported as an error instead of being cut silently; the image and speech MCP tools report the real size and the chat tools accept answers up to 1 MiB.
+- **Agents and MCP:** Agent jobs waiting for approval are bounded (the newest 20; they expire after 24 hours with status `expired`).
+- **Agents and MCP:** Approving an `ops` job unlocks `tiiny_model_control`; file agents say "file tools are unavailable: set TIINY_MCP_ROOT" instead of answering from nothing.
 - **Routing:** The WebUI, the CLI and a bridge without tokens could not leave `local` route mode, because they had no stable client name.
 - **Models:** A small nested JSON schema could keep structured-output validation, and the inference slot, busy for an exponential time; one validation run is now capped at 50,000 steps and stops when the request ends.
 - **Models:** A failed structured-output repair call no longer replaces the model's reply with the repair call's error.
@@ -175,6 +189,8 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - **CLI:** `codex-setup` reports its result and keeps top-level TOML keys at the top level; `hf-del` sends the field the bridge reads.
 
 ### Security
+- **Telegram bot:** A user who is not an admin can no longer select a `tiiny-agent:` model with `/model`, and the bot's chat requests for such a user never run agents with admin privilege.
+- **Telegram bot:** A refused `/login`, `/dyndns` or `/wifi_connect` (group chat or non-admin) has its secret-bearing message deleted, and the reply says whether that worked.
 - **Access control:** `--lan-passthrough` and `/webapp/<port>/` no longer send the caller's bridge token to the device.
 - **Agents and MCP:** The MCP tool `tiiny_health` reports the recorded state, like `/health`, instead of probing the device and starting discovery for any client token.
 - **Access control:** The bridge refuses to listen on a non-loopback address without an admin bridge token (opt-out: `TIINY_INSECURE_NO_AUTH=true`). The systemd unit listens on loopback by default.
