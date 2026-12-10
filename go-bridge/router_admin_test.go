@@ -60,7 +60,8 @@ func TestWireGuardAddPeerValidation(t *testing.T) {
 			peerName:   "laptop",
 			clientKey:  validKey,
 			allowedIP:  "10.66.66.2/32",
-			wantStatus: http.StatusOK,
+			wantStatus: http.StatusServiceUnavailable,
+			wantCode:   "wireguard_unavailable",
 		},
 	}
 

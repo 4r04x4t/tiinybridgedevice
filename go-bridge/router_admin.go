@@ -837,6 +837,13 @@ func (b *Bridge) vpnAddPeer(w http.ResponseWriter, req routerVPNRequest) {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_endpoint", "endpoint (or the configured DynDNS domain) contains invalid characters")
 		return
 	}
+	// Without uci the peer cannot be registered: no config for a peer the
+	// router would not know.
+	hasUCI := routerHasCommand("uci")
+	if !hasUCI {
+		writeOpenAIError(w, http.StatusServiceUnavailable, "server_error", "wireguard_unavailable", "uci not found: WireGuard peers can only be added on an OpenWrt router")
+		return
+	}
 	clientPriv, clientPub := "<YOUR_CLIENT_PRIVATE_KEY>", strings.TrimSpace(req.ClientPubKey)
 	if clientPub == "" {
 		var err error
@@ -859,7 +866,6 @@ func (b *Bridge) vpnAddPeer(w http.ResponseWriter, req routerVPNRequest) {
 		writeOpenAIError(w, http.StatusInternalServerError, "server_error", "wireguard_peer_failed", "peer was not added: "+err.Error())
 		return
 	}
-	hasUCI := routerHasCommand("uci")
 	routerPub, _ := os.ReadFile(filepath.Join(wireGuardDir, "router.pub"))
 	conf := fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = %s\n\n[Peer]\nPublicKey = %s\nEndpoint = %s:%s\nAllowedIPs = %s\nPersistentKeepalive = 25\n",
 		clientPriv, allowedIP, strings.TrimSpace(string(routerPub)), endpoint, wireGuardListenPort(hasUCI), wireGuardClientRoutes(allowedIP, hasUCI))
