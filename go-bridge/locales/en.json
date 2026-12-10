@@ -117,6 +117,8 @@
   "telegram.agent_run_outcome.incomplete": "stopped at the step limit",
   "telegram.agent_scheduled_result": "Scheduled agent run ({trigger}): {agent} - {outcome} (job {job})",
   "telegram.agent_tools_unavailable": "Tools unavailable in this run: {tools}",
+  "telegram.asr_empty": "No speech was recognized in the audio.",
+  "telegram.asr_error": "Speech-to-text failed (HTTP {code}): {detail}",
   "telegram.route_admin_only": "Permission denied: /route is admin-only.",
   "telegram.route_current": "Route: {mode}",
   "telegram.route_for_client": "Route for {client}: {mode}",

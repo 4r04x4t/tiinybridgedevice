@@ -425,17 +425,28 @@ func (b *Bridge) tgTranscribeAudio(ctx context.Context, tgClient *http.Client, f
 	body := b.tgMultipartStream(tgUpload{
 		fields: [][2]string{{"model", asrModel}}, fileField: "file", fileName: filename, src: audio, size: size,
 	})
-	_, raw, err := b.tgPostStream(ctx, b.tgOpenAIBase(), "/v1/audio/transcriptions", b.openaiURL.Host, body)
+	code, raw, err := b.tgPostStream(ctx, b.tgOpenAIBase(), "/v1/audio/transcriptions", b.openaiURL.Host, body)
 	if err != nil {
 		return "", fmt.Errorf("ASR error: %w", err)
 	}
+	return tgTranscriptFromReply(ctx, code, raw)
+}
+
+// tgTranscriptFromReply takes the transcript out of a device reply. An error
+// status, a reply without a "text" field or an empty transcript is a
+// translated error, so a device error is never handed on as the transcript.
+func tgTranscriptFromReply(ctx context.Context, code int, raw []byte) (string, error) {
 	var out struct {
-		Text string `json:"text"`
+		Text *string `json:"text"`
 	}
-	if json.Unmarshal(raw, &out) == nil && out.Text != "" {
-		return out.Text, nil
+	if code < http.StatusBadRequest && json.Unmarshal(raw, &out) == nil && out.Text != nil {
+		if text := strings.TrimSpace(*out.Text); text != "" {
+			return text, nil
+		}
+		return "", errors.New(trCtx(ctx, "telegram.asr_empty"))
 	}
-	return strings.TrimSpace(string(raw)), nil
+	detail := limitForwardText(strings.TrimSpace(string(raw)), tgMaxErrorDetailBytes)
+	return "", errors.New(trCtx(ctx, "telegram.asr_error", "code", strconv.Itoa(code), "detail", detail))
 }
 
 func (b *Bridge) tgExtractPhoto(ctx context.Context, tgClient *http.Client, fileID, prompt string) (string, error) {

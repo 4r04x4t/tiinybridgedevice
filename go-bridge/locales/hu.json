@@ -115,6 +115,8 @@
   "telegram.agent_run_outcome.incomplete": "a lépéskorlátnál megállt",
   "telegram.agent_scheduled_result": "Ütemezett ügynökfutás ({trigger}): {agent} - {outcome} (feladat: {job})",
   "telegram.agent_tools_unavailable": "Ebben a futásban nem elérhető eszközök: {tools}",
+  "telegram.asr_empty": "A hangfelvételen nem ismerhető fel beszéd.",
+  "telegram.asr_error": "A beszédfelismerés nem sikerült (HTTP {code}): {detail}",
   "telegram.route_admin_only": "Hozzáférés megtagadva: a /route parancsot csak admin használhatja.",
   "telegram.route_current": "Útvonal: {mode}",
   "telegram.route_for_client": "Útvonal ({client}): {mode}",
