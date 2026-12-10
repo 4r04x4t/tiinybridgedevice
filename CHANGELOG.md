@@ -57,6 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added read-only router firewall check [preflight.sh](scripts/preflight.sh) (`G-BLOCK 7`) and removed Python from all scripts (`G-BLOCK 8`).
 
 ### Fixed
+- Cloud route mode no longer blocks local-only paths (uploads, management) with `cloud_not_allowed` or `cloud_budget_exceeded`; scope and budget are checked only for cloud-eligible paths.
 - CI no longer references the removed Python prototype; verify gate scans `.github/`.
 - Made route-mode expiry deterministic by injecting the `ClientRouteStore` clock and verifying exact-time auto-reversion to `local`.
 - Made Telegram Serverless bridge configuration fail closed: `BRIDGE_URL` / `BRIDGE_AUTH_TOKEN` placeholders were removed, `/setup` stores an HTTPS URL and token in `kv`, and all bridge calls return a clear setup error when either value is absent.

@@ -101,6 +101,9 @@ func (b *Bridge) applyLocalRouteAndCloudPassthrough(w http.ResponseWriter, r *ht
 	if mode != routeModeCloud {
 		return false
 	}
+	if !cloudAllowedPaths[r.URL.Path] {
+		return false
+	}
 	if !b.clientAllowsCloud(r) {
 		writeOpenAIError(w, http.StatusForbidden, "permission_error", "cloud_not_allowed", "this client token is not allowed to use cloud routing")
 		recordAudit(r, "cloud_route", "denied", "scope")
@@ -110,9 +113,6 @@ func (b *Bridge) applyLocalRouteAndCloudPassthrough(w http.ResponseWriter, r *ht
 		writeOpenAIError(w, http.StatusTooManyRequests, "rate_limit_error", "cloud_budget_exceeded", "daily cloud token budget is used up")
 		recordAudit(r, "cloud_route", "denied", "budget")
 		return true
-	}
-	if !cloudAllowedPaths[r.URL.Path] {
-		return false
 	}
 	target, err := b.cloudTarget(r)
 	if err != nil {
