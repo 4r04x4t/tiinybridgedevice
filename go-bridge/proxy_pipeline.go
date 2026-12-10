@@ -549,7 +549,7 @@ func (b *Bridge) repairProxyStructuredResponse(
 	if !structured || pipeline.response.StatusCode >= http.StatusBadRequest {
 		return true
 	}
-	validationErr := validateStructuredResponse(*raw, schema)
+	validationErr := validateStructuredResponseContext(r.Context(), *raw, schema)
 	if validationErr == nil {
 		return true
 	}
@@ -571,7 +571,7 @@ func (b *Bridge) repairProxyStructuredResponse(
 	if repair.StatusCode >= http.StatusBadRequest {
 		return true
 	}
-	validationErr = validateStructuredResponse(*raw, schema)
+	validationErr = validateStructuredResponseContext(r.Context(), *raw, schema)
 	if validationErr != nil {
 		writeOpenAIError(w, http.StatusUnprocessableEntity, "invalid_request_error",
 			"structured_output_invalid", validationErr.Error())

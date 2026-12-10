@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"net/http"
 	"regexp"
@@ -51,8 +53,15 @@ func prepareStructuredOutput(reqMap map[string]any, requestPath string) bool {
 // validateStructuredResponse checks an upstream reply against the requested
 // JSON schema. It returns nil for replies it must not or cannot judge: a tool
 // call is not the final answer, and a schema outside the supported subset
-// must never cost a repair inference and a 422 for a correct answer.
+// must never cost a repair inference and a 422 for a correct answer. The same
+// holds for a schema whose validation does not fit the step budget.
 func validateStructuredResponse(raw []byte, schema map[string]any) error {
+	return validateStructuredResponseContext(context.Background(), raw, schema)
+}
+
+// validateStructuredResponseContext is validateStructuredResponse for a
+// request: the run also ends, without a verdict, when ctx is cancelled.
+func validateStructuredResponseContext(ctx context.Context, raw []byte, schema map[string]any) error {
 	var payload map[string]any
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return fmt.Errorf("invalid response JSON: %w", err)
@@ -64,12 +73,15 @@ func validateStructuredResponse(raw []byte, schema map[string]any) error {
 	if err != nil {
 		return err
 	}
-	validator := &schemaValidator{root: schema}
+	validator := &schemaValidator{root: schema, ctx: ctx}
 	if !validator.supports(schema, 0) {
 		return nil
 	}
 	if err := validator.validate(schema, value, "$", 0); !errors.Is(err, errSchemaNotValidatable) {
 		return err
+	}
+	if validator.steps > maxSchemaValidationSteps {
+		log.Printf("[structured] schema needs more than %d validation steps; reply accepted unvalidated", maxSchemaValidationSteps)
 	}
 	return nil
 }
@@ -133,8 +145,9 @@ func decodeStructuredContent(content any) (any, error) {
 // ($ref hops and value nesting alike), so a reference cycle cannot spin.
 const maxSchemaDepth = 64
 
-// errSchemaNotValidatable marks a schema (or a value nested too deeply) that
-// the validator cannot judge. It is never reported to a client.
+// errSchemaNotValidatable marks a schema (or a value nested too deeply, or a
+// run that used up its step budget) that the validator cannot judge. It is
+// never reported to a client.
 var errSchemaNotValidatable = errors.New("schema is outside the supported subset")
 
 // schemaAnnotationKeywords describe a schema without constraining the value.
@@ -146,8 +159,34 @@ var schemaAnnotationKeywords = map[string]bool{
 
 var schemaPointerUnescaper = strings.NewReplacer("~1", "/", "~0", "~")
 
+// maxSchemaValidationSteps bounds the work of one validation run, counted in
+// schema-node visits. The depth limit alone does not: nested $ref with anyOf
+// or oneOf re-validates the same target once per candidate, which doubles
+// the work at every level, and the request holds the inference slot meanwhile.
+// An ordinary reply needs about one visit per JSON value, far below this.
+const maxSchemaValidationSteps = 50_000
+
+// schemaContextCheckEvery is how many visits pass between two looks at the
+// request context.
+const schemaContextCheckEvery = 256
+
 type schemaValidator struct {
-	root map[string]any
+	root  map[string]any
+	ctx   context.Context // optional; a cancelled request ends the run
+	steps int             // schema-node visits so far in this run
+}
+
+// spend counts one schema-node visit. It returns false when the run has to
+// stop without a verdict: the budget is used up or the request is cancelled.
+func (v *schemaValidator) spend() bool {
+	v.steps++
+	if v.steps > maxSchemaValidationSteps {
+		return false
+	}
+	if v.ctx == nil || v.steps%schemaContextCheckEvery != 1 {
+		return true
+	}
+	return v.ctx.Err() == nil
 }
 
 // resolveRef follows a reference into the root schema's own definitions.
@@ -239,7 +278,7 @@ func mapValues(source map[string]any) []any {
 }
 
 func (v *schemaValidator) validate(schema map[string]any, value any, path string, depth int) error {
-	if depth > maxSchemaDepth {
+	if depth > maxSchemaDepth || !v.spend() {
 		return errSchemaNotValidatable
 	}
 	if err := v.validateComposition(schema, value, path, depth+1); err != nil {
