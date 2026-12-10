@@ -128,6 +128,9 @@ func (b *Bridge) prepareProxyPipeline(w http.ResponseWriter, r *http.Request, pi
 		return false
 	}
 	raw := pipeline.rawRequest
+	if b.routeHFCompletion(r, pipeline) {
+		return true
+	}
 	if r.Method != http.MethodPost || !isInferencePath(r.URL.Path) {
 		return true
 	}

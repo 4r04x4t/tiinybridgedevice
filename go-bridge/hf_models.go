@@ -105,17 +105,42 @@ func (b *Bridge) handoffHFResponses(w http.ResponseWriter, r *http.Request, raw 
 	return true
 }
 
+// routeHFCompletion sends a legacy POST /v1/completions for an hf.co/
+// model to the OpenWebUI backend's Ollama, signed like a chat. Only the
+// target changes: native completions keep the plain proxy path.
+func (b *Bridge) routeHFCompletion(r *http.Request, pipeline *proxyPipeline) bool {
+	if r.Method != http.MethodPost || r.URL.Path != "/v1/completions" {
+		return false
+	}
+	var request struct {
+		Model string `json:"model"`
+	}
+	if json.Unmarshal(pipeline.rawRequest, &request) != nil {
+		return false
+	}
+	target, host, auth := b.resolveInferenceTarget(request.Model, r.URL.Path)
+	if target == "" {
+		return false
+	}
+	pipeline.localModel = request.Model
+	pipeline.targetURL, pipeline.hostHeader, pipeline.authKind = target, host, auth
+	return true
+}
+
 // ollamaNativeInferencePaths are Ollama's own inference endpoints, reached
 // as /ollama/api/... or, on the ollama.* host, as /api/...
 var ollamaNativeInferencePaths = []string{"/api/chat", "/api/generate"}
 
 // inferenceRoutePath is the upstream path of route for a request to
 // reqPath, or "" when the route does not serve that request. Chat and
-// Responses requests use the route's chat path; Ollama's own API keeps its
-// path under OpenWebUI's /ollama prefix.
+// Responses requests use the route's chat path; legacy completions and
+// Ollama's own API keep their path under OpenWebUI's /ollama prefix.
 func inferenceRoutePath(route inferencePrefixRoute, reqPath string) string {
 	if strings.Contains(reqPath, "chat/completions") || strings.Contains(reqPath, "/responses") {
 		return route.path
+	}
+	if reqPath == "/v1/completions" {
+		return "/ollama/v1/completions"
 	}
 	for _, native := range ollamaNativeInferencePaths {
 		if reqPath == native || reqPath == "/ollama"+native {

@@ -58,7 +58,7 @@ func (f *fakeHFDevice) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.serveTags(w)
 	case "/api/v1/webapp/start":
 		f.serveStatus(w, f.startStatus, `{"code":0}`)
-	case "/ollama/v1/chat/completions":
+	case "/ollama/v1/chat/completions", "/ollama/v1/completions":
 		f.serveChat(w, r, string(raw))
 	case "/ollama/api/chat", "/ollama/api/generate":
 		f.serveOllamaNative(w, r)
