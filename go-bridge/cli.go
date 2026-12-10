@@ -40,6 +40,14 @@ func runRemoteCLI(baseURL, token string, args []string) int {
 	}
 	cmd := args[0]
 	rest := args[1:]
+	if token == "" && cmd != "mcp-sync" {
+		defaultToken, err := readDefaultCLIToken()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "token: %v\n", err)
+			return 1
+		}
+		token = defaultToken
+	}
 	if code, handled := runCLISpecialCommand(baseURL, token, cmd, rest); handled {
 		return code
 	}

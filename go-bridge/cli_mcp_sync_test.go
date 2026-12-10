@@ -100,6 +100,10 @@ func TestMCPSyncUpdatesClaudeOnlyWhenChanged(t *testing.T) {
 		t.Fatalf("state = %s", raw)
 	}
 
+	// The stub claude writes nothing; record the user entry it would have added.
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"mcpServers":{"tiiny":{}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	code, out, _ = captureCLIOutput(t, func() int { return runMCPSync("", mcpSyncTestToken, nil) })
 	if code != 0 || !strings.Contains(out, "unchanged") || len(log.Calls()) != 0 {
 		t.Fatalf("second run: code=%d out=%q", code, out)

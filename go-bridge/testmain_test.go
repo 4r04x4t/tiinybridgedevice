@@ -30,6 +30,9 @@ func TestMain(m *testing.M) {
 	agentJobsDir = filepath.Join(dir, "state", "jobs")
 	initScriptPath = filepath.Join(dir, "init.d", "tiiny-bridge")
 	secretsEnvPath = filepath.Join(dir, "etc", "secrets.env")
+	// The PC CLI reads ~/.config/tiiny-bridge and ~/.claude*: never the real ones.
+	_ = os.Setenv("HOME", filepath.Join(dir, "home"))
+	_ = os.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "home", ".config"))
 	discoveryCandidates = configuredDiscoveryCandidates
 	installSystemCommandLog(testSystemCommands)
 	installNetworkGuard(testNetworkGuard)

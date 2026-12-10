@@ -306,19 +306,7 @@ func resolveMCPSyncToken(token, tokenFile string) (string, error) {
 		}
 		return strings.TrimSpace(string(raw)), nil
 	}
-	path := filepath.Join(mcpSyncConfigDir(), mcpSyncTokenName)
-	info, err := os.Stat(path)
-	if err != nil {
-		return "", nil
-	}
-	if info.Mode().Perm()&0o077 != 0 {
-		return "", fmt.Errorf("%s is readable by others; run: chmod 600 %s", path, path)
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(raw)), nil
+	return readDefaultCLIToken()
 }
 
 func loadMCPSyncState() mcpSyncState {
@@ -355,13 +343,19 @@ func mcpSyncTokenHash(token string) string {
 func applyMCPSyncClaude(o mcpSyncOptions, found mcpSyncCandidate, token string, state mcpSyncState) int {
 	want := state
 	want.LastURL, want.Scope, want.TokenSHA256 = found.URL, o.scope, mcpSyncTokenHash(token)
+	present := claudeMCPEntryScopes()
+	shadows := mcpSyncShadowScopes(o.scope, present)
+	changed := want.LastURL != state.LastURL || want.Scope != state.Scope || want.TokenSHA256 != state.TokenSHA256
 	verdict := "unchanged"
-	if o.force || want.LastURL != state.LastURL || want.Scope != state.Scope || want.TokenSHA256 != state.TokenSHA256 {
-		if err := runClaudeMCPAdd(o.scope, found.URL, token); err != nil {
+	if o.force || changed || !present[o.scope] || len(shadows) > 0 {
+		if err := runClaudeMCPAdd(o.scope, found.URL, token, shadows); err != nil {
 			fmt.Fprintf(os.Stderr, "mcp-sync: found %s at %s, but updating Claude Code failed: %v\n", found.Kind, found.URL, err)
 			return 1
 		}
 		verdict = "updated"
+		if len(shadows) > 0 {
+			verdict += " (removed the " + strings.Join(shadows, "/") + "-scope entry)"
+		}
 	}
 	if err := saveMCPSyncState(want); err != nil {
 		fmt.Fprintf(os.Stderr, "mcp-sync: could not save state: %v\n", err)
@@ -374,11 +368,13 @@ func applyMCPSyncClaude(o mcpSyncOptions, found mcpSyncCandidate, token string, 
 
 // runClaudeMCPAdd runs `claude mcp remove` (its failure is ignored: the entry
 // may not exist) and `claude mcp add` through the systemCommand seam.
-func runClaudeMCPAdd(scope, base, token string) error {
+func runClaudeMCPAdd(scope, base, token string, shadows []string) error {
 	if _, err := systemLookPath("claude"); err != nil {
 		return fmt.Errorf("the claude program is not on PATH")
 	}
-	_ = systemCommand("claude", "mcp", "remove", mcpSyncServerName, "-s", scope).Run()
+	for _, s := range append(shadows, scope) {
+		_ = systemCommand("claude", "mcp", "remove", mcpSyncServerName, "-s", s).Run()
+	}
 	args := []string{"mcp", "add", "--transport", "http", "--scope", scope, mcpSyncServerName, base + "/mcp"}
 	if token != "" {
 		args = append(args, "--header", "Authorization: Bearer "+token)
