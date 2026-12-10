@@ -40,7 +40,10 @@ type tgChatState struct {
 }
 
 type pendingConfirm struct {
-	ChatID    int64
+	ChatID int64
+	// UserID is the Telegram user who asked for the action; only that user
+	// may confirm it (0 = unknown, the chat check alone applies).
+	UserID    int64
 	Command   string
 	ExpiresAt time.Time
 }
@@ -129,7 +132,7 @@ func (b *Bridge) tgRequestConfirm(ctx context.Context, tgClient *http.Client, ch
 	if len(tgConfirmStore) > 32 {
 		tgConfirmStore = map[string]pendingConfirm{}
 	}
-	tgConfirmStore[tok] = pendingConfirm{ChatID: chatID, Command: cmd, ExpiresAt: time.Now().Add(2 * time.Minute)}
+	tgConfirmStore[tok] = pendingConfirm{ChatID: chatID, UserID: tgSenderID(ctx), Command: cmd, ExpiresAt: time.Now().Add(2 * time.Minute)}
 	tgConfirmMu.Unlock()
 	rows := [][]tgInlineButton{{
 		{Text: trCtx(ctx, "telegram.confirm.button", "command", cmd), CallbackData: "cfm:" + tok},
@@ -143,7 +146,7 @@ func (b *Bridge) handleTGCallbackQuery(ctx context.Context, tgClient *http.Clien
 		return
 	}
 	chatID := cq.Message.Chat.ID
-	ctx = tgLangContext(ctx, cq.From)
+	ctx = withTGSender(tgLangContext(ctx, cq.From), cq.From)
 	data := strings.TrimSpace(cq.Data)
 	b.tgAnswerCallbackQuery(ctx, tgClient, cq.ID, "OK")
 	if strings.HasPrefix(data, "proc:") {
@@ -173,13 +176,8 @@ func (b *Bridge) handleTGCallbackQuery(ctx context.Context, tgClient *http.Clien
 		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.confirm.canceled"))
 	case strings.HasPrefix(data, "cfm:"):
 		tok := strings.TrimPrefix(data, "cfm:")
-		tgConfirmMu.Lock()
-		pend, ok := tgConfirmStore[tok]
-		if ok {
-			delete(tgConfirmStore, tok)
-		}
-		tgConfirmMu.Unlock()
-		if !ok || pend.ChatID != chatID || time.Now().After(pend.ExpiresAt) {
+		pend, ok := takeConfirmation(tok, chatID, tgSenderID(ctx))
+		if !ok {
 			b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.confirm.expired"))
 			return
 		}
@@ -231,6 +229,12 @@ func (b *Bridge) tgExecuteConfirmed(ctx context.Context, tgClient *http.Client, 
 			time.Sleep(500 * time.Millisecond)
 			_ = b.tgRestartSelf()
 		})
+	default:
+		// Confirmed commands without a dedicated case (for example /hf_del)
+		// run through the normal admin command table.
+		if reply, handled := b.handleTGAdminCommand(ctx, cmd); handled {
+			b.tgSendMessage(ctx, tgClient, chatID, reply)
+		}
 	}
 }
 
@@ -616,4 +620,75 @@ func (b *Bridge) tgSetMyCommands(ctx context.Context, tgClient *http.Client) {
 
 func (b *Bridge) sendTelegramText(ctx context.Context, tgClient *http.Client, chatID int64, text string) {
 	b.tgSendMessage(ctx, tgClient, chatID, text)
+}
+
+// tgSenderKey carries the Telegram user who sent the current update.
+type tgSenderKey struct{}
+
+func withTGSender(ctx context.Context, user *tgUser) context.Context {
+	if user == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, tgSenderKey{}, user.ID)
+}
+
+func tgSenderID(ctx context.Context) int64 {
+	id, _ := ctx.Value(tgSenderKey{}).(int64)
+	return id
+}
+
+// Commands that must be confirmed before they run. The check works on the
+// canonical form of the command (single spaces), so extra whitespace cannot
+// slip a destructive command past it.
+var (
+	tgConfirmCommands = map[string]bool{
+		"/unload_all":      true,
+		"/tiiny_reboot":    true,
+		"/tiiny_shutdown":  true,
+		"/power off":       true,
+		"/restart":         true,
+		"/router_wifi off": true,
+	}
+	tgConfirmPrefixes = []string{"/hf_del "}
+)
+
+// tgConfirmationFor returns the canonical command and whether it needs a
+// confirmation.
+func tgConfirmationFor(text string) (string, bool) {
+	canonical := strings.Join(strings.Fields(text), " ")
+	if tgConfirmCommands[canonical] {
+		return canonical, true
+	}
+	for _, prefix := range tgConfirmPrefixes {
+		if strings.HasPrefix(canonical, prefix) {
+			return canonical, true
+		}
+	}
+	return canonical, false
+}
+
+// takeConfirmation returns the pending action for a pressed Confirm button.
+// It is consumed only by the chat and user it belongs to (or once expired),
+// so another group member cannot confirm or burn someone else's request.
+func takeConfirmation(token string, chatID, userID int64) (pendingConfirm, bool) {
+	tgConfirmMu.Lock()
+	defer tgConfirmMu.Unlock()
+	pending, ok := tgConfirmStore[token]
+	if !ok {
+		return pendingConfirm{}, false
+	}
+	if time.Now().After(pending.ExpiresAt) {
+		delete(tgConfirmStore, token)
+		return pendingConfirm{}, false
+	}
+	if pending.ChatID != chatID || (pending.UserID != 0 && pending.UserID != userID) {
+		return pendingConfirm{}, false
+	}
+	delete(tgConfirmStore, token)
+	return pending, true
+}
+
+func tgNeedsConfirmation(text string) bool {
+	_, needed := tgConfirmationFor(text)
+	return needed
 }

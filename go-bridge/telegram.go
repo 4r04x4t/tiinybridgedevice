@@ -364,7 +364,7 @@ func (b *Bridge) sendBridgeAlert(name, message string) {
 
 func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg *tgMessage) {
 	chatID := msg.Chat.ID
-	ctx = tgLangContext(ctx, msg.From)
+	ctx = withTGSender(tgLangContext(ctx, msg.From), msg.From)
 	if isForwardedTGMessage(msg) {
 		b.handleTGForwardedMessage(ctx, tgClient, msg)
 		return
@@ -418,8 +418,9 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 	case text == "/route" || strings.HasPrefix(text, "/route "):
 		b.handleTGRouteCommand(ctx, tgClient, chatID, text)
 
-	case text == "/unload_all" || text == "/tiiny_reboot" || text == "/tiiny_shutdown" || text == "/power off" || text == "/restart" || text == "/router_wifi off":
-		b.tgRequestConfirm(ctx, tgClient, chatID, text)
+	case tgNeedsConfirmation(text):
+		canonical, _ := tgConfirmationFor(text)
+		b.tgRequestConfirm(ctx, tgClient, chatID, canonical)
 
 	case text == "/interrupt":
 		b.tgSendMessage(ctx, tgClient, chatID, b.tgInterruptAll(ctx))
