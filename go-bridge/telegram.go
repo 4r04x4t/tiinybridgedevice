@@ -736,9 +736,7 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 	case text == "/wg_setup":
 		return b.tgLocalJSON(ctx, http.MethodPost, "/router/vpn", map[string]any{"action": "setup_server", "address": "10.66.66.1/24", "listen_port": 51820}), true
 	case text == "/wg_peer" || strings.HasPrefix(text, "/wg_peer "):
-		name := strings.TrimSpace(strings.TrimPrefix(text, "/wg_peer"))
-		raw := b.tgLocalJSON(ctx, http.MethodPost, "/router/vpn", map[string]any{"action": "add_peer", "peer_name": name})
-		return redactWireGuardPeerSecrets(raw), true
+		return b.tgWireGuardPeer(ctx, strings.Fields(strings.TrimPrefix(text, "/wg_peer"))), true
 	case strings.HasPrefix(text, "/dyndns "):
 		f := strings.Fields(strings.TrimPrefix(text, "/dyndns "))
 		if len(f) < 3 {
@@ -901,24 +899,54 @@ func redactTelegramSecrets(raw string) string {
 	return string(out)
 }
 
-func redactWireGuardPeerSecrets(raw string) string {
+// tgWireGuardPeerUsage is the /wg_peer syntax. It is not in tgCommandUsage:
+// a bare /wg_peer answers with the reason for the key as well.
+const tgWireGuardPeerUsage = "/wg_peer [name] <client_pubkey>"
+
+// tgWireGuardPeer adds a WireGuard peer for a device that made its own key
+// pair. A chat is kept on Telegram's servers, so the bot never has a private
+// key generated and never sends one: without the device's public key it
+// explains the safe ways instead of creating a peer.
+func (b *Bridge) tgWireGuardPeer(ctx context.Context, args []string) string {
+	if len(args) == 0 || !isWireGuardKey(args[len(args)-1]) {
+		return trCtx(ctx, "telegram.wg_peer_needs_pubkey") + "\n" + tgUsage(ctx, tgWireGuardPeerUsage)
+	}
+	payload := map[string]any{
+		"action":        "add_peer",
+		"peer_name":     strings.Join(args[:len(args)-1], " "),
+		"client_pubkey": args[len(args)-1],
+		"omit_qr":       true,
+	}
+	return redactWireGuardPeerSecrets(ctx, b.tgLocalJSON(ctx, http.MethodPost, "/router/vpn", payload))
+}
+
+// redactWireGuardPeerSecrets drops the QR code and every PrivateKey line of
+// an add_peer reply. It fails closed: a reply it cannot parse, for example
+// one cut off at tgMaxLocalReplyBytes, is replaced by a fixed text.
+func redactWireGuardPeerSecrets(ctx context.Context, raw string) string {
 	var m map[string]any
 	if json.Unmarshal([]byte(raw), &m) != nil {
-		return raw
+		return trCtx(ctx, "telegram.wg_peer_reply_hidden")
 	}
 	delete(m, "qr_svg")
-	if cfg, ok := m["config"].(string); ok {
-		lines := strings.Split(cfg, "\n")
-		for i, line := range lines {
-			if strings.HasPrefix(strings.TrimSpace(line), "PrivateKey") {
-				lines[i] = "PrivateKey = <REDACTED_USE_WEBUI_OR_CLI>"
-			}
+	for _, field := range []string{"client_conf", "config"} {
+		if conf, ok := m[field].(string); ok {
+			m[field] = redactPrivateKeyLines(conf)
 		}
-		m["config"] = strings.Join(lines, "\n")
 	}
 	out, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
-		return raw
+		return trCtx(ctx, "telegram.wg_peer_reply_hidden")
 	}
 	return string(out)
+}
+
+func redactPrivateKeyLines(conf string) string {
+	lines := strings.Split(conf, "\n")
+	for i, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), "PrivateKey") {
+			lines[i] = "PrivateKey = <YOUR_CLIENT_PRIVATE_KEY>"
+		}
+	}
+	return strings.Join(lines, "\n")
 }

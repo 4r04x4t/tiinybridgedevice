@@ -55,7 +55,7 @@ AI & Media: /ask <p> /web <q> /research <topic> /img <p> /tts <text> /agent <nam
 Vault & Auth: /login <pw> /vault <q> /vault_files
 Apps & Power: /apps /webapp_start <name> /webapp_stop <name> /power [on|off] /tiiny_reboot /tiiny_shutdown
 Network & VPN: /wifi_status /wifi_scan /wifi_connect <ssid>|<pw> /router_wifi <on|off>
-VPN & DynDNS: /vpn /wg_setup /wg_peer [name] /dyndns <duckdns|dynv6|off> <domain> <token>
+VPN & DynDNS: /vpn /wg_setup /wg_peer [name] <client_pubkey> /dyndns <duckdns|dynv6|off> <domain> <token>
 Settings: /settings /set <key> <val> /restart`
 
 func TestTelegramReplyLanguageFollowsLanguageCode(t *testing.T) {

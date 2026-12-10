@@ -150,6 +150,8 @@
   "telegram.web_search_error": "Web search error: {error}",
   "telegram.wifi_connect_requested": "Wi-Fi connect requested for SSID {ssid}: {result}",
   "telegram.wifi_usage_note": "note: the bot tries to delete your message; prefer the WebUI for passwords",
+  "telegram.wg_peer_needs_pubkey": "A Telegram chat is stored on Telegram's servers, so the bot never creates or sends a WireGuard private key. Create the key pair in the WireGuard app on the device and send its public key with the command, or add the device in the WebUI on the LAN (Network tab), which shows the complete configuration and a QR code.",
+  "telegram.wg_peer_reply_hidden": "The reply to the peer request could not be read, so it is not shown here: it might hold a private key. Check the peer with /vpn or in the WebUI on the LAN.",
   "web.no_results": "No web results for this search.",
   "webui.action.add_peer": "Add device",
   "webui.action.apply_live": "Apply now",

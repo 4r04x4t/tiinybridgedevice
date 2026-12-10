@@ -45,7 +45,7 @@ var tgHelpSections = []struct {
 	{"telegram.help.vault", []string{"/login <pw>", "/vault <q>", "/vault_files"}},
 	{"telegram.help.apps", []string{"/apps", "/webapp_start <name>", "/webapp_stop <name>", "/power [on|off]", "/tiiny_reboot", "/tiiny_shutdown"}},
 	{"telegram.help.network", []string{"/wifi_status", "/wifi_scan", "/wifi_connect <ssid>|<pw>", "/router_wifi <on|off>"}},
-	{"telegram.help.vpn", []string{"/vpn", "/wg_setup", "/wg_peer [name]", "/dyndns <duckdns|dynv6|off> <domain> <token>"}},
+	{"telegram.help.vpn", []string{"/vpn", "/wg_setup", "/wg_peer [name] <client_pubkey>", "/dyndns <duckdns|dynv6|off> <domain> <token>"}},
 	{"telegram.help.settings", []string{"/settings", "/set <key> <val>", "/restart"}},
 }
 

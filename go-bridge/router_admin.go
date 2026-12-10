@@ -31,6 +31,9 @@ type routerVPNRequest struct {
 	ClientPubKey string `json:"client_pubkey"`
 	AllowedIP    string `json:"allowed_ip"`
 	Endpoint     string `json:"endpoint"`
+	// OmitQR leaves the QR code out of an add_peer reply, for callers (the
+	// Telegram bot) that cannot show it and keep only the start of a reply.
+	OmitQR bool `json:"omit_qr"`
 }
 
 // systemCommand and systemLookPath are the only way the router administration
@@ -869,10 +872,9 @@ func (b *Bridge) vpnAddPeer(w http.ResponseWriter, req routerVPNRequest) {
 	routerPub, _ := os.ReadFile(filepath.Join(wireGuardDir, "router.pub"))
 	conf := fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = %s\n\n[Peer]\nPublicKey = %s\nEndpoint = %s:%s\nAllowedIPs = %s\nPersistentKeepalive = 25\n",
 		clientPriv, allowedIP, strings.TrimSpace(string(routerPub)), endpoint, wireGuardListenPort(hasUCI), wireGuardClientRoutes(allowedIP, hasUCI))
-	qrSVG := encodeQRSvg(conf)
-	respData := map[string]any{"ok": true, "peer_registered": registered, "client_pubkey": clientPub, "allowed_ip": allowedIP, "client_conf": conf, "qr_svg": qrSVG}
-	if qrSVG == "" {
-		respData["qr_error"] = "config too long for QR — download .conf"
+	respData := map[string]any{"ok": true, "peer_registered": registered, "client_pubkey": clientPub, "allowed_ip": allowedIP, "client_conf": conf}
+	if !req.OmitQR {
+		addWireGuardQR(respData, conf)
 	}
 	writeJSON(w, http.StatusOK, respData)
 }
@@ -886,8 +888,7 @@ func validateWireGuardPeerRequest(req routerVPNRequest) (string, string) {
 	}
 	clientPubKey := strings.TrimSpace(req.ClientPubKey)
 	if clientPubKey != "" {
-		decoded, err := base64.StdEncoding.DecodeString(clientPubKey)
-		if err != nil || len(decoded) != 32 || strings.ContainsAny(req.ClientPubKey, "\n\r'") {
+		if !isWireGuardKey(clientPubKey) || strings.ContainsAny(req.ClientPubKey, "\n\r'") {
 			return "invalid_client_pubkey", "client_pubkey must be standard base64 encoding of exactly 32 bytes"
 		}
 	}
@@ -1643,4 +1644,21 @@ func (b *Bridge) handleRouterTime(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"synced": synced, "utc": time.Now().UTC().Format(time.RFC3339)})
+}
+
+// addWireGuardQR adds the QR code of a client configuration to a reply, or
+// says why there is none.
+func addWireGuardQR(respData map[string]any, conf string) {
+	qrSVG := encodeQRSvg(conf)
+	respData["qr_svg"] = qrSVG
+	if qrSVG == "" {
+		respData["qr_error"] = "config too long for QR — download .conf"
+	}
+}
+
+// isWireGuardKey reports whether s is a WireGuard key: standard base64 of
+// exactly 32 bytes.
+func isWireGuardKey(s string) bool {
+	decoded, err := base64.StdEncoding.DecodeString(s)
+	return err == nil && len(decoded) == 32
 }

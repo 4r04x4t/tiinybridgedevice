@@ -148,6 +148,8 @@
   "telegram.web_search_error": "Webes keresési hiba: {error}",
   "telegram.wifi_connect_requested": "Wi-Fi csatlakozás kérve ehhez az SSID-hez: {ssid}: {result}",
   "telegram.wifi_usage_note": "megjegyzés: a bot megpróbálja törölni az üzenetedet; jelszavakhoz inkább a WebUI-t használd",
+  "telegram.wg_peer_needs_pubkey": "A Telegram-csevegés a Telegram szerverein tárolódik, ezért a bot soha nem hoz létre és nem küld WireGuard privát kulcsot. Hozd létre a kulcspárt az eszközön a WireGuard alkalmazásban, és küldd el a nyilvános kulcsát a paranccsal, vagy add hozzá az eszközt a helyi hálózaton a WebUI-ban (Hálózat lap), amely a teljes konfigurációt és egy QR-kódot is megmutat.",
+  "telegram.wg_peer_reply_hidden": "A társ hozzáadására adott választ nem sikerült beolvasni, ezért itt nem jelenik meg: privát kulcsot tartalmazhat. Ellenőrizd a /vpn paranccsal vagy a helyi hálózaton a WebUI-ban.",
   "web.no_results": "Nincs webes találat a keresésre.",
   "webui.action.add_peer": "Eszköz hozzáadása",
   "webui.action.apply_live": "Alkalmazás most",
