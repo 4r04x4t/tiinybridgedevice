@@ -131,18 +131,8 @@ func (b *Bridge) startTelegramStatusLoop(ctx context.Context) {
 	if len(allowed) == 0 {
 		return
 	}
-	client := &http.Client{Timeout: 20 * time.Second}
-	update := func() {
-		text := b.tgDashboardText()
-		for chatID := range allowed {
-			requestCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-			err := b.tgUpsertDashboard(requestCtx, client, chatID, text)
-			cancel()
-			if err != nil && b.cfg.Debug {
-				log.Printf("[telegram] dashboard update failed for chat %d: %v", chatID, err)
-			}
-		}
-	}
+	client := newTelegramHTTPClient()
+	update := func() { b.tgRefreshDashboards(ctx, client) }
 	update()
 	ticker := time.NewTicker(tgStatusInterval)
 	defer ticker.Stop()
@@ -156,6 +146,27 @@ func (b *Bridge) startTelegramStatusLoop(ctx context.Context) {
 	}
 }
 
+// tgRefreshDashboards brings the pinned dashboard of every allowed user up to
+// date. Logs are admin-only, so only an admin's dashboard has the last error
+// log line and the Logs button.
+func (b *Bridge) tgRefreshDashboards(ctx context.Context, client *http.Client) {
+	text := b.tgDashboardText()
+	adminText := text + "\n" + b.tgDashboardLastError()
+	for chatID := range parseAllowedUsers(b.cfg.TGAllowedUsers) {
+		chatText := text
+		if b.tgIsAdminUser(chatID) {
+			chatText = adminText
+		}
+		requestCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		err := b.tgUpsertDashboard(requestCtx, client, chatID, chatText)
+		cancel()
+		if err != nil && b.cfg.Debug {
+			log.Printf("[telegram] dashboard update failed for chat %d: %v", chatID, err)
+		}
+	}
+}
+
+// tgDashboardText is the part of the dashboard every allowed user may see.
 func (b *Bridge) tgDashboardText() string {
 	b.state.mu.RLock()
 	transport := b.state.activeTransport
@@ -177,18 +188,24 @@ func (b *Bridge) tgDashboardText() string {
 	if model == "" {
 		model = tr(lang, "telegram.state.unknown")
 	}
-	lastError := strings.TrimSpace(lastErrorLogLine())
-	if lastError == "" {
-		lastError = tr(lang, "telegram.state.none")
-	}
 	return strings.Join([]string{
 		tr(lang, "telegram.dashboard.title"),
 		tr(lang, "telegram.dashboard.device", "count", strconv.Itoa(devices), "transport", transport),
 		tr(lang, "telegram.dashboard.model", "model", model, "state", tgStateText(lang, npuBusy, "busy", "ready")),
 		tr(lang, "telegram.dashboard.openwebui", "state", tgStateText(lang, owuiUp, "up", "unknown"), "queue", tgStateText(lang, npuBusy, "busy", "free")),
 		tr(lang, "telegram.dashboard.tokens", "tokens", fmt.Sprint(usage["total_tokens"]), "requests", fmt.Sprint(usage["requests_total"])),
-		tr(lang, "telegram.dashboard.last_error", "error", lastError),
 	}, "\n")
+}
+
+// tgDashboardLastError is the dashboard line with the last error of the
+// bridge log, for admin chats only.
+func (b *Bridge) tgDashboardLastError() string {
+	lang := i18n.defaultLanguage()
+	lastError := strings.TrimSpace(lastErrorLogLine())
+	if lastError == "" {
+		lastError = tr(lang, "telegram.state.none")
+	}
+	return tr(lang, "telegram.dashboard.last_error", "error", lastError)
 }
 
 // tgUpsertDashboard brings the pinned dashboard of a chat up to date. The
@@ -220,7 +237,7 @@ func (b *Bridge) tgCreateDashboard(ctx context.Context, client *http.Client, cha
 	messageID, err := b.tgDashboardRequest(ctx, client, "sendMessage", map[string]any{
 		"chat_id":      chatID,
 		"text":         text,
-		"reply_markup": tgDashboardKeyboard(),
+		"reply_markup": tgDashboardKeyboard(b.tgIsAdminUser(chatID)),
 	})
 	if err != nil {
 		return err
@@ -239,18 +256,23 @@ func (b *Bridge) tgEditDashboard(ctx context.Context, client *http.Client, chatI
 		"chat_id":      chatID,
 		"message_id":   messageID,
 		"text":         text,
-		"reply_markup": tgDashboardKeyboard(),
+		"reply_markup": tgDashboardKeyboard(b.tgIsAdminUser(chatID)),
 	})
 	return err
 }
 
-func tgDashboardKeyboard() map[string]any {
+// tgDashboardKeyboard is the button row under the dashboard. The Logs button
+// is for admin chats: its action is admin-only.
+func tgDashboardKeyboard(admin bool) map[string]any {
 	lang := i18n.defaultLanguage()
-	return map[string]any{"inline_keyboard": [][]tgInlineButton{{
+	row := []tgInlineButton{
 		{Text: tr(lang, "telegram.menu.refresh"), CallbackData: "menu:status"},
 		{Text: tr(lang, "telegram.menu.models"), CallbackData: "menu:models"},
-		{Text: tr(lang, "telegram.menu.logs"), CallbackData: "menu:logs"},
-	}}}
+	}
+	if admin {
+		row = append(row, tgInlineButton{Text: tr(lang, "telegram.menu.logs"), CallbackData: "menu:logs"})
+	}
+	return map[string]any{"inline_keyboard": [][]tgInlineButton{row}}
 }
 
 func (b *Bridge) tgDashboardRequest(ctx context.Context, client *http.Client, method string, payload any) (int, error) {
