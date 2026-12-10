@@ -499,77 +499,122 @@ func convertAnthropicMessagesToOpenAI(system any, msgs []any) []map[string]any {
 	return out
 }
 
+// anthropicTurn collects the OpenAI pieces of one Anthropic message.
+type anthropicTurn struct {
+	textParts    []string
+	contentParts []map[string]any
+	toolCalls    []map[string]any
+	toolResults  []map[string]any
+	hasImage     bool
+}
+
 func convertAnthropicBlocks(role string, blocks []any) []map[string]any {
-	var out []map[string]any
-	var textParts []string
-	var contentParts []map[string]any
-	var toolCalls []map[string]any
-	hasImage := false
-
+	var turn anthropicTurn
 	for _, raw := range blocks {
-		blk, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		bType, _ := blk["type"].(string)
-		switch bType {
-		case "text":
-			txt, _ := blk["text"].(string)
-			textParts = append(textParts, txt)
-			contentParts = append(contentParts, map[string]any{"type": "text", "text": txt})
-		case "image":
-			if src, ok := blk["source"].(map[string]any); ok {
-				mt, _ := src["media_type"].(string)
-				data, _ := src["data"].(string)
-				if mt != "" && data != "" {
-					hasImage = true
-					contentParts = append(contentParts, map[string]any{
-						"type":      "image_url",
-						"image_url": map[string]any{"url": "data:" + mt + ";base64," + data},
-					})
-				}
-			}
-		case "tool_use":
-			id, _ := blk["id"].(string)
-			name, _ := blk["name"].(string)
-			argBytes, _ := json.Marshal(blk["input"])
-			toolCalls = append(toolCalls, map[string]any{
-				"id":   id,
-				"type": "function",
-				"function": map[string]any{
-					"name":      name,
-					"arguments": string(argBytes),
-				},
-			})
-		case "tool_result":
-			id, _ := blk["tool_use_id"].(string)
-			resText := extractAnthropicSystem(blk["content"])
-			if resText == "" {
-				if rawBytes, err := json.Marshal(blk["content"]); err == nil {
-					resText = string(rawBytes)
-				}
-			}
-			out = append(out, map[string]any{
-				"role":         "tool",
-				"tool_call_id": id,
-				"content":      resText,
-			})
+		if blk, ok := raw.(map[string]any); ok {
+			turn.add(blk)
 		}
 	}
+	return turn.messages(role)
+}
 
-	if hasImage || len(textParts) > 0 || len(toolCalls) > 0 {
-		msg := map[string]any{"role": role}
-		if hasImage {
-			msg["content"] = contentParts
-		} else {
-			msg["content"] = strings.Join(textParts, "\n")
-		}
-		if len(toolCalls) > 0 {
-			msg["tool_calls"] = toolCalls
-		}
-		out = append([]map[string]any{msg}, out...)
+func (t *anthropicTurn) add(blk map[string]any) {
+	switch blk["type"] {
+	case "text":
+		txt, _ := blk["text"].(string)
+		t.textParts = append(t.textParts, txt)
+		t.contentParts = append(t.contentParts, map[string]any{"type": "text", "text": txt})
+	case "image":
+		t.addImage(blk)
+	case "tool_use":
+		id, _ := blk["id"].(string)
+		name, _ := blk["name"].(string)
+		argBytes, _ := json.Marshal(blk["input"])
+		t.toolCalls = append(t.toolCalls, map[string]any{
+			"id":       id,
+			"type":     "function",
+			"function": map[string]any{"name": name, "arguments": string(argBytes)},
+		})
+	case "tool_result":
+		id, _ := blk["tool_use_id"].(string)
+		t.toolResults = append(t.toolResults, map[string]any{
+			"role":         "tool",
+			"tool_call_id": id,
+			"content":      anthropicToolResultText(blk["content"]),
+		})
 	}
-	return out
+}
+
+func (t *anthropicTurn) addImage(blk map[string]any) {
+	src, _ := blk["source"].(map[string]any)
+	mt, _ := src["media_type"].(string)
+	data, _ := src["data"].(string)
+	if mt == "" || data == "" {
+		return
+	}
+	t.hasImage = true
+	t.contentParts = append(t.contentParts, map[string]any{
+		"type":      "image_url",
+		"image_url": map[string]any{"url": "data:" + mt + ";base64," + data},
+	})
+}
+
+// messages returns the turn in the order strict chat templates require: the
+// tool results first (they answer the previous assistant turn), then the
+// turn's own text, images and tool calls.
+func (t *anthropicTurn) messages(role string) []map[string]any {
+	out := t.toolResults
+	if !t.hasImage && len(t.textParts) == 0 && len(t.toolCalls) == 0 {
+		return out
+	}
+	msg := map[string]any{"role": role}
+	if t.hasImage {
+		msg["content"] = t.contentParts
+	} else {
+		msg["content"] = strings.Join(t.textParts, "\n")
+	}
+	if len(t.toolCalls) > 0 {
+		msg["tool_calls"] = t.toolCalls
+	}
+	return append(out, msg)
+}
+
+// anthropicToolResultText flattens a tool_result's content to the plain text
+// an OpenAI "tool" message carries. Images and other binary blocks cannot be
+// sent there; they become a short placeholder instead of their base64 data.
+func anthropicToolResultText(content any) string {
+	blocks, isList := content.([]any)
+	if !isList {
+		if text := extractAnthropicSystem(content); text != "" {
+			return text
+		}
+		raw, _ := json.Marshal(content)
+		return string(raw)
+	}
+	parts := make([]string, 0, len(blocks))
+	for _, raw := range blocks {
+		block, _ := raw.(map[string]any)
+		text, _ := block["text"].(string)
+		switch {
+		case text != "":
+			parts = append(parts, text)
+		case block["type"] != "text":
+			parts = append(parts, anthropicOmittedBlockNote(block))
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func anthropicOmittedBlockNote(block map[string]any) string {
+	kind, _ := block["type"].(string)
+	if kind == "" {
+		kind = "unknown"
+	}
+	source, _ := block["source"].(map[string]any)
+	if mediaType, _ := source["media_type"].(string); mediaType != "" {
+		return "[" + kind + " omitted: " + mediaType + "]"
+	}
+	return "[" + kind + " content omitted]"
 }
 
 func convertAnthropicToolsToOpenAI(tools []any) []map[string]any {
@@ -631,6 +676,10 @@ func anthropicToOpenAIRequest(reqMap map[string]any, model string) map[string]an
 	return oai
 }
 
+// anthropicCompactKeep is how many of the most recent messages survive
+// context compaction (more when that would cut a tool exchange in half).
+const anthropicCompactKeep = 4
+
 func (b *Bridge) applyAnthropicContextGuard(oai map[string]any) (int, error) {
 	maxCtxChars := b.cfg.MaxContextChars
 	if maxCtxChars <= 0 {
@@ -641,20 +690,45 @@ func (b *Bridge) applyAnthropicContextGuard(oai map[string]any) (int, error) {
 		return estimateTokenCount(string(raw)), nil
 	}
 	msgs, _ := oai["messages"].([]map[string]any)
-	if len(msgs) > 5 {
-		var compacted []map[string]any
-		if msgs[0]["role"] == "system" {
-			compacted = append(compacted, msgs[0])
-		}
-		tail := msgs[len(msgs)-4:]
-		compacted = append(compacted, tail...)
+	if compacted, size, ok := compactAnthropicMessages(msgs, maxCtxChars); ok {
 		oai["messages"] = compacted
-		raw2, _ := json.Marshal(compacted)
-		if len(raw2) <= maxCtxChars {
-			return estimateTokenCount(string(raw2)), nil
-		}
+		return size, nil
 	}
 	return estimateTokenCount(string(raw)), fmt.Errorf("prompt exceeds local model context window (%d chars); please run /compact", maxCtxChars)
+}
+
+// compactAnthropicMessages keeps the system prompt and the most recent
+// messages. The kept tail never starts on a "tool" message: a tool result
+// without the assistant turn that requested it breaks strict chat templates.
+// It first tries to reach back to that assistant turn and, when that does not
+// fit, drops the orphaned tool results instead. It returns the token estimate
+// of the result.
+func compactAnthropicMessages(msgs []map[string]any, maxChars int) ([]map[string]any, int, bool) {
+	if len(msgs) <= anthropicCompactKeep+1 {
+		return nil, 0, false
+	}
+	first := 0
+	if msgs[0]["role"] == "system" {
+		first = 1
+	}
+	start := len(msgs) - anthropicCompactKeep
+	back, forward := start, start
+	for back > first && msgs[back]["role"] == "tool" {
+		back--
+	}
+	for forward < len(msgs)-1 && msgs[forward]["role"] == "tool" {
+		forward++
+	}
+	for _, from := range []int{back, forward} {
+		if msgs[from]["role"] == "tool" {
+			continue
+		}
+		compacted := append(append([]map[string]any{}, msgs[:first]...), msgs[from:]...)
+		if raw, _ := json.Marshal(compacted); len(raw) <= maxChars {
+			return compacted, estimateTokenCount(string(raw)), true
+		}
+	}
+	return nil, 0, false
 }
 
 func readLimitedJSONBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
