@@ -14,6 +14,7 @@ Per-client `local`, `cloud`, and `auto` modes are controlled through `POST /rout
 - **[SPEC.md](SPEC.md)** — Full technical specification & architecture
 - **[CHANGELOG.md](CHANGELOG.md)** — Keep a Changelog 1.1.0 history
 - **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)** — Single flag/environment reference
+- **[docs/pc-setup.md](docs/pc-setup.md)** — Use tiiny-bridge on a Linux PC: one-command install (`scripts/install-pc.sh`), CLI, MCP, clients, bridge on the PC
 - **[docs/UPGRADING.md](docs/UPGRADING.md)** — Behaviour changes to check before upgrading a running bridge
 - **[docs/TRANSLATING.md](docs/TRANSLATING.md)** — How to add an interface language
 - **[docs/tasks/BUDGET.md](docs/tasks/BUDGET.md)** — Reproducible MIPS/RSS/stream/goroutine budget
