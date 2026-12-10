@@ -44,6 +44,8 @@ The bridge no longer switches to a device just because a host answered the LAN d
 - **Language:** replies that were hard-coded in Hungarian are English by default. The bot answers in the sender's Telegram language when a translation exists; set `--lang hu` / `TIINY_LANG=hu` to make Hungarian the default for everyone.
 - **Admin commands:** they are accepted only in the admin's private chat with the bot, not in groups. Set `TELEGRAM_ADMIN_USERS` (or the "Admin User IDs" field in the WebUI) to limit admin commands to named users; without it every allowed user remains an admin.
 - **Confirmations:** `/hf_del` now asks for confirmation, and a Confirm button only works for the user who requested the action.
+- **`/use_device`:** it accepts only a bare IP address from a private, link-local or CGNAT range. A host name, an address with a port, a public address or loopback is refused.
+- **Size limits:** photos above 2 MiB, audio above 8 MiB and forwarded text documents above 128 KiB are refused or cut with a message. Detached Telegram jobs (`X-Tiiny-Telegram-Chat-ID`) are limited to two at a time and a 512 KiB request body.
 
 ## WebUI
 

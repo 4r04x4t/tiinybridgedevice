@@ -48,6 +48,8 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - `X-Tiiny-Served-By` always uses `local:<model>` or `cloud:<provider>`.
 
 ### Security
+- Telegram bot: `/use_device` accepts only an IP address from a private, link-local or CGNAT range (no host names, ports, public or loopback addresses), so the device token cannot be sent to an arbitrary host.
+- Telegram bot: `/login` and `/dyndns` delete the message with the password or token, and all three secret-bearing commands say honestly whether the deletion worked.
 - The WebUI Content-Security-Policy no longer allows inline scripts or event handlers; the page's own scripts are allowed by hash, and `object-src` and `base-uri` are closed.
 - WebUI: the kiosk view no longer uses a stored admin token; enter the kiosk token in the kiosk view (kept for the browser tab only), and the page refuses anything but GET/HEAD there.
 - A request with WebSocket upgrade headers no longer bypasses the proxy pipeline: only GET upgrades are tunnelled, to the rewritten upstream path, and the caller's bridge credentials are never forwarded to the device.
@@ -86,6 +88,12 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - Added read-only router firewall check [preflight.sh](scripts/preflight.sh) (`G-BLOCK 7`) and removed Python from all scripts (`G-BLOCK 8`).
 
 ### Fixed
+- Telegram bot: media is streamed instead of buffered and every read has a stated limit (photo 2 MiB, audio and speech 8 MiB, forwarded text document 128 KiB); oversized media is refused with a message; at most two detached Telegram jobs run at once (429 beyond that, 413 for a body over 512 KiB).
+- Telegram bot: each update is handled with its own deadline, at most four at once; when busy the bot says so instead of queueing.
+- Telegram bot: honours Telegram rate limits when sending, reports an incomplete reply, sends "(empty reply)" for an empty answer, and backs off (3 s to 2 min, logged once per state) when polling fails.
+- Telegram bot: `/settings`, `/router`, `/logs`, `/vpn` and about 20 other commands work whatever address and port the bridge listens on (they call the bridge in process).
+- Telegram bot: `/vault` now actually sends the question to the device; special characters in a `/logs` filter no longer change the request; `/load` reports a failed start instead of always answering "Model ready".
+- Telegram bot: the pinned status dashboard is kept across restarts and transient errors instead of being posted and pinned again.
 - WebUI: destructive actions (Vault and fallback model delete, Unload All, Clear Logs, router Wi-Fi off, Save & Restart) now ask for confirmation, and confirmations work in browsers without `<dialog>`.
 - WebUI: a failed or unreachable request is shown in the panel instead of leaving it on "Loading..."; overview panels load independently; the kiosk auto-refresh no longer stacks requests and pauses in a hidden tab.
 - WebUI: Telegram, bridge settings and DynDNS forms can no longer overwrite stored settings with blanks when the current values could not be loaded.
