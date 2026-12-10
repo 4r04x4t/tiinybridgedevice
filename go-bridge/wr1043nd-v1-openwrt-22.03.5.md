@@ -16,7 +16,7 @@ cd go-bridge
 CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -ldflags="-s -w" -o tiiny-bridge-mips .
 upx -q --best --lzma tiiny-bridge-mips
 ```
-Verified UPX 5.2.0 result on `GOARCH=mips GOMIPS=softfloat`: `6,881,463` bytes → **`1,636,028` bytes (`1.56 MiB`, `23.77%`)**.
+Measured on 2026-12-10 with Go 1.22 (`GOARCH=mips GOMIPS=softfloat`, `-ldflags="-s -w"`) and UPX 5.2.0: the stripped binary is `9,568,439` bytes (`9.13 MiB`) and packs to **`2,183,660` bytes (`2.08 MiB`, `22.82%`)**. The size grows with the code; measure your own build with `ls -l`.
 
 ---
 
@@ -74,22 +74,22 @@ Apply network changes:
 ## 4. Deployment Options on 8 MB Flash / 32 MB RAM (24.9 MB Usable)
 
 > **Verified Hardware Findings:**
-> - **UPX in `/tmp` OOMs on stock OpenWrt:** On stock OpenWrt `22.03.5` (`~8 MB` free RAM with `uhttpd`/`dnsmasq`/`firewall4` running), running `tiiny-bridge-linux-mips-upx` from `/tmp` triggers an OOM reboot because UPX unpacks `~7 MB` into RAM. Use **Option A** (SquashFS XZ ImageBuilder, `USE_UPX=0`).
+> - **UPX in `/tmp` OOMs on stock OpenWrt:** On stock OpenWrt `22.03.5` (`~8 MB` free RAM with `uhttpd`/`dnsmasq`/`firewall4` running), running `tiiny-bridge-linux-mips-upx` from `/tmp` triggers an OOM reboot because UPX unpacks the whole binary (about 9 MB for the build measured in section 1) into RAM. Use **Option A** (SquashFS XZ ImageBuilder, `USE_UPX=0`).
 > - **Tiiny AC Power Loss:** Verified on hardware that Tiiny does **not** auto-boot after power is cut and restored (use a mini UPS or physical button pusher).
 
 - **Option A (Recommended — Stripped SquashFS ImageBuilder):**
-  Run [build-openwrt-wr1043nd-v1.sh](build-openwrt-wr1043nd-v1.sh) on an `x86_64` Linux host to strip `ppp`/`dnsmasq`/`odhcpd`/`firewall4` from SquashFS and embed `tiiny-bridge` directly (SquashFS XZ compresses the binary and Linux demand-pages it without UPX's 6.8 MB RAM unpack cost):
+  Run [build-openwrt-wr1043nd-v1.sh](build-openwrt-wr1043nd-v1.sh) on an `x86_64` Linux host to strip `ppp`/`dnsmasq`/`odhcpd`/`firewall4` from SquashFS and embed `tiiny-bridge` directly (SquashFS XZ compresses the binary and Linux demand-pages it, so the whole binary is never unpacked into RAM as it is with UPX):
   ```sh
   cd go-bridge
   ./build-openwrt-wr1043nd-v1.sh
   ```
 - **Option B (`tiiny-bridge-linux-mips-upx` from GitHub Releases):**
-  Download the `1.56 MiB` UPX-packed binary from GitHub Releases (`v0.2.0+`) for a stripped overlay or USB flash drive:
+  Download the UPX-packed binary from GitHub Releases (`v0.2.0+`; about 2.1 MiB when built from the current code) for a stripped overlay or USB flash drive:
   ```sh
   scp tiiny-bridge-linux-mips-upx root@192.168.1.250:/usr/bin/tiiny-bridge
   scp go-bridge/tiiny-bridge.openwrt root@192.168.1.250:/etc/init.d/tiiny-bridge
   ssh root@192.168.1.250 "chmod +x /usr/bin/tiiny-bridge /etc/init.d/tiiny-bridge && /etc/init.d/tiiny-bridge enable && /etc/init.d/tiiny-bridge start"
   ```
-- **Option C (Zero-Flash `/tmp` RAM Fetch at Boot):**
-  Download `tiiny-bridge-linux-mips-upx` (`1.56 MiB`) into `/tmp/tiiny-bridge` (`tmpfs` RAM) at boot from your LAN or GitHub Releases so zero flash overlay space is consumed. Keep `TIINY_MAX_CONTEXT_CHARS="32000"` and `TIINY_MAX_OUTPUT_TOKENS="2048"` to stay light on 32 MB router RAM. Note: Tiiny's default USB gadget IP is `172.29.41.121`.
+- **Not supported: a binary fetched into `/tmp` at boot.** The init script starts `/usr/bin/tiiny-bridge` (or the path in `TIINY_BRIDGE_BIN`); it no longer looks for `/tmp/tiiny-bridge`. A binary in `/tmp` also occupies RAM, which this router does not have to spare (see the finding above).
 
+Note: Tiiny's default USB gadget IP is `172.29.41.121` (the default of `TIINY_DEVICE_IP` in the init script).
