@@ -355,7 +355,7 @@ func (s *agentScheduler) expirePendingLocked(now time.Time) {
 // lets the next waiting run start.
 func (b *Bridge) noteScheduledJobState(j *AgentJob) {
 	j.mu.Lock()
-	trigger, id, status := j.Trigger, j.ID, j.Status
+	trigger, id, status, agent := j.Trigger, j.ID, j.Status, j.Agent
 	j.mu.Unlock()
 	if trigger == "" || b.agents == nil {
 		return
@@ -364,5 +364,31 @@ func (b *Bridge) noteScheduledJobState(j *AgentJob) {
 	s.mu.Lock()
 	s.setOutcomeLocked(0, id, status)
 	s.mu.Unlock()
+	if finishedAgentJobStatus[status] {
+		b.sendScheduledRunResult(trigger, agent, id, status)
+	}
 	b.dispatchScheduledRun()
+}
+
+// scheduledRunOutcomeKeys names the translated text of each end status.
+var scheduledRunOutcomeKeys = map[string]string{
+	"completed":  "telegram.agent_run_outcome.completed",
+	"incomplete": "telegram.agent_run_outcome.incomplete",
+	"failed":     "telegram.agent_run_outcome.failed",
+	"cancelled":  "telegram.agent_run_outcome.cancelled",
+	"expired":    "telegram.agent_run_outcome.expired",
+}
+
+// sendScheduledRunResult tells the admins how a scheduled or event run
+// ended, in the bridge language. sendBridgeAlert sends only to the admins'
+// private chats and does nothing without a bot token; the record keeps the
+// outcome either way.
+func (b *Bridge) sendScheduledRunResult(trigger, agent, jobID, status string) {
+	ctx := context.Background()
+	outcome := status
+	if key := scheduledRunOutcomeKeys[status]; key != "" {
+		outcome = trCtx(ctx, key)
+	}
+	b.sendBridgeAlert("agent-run-"+jobID, trCtx(ctx, "telegram.agent_scheduled_result",
+		"trigger", trigger, "agent", agent, "outcome", outcome, "job", jobID))
 }
