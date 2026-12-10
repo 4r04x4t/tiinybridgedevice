@@ -39,15 +39,19 @@ func proxyLargeUploadPath(path string) bool {
 		strings.HasPrefix(path, "/manage/vault/")
 }
 
+// proxyWebSocketUpgrade tunnels a WebSocket handshake to the upstream. Only a
+// GET can be a handshake (RFC 6455); any other method carrying the same two
+// headers is an ordinary request and must take the normal pipeline with its
+// queue, guardrails, accounting and error normalisation.
 func (b *Bridge) proxyWebSocketUpgrade(w http.ResponseWriter, r *http.Request, targetURL, hostHeader string) bool {
-	if !isWebSocketUpgrade(r) {
+	if r.Method != http.MethodGet || !isWebSocketUpgrade(r) {
 		return false
 	}
 	upstream, err := url.Parse(targetURL)
-	if err != nil {
+	if err != nil || upstream.Host == "" {
 		return false
 	}
-	b.proxyTransparent(w, r, upstream.Host, hostHeader)
+	b.proxyUpgradeToTarget(w, r, upstream, hostHeader)
 	return true
 }
 

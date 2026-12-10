@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -17,27 +18,52 @@ func isWebSocketUpgrade(r *http.Request) bool {
 }
 
 func (b *Bridge) proxyTransparent(w http.ResponseWriter, r *http.Request, targetHostPort string, overrideHost string) {
+	b.serveReverseProxy(w, r, func(pr *httputil.ProxyRequest) {
+		pr.Out.URL.Scheme = "http"
+		pr.Out.URL.Host = targetHostPort
+		pr.Out.URL.Path = pr.In.URL.Path
+		pr.Out.URL.RawQuery = pr.In.URL.RawQuery
+		if overrideHost != "" {
+			pr.Out.Host = overrideHost
+		} else {
+			pr.Out.Host = pr.In.Host
+		}
+		// Inject Tiiny token only if the client (e.g. TiinyOS) sent no auth headers of its own.
+		if tok := b.auth.Get(); tok != "" &&
+			pr.In.Header.Get("Authorization") == "" &&
+			pr.In.Header.Get("x-api-key") == "" &&
+			pr.In.Header.Get("Sec-WebSocket-Protocol") == "" {
+			pr.Out.Header.Set("Authorization", "Bearer "+tok)
+		}
+	})
+}
+
+// proxyUpgradeToTarget tunnels a protocol upgrade to the already rewritten
+// upstream URL. Unlike proxyTransparent it serves the bridge's API routes, so
+// what the caller sent to authenticate to the bridge never leaves it: the
+// request is re-authenticated the same way the normal pipeline does it.
+func (b *Bridge) proxyUpgradeToTarget(w http.ResponseWriter, r *http.Request, target *url.URL, hostHeader string) {
+	b.serveReverseProxy(w, r, func(pr *httputil.ProxyRequest) {
+		pr.Out.URL.Scheme = target.Scheme
+		pr.Out.URL.Host = target.Host
+		pr.Out.URL.Path = target.Path
+		pr.Out.URL.RawPath = target.RawPath
+		pr.Out.URL.RawQuery = target.RawQuery
+		pr.Out.Host = hostHeader
+		if hostHeader == "" {
+			pr.Out.Host = target.Host
+		}
+		pr.Out.Header.Del("Authorization")
+		pr.Out.Header.Del("x-api-key")
+		b.applyUpstreamAuth(pr.Out, pr.In)
+	})
+}
+
+func (b *Bridge) serveReverseProxy(w http.ResponseWriter, r *http.Request, rewrite func(*httputil.ProxyRequest)) {
 	rp := &httputil.ReverseProxy{
 		Transport:     b.httpClient.Transport,
 		FlushInterval: -1,
-		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.Out.URL.Scheme = "http"
-			pr.Out.URL.Host = targetHostPort
-			pr.Out.URL.Path = pr.In.URL.Path
-			pr.Out.URL.RawQuery = pr.In.URL.RawQuery
-			if overrideHost != "" {
-				pr.Out.Host = overrideHost
-			} else {
-				pr.Out.Host = pr.In.Host
-			}
-			// Inject Tiiny token only if the client (e.g. TiinyOS) sent no auth headers of its own.
-			if tok := b.auth.Get(); tok != "" &&
-				pr.In.Header.Get("Authorization") == "" &&
-				pr.In.Header.Get("x-api-key") == "" &&
-				pr.In.Header.Get("Sec-WebSocket-Protocol") == "" {
-				pr.Out.Header.Set("Authorization", "Bearer "+tok)
-			}
-		},
+		Rewrite:       rewrite,
 		ErrorHandler: func(rw http.ResponseWriter, req *http.Request, err error) {
 			rw.Header().Set("Content-Type", "application/json")
 			rw.WriteHeader(http.StatusBadGateway)
