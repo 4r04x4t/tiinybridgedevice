@@ -2889,19 +2889,6 @@ func TestAgentExternalToolsAndRunner(t *testing.T) {
 	if !strings.Contains(res2, "allowlist") {
 		t.Fatalf("expected allowlist error for evil.org, got %s", res2)
 	}
-
-	// 3. PC runner allows only allowlisted commands
-	// "echo" is a stub script: tests never start a real host program.
-	stubs := t.TempDir()
-	writeStubProgram(t, stubs, "echo", `printf "%s\\n" "$*"`)
-	useStubPrograms(t, stubs)
-	if _, err := executePCRunnerCommand(context.Background(), t.TempDir(), []string{"echo ok"}, "touch pc-runner-not-allowed"); err == nil {
-		t.Fatalf("expected PC runner to reject non-allowlisted command")
-	}
-	out, err := executePCRunnerCommand(context.Background(), t.TempDir(), []string{"echo ok"}, "echo ok")
-	if err != nil || strings.TrimSpace(out) != "ok" {
-		t.Fatalf("expected PC runner allowlisted command to succeed, got out=%q err=%v", out, err)
-	}
 }
 
 func TestMultiAgentPatterns(t *testing.T) {

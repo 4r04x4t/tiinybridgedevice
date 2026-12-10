@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -56,79 +54,6 @@ func executeAgentHTTPTool(ctx context.Context, def AgentDefinition, argsJSON str
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 32*1024))
 	return fmt.Sprintf("HTTP %d\n%s", resp.StatusCode, string(raw))
-}
-
-// maxPCRunnerOutputBytes bounds what one PC runner command returns.
-const maxPCRunnerOutputBytes = 16 * 1024
-
-// executePCRunnerCommand runs ONLY exact allowlisted commands inside allowDir without a shell (off by default).
-func executePCRunnerCommand(ctx context.Context, allowDir string, allowCmds []string, cmdLine string) (string, error) {
-	trimmed := strings.TrimSpace(cmdLine)
-	if trimmed == "" {
-		return "", fmt.Errorf("empty command")
-	}
-	permitted := false
-	for _, a := range allowCmds {
-		if strings.TrimSpace(a) == trimmed {
-			permitted = true
-			break
-		}
-	}
-	if !permitted {
-		return "", fmt.Errorf("command %q is not in PC runner allowlist", trimmed)
-	}
-	parts := strings.Fields(trimmed)
-	absDir, err := filepath.Abs(allowDir)
-	if err != nil {
-		return "", err
-	}
-	// The command goes through the systemCommand seam like every other host
-	// program the bridge starts, so the test guard sees each attempt.
-	cmd := systemCommand(parts[0], parts[1:]...)
-	cmd.Dir = absDir
-	out := &cappedBuffer{limit: maxPCRunnerOutputBytes}
-	cmd.Stdout, cmd.Stderr = out, out
-	err = runCommandContext(ctx, cmd)
-	return out.buf.String(), err
-}
-
-// runCommandContext runs cmd and kills it when ctx ends. The systemCommand
-// seam builds commands without a context, so the kill is wired up here.
-func runCommandContext(ctx context.Context, cmd *exec.Cmd) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	// A child that keeps the output pipe open must not block Wait forever.
-	cmd.WaitDelay = time.Second
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	stop := context.AfterFunc(ctx, func() { _ = cmd.Process.Kill() })
-	err := cmd.Wait()
-	stop()
-	if ctxErr := ctx.Err(); ctxErr != nil && err != nil {
-		return fmt.Errorf("%w: %v", ctxErr, err)
-	}
-	return err
-}
-
-// cappedBuffer keeps the first limit bytes written to it and drops the rest,
-// so a chatty command cannot grow the bridge's memory. exec.Cmd calls Write
-// from one goroutine at a time when Stdout and Stderr are the same writer.
-type cappedBuffer struct {
-	buf   bytes.Buffer
-	limit int
-}
-
-func (c *cappedBuffer) Write(p []byte) (int, error) {
-	room := c.limit - c.buf.Len()
-	if room > len(p) {
-		room = len(p)
-	}
-	if room > 0 {
-		c.buf.Write(p[:room])
-	}
-	return len(p), nil
 }
 
 func agentHTTPHostAllowed(def AgentDefinition, host string) bool {
