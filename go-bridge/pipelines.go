@@ -61,7 +61,7 @@ func (b *Bridge) handleRouterPipelines(w http.ResponseWriter, r *http.Request) {
 			Steps []PipelineStep `json:"steps"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid json"})
+			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_json", "invalid json")
 			return
 		}
 		steps := req.Steps
@@ -73,21 +73,24 @@ func (b *Bridge) handleRouterPipelines(w http.ResponseWriter, r *http.Request) {
 			pipelinesMu.Unlock()
 		}
 		if len(steps) == 0 {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "pipeline steps or known name required"})
+			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "pipeline_steps_required", "pipeline steps or known name required")
 			return
 		}
 		if len(steps) > 6 {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "max 6 pipeline steps allowed"})
+			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "too_many_steps", "max 6 pipeline steps allowed")
 			return
 		}
 		results, err := b.executePipeline(r.Context(), steps, req.Input, req.Model)
 		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error(), "steps": results})
+			writeJSON(w, http.StatusBadGateway, map[string]any{
+				"error": map[string]any{"message": err.Error(), "type": "server_error", "code": "pipeline_step_failed"},
+				"steps": results,
+			})
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "steps": results})
 	default:
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		writeMethodNotAllowed(w, "GET, POST")
 	}
 }
 
