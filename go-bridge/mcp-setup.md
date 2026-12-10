@@ -70,6 +70,30 @@ For MCP clients supporting HTTP JSON-RPC endpoints, point directly to:
 
 ---
 
+## External MCP servers
+
+The bridge can re-export tools of other MCP servers (Streamable HTTP only) as `ext_<server>__<tool>`, for example the PC runner's `ext_pc__cmd_go_test` ([docs/pc-runner.md](../docs/pc-runner.md)). It is off by default; the rules are in [SPEC.md section 3.3](../SPEC.md#33-external-mcp-servers-tiiny_ext_mcp).
+
+1. Switch it on in the init script or the systemd environment file and restart: `TIINY_EXT_MCP=lan` (only servers on a literal LAN address), `public` (only `https` servers on the internet) or `all`.
+2. Add a server from a LAN machine with the admin token. Put the server's token into a file (mode 0600) or pipe it in; it is never taken from the command line. A `--token-file` after the command name is the server's token; one before it (`--cli --token-file`) is the bridge admin token:
+
+   ```sh
+   BRIDGE_AUTH_TOKEN=... tiiny-bridge --cli --url http://<bridge-host>:11435 \
+     ext-mcp-add pc http://192.168.1.50:8765/mcp --network lan --token-file ~/.config/tiiny/pc-runner.token
+   ```
+
+   The reply lists every offered tool with its `sha256` (and `runner_safe` when the server marks it read-only). Nothing is pinned yet.
+3. Pin the tools you want, in the same step with `--pin-all` or `--pin cmd_git_status,cmd_go_test:noapprove`, or later with `ext-mcp-pin pc cmd_git_status:<sha256>`. `:noapprove` lets an agent's durable job use the tool without an admin approval; it changes nothing else.
+4. `ext-mcp-list` shows the servers and their state, `ext-mcp-refresh pc` fetches the offered tools again (a tool whose definition changed stays unusable until you pin it again), `ext-mcp-rm pc` removes the server and its token. The same actions are `GET`, `POST` and `DELETE` on `/router/ext-mcp`.
+
+Claude Code and other MCP clients then see the pinned tools through the bridge, for example with `tiiny-bridge --mcp-stdio --mcp-url http://<bridge-host>:11435` and the admin token in `BRIDGE_AUTH_TOKEN`. Only an admin caller sees or calls `ext_` tools; client and ephemeral tokens get `permission_error`. Every `ext_` tool is marked `destructiveHint: true`, so a client that asks before such tools asks every time. The `tools/list` count above does not include them.
+
+- **Plain http:** a `lan` server may use `http`. Then the token and all traffic are readable by anyone on that LAN; the add reply carries a `warning`. Use it only on a network you trust.
+- **Untrusted output:** what an external tool returns is data from another machine. The bridge wraps it as `<tool_output trust="untrusted_data">` and caps it at 32 KiB, but a model can still be misled by text in it (prompt injection). Pin only servers you control, and keep `noapprove` for read-only commands.
+- **Agents:** an agent may use an `ext_` tool only when its `tools` list names it exactly. See SPEC.md section 3.3 for approvals, egress and the audit records.
+
+---
+
 ## When to Use MCP vs. Model Provider Endpoints
 - **Use MCP (`/mcp` or `--mcp-stdio`)** when an IDE or agent (such as **Antigravity**, Cursor, or Claude Desktop) wants to call Tiiny **as a tool** (for example `tiiny_chat`, `tiiny_list_models`, `local_summarize_file`; see the lists above).
 - **Use OpenAI / Anthropic / Ollama endpoints** (`http://<bridge-host>:11435/v1`, `/anthropic`, `/ollama`) when a coding CLI or harness (such as Codex CLI, OpenCode, Cline, or KiloCode) uses the local Tiiny model **as its primary LLM provider**.
