@@ -510,7 +510,7 @@ type mcpStdioProxy struct {
 func runMCPStdio(b *Bridge, remoteURL, bridgeToken string) {
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 0, 64*1024), maxMCPMessageBytes)
-	proxy := &mcpStdioProxy{bridge: b, client: &http.Client{Timeout: 245 * time.Second}, remoteURL: remoteURL, token: bridgeToken}
+	proxy := &mcpStdioProxy{bridge: b, client: &http.Client{Timeout: mcpStdioProxyTimeout}, remoteURL: remoteURL, token: bridgeToken}
 	for scanner.Scan() {
 		if out := proxy.handleLine(scanner.Bytes()); out != nil {
 			fmt.Println(string(out))
@@ -629,3 +629,8 @@ func forwardMCPHTTP(client *http.Client, remoteURL, bridgeToken string, body []b
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxMCPMessageBytes))
 	return resp.StatusCode, raw, err
 }
+
+// mcpStdioProxyTimeout bounds one forwarded /mcp call from --mcp-stdio. It
+// must outlast the longest call the bridge itself allows: an external MCP
+// tool (a PC runner command) may take extTimeoutMax seconds.
+const mcpStdioProxyTimeout = (extTimeoutMax + 40) * time.Second
