@@ -1117,20 +1117,24 @@ func (rt rvcCancelAfterRoundTrip) RoundTrip(req *http.Request) (*http.Response, 
 	return resp, err
 }
 
-// Current behaviour: when the client goes away during the 529 back-off the
-// handler returns without writing a status or body.
+// When the client goes away during the 529 back-off the handler stops
+// retrying, answers with a normalized 503 (so status and logs never show an
+// empty 200) and counts the disconnect.
 func TestResponsesViaChatClientGoneDuring529Wait(t *testing.T) {
 	up := newRVCUpstream(t, rvcReply{status: 529, header: map[string]string{"Retry-After": "15"}, body: "overloaded"})
 	bridge := newRVCBridge(t, up, Config{TiinyAPIKey: rvcDeviceToken})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	bridge.httpClient.Transport = rvcCancelAfterRoundTrip{inner: bridge.httpClient.Transport, cancel: cancel}
+	before := disconnectStatsSnapshot()["client_canceled"]
 
 	rec := rvcServe(bridge, rvcRequest(`{"model":"test-model","input":"Hello"}`, nil).WithContext(ctx))
 
 	up.assertRequests(t, rvcWantUpstream{auth: "Bearer " + rvcDeviceToken, bodies: []string{rvcHelloChat}})
-	if rec.Flushed || rec.Body.Len() != 0 || rec.Header().Get("Content-Type") != "" {
-		t.Errorf("handler wrote a reply: flushed=%v content-type=%q body=%q", rec.Flushed, rec.Header().Get("Content-Type"), rec.Body.String())
+	assertRVCResponse(t, rec, up, rvcErrorWant(http.StatusServiceUnavailable, "local:test-model",
+		`{"error":{"code":"request_cancelled","message":"Request cancelled while waiting to retry an overloaded upstream","type":"server_error"}}`))
+	if got := disconnectStatsSnapshot()["client_canceled"] - before; got != 1 {
+		t.Errorf("client_canceled disconnects recorded = %d, want 1", got)
 	}
 }
 

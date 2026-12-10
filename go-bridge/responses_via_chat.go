@@ -102,8 +102,9 @@ func (b *Bridge) setResponsesServedBy(w http.ResponseWriter, r *http.Request, mo
 }
 
 // sendResponsesChatCall returns the final upstream reply (any status). It
-// returns false when the request ended here: either an error reply has been
-// written or the client went away while waiting to retry.
+// returns false when the request ended here and an error reply has been
+// written; that includes a client that went away while waiting to retry, so
+// the recorded status is never an empty 200.
 func (b *Bridge) sendResponsesChatCall(w http.ResponseWriter, r *http.Request, call *responsesChatCall, start time.Time) (*http.Response, bool) {
 	for attempt := 1; attempt <= responsesChatMaxAttempts; attempt++ {
 		if !b.allowResponsesChatTarget(w, r, call) {
@@ -125,6 +126,9 @@ func (b *Bridge) sendResponsesChatCall(w http.ResponseWriter, r *http.Request, c
 			return resp, true
 		}
 		if !waitResponsesChatRetry(r, resp) {
+			logDisconnect(r, start, "retry_backoff", r.Context().Err())
+			writeProxyNormalizedError(w, http.StatusServiceUnavailable,
+				`{"error":"request_cancelled","message":"Request cancelled while waiting to retry an overloaded upstream"}`)
 			return nil, false
 		}
 	}
@@ -204,8 +208,7 @@ func (b *Bridge) refreshResponsesChatAuth(w http.ResponseWriter, r *http.Request
 }
 
 // waitResponsesChatRetry closes an overloaded (529) reply and waits for its
-// Retry-After. It returns false when the client went away first; nothing is
-// written in that case.
+// Retry-After. It returns false when the client went away first.
 func waitResponsesChatRetry(r *http.Request, resp *http.Response) bool {
 	delay := parseRetryAfter(resp.Header.Get("Retry-After"))
 	_ = resp.Body.Close()
