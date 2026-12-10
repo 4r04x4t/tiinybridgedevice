@@ -360,6 +360,9 @@ func isBlockedSSRFIP(ip net.IP) bool {
 	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
 		return true
 	}
+	if inner := embeddedIPv4(ip); inner != nil && isBlockedSSRFIP(inner) {
+		return true
+	}
 	// Block CGNAT 100.64.0.0/10 (Tailscale/ISP shared address space)
 	if ip4 := ip.To4(); ip4 != nil && ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127 {
 		return true
@@ -367,6 +370,39 @@ func isBlockedSSRFIP(ip net.IP) bool {
 	// The router's own WAN and global IPv6 addresses, and LAN hosts on a
 	// global IPv6 prefix, are public by the tests above but local in fact.
 	return isLocalInterfaceIP(ip)
+}
+
+// embeddedIPv4 returns the IPv4 address inside an IPv6 transition address:
+// NAT64 64:ff9b::/96, 6to4 2002::/16 and the deprecated IPv4-compatible
+// ::a.b.c.d. Such an address can reach the IPv4 host through a gateway, so
+// the IPv4 address is checked as well. It returns nil for anything else.
+func embeddedIPv4(ip net.IP) net.IP {
+	ip16 := ip.To16()
+	if ip16 == nil || ip.To4() != nil {
+		return nil
+	}
+	switch {
+	case nat64Prefix.Contains(ip16):
+		return net.IP(append([]byte{}, ip16[12:16]...))
+	case ip16[0] == 0x20 && ip16[1] == 0x02:
+		return net.IP(append([]byte{}, ip16[2:6]...))
+	case ipv4CompatiblePrefix.Contains(ip16):
+		return net.IP(append([]byte{}, ip16[12:16]...))
+	}
+	return nil
+}
+
+var (
+	nat64Prefix          = mustParseCIDR("64:ff9b::/96")
+	ipv4CompatiblePrefix = mustParseCIDR("::/96")
+)
+
+func mustParseCIDR(s string) *net.IPNet {
+	_, n, err := net.ParseCIDR(s)
+	if err != nil {
+		panic(err)
+	}
+	return n
 }
 
 func validatePublicFetchURL(rawURL string, allowPrivate bool) (*url.URL, error) {
