@@ -191,3 +191,14 @@ func hfNotPulledProblem(model, detail string) hfProblem {
 	}
 	return hfProblem{http.StatusNotFound, "invalid_request_error", "model_not_found", message}
 }
+
+// agentModelHTTPError is the error of an agent step whose model answered
+// status: the clear hf.co/ message when there is one, else the raw reply.
+func agentModelHTTPError(run *agentLoopState, status int, raw []byte) error {
+	if run.authKind == "openwebui" {
+		if problem, ok := hfUpstreamProblem(run.model, status, raw); ok {
+			return &hfToolError{problem}
+		}
+	}
+	return fmt.Errorf("HTTP %d: %s", status, string(raw))
+}

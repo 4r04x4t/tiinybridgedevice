@@ -986,7 +986,7 @@ func (b *Bridge) callAgentModel(ctx context.Context, run *agentLoopState, reqMap
 	rawResp, _ := io.ReadAll(io.LimitReader(resp.Body, limit))
 	_ = resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		return agentModelReply{}, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(rawResp))
+		return agentModelReply{}, agentModelHTTPError(run, resp.StatusCode, rawResp)
 	}
 	b.tokens.RecordUsageFromBytes(rawResp)
 	return parseAgentModelReply(rawResp)
@@ -1008,7 +1008,8 @@ func (b *Bridge) sendAgentModelRequest(ctx context.Context, run *agentLoopState,
 	} else {
 		b.applyUpstreamAuth(upReq, upReq)
 	}
-	return b.httpClient.Do(upReq)
+	resp, err := b.httpClient.Do(upReq)
+	return resp, openWebUITransportError(run.authKind, err)
 }
 
 func parseAgentModelReply(raw []byte) (agentModelReply, error) {
