@@ -176,7 +176,7 @@
           <button type="button" class="sec" onclick="loadLogs()">Refresh Logs</button>
           <button type="button" class="sec" id="logSseBtn" onclick="toggleLogStream()">Live SSE</button>
           <button type="button" class="sec" onclick="document.getElementById('logFilter').value='disconnect';loadLogs()">Disconnects</button>
-          <a href="/router/logs/report" target="_blank" rel="noopener noreferrer" style="color:var(--accent);font-size:12px">Download Report</a>
+          <a href="/router/logs/report" data-auth-download="tiiny-bridge-log-report.txt" style="color:var(--accent);font-size:12px">Download Report</a>
           <button type="button" class="sec" onclick="clearLogs()">Clear Logs</button>
         </div>
         <pre id="logsOut">Loading...</pre>
@@ -520,7 +520,7 @@
           <button class="sec" onclick="viewVault('/manage/vault/kb/memory/facts')">Facts</button>
           <button class="sec" onclick="viewVault('/manage/vault/kb/sources/conversations')">Conversations</button>
           <button class="sec" onclick="viewVault('/manage/vault/kb/user-context')">User Context</button>
-          <a href="/manage/vault/v1/backup" target="_blank" style="color:var(--accent);font-size:12px;margin-top:8px">Download Vault Backup</a>
+          <a href="/manage/vault/v1/backup" data-auth-download="tiiny-vault-backup" style="color:var(--accent);font-size:12px;margin-top:8px">Download Vault Backup</a>
         </div>
         <label style="margin-top:12px">Ask Your Files / Vault (RAG Search)</label>
         <div class="row">
@@ -842,10 +842,10 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const rEl = document.getElementById('agentRunsList');
       if (!aEl || !rEl) return;
       const aRes = await api('/router/agents');
-      const list = (aRes && aRes.agents) || [];
+      const list = (aRes && aRes.data && aRes.data.agents) || [];
       aEl.innerHTML = list.map(a => `<div class="row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)"><span><b>${esc(a.name)}</b> (v${esc(String(a.version||1))}, egress: ${esc(a.egress||'local')}) — ${esc(a.description||'')}</span><button class="sec" data-agent-run="${esc(a.name)}">Run</button></div>`).join('') || '<p>No agents.</p>';
       const rRes = await api('/router/agents/runs');
-      const runs = (rRes && rRes.runs) || [];
+      const runs = (rRes && rRes.data && rRes.data.runs) || [];
       rEl.innerHTML = runs.map(r => `<div class="row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)"><span><b>${esc(r.agent)}</b> [${esc(r.status)}] ${esc(r.id)} (${esc(String(r.total_tokens||0))} tok)</span><button class="sec" data-run-replay="${esc(r.id)}">Replay</button></div>`).join('') || '<p>No runs yet.</p>';
     }
     document.addEventListener('click', async (ev) => {
@@ -920,31 +920,74 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const res = await api('/router/logs?' + params.toString());
       setPre('logsOut', res.data || '(no logs yet)');
     }
-    function toggleLogStream() {
+    const maxLiveLogLines = 500;
+    function appendLiveLogLine(out, data) {
+      let text = data;
+      try { const rec = JSON.parse(data); text = rec.line || rec.msg || data; } catch {}
+      const lines = out.textContent ? out.textContent.split('\n') : [];
+      lines.push(text);
+      out.textContent = lines.slice(-maxLiveLogLines).join('\n');
+      out.scrollTop = out.scrollHeight;
+    }
+    async function toggleLogStream() {
       const btn = document.getElementById('logSseBtn');
       const out = document.getElementById('logsOut');
       if (logES) {
-        logES.close();
+        logES.abort();
         logES = null;
         if (btn) btn.textContent = 'Live SSE';
         return;
       }
       const lvl = (document.getElementById('logLevelFilter')?.value || '').trim();
       const qs = lvl ? '?level=' + encodeURIComponent(lvl) : '';
-      logES = new EventSource('/router/logs/stream' + qs);
+      const control = new AbortController();
+      logES = control;
       if (btn) btn.textContent = 'Stop SSE';
-      logES.onmessage = e => {
-        try {
-          const rec = JSON.parse(e.data);
-          out.textContent = (out.textContent ? out.textContent + '\n' : '') + (rec.line || rec.msg || e.data);
-          out.scrollTop = out.scrollHeight;
-        } catch {}
-      };
-      logES.onerror = () => {
-        if (logES) { logES.close(); logES = null; }
-        if (btn) btn.textContent = 'Live SSE';
-      };
+      try {
+        const res = await fetch('/router/logs/stream' + qs, { headers: hdrs({ 'Accept': 'text/event-stream' }), signal: control.signal });
+        if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
+        const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+        let pending = '';
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          pending += value;
+          const lines = pending.split('\n');
+          pending = lines.pop();
+          for (const line of lines) {
+            if (line.startsWith('data:')) appendLiveLogLine(out, line.slice(5).trim());
+          }
+        }
+      } catch (err) {
+        if (err.name !== 'AbortError') appendLiveLogLine(out, '[live log stopped: ' + (err.message || err) + ']');
+      } finally {
+        if (logES === control) {
+          logES = null;
+          if (btn) btn.textContent = 'Live SSE';
+        }
+      }
     }
+    // Plain links cannot send the Authorization header either. Links marked
+    // with data-auth-download are fetched with the token and saved as a file.
+    document.addEventListener('click', async (ev) => {
+      const link = ev.target.closest('a[data-auth-download]');
+      if (!link) return;
+      ev.preventDefault();
+      try {
+        const res = await fetch(link.getAttribute('href'), { headers: hdrs() });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const url = URL.createObjectURL(await res.blob());
+        const save = document.createElement('a');
+        save.href = url;
+        save.download = link.dataset.authDownload || 'download';
+        document.body.appendChild(save);
+        save.click();
+        save.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+      } catch (err) {
+        alert('Download failed: ' + (err.message || err));
+      }
+    });
     async function clearLogs() {
       await api('/router/logs', { method:'DELETE' });
       loadLogs();
@@ -977,8 +1020,8 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
           ? Object.entries(st.data.clients).map(([k, v]) => `${k}:${v.requests}req/${v.total_tokens}tok`).join(' | ')
           : '';
         mb.innerHTML =
-          `<div><b>Tiiny NPU:</b> ${npuState} (${n.data?.npu?.status_message || ''})</div>` +
-          (clientSummary ? `<div style="font-size:11px;color:var(--muted)"><b>Clients:</b> ${clientSummary}</div>` : '') +
+          `<div><b>Tiiny NPU:</b> ${esc(npuState)} (${esc(n.data?.npu?.status_message || '')})</div>` +
+          (clientSummary ? `<div style="font-size:11px;color:var(--muted)"><b>Clients:</b> ${esc(clientSummary)}</div>` : '') +
           renderMeter('Tiiny CPU', cpu) +
           renderMeter('Tiiny RAM', mem) +
           renderMeter('Router RAM (WR1043ND)', rPct, rSub);
@@ -1194,9 +1237,9 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         const card = document.createElement('div');
         card.style.cssText = 'border:1px solid var(--border);border-radius:8px;padding:10px;background:#0f172a;font-size:12px';
         const gb = m.total_size ? (m.total_size / 1e9).toFixed(1) + ' GB' : '?';
-        card.innerHTML = `<div style="font-weight:700;color:var(--accent)">${m.display_name || m.name || m.id}</div>
-          <div style="color:var(--muted);font-size:11px;margin:2px 0"><code>${m.id}</code></div>
-          <div style="margin:4px 0">${m.type || ''} · ${m.params || ''} · ${gb} · NPU ${m.npu_usage ?? '?'}% · <b>${m.status || ''}</b></div>`;
+        card.innerHTML = `<div style="font-weight:700;color:var(--accent)">${esc(m.display_name || m.name || m.id)}</div>
+          <div style="color:var(--muted);font-size:11px;margin:2px 0"><code>${esc(m.id)}</code></div>
+          <div style="margin:4px 0">${esc(m.type || '')} · ${esc(m.params || '')} · ${esc(gb)} · NPU ${esc(m.npu_usage ?? '?')}% · <b>${esc(m.status || '')}</b></div>`;
         const row = document.createElement('div'); row.className = 'row';
         const bStart = document.createElement('button'); bStart.textContent = 'Start'; bStart.style.cssText = 'padding:4px 9px;font-size:11px';
         bStart.onclick = () => { document.getElementById('modelId').value = m.id; controlModel('start'); };
@@ -2002,11 +2045,11 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         const name = f.filename || f.name || f.title || sid;
         const row = document.createElement('div');
         row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:#0f172a;font-size:12px';
-        row.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis">${name}</span>`;
+        row.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis">${esc(name)}</span>`;
         const btns = document.createElement('div'); btns.className = 'row';
         const prevB = document.createElement('button'); prevB.className = 'sec'; prevB.style.cssText = 'margin:0;padding:3px 8px;font-size:11px'; prevB.textContent = 'Preview';
         prevB.onclick = () => viewVault(`/manage/vault/kb/files/${encodeURIComponent(sid)}`);
-        const openA = document.createElement('a'); openA.href = `/manage/vault/kb/files/${encodeURIComponent(sid)}`; openA.target = '_blank';
+        const openA = document.createElement('a'); openA.href = `/manage/vault/kb/files/${encodeURIComponent(sid)}`; openA.dataset.authDownload = String(name || sid);
         openA.style.cssText = 'color:var(--accent);font-size:11px;text-decoration:none'; openA.textContent = 'Open';
         const delB = document.createElement('button'); delB.className = 'danger'; delB.style.cssText = 'margin:0;padding:3px 8px;font-size:11px'; delB.textContent = 'Delete';
         delB.onclick = async () => { await api(`/manage/vault/kb/sources/${encodeURIComponent(sid)}`, { method:'DELETE' }); listVaultFiles(); };
@@ -2043,7 +2086,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         const st = runMap[k];
         const row = document.createElement('div');
         row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:#0f172a;font-size:12px';
-        row.innerHTML = `<div><b>${apps[k]}</b> <code>${k}</code> <span style="color:var(--muted)">${st ? st.status + (st.port ? ' :' + st.port : '') : 'stopped'}</span></div>`;
+        row.innerHTML = `<div><b>${esc(apps[k])}</b> <code>${esc(k)}</code> <span style="color:var(--muted)">${esc(st ? st.status + (st.port ? ' :' + st.port : '') : 'stopped')}</span></div>`;
         const btns = document.createElement('div'); btns.className = 'row';
         const bStart = document.createElement('button'); bStart.style.cssText = 'margin:0;padding:3px 8px;font-size:11px'; bStart.textContent = 'Start';
         bStart.onclick = () => { document.getElementById('webappName').value = k; controlWebApp('start'); };
@@ -2131,7 +2174,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       devs.forEach(d => {
         const row = document.createElement('div');
         row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:#0f172a;font-size:12px';
-        row.innerHTML = `<div><b>${d.device_name || 'Tiiny'}</b> <code>${d.ip}</code> (${d.transport})<div style="color:var(--muted);font-size:11px">${d.device_id || ''} · ${d.reachable ? 'REACHABLE' : 'OFFLINE'} · ${d.data_state || ''}</div></div>`;
+        row.innerHTML = `<div><b>${esc(d.device_name || 'Tiiny')}</b> <code>${esc(d.ip)}</code> (${esc(d.transport)})<div style="color:var(--muted);font-size:11px">${esc(d.device_id || '')} · ${d.reachable ? 'REACHABLE' : 'OFFLINE'} · ${esc(d.data_state || '')}${d.trusted ? '' : ' · not verified'}</div></div>`;
         const b = document.createElement('button');
         b.className = 'sec'; b.style.cssText = 'margin:0;padding:4px 8px;font-size:11px'; b.textContent = 'Use';
         b.onclick = async () => { await api('/router/devices/select', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ip:d.ip, transport:d.transport})}); refreshAll(); };

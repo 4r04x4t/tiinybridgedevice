@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `X-Tiiny-Served-By` always uses `local:<model>` or `cloud:<provider>`.
 
 ### Security
+- WebUI: every server-supplied value placed into an HTML template is escaped (model cards, Vault file names, WebApp rows, device scan results, NPU status, client summary). A LAN host answering the device scan, or an uploaded file name, could previously inject script that ran with the admin token.
 - Agent runs now carry the caller's privilege to every tool call: an agent started with a client token (through `/a2a/tasks`, a `tiiny-agent:` model name or any other entry) can no longer use admin-only tools such as `route_set`, `tiiny_model_test` or the `local_*` host file tools. Tools listed in an agent's `approvals` only run inside a durable job that an admin approved; before, the approval list was never checked. A denied or finished job can no longer be approved (409 `job_not_waiting`).
 - The bridge refuses to listen on a non-loopback address without an admin bridge token (opt-out: `TIINY_INSECURE_NO_AUTH=true`), and the shipped systemd unit now listens on loopback by default instead of `0.0.0.0` with no token.
 - The bridge no longer adopts a device automatically just because a host answered the LAN discovery broadcast: only the configured address or the peer of a directly connected USB link can be auto-selected (other hosts are listed for the admin to choose), so the device token is not sent to an arbitrary LAN machine. The unauthenticated `/health` no longer probes the device or starts discovery; it reports the state recorded by the monitor loop.
@@ -74,6 +75,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added read-only router firewall check [preflight.sh](scripts/preflight.sh) (`G-BLOCK 7`) and removed Python from all scripts (`G-BLOCK 8`).
 
 ### Fixed
+- WebUI: the live log stream and the report, Vault backup and Vault file downloads now send the bridge token (they returned 401 as soon as a token was set); the live log keeps the last 500 lines; the Agents tab lists agents and runs again; device scan results show which devices are not verified.
 - A request for a model that is not installed on the device (for example a typo) no longer unloads every running model and waits two minutes; models are only swapped for a model the device lists. Model names that would alter the device URL are never used to start a model.
 - Calls to the device control plane read at most 4 MiB and time out after 5 minutes when the caller has no deadline; a device that stalled after sending its headers could block the monitor loop (failover, pinned model, idle unload) forever.
 - The proxy no longer reads whole upstream replies into memory: audio, image and file replies are streamed to the client, JSON replies above 4 MiB are passed through unchanged instead of being buffered for normalisation, and upstream error bodies are read up to 256 KiB.
