@@ -2,23 +2,23 @@
 
 ## Scope
 
-These measurements were collected on 2026-12-09 in the repository's Go 1.22 Alpine verification container. They use local fake upstreams and do not contact Tiiny hardware, OpenWebUI, Telegram, HuggingFace, or any external service.
+These measurements were collected on 2026-12-10 in the repository's Go 1.22 Alpine verification container. They use local fake upstreams and do not contact Tiiny hardware, OpenWebUI, Telegram, HuggingFace, or any external service.
 
-The RSS numbers cover the Go test process containing the bridge and fake HTTP server. They are repeatable development-host measurements, not on-device TL-WR1043ND measurements. Production NPU inference remains serialized by `npuSem`; the budget test temporarily allows five concurrent in-process slots so that five streaming requests overlap.
+The RSS numbers cover the Go test process containing the bridge and fake HTTP server. They are development-host measurements, not on-device TL-WR1043ND measurements, and they vary from run to run; the table gives the range of three runs. Production NPU inference remains serialized by `npuSem`; the budget test temporarily allows five concurrent in-process slots so that five streaming requests overlap.
 
 ## Measured results
 
 | Item | Result |
 |---|---:|
-| Stripped Linux MIPS soft-float binary | 9,044,151 bytes (8.63 MiB) |
-| Idle RSS with bridge and fake upstream ready | 8,212 KiB (8.02 MiB) |
-| RSS with five active fake SSE streams | 12,116 KiB (11.83 MiB) |
-| RSS increase during the five-stream load | 3,904 KiB (3.81 MiB) |
+| Stripped Linux MIPS soft-float binary | 9,568,439 bytes (9.13 MiB) |
+| Idle RSS with bridge and fake upstream ready | 10,776 to 12,668 KiB |
+| RSS with five active fake SSE streams | 13,432 to 18,484 KiB |
+| RSS increase during the five-stream load (per run) | 2,656 to 5,824 KiB |
 | Goroutines before load | 3 |
 | Goroutines while five streams are active | 28 |
 | Goroutines after stream completion and cleanup | 3 |
 
-The fake streams each emit 128 SSE data events before waiting for a shared release. The active-load measurement is taken only after all five streams have reached the upstream and flushed data.
+The three runs reported idle / load RSS of 10,776 / 13,432 KiB, 12,668 / 16,452 KiB and 12,660 / 18,484 KiB. The fake streams each emit 128 SSE data events before waiting for a shared release. The active-load measurement is taken only after all five streams have reached the upstream and flushed data.
 
 ## Reproduction
 
@@ -49,19 +49,61 @@ sh scripts/verify.sh
 
 ## Bounded state
 
+Each bound is a constant in the code; the last column names the test that exercises it, or `—` where no test does.
+
+### Requests and replies
+
 | State | Bound | Coverage |
 |---|---:|---|
-| Non-upload request bodies | 4 MiB through `http.MaxBytesReader` | upload and auth tests |
+| Non-upload request bodies | 4 MiB through `http.MaxBytesReader` | `TestOnlyStreamedUploadPathsSkipTheBodyLimit`, `TestSpeechRequestBodyIsCapped` |
 | SSE/NDJSON parser line fragments | 32 KiB | `TestProxyStreamLongLineUsesBoundedReader` |
+| Upstream JSON reply held for normalisation | 4 MiB; a larger reply is passed through unchanged | `TestProxyPassesOversizedJSONThroughUnchanged` |
+| Upstream error body | 256 KiB | `TestProxyBoundsUpstreamErrorBodies` |
+| Device control-plane reply | 4 MiB, and a 5-minute deadline when the caller has none | `TestCallDeviceBoundsReplySize`, `TestCallDeviceGivesUpOnAStalledReply` |
+| HuggingFace import error reply from the device | 256 KiB | `TestRouterHFImportBoundsDeviceErrorReplies` |
+| Cloud usage line kept for accounting | 8 KiB | `TestCloudUsageRecorderKeepsBoundedLine` |
+| MCP message | 4 MiB | — |
+| Admin requests at once | 2; long requests have their own slots: 1 model pull, 3 log streams, 2 import event streams | `TestOpenStreamsDoNotBlockModelPulls`, `TestLogStreamsHaveTheirOwnSmallLimit` |
+| TiinyOS UDP discovery relay | 8 packets at once; the rest is dropped | `TestUDPDiscoveryRelayIsBounded` |
+
+### Tokens, logs and counters
+
+| State | Bound | Coverage |
+|---|---:|---|
 | Ephemeral client tokens | 256 live entries; oldest expiry evicted | `TestEphemeralTokenStoreIsBounded` |
 | Auth failure entries | 256; oldest entry evicted | `TestAuthFailureLimiterIsBounded` |
 | Log ring buffer | 250 lines / 128 KiB | `TestRingLogBufferTrimsAndNotifies` |
 | Audit records | 100 | `TestLogAndAuditHandlersUseBoundedState` |
-| Route counters | 200 unique route/status keys | `TestLogMetricsAndDisconnectStateRemainBounded` |
 | Per-client usage counters | 256 client entries, including cloud counters | `TestCloudBudgetStatsAndAlerts` |
-| Telegram conversation state | 20 chats | existing Telegram tests |
-| Telegram confirmation, forward, and dashboard stores | 32, 32, and 32 entries | `TestTelegramCallbacksForwardsAndDashboard` |
-| Presets, webhooks, and active batch jobs | 32, 16, and 10 | existing automation tests |
+| Route modes and aliases | 256 clients, 256 aliases, 4 MiB state file | `TestRouteStorePersistsAndDropsExpired` |
+| Presets, webhooks, and batch jobs | 32, 16, and 10 | — |
+| Research jobs and model-test runs | 10 each; the oldest is dropped | — |
+
+### Agents and local sessions
+
+| State | Bound | Coverage |
+|---|---:|---|
+| Agent run traces | 50 runs; per record: task 8 KiB, one step output 1 KiB, result 16 KiB, error 512 bytes | `TestAgentTraceRecordsAreBounded`, `TestAgentTraceCutsUpstreamErrorBodies` |
+| Agent loop | at most 12 steps, 4 tool calls per model reply, nesting depth 3, tool output 8,000 bytes | `TestAgentTraceRecordsAreBounded`, `TestAgentSafetyRules` |
+| Finished agent jobs | 20, in memory and on flash; older ones are deleted with their file; a checkpoint is read up to 512 KiB | `TestFinishedAgentJobsAreEvictedWithTheirFiles`, `TestDurableJobRecordsAreBounded` |
+| Agent definitions file | 512 KiB | `TestAgentsFileIsLoadedWithASizeLimit` |
+| Local sessions | 20 sessions; each 24 messages or 128 KiB; one tool result 32 KiB; one prompt 64 KiB | `TestLocalSessionTrimKeepsTheTaskAndWholeToolGroups`, `TestLocalSessionRejectsAnOversizedPrompt` |
+| Local MCP tool input | file 256 KiB, directory 512 KiB, inline text 64 KiB | `TestLocalToolInlineInputsAreBounded` |
+
+Jobs that wait for an approval are not counted by the limit for finished jobs; no separate bound for them exists in the code.
+
+### Telegram
+
+| State | Bound | Coverage |
+|---|---:|---|
+| Update handlers | 4 at once, plus 2 "busy" answers; polling and webhook share the limit | `TestTelegramPollingAnswersBusyInsteadOfQueueing`, `TestTelegramWebhookSharesTheHandlerCap` |
+| One `getUpdates` reply | 10 updates, 1 MiB | `TestTelegramPollingAsksForSmallBatches` |
+| Detached jobs (`X-Tiiny-Telegram-Chat-ID`) | 2 at once; request body 512 KiB; reply 512 KiB | `TestAsyncTelegramJobsAreCapped`, `TestAsyncTelegramJobBodyIsBounded` |
+| Media | photo 2 MiB; audio 8 MiB; speech 8 MiB; generated image 8 MiB; all streamed | `TestTelegramPhotoOverTheLimitIsRefused`, `TestTelegramAudioOverTheLimitIsRefused`, `TestTelegramSpeechOverTheLimitIsRefused` |
+| Forwarded content | text document 128 KiB; text handed to the model 32 KiB | `TestForwardedTextDocumentIsCapped`, `TestLimitForwardTextCutsBytesOnARuneBoundary` |
+| Device reply kept for a chat answer | 256 KiB; reply of a local command 8 KiB | `TestTelegramDeviceRepliesAreBounded`, `TestTelegramLocalReplyIsBoundedAndNeverPanics` |
+| Conversation state | 20 chats | — |
+| Confirmation, forward, and dashboard stores | 32, 32, and 32 entries; dashboard state file 16 KiB | `TestTelegramCallbacksForwardsAndDashboard`, `TestTelegramDashboardStateFileIsBounded` |
 
 Uploads continue to stream directly instead of being fully buffered. The stream parser forwards an oversized SSE line fragment-by-fragment; only line fragments up to 32 KiB are retained for usage parsing.
 
