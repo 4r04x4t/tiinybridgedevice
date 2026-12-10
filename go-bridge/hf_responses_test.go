@@ -43,3 +43,19 @@ func TestHFResponsesTranslateUnreachableOpenWebUIIsUnavailable(t *testing.T) {
 	rec := serveBridge(bridge, http.MethodPost, "/v1/responses", hfResponsesBody)
 	assertOpenAIErrorReply(t, rec, http.StatusServiceUnavailable, "openwebui_unavailable")
 }
+
+// In passthrough mode an hf.co/ request is still translated: OpenWebUI's
+// Ollama only speaks chat completions, so the raw Responses body (input, no
+// messages) would be refused.
+func TestHFResponsesPassthroughIsTranslatedForHFModels(t *testing.T) {
+	fake := &fakeHFDevice{}
+	bridge := newFakeHFBridge(t, fake, "", Config{ResponsesMode: "passthrough"})
+	rec := serveBridge(bridge, http.MethodPost, "/v1/responses", hfResponsesBody)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "HFOK") || !strings.Contains(rec.Body.String(), `"output"`) {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	sent := fake.seen("/ollama/v1/chat/completions")
+	if len(sent) != 1 || !strings.Contains(sent[0].body, `"messages"`) {
+		t.Fatalf("OpenWebUI got %d chats, want one with messages: %+v", len(sent), sent)
+	}
+}

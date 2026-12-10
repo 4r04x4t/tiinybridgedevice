@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // openWebUIListErrorHeader says on GET /v1/models why the hf.co/ models of
@@ -84,4 +86,21 @@ func (b *Bridge) writeHFModelLookup(w http.ResponseWriter, r *http.Request, mode
 		}
 	}
 	hfNotPulledProblem(modelID, "").writeOpenAI(w)
+}
+
+// handoffHFResponses serves a passthrough-mode POST /v1/responses for an
+// hf.co/ model through the Responses-to-chat translator, as translate mode
+// does: OpenWebUI's Ollama speaks only chat completions. The translator
+// takes its own inference slot, so the proxy's is given back first.
+func (b *Bridge) handoffHFResponses(w http.ResponseWriter, r *http.Request, raw []byte, model string) bool {
+	if r.URL.Path != "/v1/responses" {
+		return false
+	}
+	if _, _, authKind := b.resolveInferenceTarget(model, r.URL.Path); authKind != "openwebui" {
+		return false
+	}
+	releaseRequestInferenceSlot(r.Context())
+	r.Body = io.NopCloser(bytes.NewReader(raw))
+	b.handleResponsesViaChat(w, r, time.Now())
+	return true
 }

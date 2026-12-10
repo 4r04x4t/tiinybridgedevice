@@ -146,6 +146,9 @@ func (b *Bridge) prepareProxyPipeline(w http.ResponseWriter, r *http.Request, pi
 			b.handleTiinyAgentChat(w, r, raw, agent)
 			return false
 		}
+		if b.handoffHFResponses(w, r, raw, model) {
+			return false
+		}
 	}
 	return b.applyProxyInferenceTransforms(w, r, pipeline)
 }
