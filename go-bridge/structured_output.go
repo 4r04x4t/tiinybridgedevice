@@ -175,36 +175,39 @@ const schemaContextCheckEvery = 256
 var compileSchemaPattern = regexp.Compile
 
 // maxCachedSchemaPatterns bounds how many compiled patterns one validation run
-// keeps. A schema with more distinct patterns still validates; the extra ones
-// are compiled on each use.
-const maxCachedSchemaPatterns = 32
+// keeps: only the most recent one. A compiled pattern can be hundreds of KiB
+// for a short source (repeats expand) and the schema comes from the client, so
+// the cache must not hold more than the code without it did. One slot still
+// covers the common case, many array items checked against the same pattern.
+const maxCachedSchemaPatterns = 1
 
 type schemaValidator struct {
 	root  map[string]any
 	ctx   context.Context // optional; a cancelled request ends the run
 	steps int             // schema-node visits so far in this run
-	// patterns holds the compiled "pattern" keywords of this run, so a pattern
-	// shared by many values (array items) is compiled once, not per value.
+	// patterns holds the most recently compiled "pattern" keyword of this run
+	// (at most maxCachedSchemaPatterns), so consecutive values that share a
+	// pattern (array items) compile it once, not per value.
 	patterns map[string]*regexp.Regexp
 }
 
-// pattern returns the compiled form of a schema pattern. Each distinct pattern
-// is compiled once per run and reused; an invalid one returns the compile error
-// every time, as before.
+// pattern returns the compiled form of a schema pattern. The most recent one is
+// reused; on a miss the cache is emptied before compiling, so the old program
+// can be collected and no more than one compiled pattern is live at a time.
+// An invalid pattern returns the compile error every time, as before.
 func (v *schemaValidator) pattern(pattern string) (*regexp.Regexp, error) {
 	if compiled, ok := v.patterns[pattern]; ok {
 		return compiled, nil
 	}
+	clear(v.patterns)
 	compiled, err := compileSchemaPattern(pattern)
 	if err != nil {
 		return nil, err
 	}
 	if v.patterns == nil {
-		v.patterns = make(map[string]*regexp.Regexp)
+		v.patterns = make(map[string]*regexp.Regexp, maxCachedSchemaPatterns)
 	}
-	if len(v.patterns) < maxCachedSchemaPatterns {
-		v.patterns[pattern] = compiled
-	}
+	v.patterns[pattern] = compiled
 	return compiled, nil
 }
 
