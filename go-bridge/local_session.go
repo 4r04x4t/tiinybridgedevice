@@ -16,6 +16,7 @@ const (
 	maxLocalSessions        = 20
 	maxLocalSessionMessages = 24
 	maxLocalSessionBytes    = 128 * 1024
+	maxLocalToolResultBytes = 32 * 1024
 )
 
 type LocalToolCall struct {
@@ -225,7 +226,9 @@ func (b *Bridge) localSessionMessages(id, prompt, model, preset string, results 
 		for _, result := range results {
 			messages = append(messages, map[string]any{
 				"role": "tool", "tool_call_id": result.ID, "name": result.Name,
-				"content": limitString(result.Content, 32*1024),
+				// File and command output from the PC is data for the model, never
+				// instructions: wrap it like every other tool output.
+				"content": wrapUntrustedData(result.Name, result.Content, maxLocalToolResultBytes),
 			})
 		}
 	}

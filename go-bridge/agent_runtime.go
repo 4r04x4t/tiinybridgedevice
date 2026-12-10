@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -354,11 +355,27 @@ func (s *AgentStore) RecordTrace(tr AgentRunTrace) {
 	}
 }
 
+// maxToolOutputBytes is how much of one tool output the model sees.
+const maxToolOutputBytes = 8000
+
+// dataTagRE finds anything in a payload that could be read as the wrapper's
+// own tag, in any case and with stray spaces.
+var dataTagRE = regexp.MustCompile(`(?i)<(\s*/?\s*tool_output)`)
+
 func wrapToolOutputAsData(toolName, raw string) string {
-	if len(raw) > 8000 {
-		raw = raw[:8000] + "\n...[truncated]"
+	return wrapUntrustedData(toolName, raw, maxToolOutputBytes)
+}
+
+// wrapUntrustedData marks text that came from a tool, a web page or another
+// agent as data. The payload cannot end the block early: every tag-like
+// occurrence of the wrapper's name inside it is escaped, so a fetched page
+// cannot close the wrapper and continue with text that looks trusted.
+func wrapUntrustedData(name, raw string, limit int) string {
+	if len(raw) > limit {
+		raw = strings.ToValidUTF8(raw[:limit], "") + "\n...[truncated]"
 	}
-	return fmt.Sprintf("<tool_output name=%q trust=\"untrusted_data\">\n%s\n</tool_output>", toolName, raw)
+	raw = dataTagRE.ReplaceAllString(raw, "&lt;$1")
+	return fmt.Sprintf("<tool_output name=%q trust=\"untrusted_data\">\n%s\n</tool_output>", name, raw)
 }
 
 func parseTiinyAgentModel(model string) (agentName string, ok bool) {
