@@ -141,10 +141,27 @@ func TestVerifyWebhookSecret(t *testing.T) {
 }
 
 func TestTelegramWebhookSecurity(t *testing.T) {
+	deviceLog := &requestLog{}
+	device := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		deviceLog.Add(r.Method + " " + r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"model-a"}]}`))
+	}))
+	defer device.Close()
+	delivered := make(chan string, 8)
+	telegram := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		delivered <- fmt.Sprintf("%s chat=%v", r.URL.Path, payload["chat_id"])
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer telegram.Close()
+	useTestTelegramAPI(t, telegram.URL)
+
 	b, err := newBridge(Config{
-		OpenAIUpstream:  "http://127.0.0.1:1/v1",
-		AnthropicUp:     "http://127.0.0.1:1",
-		OllamaUp:        "http://127.0.0.1:1",
+		OpenAIUpstream:  device.URL + "/v1",
+		AnthropicUp:     device.URL,
+		OllamaUp:        device.URL,
 		TGToken:         "dummy-token",
 		TGAllowedUsers:  "11111",
 		TGMode:          "webhook",
@@ -154,21 +171,52 @@ func TestTelegramWebhookSecurity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newBridge failed: %v", err)
 	}
-
-	reqBad := httptest.NewRequest(http.MethodPost, "/telegram/webhook", strings.NewReader(`{"update_id":1}`))
-	reqBad.Header.Set("X-Telegram-Bot-Api-Secret-Token", "bad")
-	recBad := httptest.NewRecorder()
-	b.ServeHTTP(recBad, reqBad)
-	if recBad.Code != http.StatusUnauthorized {
-		t.Fatalf("expected 401 on bad webhook secret, got %d", recBad.Code)
+	post := func(secret, update string) int {
+		req := httptest.NewRequest(http.MethodPost, "/telegram/webhook", strings.NewReader(update))
+		if secret != "" {
+			req.Header.Set("X-Telegram-Bot-Api-Secret-Token", secret)
+		}
+		rec := httptest.NewRecorder()
+		b.ServeHTTP(rec, req)
+		return rec.Code
 	}
+	update := func(id, user int, text string) string {
+		return fmt.Sprintf(`{"update_id":%d,"message":{"message_id":1,"from":{"id":%d},"chat":{"id":%d},"text":%q}}`, id, user, user, text)
+	}
+	deviceLog.Take() // drop anything the bridge probed while starting
 
-	reqUnauthUser := httptest.NewRequest(http.MethodPost, "/telegram/webhook", strings.NewReader(`{"update_id":2,"message":{"message_id":1,"from":{"id":99999},"chat":{"id":99999},"text":"/status"}}`))
-	reqUnauthUser.Header.Set("X-Telegram-Bot-Api-Secret-Token", "sec_123")
-	recUnauthUser := httptest.NewRecorder()
-	b.ServeHTTP(recUnauthUser, reqUnauthUser)
-	if recUnauthUser.Code != http.StatusOK {
-		t.Fatalf("expected 200 ok ack for non-whitelisted user, got %d", recUnauthUser.Code)
+	for name, secret := range map[string]string{"wrong secret": "bad", "missing secret": ""} {
+		if code := post(secret, update(1, 11111, "/status")); code != http.StatusUnauthorized {
+			t.Fatalf("%s: status = %d, want 401", name, code)
+		}
+	}
+	// Telegram must get a 200 for a stranger's update (or it retries), but
+	// the update must not cause any work.
+	for _, text := range []string{"/status", "/models", "/tiiny_shutdown", "hello"} {
+		if code := post("sec_123", update(2, 99999, text)); code != http.StatusOK {
+			t.Fatalf("stranger %q: status = %d, want 200", text, code)
+		}
+	}
+	// A whitelisted update afterwards works; once its answer has been
+	// delivered, anything the earlier updates had started would be visible.
+	if code := post("sec_123", update(3, 11111, "/status")); code != http.StatusOK {
+		t.Fatalf("whitelisted update: status = %d, want 200", code)
+	}
+	select {
+	case got := <-delivered:
+		if got != "/botdummy-token/sendMessage chat=11111" {
+			t.Fatalf("first Bot API call = %q, want the answer to the whitelisted user", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("the whitelisted update was never answered")
+	}
+	select {
+	case extra := <-delivered:
+		t.Fatalf("unexpected Bot API call: %q", extra)
+	case <-time.After(150 * time.Millisecond):
+	}
+	if got, want := deviceLog.Take(), []string{"GET /v1/models"}; !equalStrings(got, want) {
+		t.Fatalf("device received %q, want only %q from the whitelisted /status", got, want)
 	}
 }
 
