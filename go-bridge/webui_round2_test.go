@@ -199,3 +199,62 @@ func TestWebUIHasNoHandWrittenRouteCatalog(t *testing.T) {
 		}
 	}
 }
+
+// The page has seven tabs, everyday things first and administration last.
+// The tab bar is an ARIA tablist in one scrolling row; every tab names its
+// panel, only the first panel is shown at load, and what a tab loads is one
+// table.
+func TestWebUITabsAreOneScrollingTablist(t *testing.T) {
+	page := servedWebUI(t)
+	tabs := regexp.MustCompile(`<button type="button" class="tab" role="tab" id="tab-([a-z]+)" aria-selected="(true|false)"( tabindex="-1")? data-i18n="webui\.tab\.([a-z]+)" data-action="showTab" data-arg="([a-z]+)">`).FindAllStringSubmatch(page, -1)
+	want := []string{"overview", "models", "chat", "media", "connect", "network", "system"}
+	if len(tabs) != len(want) {
+		t.Fatalf("found %d tabs, want %d", len(tabs), len(want))
+	}
+	for i, tab := range tabs {
+		id := want[i]
+		if tab[1] != id || tab[4] != id || tab[5] != id {
+			t.Errorf("tab %d is %v, want id, key and panel %q", i, tab[1:], id)
+		}
+		first := i == 0
+		if (tab[2] == "true") != first || (tab[3] == "") != first {
+			t.Errorf("tab %q: only the first tab is selected and in the tab order at load", id)
+		}
+		panel := `<section id="` + id + `" class="panel" role="tabpanel" aria-labelledby="tab-` + id + `"`
+		if first {
+			panel += ">"
+		} else {
+			panel += " hidden>"
+		}
+		if !strings.Contains(page, panel) {
+			t.Errorf("no panel %s", panel)
+		}
+	}
+	style := page[strings.Index(page, "<style>"):strings.Index(page, "</style>")]
+	for _, rule := range []string{`role="tablist"`, "overflow-x:auto", ".tab { flex:none;", `.tab[aria-selected="true"]::after`} {
+		if !strings.Contains(page, rule) {
+			t.Errorf("WebUI lacks %q", rule)
+		}
+	}
+	if strings.Contains(style, ".tab.active") || strings.Contains(style, ".panel.active") {
+		t.Error("the stylesheet still shows tabs and panels by an .active class")
+	}
+	show := webuiFunction(t, page, "showTab")
+	for _, marker := range []string{
+		"tab.setAttribute('aria-selected', selected);",
+		"panel.hidden = panel.id !== id;",
+		"(TAB_LOADERS[id] || []).forEach(load => load());",
+	} {
+		if !strings.Contains(show, marker) {
+			t.Errorf("showTab lacks %q", marker)
+		}
+	}
+	if strings.Contains(page, "querySelectorAll('.tab')[") {
+		t.Error("a script still opens a tab by its position in the bar")
+	}
+	for _, loader := range []string{"models: [loadModels]", "chat: [needModels, listVaultFiles, loadAgentsTab]", "system: [loadRouterInfo, loadSettings]"} {
+		if !strings.Contains(page, loader) {
+			t.Errorf("TAB_LOADERS lacks %q", loader)
+		}
+	}
+}
