@@ -200,7 +200,6 @@ func (h *HealthRegistry) checkComponent(ctx context.Context, component component
 	ok, detail, err := component.probe(ctx)
 	state := h.state(component.name)
 	h.mu.Lock()
-	wasOpen := state.incidentOpen
 	state.Healthy = ok && err == nil
 	state.Detail = detail
 	state.LastChecked = now.UTC().Format(time.RFC3339)
@@ -210,21 +209,31 @@ func (h *HealthRegistry) checkComponent(ctx context.Context, component component
 		state.LastResult = "ok"
 	}
 	h.pruneRepairs(state, now)
+	// Open and close the incident as one test-and-set, so each incident
+	// sends exactly one degraded and one recovered alert.
+	wasOpen := state.incidentOpen
+	state.incidentOpen = !state.Healthy
+	healthy, detail := state.Healthy, state.Detail
 	h.mu.Unlock()
 
-	if state.Healthy {
-		h.mu.Lock()
-		state.incidentOpen = false
-		h.mu.Unlock()
+	if healthy {
+		if wasOpen {
+			h.bridge.alertComponentRecovered(component.name, detail)
+		}
 		return
 	}
-	h.mu.Lock()
-	state.incidentOpen = true
-	h.mu.Unlock()
 	if !wasOpen {
-		h.bridge.alertComponentIncident(component.name, state.Detail)
-		h.bridge.emitBridgeEvent("health_incident", component.name+": "+state.Detail, "health-"+component.name+"-"+now.UTC().Format(time.RFC3339Nano))
+		h.bridge.alertComponentIncident(component.name, detail)
+		h.bridge.emitBridgeEvent("health_incident", component.name+": "+detail, "health-"+component.name+"-"+now.UTC().Format(time.RFC3339Nano))
 	}
+	h.tryRepair(ctx, component, state, now)
+}
+
+// tryRepair runs the component's repair within its hourly budget and probes
+// again. The re-probe updates Healthy but leaves the incident open: the next
+// scheduled check, about a minute later, closes it and sends the recovered
+// alert, so that alert cannot overtake the degraded one still being sent.
+func (h *HealthRegistry) tryRepair(ctx context.Context, component componentDefinition, state *componentHealth, now time.Time) {
 	if component.repair == nil || !h.takeRepairBudget(component.name, now) {
 		return
 	}
@@ -299,6 +308,12 @@ func (b *Bridge) componentHealthSnapshot() []componentHealth {
 	return b.healthRegistry.Snapshot()
 }
 
+// alertComponentIncident and alertComponentRecovered have no sender, so they
+// use the bridge default language (--lang / TIINY_LANG).
 func (b *Bridge) alertComponentIncident(name, detail string) {
-	b.sendBridgeAlert("health-"+name, fmt.Sprintf("Component degraded: %s (%s)", name, detail))
+	b.sendBridgeAlert("health-"+name, trCtx(context.Background(), "telegram.alert.component_degraded", "name", name, "detail", detail))
+}
+
+func (b *Bridge) alertComponentRecovered(name, detail string) {
+	b.sendBridgeAlert("health-"+name+"-recovered", trCtx(context.Background(), "telegram.alert.component_recovered", "name", name, "detail", detail))
 }

@@ -1,5 +1,7 @@
 {
   "telegram.about_support": "Support the project:",
+  "telegram.alert.component_degraded": "Component degraded: {name} ({detail})",
+  "telegram.alert.component_recovered": "Component recovered: {name} ({detail})",
   "telegram.busy": "The bot is busy with other requests. Please try again in a moment.",
   "telegram.async.device_error": "Tiiny error: {error}",
   "telegram.async.empty_response": "(Empty model response)",
