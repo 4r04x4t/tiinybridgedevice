@@ -5,6 +5,8 @@
 # no container starts and no image is built. Everything is written to a
 # temporary directory that is removed on exit.
 set -eu
+# Settings of the caller must not reach the build script under test.
+unset GO_BUILD GO_IMAGE WORK_DIR FIRMWARE_PARTITION_SIZE UCI_HOSTNAME KEEP_WIFI USE_UPX
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD="$ROOT/go-bridge/build-openwrt-wr1043nd-v1.sh"
@@ -65,7 +67,11 @@ exit 0'
 
 # run_build <name> [script args...]: runs the build script with the stubs in a
 # fresh work directory $TMP/<name>/work; output in $TMP/<name>/out, exit
-# status in $TMP/<name>/status. Set T_GO_BUILD to pass GO_BUILD.
+# status in $TMP/<name>/status. Every test calls the script through here, so
+# an option the script does not know yet ends in a stubbed build, never in a
+# real download or a write into the repository. Set T_GO_BUILD to pass
+# GO_BUILD, T_IMAGE_SIZE for the size of the image the stub make leaves,
+# T_PARTITION for FIRMWARE_PARTITION_SIZE and T_HOSTNAME for UCI_HOSTNAME.
 run_build() {
     name="$1"
     shift
@@ -75,7 +81,8 @@ run_build() {
     : > "$dir/stub.log"
     rc=0
     env PATH="$TMP/stubs:$PATH" STUB_LOG="$dir/stub.log" WORK_DIR="$dir/work" OPENWRT_VER=22.03.5 \
-        GO_BUILD="${T_GO_BUILD:-}" \
+        GO_BUILD="${T_GO_BUILD:-}" FAKE_IMAGE_SIZE="${T_IMAGE_SIZE:-7340861}" \
+        ${T_PARTITION:+FIRMWARE_PARTITION_SIZE="$T_PARTITION"} ${T_HOSTNAME:+UCI_HOSTNAME="$T_HOSTNAME"} \
         bash "$BUILD" "$@" > "$dir/out" 2>&1 || rc=$?
     echo "$rc" > "$dir/status"
 }
@@ -166,9 +173,10 @@ test_first_boot_upgrade_from_older_build() {
 }
 
 test_hostname_is_checked() {
-    rc=0
-    UCI_HOSTNAME="bad'name" bash "$BUILD" --dry-run > "$TMP/hostname.out" 2>&1 || rc=$?
-    [ "$rc" != 0 ] && pass "a hostname with a quote is refused" || fail "a hostname with a quote was accepted"
+    T_HOSTNAME="bad'name"
+    run_build hostname --dry-run
+    T_HOSTNAME=
+    [ "$(status_of hostname)" != 0 ] && pass "a hostname with a quote is refused" || fail "a hostname with a quote was accepted"
 }
 
 test_go_build_uses_pinned_container_by_default() {
@@ -199,6 +207,56 @@ test_go_build_host_needs_opt_in() {
     expect_grep "dry-run prints GO_IMAGE" "[dry-run] GO_IMAGE=docker.io/library/golang:1.22-alpine" "$TMP/dry/out"
 }
 
+# check_image <name> <image bytes> <partition bytes or "">: runs --check-image
+# on a sparse fake image; results in $TMP/<name>/ as for run_build.
+check_image() {
+    dd if=/dev/zero of="$TMP/$1.bin" bs=1 count=0 seek="$2" 2>/dev/null
+    T_PARTITION="$3"
+    run_build "$1" --check-image "$TMP/$1.bin"
+    T_PARTITION=
+}
+
+# expect_status <description> <name> <0|nonzero>
+expect_status() {
+    got="$(status_of "$2")"
+    case "$3:$got" in
+        0:0) pass "$1" ;;
+        nonzero:0) fail "$1 (exit status 0)" ;;
+        nonzero:*) pass "$1" ;;
+        *) fail "$1 (exit status $got)"; cat "$TMP/$2/out" >&2 ;;
+    esac
+}
+
+test_image_size_check() {
+    check_image trial 7340861 ""
+    expect_status "the trial build's image fits the default partition" trial 0
+    expect_grep "the space left is rounded down to 64 KiB blocks" "786432 bytes (768 KiB)" "$TMP/trial/out"
+    expect_no_grep "768 KiB left gives no warning" "Warning" "$TMP/trial/out"
+    check_image tight 7800000 ""
+    expect_status "an image that leaves 320 KiB still fits" tight 0
+    expect_grep "less than 512 KiB left is warned about" "Warning" "$TMP/tight/out"
+    check_image exact 8192000 ""
+    expect_status "an image of exactly the partition size fits" exact 0
+    expect_grep "a full partition leaves 0 bytes" "0 bytes (0 KiB)" "$TMP/exact/out"
+    check_image over 8192001 ""
+    expect_status "an image one byte too large is refused" over nonzero
+    expect_grep "the refusal names the partition size" "8192000" "$TMP/over/out"
+    check_image hex 7340861 0x7d0000
+    expect_status "a hexadecimal partition size is accepted" hex 0
+    check_image small 7340861 4194304
+    expect_status "FIRMWARE_PARTITION_SIZE overrides the default" small nonzero
+    check_image junk 7340861 8M
+    expect_status "a partition size that is not a number is refused" junk nonzero
+    T_IMAGE_SIZE=8300000
+    run_build toolarge
+    T_IMAGE_SIZE=
+    [ "$(status_of toolarge)" != 0 ] && pass "a build whose image does not fit fails" || fail "a build with an oversized image succeeded"
+    expect_grep "a build reports the space left" "space left for the overlay" "$TMP/full/out"
+    run_build badarg --bogus
+    expect_status "an unknown argument is refused, not ignored" badarg nonzero
+    expect_grep "dry-run prints the partition size" "[dry-run] FIRMWARE_PARTITION_SIZE=8192000" "$TMP/dry/out"
+}
+
 make_stubs
 test_dry_run_shows_first_boot_script
 run_build full
@@ -209,6 +267,7 @@ test_first_boot_upgrade_from_older_build
 test_hostname_is_checked
 test_go_build_uses_pinned_container_by_default
 test_go_build_host_needs_opt_in
+test_image_size_check
 
 if [ "$FAILS" -ne 0 ]; then
     echo "test-build-script: $FAILS check(s) failed" >&2

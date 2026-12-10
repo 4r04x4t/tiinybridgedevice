@@ -17,6 +17,11 @@ WITH_WIREGUARD="${WITH_WIREGUARD:-1}"
 UCI_HOSTNAME="${UCI_HOSTNAME:-tiiny-bridge}"
 GO_BUILD="${GO_BUILD:-container}"
 GO_IMAGE="${GO_IMAGE:-docker.io/library/golang:1.22-alpine}"
+# Size of the firmware partition of tplink_tl-wr1043nd-v1 (0x7d0000); the
+# sysupgrade image and the writable overlay share it.
+FIRMWARE_PARTITION_SIZE="${FIRMWARE_PARTITION_SIZE:-8192000}"
+ERASE_BLOCK_SIZE=65536 # flash erase block: the overlay uses whole blocks
+MIN_OVERLAY_SIZE=524288 # below this the overlay is warned about
 
 # The hostname is written into a shell script on the image, so only plain
 # host name characters are accepted.
@@ -28,11 +33,29 @@ if [[ "${GO_BUILD}" != "container" && "${GO_BUILD}" != "host" ]]; then
   echo "Error: GO_BUILD must be 'container' or 'host' (got '${GO_BUILD}')." >&2
   exit 1
 fi
+if [[ ! "${FIRMWARE_PARTITION_SIZE}" =~ ^([1-9][0-9]*|0[xX][0-9a-fA-F]+)$ ]]; then
+  echo "Error: FIRMWARE_PARTITION_SIZE must be a byte count (got '${FIRMWARE_PARTITION_SIZE}')." >&2
+  exit 1
+fi
+FIRMWARE_PARTITION_SIZE=$((FIRMWARE_PARTITION_SIZE))
 
 DRY_RUN=0
-if [[ "${1:-}" == "--dry-run" ]]; then
-  DRY_RUN=1
-fi
+CHECK_IMAGE=""
+case "${1:-}" in
+  "") ;;
+  --dry-run) DRY_RUN=1 ;;
+  --check-image)
+    CHECK_IMAGE="${2:-}"
+    if [[ ! -f "${CHECK_IMAGE}" ]]; then
+      echo "Error: --check-image needs an image file." >&2
+      exit 1
+    fi
+    ;;
+  *)
+    echo "Error: unknown argument '$1' (use --dry-run or --check-image FILE)." >&2
+    exit 1
+    ;;
+esac
 
 EXTRA_PKGS=""
 if [[ "${KEEP_WIFI}" == "0" ]]; then
@@ -84,6 +107,24 @@ build_bridge_binary() {
   "${engine}" run "${opts[@]}" "${GO_IMAGE}" sh -c "go version && ${GO_MIPS_BUILD} -o /out/tiiny-bridge ."
 }
 
+# check_image_size fails when the sysupgrade image $1 does not fit the
+# firmware partition, and reports the space left for the writable overlay:
+# the rest of the partition in whole erase blocks.
+check_image_size() {
+  local size free overlay
+  size=$(($(wc -c < "$1")))
+  if (( size > FIRMWARE_PARTITION_SIZE )); then
+    echo "Error: the image is ${size} bytes, $((size - FIRMWARE_PARTITION_SIZE)) bytes larger than the firmware partition (${FIRMWARE_PARTITION_SIZE} bytes)." >&2
+    return 1
+  fi
+  free=$((FIRMWARE_PARTITION_SIZE - size))
+  overlay=$((free / ERASE_BLOCK_SIZE * ERASE_BLOCK_SIZE))
+  echo "==> Image: ${size} of ${FIRMWARE_PARTITION_SIZE} bytes; space left for the overlay: ${overlay} bytes ($((overlay / 1024)) KiB)"
+  if (( overlay < MIN_OVERLAY_SIZE )); then
+    echo "Warning: less than $((MIN_OVERLAY_SIZE / 1024)) KiB left for the overlay; settings and state may not fit." >&2
+  fi
+}
+
 FIRST_BOOT_SCRIPT="/etc/uci-defaults/99-tiiny-bridge-hostname"
 
 # first_boot_script prints the uci-defaults script that OpenWrt runs on the
@@ -122,6 +163,11 @@ exit 0
 EOF
 }
 
+if [[ -n "${CHECK_IMAGE}" ]]; then
+  check_image_size "${CHECK_IMAGE}"
+  exit 0
+fi
+
 if [[ "${DRY_RUN}" == "1" ]]; then
   echo "[dry-run] OPENWRT_VER=${OPENWRT_VER}"
   echo "[dry-run] IB_URL=${IB_URL}"
@@ -131,6 +177,7 @@ if [[ "${DRY_RUN}" == "1" ]]; then
   echo "[dry-run] UCI_HOSTNAME=${UCI_HOSTNAME}"
   echo "[dry-run] GO_BUILD=${GO_BUILD}"
   echo "[dry-run] GO_IMAGE=${GO_IMAGE}"
+  echo "[dry-run] FIRMWARE_PARTITION_SIZE=${FIRMWARE_PARTITION_SIZE}"
   echo "[dry-run] PACKAGES=${PACKAGES}"
   echo "[dry-run] first-boot script ${FIRST_BOOT_SCRIPT}:"
   first_boot_script | sed 's/^/[dry-run]   /'
@@ -185,4 +232,5 @@ if [[ -z "${BIN_PATH}" ]]; then
 fi
 echo "==> Built image: ${BIN_PATH}"
 ls -lh "${BIN_PATH}"
+check_image_size "${BIN_PATH}"
 
