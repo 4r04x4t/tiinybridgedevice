@@ -47,17 +47,17 @@ func (b *Bridge) handleTGForwardedMessage(ctx context.Context, client *http.Clie
 	storeTGForwardItem(id, item)
 	rows := [][]tgInlineButton{
 		{
-			{Text: "Summarize", CallbackData: "proc:" + id + ":summary"},
-			{Text: "Translate", CallbackData: "proc:" + id + ":translate"},
-			{Text: "Tasks", CallbackData: "proc:" + id + ":tasks"},
+			{Text: trCtx(ctx, "telegram.forward.summarize"), CallbackData: "proc:" + id + ":summary"},
+			{Text: trCtx(ctx, "telegram.forward.translate"), CallbackData: "proc:" + id + ":translate"},
+			{Text: trCtx(ctx, "telegram.forward.tasks"), CallbackData: "proc:" + id + ":tasks"},
 		},
 		{
-			{Text: "Explain", CallbackData: "proc:" + id + ":explain"},
-			{Text: "Save to Vault", CallbackData: "proc:" + id + ":vault"},
-			{Text: "Reply draft", CallbackData: "proc:" + id + ":reply"},
+			{Text: trCtx(ctx, "telegram.forward.explain"), CallbackData: "proc:" + id + ":explain"},
+			{Text: trCtx(ctx, "telegram.forward.vault"), CallbackData: "proc:" + id + ":vault"},
+			{Text: trCtx(ctx, "telegram.forward.reply"), CallbackData: "proc:" + id + ":reply"},
 		},
 	}
-	b.tgSendWithKeyboard(ctx, client, item.ChatID, "How should I process this forwarded "+item.Kind+"?", rows)
+	b.tgSendWithKeyboard(ctx, client, item.ChatID, trCtx(ctx, "telegram.forward.ask", "kind", tgForwardKindText(ctx, item.Kind)), rows)
 }
 
 func forwardItemFromMessage(message *tgMessage) tgForwardItem {
@@ -116,20 +116,23 @@ func (b *Bridge) handleTGForwardCallback(ctx context.Context, client *http.Clien
 	item, ok := tgForwardItems[parts[1]]
 	tgForwardMu.Unlock()
 	if !ok || item.ChatID != chatID || time.Now().After(item.ExpiresAt) {
-		b.tgSendMessage(ctx, client, chatID, "That forwarded item expired. Forward it again.")
+		b.tgSendMessage(ctx, client, chatID, trCtx(ctx, "telegram.forward.expired"))
 		return true
 	}
+	// The action outlives the callback, so only the sender's language is
+	// carried over from ctx.
+	replyCtx := withLang(context.Background(), langFromContext(ctx))
 	b.goSafe("telegram-forward-"+parts[2], func() {
-		runCtx, cancel := context.WithTimeout(context.Background(), b.cfg.Timeout+30*time.Second)
+		runCtx, cancel := context.WithTimeout(replyCtx, b.cfg.Timeout+30*time.Second)
 		defer cancel()
 		reply, err := b.processTGForwardAction(runCtx, client, item, parts[2])
 		if err != nil {
-			b.tgSendMessage(runCtx, client, chatID, "Process failed: "+err.Error())
+			b.tgSendMessage(runCtx, client, chatID, trCtx(runCtx, "telegram.forward.failed", "error", err.Error()))
 			return
 		}
 		b.tgSendMessage(runCtx, client, chatID, reply)
 	}, GoSafeOptions{OnPanic: func(recovered any) {
-		b.tgSendMessage(context.Background(), client, chatID, fmt.Sprintf("Process failed after internal error: %v", recovered))
+		b.tgSendMessage(replyCtx, client, chatID, trCtx(replyCtx, "telegram.forward.internal_error", "error", fmt.Sprint(recovered)))
 	}})
 	return true
 }
@@ -245,5 +248,5 @@ func (b *Bridge) saveTGForwardToVault(ctx context.Context, text string) (string,
 	if response.StatusCode >= http.StatusBadRequest {
 		return "", fmt.Errorf("Vault upload HTTP %d: %s", response.StatusCode, strings.TrimSpace(string(raw)))
 	}
-	return "Saved forwarded text to Tiiny Vault.", nil
+	return trCtx(ctx, "telegram.forward.saved"), nil
 }

@@ -66,6 +66,9 @@ Not translated (stays in English, outside the catalog):
 ## How the language is chosen
 
 - **Bridge default.** `--lang <lang>` or the `TIINY_LANG` environment variable, default `en`. Region and case are ignored (`hu-HU`, `HU` and `hu_HU` all mean `hu`). An unknown value falls back to `en` and writes one log line. See [CONFIGURATION.md](CONFIGURATION.md).
+- **Telegram bot.** Each reply uses the `language_code` that Telegram sends with the sender of the message or button press. If that language has no locale file, or Telegram sends none, the bridge default is used. Texts that are not addressed to one sender use the bridge default: the pinned status dashboard, the command list shown in the Telegram menu, and replies to jobs started over HTTP.
+- **HTTP clients.** `POST /router/telegram/command` answers in the best match of the request's `Accept-Language` header, else in the bridge default.
+- **Router-side web tools.** The "no results" text of `web_search` uses the bridge default, except when the search was started by a Telegram user.
 - **Fallback order for every single text.** The selected language, then English, then the key itself. A half-finished translation is therefore always usable.
 
 ## HTTP interface

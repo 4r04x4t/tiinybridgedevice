@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -71,20 +72,23 @@ func (b *Bridge) tgDashboardText() string {
 	if model == "" {
 		model = strings.TrimSpace(b.cfg.TGModel)
 	}
+	// The pinned dashboard is shared by every allowed chat, so it uses the
+	// bridge default language.
+	lang := i18n.defaultLanguage()
 	if model == "" {
-		model = "unknown"
+		model = tr(lang, "telegram.state.unknown")
 	}
 	lastError := strings.TrimSpace(lastErrorLogLine())
 	if lastError == "" {
-		lastError = "none"
+		lastError = tr(lang, "telegram.state.none")
 	}
 	return strings.Join([]string{
-		"Tiiny status",
-		fmt.Sprintf("Device: %d discovered · transport %s", devices, transport),
-		fmt.Sprintf("Model: %s · NPU %s", model, map[bool]string{true: "busy", false: "ready"}[npuBusy]),
-		fmt.Sprintf("OpenWebUI: %s · queue: %s", map[bool]string{true: "up", false: "unknown"}[owuiUp], map[bool]string{true: "busy", false: "free"}[npuBusy]),
-		fmt.Sprintf("Tokens: %v · requests: %v", usage["total_tokens"], usage["requests_total"]),
-		"Last error: " + lastError,
+		tr(lang, "telegram.dashboard.title"),
+		tr(lang, "telegram.dashboard.device", "count", strconv.Itoa(devices), "transport", transport),
+		tr(lang, "telegram.dashboard.model", "model", model, "state", tgStateText(lang, npuBusy, "busy", "ready")),
+		tr(lang, "telegram.dashboard.openwebui", "state", tgStateText(lang, owuiUp, "up", "unknown"), "queue", tgStateText(lang, npuBusy, "busy", "free")),
+		tr(lang, "telegram.dashboard.tokens", "tokens", fmt.Sprint(usage["total_tokens"]), "requests", fmt.Sprint(usage["requests_total"])),
+		tr(lang, "telegram.dashboard.last_error", "error", lastError),
 	}, "\n")
 }
 
@@ -139,10 +143,11 @@ func (b *Bridge) tgEditDashboard(ctx context.Context, client *http.Client, chatI
 }
 
 func tgDashboardKeyboard() map[string]any {
+	lang := i18n.defaultLanguage()
 	return map[string]any{"inline_keyboard": [][]tgInlineButton{{
-		{Text: "Refresh", CallbackData: "menu:status"},
-		{Text: "Models", CallbackData: "menu:models"},
-		{Text: "Logs", CallbackData: "menu:logs"},
+		{Text: tr(lang, "telegram.menu.refresh"), CallbackData: "menu:status"},
+		{Text: tr(lang, "telegram.menu.models"), CallbackData: "menu:models"},
+		{Text: tr(lang, "telegram.menu.logs"), CallbackData: "menu:logs"},
 	}}}
 }
 

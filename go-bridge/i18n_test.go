@@ -330,6 +330,8 @@ func TestDefaultLanguageFlag(t *testing.T) {
 		{"", "en", 0},
 		{"en", "en", 0},
 		{"EN-us", "en", 0},
+		{"hu", "hu", 0},
+		{"HU_hu", "hu", 0},
 		{"zz", "en", 1},
 		{"not-a-language", "en", 1},
 	}

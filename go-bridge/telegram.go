@@ -57,8 +57,9 @@ type tgFileObj struct {
 }
 
 type tgUser struct {
-	ID       int64  `json:"id"`
-	Username string `json:"username"`
+	ID           int64  `json:"id"`
+	Username     string `json:"username"`
+	LanguageCode string `json:"language_code"`
 }
 
 type tgChat struct {
@@ -363,6 +364,7 @@ func (b *Bridge) sendBridgeAlert(name, message string) {
 
 func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg *tgMessage) {
 	chatID := msg.Chat.ID
+	ctx = tgLangContext(ctx, msg.From)
 	if isForwardedTGMessage(msg) {
 		b.handleTGForwardedMessage(ctx, tgClient, msg)
 		return
@@ -386,21 +388,7 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 		b.tgSendMenu(ctx, tgClient, chatID)
 
 	case text == "/help":
-		b.tgSendMessage(ctx, tgClient, chatID, strings.Join([]string{
-			"Tiiny Bridge Bot Commands:",
-			"Status & Diagnostics: /status /health /selftest /logs /router /npu /sysstatus /sysinfo",
-			"Devices: /devices /use_device <ip>",
-			"Models: /models /running /load <id> /unload <id> /unload_all /interrupt /autostart [id|off]",
-			"Routing: /route [client [local|cloud|auto] [duration]]",
-			"HF-GGUF: /hf_models /hf_pull <hf.co/...> /hf_del <id> /hf_ask <model> <prompt>",
-			"Config: /client_config <codex|claude|opencode> [model]",
-			"AI & Media: /ask <p> /web <q> /img <p> /tts <text> /embed <text> (or send Photo=OCR, Voice=ASR)",
-			"Vault & Auth: /login <pw> /vault <q> /vault_files",
-			"Apps & Power: /apps /webapp_start <name> /webapp_stop <name> /power [on|off] /tiiny_reboot /tiiny_shutdown",
-			"Network & VPN: /wifi_status /wifi_scan /wifi_connect <ssid>|<pw> /router_wifi <on|off>",
-			"VPN & DynDNS: /vpn /wg_setup /wg_peer [name] /dyndns <duckdns|dynv6|off> <domain> <token>",
-			"Settings: /settings /set <key> <val> /restart",
-		}, "\n"))
+		b.tgSendMessage(ctx, tgClient, chatID, tgHelpText(ctx))
 
 	case text == "/status":
 		b.tgSendMessage(ctx, tgClient, chatID, b.tgFetchStatus(ctx))
@@ -411,14 +399,14 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 	case text == "/usage":
 		snap := b.tokens.Snapshot()
 		b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf(
-			"Token usage:\n- requests: %d\n- prompt_tokens: %d\n- completion_tokens: %d\n- total_tokens: %d\n- trimmed_requests: %d",
+			trCtx(ctx, "telegram.usage_stats_title")+"\n- requests: %d\n- prompt_tokens: %d\n- completion_tokens: %d\n- total_tokens: %d\n- trimmed_requests: %d",
 			snap["requests_total"], snap["prompt_tokens"], snap["completion_tokens"], snap["total_tokens"], snap["trimmed_requests"],
 		))
 
 	case strings.HasPrefix(text, "/load "):
 		modelID := strings.TrimSpace(strings.TrimPrefix(text, "/load "))
 		b.ensureModelRunning(ctx, modelID)
-		b.tgSendMessage(ctx, tgClient, chatID, "Model ready: "+modelID)
+		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.model_ready", "model", modelID))
 
 	case strings.HasPrefix(text, "/unload "):
 		modelID := strings.TrimSpace(strings.TrimPrefix(text, "/unload "))
@@ -450,7 +438,7 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 
 	case strings.HasPrefix(text, "/hf_pull "):
 		m := strings.TrimSpace(strings.TrimPrefix(text, "/hf_pull "))
-		b.tgPullHFOllamaAsync(tgClient, chatID, m)
+		b.tgPullHFOllamaAsync(ctx, tgClient, chatID, m)
 
 	case strings.HasPrefix(text, "/web "):
 		query := strings.TrimSpace(strings.TrimPrefix(text, "/web "))
@@ -470,7 +458,7 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 				b.tgSendMessage(ctx, tgClient, chatID, reply)
 				return
 			}
-			b.tgSendMessage(ctx, tgClient, chatID, "Unknown command. Send /help or /menu")
+			b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.unknown_command"))
 			return
 		}
 		b.tgSendMessage(ctx, tgClient, chatID, b.tgChatWithMemory(ctx, chatID, text))
@@ -514,15 +502,15 @@ func (b *Bridge) tgCallTiiny(ctx context.Context, method, path, hostHeader strin
 func (b *Bridge) tgFetchStatus(ctx context.Context) string {
 	code, _, err := b.tgCallTiiny(ctx, http.MethodGet, "/v1/models", b.openaiURL.Host, nil)
 	if err != nil {
-		return "Tiiny USB nem elérhető: " + err.Error()
+		return trCtx(ctx, "telegram.device_unreachable", "error", err.Error())
 	}
 	var lines []string
-	lines = append(lines, fmt.Sprintf("Tiiny USB: elérhető (HTTP %d)", code))
+	lines = append(lines, trCtx(ctx, "telegram.device_reachable", "code", strconv.Itoa(code)))
 
 	if b.deviceURL != nil {
 		npuCode, npuRaw, npuErr := b.tgCallTiiny(ctx, http.MethodGet, "/api/v1/npu/status", b.deviceURL.Host, nil)
 		if npuErr == nil && npuCode < 400 {
-			lines = append(lines, "NPU státusz: "+strings.TrimSpace(string(npuRaw)))
+			lines = append(lines, trCtx(ctx, "telegram.npu_status", "status", strings.TrimSpace(string(npuRaw))))
 		}
 	}
 	return strings.Join(lines, "\n")
@@ -531,7 +519,7 @@ func (b *Bridge) tgFetchStatus(ctx context.Context) string {
 func (b *Bridge) tgFetchModels(ctx context.Context) string {
 	code, raw, err := b.tgCallTiiny(ctx, http.MethodGet, "/v1/models", b.openaiURL.Host, nil)
 	if err != nil {
-		return "Hiba a modellek lekérésekor: " + err.Error()
+		return trCtx(ctx, "telegram.models_error", "error", err.Error())
 	}
 	if code >= 400 {
 		return fmt.Sprintf("HTTP %d: %s", code, string(raw))
@@ -546,26 +534,26 @@ func (b *Bridge) tgFetchModels(ctx context.Context) string {
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(norm, &parsed); err != nil || len(parsed.Data) == 0 {
-		return "Nincs elérhető modell."
+		return trCtx(ctx, "telegram.no_models")
 	}
 	var ids []string
 	for _, m := range parsed.Data {
 		ids = append(ids, "- "+m.ID)
 	}
-	return "Elérhető modellek:\n" + strings.Join(ids, "\n")
+	return trCtx(ctx, "telegram.models_title") + "\n" + strings.Join(ids, "\n")
 }
 
 func (b *Bridge) tgControlModel(ctx context.Context, modelID, action string) string {
 	if b.deviceURL == nil {
-		return "A modell indításhoz/leállításhoz állítsd be a --device-ip opciót a bridge-en."
+		return trCtx(ctx, "telegram.control_needs_device")
 	}
 	if modelID == "" {
-		return "Adj meg egy modell ID-t!"
+		return trCtx(ctx, "telegram.model_id_required")
 	}
 	path := fmt.Sprintf("/api/v1/models/%s/%s", modelID, action)
 	code, raw, err := b.tgCallTiiny(ctx, http.MethodPost, path, b.deviceURL.Host, []byte("{}"))
 	if err != nil {
-		return "Hiba: " + err.Error()
+		return trCtx(ctx, "telegram.error", "error", err.Error())
 	}
 	return fmt.Sprintf("%s %s -> HTTP %d\n%s", action, modelID, code, strings.TrimSpace(string(raw)))
 }
@@ -596,7 +584,7 @@ func (b *Bridge) tgPickModel(ctx context.Context) string {
 func (b *Bridge) tgChat(ctx context.Context, prompt string) string {
 	model := b.tgPickModel(ctx)
 	if model == "" {
-		return "Nem található aktív modell a Tiiny-n (ellenőrizd a /models parancsot vagy a --tg-model opciót)."
+		return trCtx(ctx, "telegram.no_active_model")
 	}
 	reqBody, _ := json.Marshal(map[string]any{
 		"model":    model,
@@ -622,7 +610,7 @@ func (b *Bridge) tgChat(ctx context.Context, prompt string) string {
 		} `json:"choices"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || len(resp.Choices) == 0 {
-		return "Érvénytelen válasz a modelltől."
+		return trCtx(ctx, "telegram.invalid_model_response")
 	}
 	return resp.Choices[0].Message.Content
 }
@@ -630,11 +618,11 @@ func (b *Bridge) tgChat(ctx context.Context, prompt string) string {
 func (b *Bridge) tgInterruptAll(ctx context.Context) string {
 	base := b.activeDeviceURL()
 	if base == nil {
-		return "Az interrupt parancshoz állítsd be a --device-ip vagy --wifi-ip opciót."
+		return trCtx(ctx, "telegram.interrupt_needs_device")
 	}
 	code, raw, err := b.tgCallTiiny(ctx, http.MethodPost, "/api/v1/models/interrupt_all", base.Host, []byte("{}"))
 	if err != nil {
-		return "Interrupt hiba: " + err.Error()
+		return trCtx(ctx, "telegram.interrupt_error", "error", err.Error())
 	}
 	return fmt.Sprintf("interrupt_all -> HTTP %d\n%s", code, strings.TrimSpace(string(raw)))
 }
@@ -642,19 +630,19 @@ func (b *Bridge) tgInterruptAll(ctx context.Context) string {
 func (b *Bridge) tgWebChat(ctx context.Context, query string) string {
 	results, err := webSearchDDG(ctx, query)
 	if err != nil {
-		return "Webes keresési hiba: " + err.Error()
+		return trCtx(ctx, "telegram.web_search_error", "error", err.Error())
 	}
-	prompt := fmt.Sprintf("Kérdés: %s\n\nFriss webes találatok:\n%s\n\nVálaszolj röviden és pontosan a fenti találatok alapján (ha kell, hivatkozz az URL-re):", query, results)
+	prompt := trCtx(ctx, "telegram.web_prompt", "query", query, "results", results)
 	return b.tgChat(ctx, prompt)
 }
 
 func (b *Bridge) tgVaultQuery(ctx context.Context, q string) string {
 	if q == "" {
-		return "Usage: /vault <question>"
+		return tgUsage(ctx, "/vault <question>")
 	}
 	code, raw, err := b.tgCallTiiny(ctx, http.MethodGet, "/kb/query?question="+url.QueryEscape(q), "kb.tiiny.local", nil)
 	if err != nil || code >= 400 {
-		return fmt.Sprintf("Vault error (http=%d err=%v): %s", code, err, strings.TrimSpace(string(raw)))
+		return trCtx(ctx, "telegram.vault_error", "code", strconv.Itoa(code), "error", tgErrText(err), "detail", strings.TrimSpace(string(raw)))
 	}
 	var parsed map[string]any
 	if json.Unmarshal(raw, &parsed) == nil {
@@ -806,7 +794,7 @@ func (b *Bridge) tgExtractPhoto(ctx context.Context, tgClient *http.Client, file
 func (b *Bridge) tgGenerateImage(ctx context.Context, tgClient *http.Client, chatID int64, prompt string) {
 	imgModel := b.pickInstalledModelByType(ctx, "text-to-image")
 	if imgModel == "" {
-		b.tgSendMessage(ctx, tgClient, chatID, "No image generation model installed on Tiiny.")
+		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.no_image_model"))
 		return
 	}
 	b.ensureModelRunning(ctx, imgModel)
@@ -815,7 +803,7 @@ func (b *Bridge) tgGenerateImage(ctx context.Context, tgClient *http.Client, cha
 	})
 	code, raw, err := b.tgCallTiiny(ctx, http.MethodPost, "/v1/images/generations", b.openaiURL.Host, body)
 	if err != nil || code >= 400 {
-		b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("Image error (http=%d err=%v): %s", code, err, strings.TrimSpace(string(raw))))
+		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.image_error", "code", strconv.Itoa(code), "error", tgErrText(err), "detail", strings.TrimSpace(string(raw))))
 		return
 	}
 	var out struct {
@@ -824,12 +812,12 @@ func (b *Bridge) tgGenerateImage(ctx context.Context, tgClient *http.Client, cha
 		} `json:"data"`
 	}
 	if json.Unmarshal(raw, &out) != nil || len(out.Data) == 0 || out.Data[0].B64JSON == "" {
-		b.tgSendMessage(ctx, tgClient, chatID, "Image response: "+string(raw))
+		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.image_response", "detail", string(raw)))
 		return
 	}
 	pngBytes, err := base64.StdEncoding.DecodeString(out.Data[0].B64JSON)
 	if err != nil {
-		b.tgSendMessage(ctx, tgClient, chatID, "Image decode error: "+err.Error())
+		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.image_decode_error", "error", err.Error()))
 		return
 	}
 	var buf bytes.Buffer
@@ -852,12 +840,12 @@ func (b *Bridge) tgGenerateImage(ctx context.Context, tgClient *http.Client, cha
 
 func (b *Bridge) tgGenerateTTS(ctx context.Context, tgClient *http.Client, chatID int64, text string) {
 	if text == "" {
-		b.tgSendMessage(ctx, tgClient, chatID, "Usage: /tts <text>")
+		b.tgSendMessage(ctx, tgClient, chatID, tgUsage(ctx, "/tts <text>"))
 		return
 	}
 	ttsModel := b.pickInstalledModelByType(ctx, "text-to-speech", "tts")
 	if ttsModel == "" {
-		b.tgSendMessage(ctx, tgClient, chatID, "No TTS model installed on Tiiny.")
+		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.no_tts_model"))
 		return
 	}
 	b.ensureModelRunning(ctx, ttsModel)
@@ -868,7 +856,7 @@ func (b *Bridge) tgGenerateTTS(ctx context.Context, tgClient *http.Client, chatI
 	body, _ := json.Marshal(ttsPayload)
 	code, raw, err := b.tgCallTiiny(ctx, http.MethodPost, "/v1/audio/speech", b.openaiURL.Host, body)
 	if err != nil || code >= 400 {
-		b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("TTS error (http=%d err=%v): %s", code, err, strings.TrimSpace(string(raw))))
+		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.tts_error", "code", strconv.Itoa(code), "error", tgErrText(err), "detail", strings.TrimSpace(string(raw))))
 		return
 	}
 	var buf bytes.Buffer
@@ -892,7 +880,7 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 	switch {
 	case text == "/about" || text == "/donate":
 		var sb strings.Builder
-		sb.WriteString(fmt.Sprintf("tiiny-bridge %s\nRepo: %s\n\nSupport the project:\n", bridgeVersion, projectRepoURL))
+		sb.WriteString(fmt.Sprintf("tiiny-bridge %s\nRepo: %s\n\n%s\n", bridgeVersion, projectRepoURL, trCtx(ctx, "telegram.about_support")))
 		for _, d := range donationAddresses {
 			sb.WriteString(fmt.Sprintf("- %s: `%s`\n", d.Network, d.Address))
 		}
@@ -920,9 +908,9 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 	case strings.HasPrefix(text, "/use_device "):
 		ip := strings.TrimSpace(strings.TrimPrefix(text, "/use_device "))
 		if err := b.applyDiscoveredDevice(ip, "usb"); err != nil {
-			return "Select error: " + err.Error(), true
+			return trCtx(ctx, "telegram.select_error", "error", err.Error()), true
 		}
-		return "Active Tiiny IP switched to " + ip, true
+		return trCtx(ctx, "telegram.device_switched", "ip", ip), true
 	case text == "/npu":
 		return b.tgTiinyGet(ctx, "/api/v1/npu/status", ""), true
 	case text == "/sysstatus":
@@ -935,7 +923,7 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 	case strings.HasPrefix(text, "/hf_ask "):
 		parts := strings.Fields(strings.TrimSpace(strings.TrimPrefix(text, "/hf_ask ")))
 		if len(parts) < 2 {
-			return "Usage: /hf_ask <hf.co/model> <prompt>", true
+			return tgUsage(ctx, "/hf_ask <hf.co/model> <prompt>"), true
 		}
 		return b.tgLocalJSON(ctx, http.MethodPost, "/router/hf/ollama/chat", map[string]any{
 			"model": parts[0], "messages": []map[string]string{{"role": "user", "content": strings.Join(parts[1:], " ")}}, "stream": false,
@@ -943,14 +931,14 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 	case strings.HasPrefix(text, "/client_config "):
 		parts := strings.Fields(strings.TrimSpace(strings.TrimPrefix(text, "/client_config ")))
 		if len(parts) < 1 {
-			return "Usage: /client_config <codex|claude|opencode> [model]", true
+			return tgUsage(ctx, "/client_config <codex|claude|opencode> [model]"), true
 		}
 		q := "?client=" + url.QueryEscape(parts[0])
 		if len(parts) > 1 {
 			q += "&model=" + url.QueryEscape(parts[1])
 		}
 		raw := b.tgLocalJSON(ctx, http.MethodGet, "/router/client-config"+q, nil)
-		return redactTelegramSecrets(raw) + "\n(Note: secrets are omitted from Telegram history; set env_key locally.)", true
+		return redactTelegramSecrets(raw) + "\n" + trCtx(ctx, "telegram.secrets_omitted_note"), true
 	case text == "/power":
 		return b.tgTiinyGet(ctx, "/api/v1/sys/ac_power/", ""), true
 	case text == "/power on" || text == "/power off":
@@ -975,7 +963,7 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 	case text == "/autostart" || strings.HasPrefix(text, "/autostart "):
 		arg := strings.TrimSpace(strings.TrimPrefix(text, "/autostart"))
 		if arg == "" {
-			return "Pinned model: " + b.getPinnedModel(), true
+			return trCtx(ctx, "telegram.pinned_model", "model", b.getPinnedModel()), true
 		}
 		if arg == "off" {
 			arg = ""
@@ -987,7 +975,7 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 		pw := strings.TrimSpace(strings.TrimPrefix(text, "/login "))
 		c, raw, err := b.loginWithPassword(ctx, pw)
 		if err != nil || c >= 400 {
-			return fmt.Sprintf("Login failed (http=%d err=%v): %s", c, err, strings.TrimSpace(string(raw))), true
+			return trCtx(ctx, "telegram.login_failed", "code", strconv.Itoa(c), "error", tgErrText(err), "detail", strings.TrimSpace(string(raw))), true
 		}
 		ok, _ := persistInitEnvVars(map[string]string{"TIINY_PASSWORD": pw, "TIINY_API_KEY": b.auth.Get()})
 		return fmt.Sprintf("Login OK, token_captured=%v persisted=%v", b.auth.Get() != "", ok), true
@@ -997,7 +985,7 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 		inp := strings.TrimSpace(strings.TrimPrefix(text, "/embed "))
 		embModel := b.pickInstalledModelByType(ctx, "embedding")
 		if embModel == "" {
-			return "No embedding model installed on Tiiny.", true
+			return trCtx(ctx, "telegram.no_embedding_model"), true
 		}
 		return b.tgTiinyPost(ctx, "/v1/embeddings", b.openaiURL.Host, map[string]string{"model": embModel, "input": inp}), true
 	case text == "/wifi_status":
@@ -1007,7 +995,7 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 	case strings.HasPrefix(text, "/wifi_connect "):
 		parts := strings.SplitN(strings.TrimSpace(strings.TrimPrefix(text, "/wifi_connect ")), "|", 2)
 		if len(parts) != 2 {
-			return "Usage: /wifi_connect <ssid>|<password>", true
+			return tgUsage(ctx, "/wifi_connect <ssid>|<password>"), true
 		}
 		return b.tgTiinyPost(ctx, "/api/v1/sys/wifi/wifi_connect", "wifi.api.tiiny", map[string]string{"wifi_name": parts[0], "password": parts[1]}), true
 	case strings.HasPrefix(text, "/router_wifi "):
@@ -1027,7 +1015,7 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 	case strings.HasPrefix(text, "/dyndns "):
 		f := strings.Fields(strings.TrimPrefix(text, "/dyndns "))
 		if len(f) < 3 {
-			return "Usage: /dyndns <duckdns|dynv6|off> <domain> <token>", true
+			return tgUsage(ctx, "/dyndns <duckdns|dynv6|off> <domain> <token>"), true
 		}
 		prov := f[0]
 		if prov == "off" {
@@ -1037,13 +1025,13 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 	case text == "/settings":
 		return b.tgLocalJSON(ctx, http.MethodGet, "/router/settings", nil), true
 	case strings.HasPrefix(text, "/set "):
-		return b.tgApplySetting(text), true
+		return b.tgApplySetting(ctx, text), true
 	case text == "/restart":
 		b.goSafe("telegram-restart", func() {
 			time.Sleep(500 * time.Millisecond)
 			_ = b.tgRestartSelf()
 		})
-		return "Restarting tiiny-bridge...", true
+		return trCtx(ctx, "telegram.restarting"), true
 	}
 	return "", false
 }
@@ -1051,7 +1039,7 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 func (b *Bridge) tgTiinyGet(ctx context.Context, path, host string) string {
 	c, raw, err := b.tgCallTiiny(ctx, http.MethodGet, path, host, nil)
 	if err != nil {
-		return "Error: " + err.Error()
+		return trCtx(ctx, "telegram.error", "error", err.Error())
 	}
 	return fmt.Sprintf("HTTP %d\n%s", c, strings.TrimSpace(string(raw)))
 }
@@ -1060,7 +1048,7 @@ func (b *Bridge) tgTiinyPost(ctx context.Context, path, host string, payload any
 	rawBody, _ := json.Marshal(payload)
 	c, raw, err := b.tgCallTiiny(ctx, http.MethodPost, path, host, rawBody)
 	if err != nil {
-		return "Error: " + err.Error()
+		return trCtx(ctx, "telegram.error", "error", err.Error())
 	}
 	return fmt.Sprintf("HTTP %d\n%s", c, strings.TrimSpace(string(raw)))
 }
@@ -1073,7 +1061,7 @@ func (b *Bridge) tgLocalJSON(ctx context.Context, method, path string, payload a
 	}
 	req, err := http.NewRequestWithContext(ctx, method, "http://127.0.0.1:11435"+path, body)
 	if err != nil {
-		return "Error: " + err.Error()
+		return trCtx(ctx, "telegram.error", "error", err.Error())
 	}
 	if b.cfg.BridgeToken != "" {
 		req.Header.Set("Authorization", "Bearer "+b.cfg.BridgeToken)
@@ -1083,17 +1071,17 @@ func (b *Bridge) tgLocalJSON(ctx context.Context, method, path string, payload a
 	}
 	resp, err := b.httpClient.Do(req)
 	if err != nil {
-		return "Error: " + err.Error()
+		return trCtx(ctx, "telegram.error", "error", err.Error())
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
 	return strings.TrimSpace(string(raw))
 }
 
-func (b *Bridge) tgApplySetting(text string) string {
+func (b *Bridge) tgApplySetting(ctx context.Context, text string) string {
 	f := strings.Fields(strings.TrimPrefix(text, "/set "))
 	if len(f) < 2 {
-		return "Usage: /set <idle_unload_minutes|max_output_tokens|max_context_chars|default_model|web_tools|tiinyos_compat|lan_passthrough|offline_mode|tls_auto> <value>"
+		return tgUsage(ctx, "/set <idle_unload_minutes|max_output_tokens|max_context_chars|default_model|web_tools|tiinyos_compat|lan_passthrough|offline_mode|tls_auto> <value>")
 	}
 	k, v := f[0], f[1]
 	envMap := map[string]string{
@@ -1109,22 +1097,25 @@ func (b *Bridge) tgApplySetting(text string) string {
 	}
 	envKey, ok := envMap[k]
 	if !ok {
-		return "Unknown setting: " + k
+		return trCtx(ctx, "telegram.unknown_setting", "key", k)
 	}
 	persisted, err := persistInitEnvVars(map[string]string{envKey: v})
-	return fmt.Sprintf("Set %s=%s (persisted=%v err=%v). Send /restart if needed.", k, v, persisted, err)
+	return trCtx(ctx, "telegram.setting_saved", "key", k, "value", v, "persisted", strconv.FormatBool(persisted), "error", tgErrText(err))
 }
 
 func (b *Bridge) tgRestartSelf() error {
 	return execCommandRestart()
 }
 
-func (b *Bridge) tgPullHFOllamaAsync(tgClient *http.Client, chatID int64, model string) {
+// tgPullHFOllamaAsync outlives the triggering update, so it keeps only the
+// sender's language from ctx and sends its progress on a detached context.
+func (b *Bridge) tgPullHFOllamaAsync(ctx context.Context, tgClient *http.Client, chatID int64, model string) {
+	sendCtx := withLang(context.Background(), langFromContext(ctx))
 	if model == "" {
-		b.tgSendMessage(context.Background(), tgClient, chatID, "Usage: /hf_pull <hf.co/owner/repo>")
+		b.tgSendMessage(sendCtx, tgClient, chatID, tgUsage(sendCtx, "/hf_pull <hf.co/owner/repo>"))
 		return
 	}
-	b.tgSendMessage(context.Background(), tgClient, chatID, "Started streaming HF pull for "+model+"...")
+	b.tgSendMessage(sendCtx, tgClient, chatID, trCtx(sendCtx, "telegram.hf_pull_started", "model", model))
 	b.goSafe("telegram-hf-pull", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
@@ -1154,23 +1145,23 @@ func (b *Bridge) tgPullHFOllamaAsync(tgClient *http.Client, chatID int64, model 
 			var ev map[string]any
 			if json.Unmarshal([]byte(line), &ev) == nil {
 				if errMsg, _ := ev["error"].(string); errMsg != "" {
-					b.tgSendMessage(context.Background(), tgClient, chatID, "HF pull failed for "+model+": "+errMsg)
+					b.tgSendMessage(sendCtx, tgClient, chatID, trCtx(sendCtx, "telegram.hf_pull_failed", "model", model, "error", errMsg))
 					return
 				}
 				if st, _ := ev["status"].(string); st != "" && st != lastStatus && time.Since(lastUpdate) >= 8*time.Second {
 					lastStatus = st
 					lastUpdate = time.Now()
-					b.tgSendMessage(context.Background(), tgClient, chatID, fmt.Sprintf("[%s] %s", model, st))
+					b.tgSendMessage(sendCtx, tgClient, chatID, fmt.Sprintf("[%s] %s", model, st))
 				}
 			}
 		}
 		if rw.status >= 400 {
-			b.tgSendMessage(context.Background(), tgClient, chatID, fmt.Sprintf("HF pull failed for %s (HTTP %d)", model, rw.status))
+			b.tgSendMessage(sendCtx, tgClient, chatID, trCtx(sendCtx, "telegram.hf_pull_failed_http", "model", model, "code", strconv.Itoa(rw.status)))
 			return
 		}
-		b.tgSendMessage(context.Background(), tgClient, chatID, "HF pull finished for "+model+" (status="+lastStatus+")")
+		b.tgSendMessage(sendCtx, tgClient, chatID, trCtx(sendCtx, "telegram.hf_pull_finished", "model", model, "status", lastStatus))
 	}, GoSafeOptions{OnPanic: func(recovered any) {
-		b.tgSendMessage(context.Background(), tgClient, chatID, fmt.Sprintf("HF pull failed after internal error: %v", recovered))
+		b.tgSendMessage(sendCtx, tgClient, chatID, trCtx(sendCtx, "telegram.hf_pull_internal_error", "error", fmt.Sprint(recovered)))
 	}})
 }
 

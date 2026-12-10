@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -334,6 +335,26 @@ func applyDefaultLanguage(raw string) {
 
 func tr(lang, key string, args ...string) string {
 	return i18n.tr(lang, key, args...)
+}
+
+type i18nLangKey struct{}
+
+// withLang records the language of the person a reply is meant for, so that
+// helpers deep in a call chain can answer in it without extra parameters.
+func withLang(ctx context.Context, lang string) context.Context {
+	return context.WithValue(ctx, i18nLangKey{}, lang)
+}
+
+// langFromContext returns the language set by withLang, or the bridge default.
+func langFromContext(ctx context.Context) string {
+	if lang, ok := ctx.Value(i18nLangKey{}).(string); ok && lang != "" {
+		return lang
+	}
+	return i18n.defaultLanguage()
+}
+
+func trCtx(ctx context.Context, key string, args ...string) string {
+	return i18n.tr(langFromContext(ctx), key, args...)
 }
 
 func (b *Bridge) handleI18n(w http.ResponseWriter, r *http.Request) {

@@ -57,7 +57,7 @@ func (b *Bridge) handleAsyncTelegramInference(w http.ResponseWriter, r *http.Req
 	b.goSafe("telegram-async-"+jobID, func() {
 		b.runDetachedTelegramJob(jobID, chatID, reqMap)
 	}, GoSafeOptions{OnPanic: func(recovered any) {
-		b.tgSendMessage(context.Background(), b.httpClient, chatID, fmt.Sprintf("[%s] Internal error: %v", jobID, recovered))
+		b.tgSendMessage(context.Background(), b.httpClient, chatID, fmt.Sprintf("[%s] %s", jobID, trCtx(context.Background(), "telegram.async.internal_error", "error", fmt.Sprint(recovered))))
 	}})
 
 	writeJSON(w, http.StatusAccepted, map[string]any{
@@ -81,7 +81,7 @@ func (b *Bridge) runDetachedTelegramJob(jobID string, chatID int64, chatReq map[
 	upReq, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(payload))
 	tgClient := &http.Client{Timeout: 45 * time.Second}
 	if err != nil {
-		b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("[%s]\nRequest error: %v", jobID, err))
+		b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("[%s]\n%s", jobID, trCtx(ctx, "telegram.async.request_error", "error", tgErrText(err))))
 		return
 	}
 	upReq.Host = hostHeader
@@ -92,14 +92,14 @@ func (b *Bridge) runDetachedTelegramJob(jobID string, chatID int64, chatReq map[
 
 	resp, err := b.httpClient.Do(upReq)
 	if err != nil {
-		b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("[%s]\nTiiny error: %v", jobID, err))
+		b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("[%s]\n%s", jobID, trCtx(ctx, "telegram.async.device_error", "error", tgErrText(err))))
 		return
 	}
 	defer resp.Body.Close()
 
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("[%s]\nRead error: %v", jobID, err))
+		b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("[%s]\n%s", jobID, trCtx(ctx, "telegram.async.read_error", "error", tgErrText(err))))
 		return
 	}
 	if resp.StatusCode >= 400 {
@@ -110,7 +110,7 @@ func (b *Bridge) runDetachedTelegramJob(jobID string, chatID int64, chatReq map[
 	b.tokens.RecordUsageFromBytes(raw)
 	reply := extractChatContent(raw)
 	if reply == "" {
-		reply = "(Empty model response)"
+		reply = trCtx(ctx, "telegram.async.empty_response")
 	}
 	b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("[%s]\n%s", jobID, reply))
 }

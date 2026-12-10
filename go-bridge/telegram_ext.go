@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -113,10 +114,10 @@ func (b *Bridge) tgAnswerCallbackQuery(ctx context.Context, tgClient *http.Clien
 
 func (b *Bridge) tgSendMenu(ctx context.Context, tgClient *http.Client, chatID int64) {
 	rows := [][]tgInlineButton{
-		{{Text: "Status", CallbackData: "menu:status"}, {Text: "Models", CallbackData: "menu:models"}, {Text: "Running", CallbackData: "menu:running"}},
-		{{Text: "Logs", CallbackData: "menu:logs"}, {Text: "Benchmark", CallbackData: "menu:bench"}, {Text: "Donate", CallbackData: "menu:donate"}},
+		{tgMenuButton(ctx, "status", "menu:status"), tgMenuButton(ctx, "models", "menu:models"), tgMenuButton(ctx, "running", "menu:running")},
+		{tgMenuButton(ctx, "logs", "menu:logs"), tgMenuButton(ctx, "benchmark", "menu:bench"), tgMenuButton(ctx, "donate", "menu:donate")},
 	}
-	b.tgSendWithKeyboard(ctx, tgClient, chatID, "Tiiny Bridge Menu — choose an action or send any message to chat:", rows)
+	b.tgSendWithKeyboard(ctx, tgClient, chatID, trCtx(ctx, "telegram.menu.title"), rows)
 }
 
 func (b *Bridge) tgRequestConfirm(ctx context.Context, tgClient *http.Client, chatID int64, cmd string) {
@@ -131,11 +132,10 @@ func (b *Bridge) tgRequestConfirm(ctx context.Context, tgClient *http.Client, ch
 	tgConfirmStore[tok] = pendingConfirm{ChatID: chatID, Command: cmd, ExpiresAt: time.Now().Add(2 * time.Minute)}
 	tgConfirmMu.Unlock()
 	rows := [][]tgInlineButton{{
-		{Text: "Confirm: " + cmd, CallbackData: "cfm:" + tok},
-		{Text: "Cancel", CallbackData: "cxl:" + tok},
+		{Text: trCtx(ctx, "telegram.confirm.button", "command", cmd), CallbackData: "cfm:" + tok},
+		{Text: trCtx(ctx, "telegram.confirm.cancel"), CallbackData: "cxl:" + tok},
 	}}
-	label := "Confirm action: "
-	b.tgSendWithKeyboard(ctx, tgClient, chatID, label+cmd, rows)
+	b.tgSendWithKeyboard(ctx, tgClient, chatID, trCtx(ctx, "telegram.confirm.prompt", "command", cmd), rows)
 }
 
 func (b *Bridge) handleTGCallbackQuery(ctx context.Context, tgClient *http.Client, cq *tgCallbackQuery) {
@@ -143,6 +143,7 @@ func (b *Bridge) handleTGCallbackQuery(ctx context.Context, tgClient *http.Clien
 		return
 	}
 	chatID := cq.Message.Chat.ID
+	ctx = tgLangContext(ctx, cq.From)
 	data := strings.TrimSpace(cq.Data)
 	b.tgAnswerCallbackQuery(ctx, tgClient, cq.ID, "OK")
 	if strings.HasPrefix(data, "proc:") {
@@ -160,7 +161,7 @@ func (b *Bridge) handleTGCallbackQuery(ctx context.Context, tgClient *http.Clien
 	case data == "menu:logs":
 		b.tgSendMessage(ctx, tgClient, chatID, b.tgLocalJSON(ctx, http.MethodGet, "/router/logs?format=text&limit=25", nil))
 	case data == "menu:bench":
-		b.tgSendMessage(ctx, tgClient, chatID, "Send `/benchmark smoke <model1,model2>` to run sequential benchmark.")
+		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.menu.benchmark_hint", "command", "/benchmark smoke <model1,model2>"))
 	case data == "menu:donate":
 		reply, _ := b.handleTGAdminCommand(ctx, "/donate")
 		b.tgSendMessage(ctx, tgClient, chatID, reply)
@@ -169,7 +170,7 @@ func (b *Bridge) handleTGCallbackQuery(ctx context.Context, tgClient *http.Clien
 		tgConfirmMu.Lock()
 		delete(tgConfirmStore, tok)
 		tgConfirmMu.Unlock()
-		b.tgSendMessage(ctx, tgClient, chatID, "Canceled.")
+		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.confirm.canceled"))
 	case strings.HasPrefix(data, "cfm:"):
 		tok := strings.TrimPrefix(data, "cfm:")
 		tgConfirmMu.Lock()
@@ -179,7 +180,7 @@ func (b *Bridge) handleTGCallbackQuery(ctx context.Context, tgClient *http.Clien
 		}
 		tgConfirmMu.Unlock()
 		if !ok || pend.ChatID != chatID || time.Now().After(pend.ExpiresAt) {
-			b.tgSendMessage(ctx, tgClient, chatID, "Confirmation expired or invalid.")
+			b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.confirm.expired"))
 			return
 		}
 		b.tgExecuteConfirmed(ctx, tgClient, chatID, pend.Command)
@@ -190,7 +191,7 @@ func (b *Bridge) tgExecuteConfirmed(ctx context.Context, tgClient *http.Client, 
 	if strings.HasPrefix(cmd, "/route ") {
 		fields := strings.Fields(cmd)
 		if len(fields) < 3 || len(fields) > 4 {
-			b.tgSendMessage(ctx, tgClient, chatID, "Invalid route confirmation.")
+			b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.confirm.invalid_route"))
 			return
 		}
 		client := fields[1]
@@ -204,14 +205,14 @@ func (b *Bridge) tgExecuteConfirmed(ctx context.Context, tgClient *http.Client, 
 			b.tgSendMessage(ctx, tgClient, chatID, err.Error())
 			return
 		}
-		b.tgSendMessage(ctx, tgClient, chatID, "Route set to "+route.Mode)
+		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.route_set", "mode", route.Mode))
 		return
 	}
 	switch cmd {
 	case "/unload_all":
 		base := b.activeDeviceURL()
 		if base == nil {
-			b.tgSendMessage(ctx, tgClient, chatID, "No Tiiny device configured.")
+			b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.no_device"))
 			return
 		}
 		c, raw, err := b.callDevice(ctx, base, http.MethodPost, "/api/v1/models/unload_all", base.Host, []byte("{}"))
@@ -225,7 +226,7 @@ func (b *Bridge) tgExecuteConfirmed(ctx context.Context, tgClient *http.Client, 
 	case "/router_wifi off":
 		b.tgSendMessage(ctx, tgClient, chatID, b.tgLocalJSON(ctx, http.MethodPost, "/router/wifi", map[string]bool{"enabled": false}))
 	case "/restart":
-		b.tgSendMessage(ctx, tgClient, chatID, "Restarting tiiny-bridge...")
+		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.restarting"))
 		b.goSafe("telegram-confirmed-restart", func() {
 			time.Sleep(500 * time.Millisecond)
 			_ = b.tgRestartSelf()
@@ -245,7 +246,7 @@ func (b *Bridge) tgChatWithMemory(ctx context.Context, chatID int64, prompt stri
 		model = b.tgPickModel(ctx)
 	}
 	if model == "" {
-		return "No active model found on Tiiny (use /models or /model <id>)."
+		return trCtx(ctx, "telegram.no_active_model_chat", "command", "/model <id>")
 	}
 
 	var msgs []tgConvMessage
@@ -315,7 +316,7 @@ func (b *Bridge) handleTGExtendedCommand(ctx context.Context, tgClient *http.Cli
 		tgExtendedTestModel, tgExtendedResearch, tgExtendedPresetList:
 		return b.handleTGLocalCommand(ctx, kind, argument), true
 	case tgExtendedPresetUse:
-		return handleTGPresetUseCommand(chatID, argument), true
+		return handleTGPresetUseCommand(ctx, chatID, argument), true
 	}
 	return "", false
 }
@@ -384,17 +385,17 @@ func (b *Bridge) handleTGConversationCommand(ctx context.Context, chatID int64, 
 		state.History = nil
 		state.LastPrompt = ""
 		tgConvMu.Unlock()
-		return "Conversation history cleared."
+		return trCtx(ctx, "telegram.history_cleared")
 	case tgExtendedSystem:
 		tgConvMu.Lock()
 		state.SystemPrompt = argument
 		tgConvMu.Unlock()
-		return "System prompt updated for this chat."
+		return trCtx(ctx, "telegram.system_prompt_updated")
 	case tgExtendedModel:
 		tgConvMu.Lock()
 		state.Model = argument
 		tgConvMu.Unlock()
-		return "Chat model set to: " + argument
+		return trCtx(ctx, "telegram.chat_model_set", "model", argument)
 	case tgExtendedRegenerate:
 		tgConvMu.Lock()
 		last := state.LastPrompt
@@ -403,7 +404,7 @@ func (b *Bridge) handleTGConversationCommand(ctx context.Context, chatID int64, 
 		}
 		tgConvMu.Unlock()
 		if last == "" {
-			return "Nothing to regenerate yet."
+			return trCtx(ctx, "telegram.nothing_to_regenerate")
 		}
 		return b.tgChatWithMemory(ctx, chatID, last)
 	}
@@ -413,7 +414,7 @@ func (b *Bridge) handleTGConversationCommand(ctx context.Context, chatID int64, 
 func (b *Bridge) handleTGAgentCommand(ctx context.Context, argument string) string {
 	parts := strings.SplitN(argument, " ", 2)
 	if len(parts) < 2 || strings.TrimSpace(parts[1]) == "" {
-		return "Usage: /agent <name> <task>"
+		return tgUsage(ctx, "/agent <name> <task>")
 	}
 	// The bot only answers whitelisted users, who already hold admin commands.
 	trace, _ := b.runAgentLoop(withAgentAdmin(ctx), parts[0], parts[1], "", "", nil)
@@ -431,7 +432,7 @@ func (b *Bridge) handleTGLocalCommand(ctx context.Context, kind tgExtendedComman
 	case tgExtendedBenchmark:
 		parts := strings.Fields(argument)
 		if len(parts) < 2 {
-			return "Usage: /benchmark <smoke|multilingual|coding|reasoning> <model1,model2>"
+			return tgUsage(ctx, "/benchmark <smoke|multilingual|coding|reasoning> <model1,model2>")
 		}
 		return b.tgLocalJSON(ctx, http.MethodPost, "/router/modeltest", map[string]any{
 			"suite": parts[0], "models": strings.Split(parts[1], ","),
@@ -448,12 +449,12 @@ func (b *Bridge) handleTGLocalCommand(ctx context.Context, kind tgExtendedComman
 	return ""
 }
 
-func handleTGPresetUseCommand(chatID int64, name string) string {
+func handleTGPresetUseCommand(ctx context.Context, chatID int64, name string) string {
 	presetsMu.Lock()
 	preset, ok := presetStore[name]
 	presetsMu.Unlock()
 	if !ok {
-		return "Unknown preset: " + name
+		return trCtx(ctx, "telegram.unknown_preset", "name", name)
 	}
 	state := getOrCreateTGChatState(chatID)
 	tgConvMu.Lock()
@@ -464,27 +465,27 @@ func handleTGPresetUseCommand(chatID int64, name string) string {
 		state.SystemPrompt = preset.SystemPrompt
 	}
 	tgConvMu.Unlock()
-	return "Applied preset: " + name
+	return trCtx(ctx, "telegram.preset_applied", "name", name)
 }
 
 func (b *Bridge) handleTGRouteCommand(ctx context.Context, tgClient *http.Client, chatID int64, text string) {
 	if !parseAllowedUsers(b.cfg.TGAllowedUsers)[chatID] {
-		b.tgSendMessage(ctx, tgClient, chatID, "Permission denied: /route is admin-only.")
+		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.route_admin_only"))
 		return
 	}
 	fields := strings.Fields(text)
 	if len(fields) == 1 {
 		route := b.routes.Get("telegram")
-		b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("Route: %s", route.Mode))
+		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.route_current", "mode", route.Mode))
 		return
 	}
 	if len(fields) == 2 {
 		route := b.routes.Get(fields[1])
-		b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("Route for %s: %s", route.Client, route.Mode))
+		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.route_for_client", "client", route.Client, "mode", route.Mode))
 		return
 	}
 	if len(fields) > 4 {
-		b.tgSendMessage(ctx, tgClient, chatID, "Usage: /route <client> <local|cloud|auto> [duration]")
+		b.tgSendMessage(ctx, tgClient, chatID, tgUsage(ctx, "/route <client> <local|cloud|auto> [duration]"))
 		return
 	}
 	client, err := normalizeRouteClient(fields[1])
@@ -522,15 +523,17 @@ func (b *Bridge) handleRouterTelegramCommand(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	text := strings.TrimSpace(body.Text)
-	if reply, handled := b.handleTGExtendedCommand(r.Context(), b.httpClient, body.ChatID, text); handled {
+	// The reply goes back to this HTTP client, so its Accept-Language decides.
+	ctx := withLang(r.Context(), i18n.langForRequest(r))
+	if reply, handled := b.handleTGExtendedCommand(ctx, b.httpClient, body.ChatID, text); handled {
 		writeJSON(w, http.StatusOK, map[string]any{"reply": reply})
 		return
 	}
-	if reply, handled := b.handleTGAdminCommand(r.Context(), text); handled {
+	if reply, handled := b.handleTGAdminCommand(ctx, text); handled {
 		writeJSON(w, http.StatusOK, map[string]any{"reply": reply})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"reply": b.tgChatWithMemory(r.Context(), body.ChatID, text)})
+	writeJSON(w, http.StatusOK, map[string]any{"reply": b.tgChatWithMemory(ctx, body.ChatID, text)})
 }
 
 func (b *Bridge) tgDeleteMessage(ctx context.Context, tgClient *http.Client, chatID, messageID int64) {
@@ -554,12 +557,12 @@ func (b *Bridge) tgHandleWifiConnect(ctx context.Context, tgClient *http.Client,
 	b.tgDeleteMessage(ctx, tgClient, chatID, messageID)
 	parts := strings.SplitN(arg, "|", 2)
 	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" {
-		b.tgSendMessage(ctx, tgClient, chatID, "Usage: /wifi_connect <ssid>|<password> (note: message is deleted automatically; prefer WebUI for passwords)")
+		b.tgSendMessage(ctx, tgClient, chatID, tgUsage(ctx, "/wifi_connect <ssid>|<password> ("+trCtx(ctx, "telegram.wifi_usage_note")+")"))
 		return
 	}
 	ssid := strings.TrimSpace(parts[0])
 	res := b.tgTiinyPost(ctx, "/api/v1/sys/wifi/wifi_connect", "wifi.api.tiiny", map[string]string{"wifi_name": ssid, "password": parts[1]})
-	b.sendTelegramText(ctx, tgClient, chatID, fmt.Sprintf("Wi-Fi connect requested for SSID %q (password message deleted): %s", ssid, res))
+	b.sendTelegramText(ctx, tgClient, chatID, trCtx(ctx, "telegram.wifi_connect_requested", "ssid", strconv.Quote(ssid), "result", res))
 }
 
 func (b *Bridge) tgSendTyping(ctx context.Context, tgClient *http.Client, chatID int64) {
@@ -594,15 +597,12 @@ func (b *Bridge) tgSetMyCommands(ctx context.Context, tgClient *http.Client) {
 	if b.cfg.TGToken == "" {
 		return
 	}
-	cmds := []map[string]string{
-		{"command": "menu", "description": "Interactive quick menu"},
-		{"command": "status", "description": "Device & bridge status"},
-		{"command": "models", "description": "List installed models"},
-		{"command": "ask", "description": "Ask active model"},
-		{"command": "research", "description": "Run local deep research"},
-		{"command": "benchmark", "description": "Sequential model benchmark"},
-		{"command": "logs", "description": "Show recent bridge logs"},
-		{"command": "donate", "description": "Project repo & support"},
+	// The command list is registered once for all users, so it uses the
+	// bridge default language.
+	lang := i18n.defaultLanguage()
+	var cmds []map[string]string
+	for _, name := range []string{"menu", "status", "models", "ask", "research", "benchmark", "logs", "donate"} {
+		cmds = append(cmds, map[string]string{"command": name, "description": tr(lang, "telegram.command."+name)})
 	}
 	payload, _ := json.Marshal(map[string]any{"commands": cmds})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("https://api.telegram.org/bot%s/setMyCommands", b.cfg.TGToken), bytes.NewReader(payload))

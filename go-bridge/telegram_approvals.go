@@ -49,7 +49,7 @@ func (b *Bridge) handleRouterTelegramApprovals(w http.ResponseWriter, r *http.Re
 			writeOpenAIError(w, http.StatusGone, "invalid_request_error", "approval_expired", "approval expired or invalid")
 			return
 		}
-		b.tgSendMessage(r.Context(), b.httpClient, pending.ChatID, "Canceled.")
+		b.tgSendMessage(r.Context(), b.httpClient, pending.ChatID, trCtx(r.Context(), "telegram.confirm.canceled"))
 		writeJSON(w, http.StatusOK, map[string]any{"id": id, "status": "rejected"})
 	default:
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_action", "action must be approve or reject")

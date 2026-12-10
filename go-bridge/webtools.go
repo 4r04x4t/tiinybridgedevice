@@ -46,7 +46,9 @@ func webSearchDDG(ctx context.Context, query string) (string, error) {
 	cleaned := reScriptStyle.ReplaceAllString(string(raw), " ")
 	matches := reDDGLink.FindAllStringSubmatch(cleaned, 6)
 	if len(matches) == 0 {
-		return "Nincs webes találat a keresésre.", nil
+		// Telegram callers carry the sender's language in ctx; every other
+		// caller gets the bridge default.
+		return trCtx(ctx, "web.no_results"), nil
 	}
 
 	var out strings.Builder
