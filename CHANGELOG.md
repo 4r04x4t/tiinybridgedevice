@@ -99,8 +99,19 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - **Resilience:** A circuit breaker per upstream opens after five failures, answers `503 circuit_open` at once and lets one probe through after 30 seconds. With a fallback chain the next model answers instead and the reply carries `X-Tiiny-Degraded`.
 - **Resilience:** Component probes repair what they can, at most three times an hour per component, and send one alert per incident.
 - **Build and deployment:** `WITH_WIREGUARD=1` and `WITH_MDNS=1` options and the `kmod-usb-net-cdc-ncm` driver in `build-openwrt-wr1043nd-v1.sh`; `scripts/setup-direct-lan-pc.sh` for a PC connected straight to the router; `scripts/router-restore.sh` for factory reset and firmware restore; `scripts/preflight.sh`, a read-only firewall and exposure check to run on the router.
+- **Build and deployment:** `build-openwrt-wr1043nd-v1.sh` fails when the sysupgrade image is larger than the firmware partition (`FIRMWARE_PARTITION_SIZE`, default 8,192,000 bytes), prints the space left for the overlay and warns below 512 KiB, checks an existing image with `--check-image FILE`, prints its work directory (`WORK_DIR`) and documents its settings in `--help`; `--dry-run` prints the first-boot script the image will contain.
+- **Build and deployment:** `scripts/test-build-script.sh` tests the firmware build script offline with stub tools; `scripts/verify.sh` and CI run it.
+- **CLI:** `hf-pull --skip-preflight <hf.co/owner/repo[:quant]>` pulls a model whose size the bridge cannot verify.
+- **Agents:** `/router/agents/pattern` replies include `tools_unavailable`, one entry per step with its agent and the tools it could not use; the Telegram `/agent` reply ends with a line naming the tools the run could not use.
 
 ### Changed
+- **Build and deployment:** `build-openwrt-wr1043nd-v1.sh` builds the bridge in the pinned `golang:1.22-alpine` container (`GO_IMAGE`) by default and prints the Go version; the host `go` is used only with `GO_BUILD=host`. An unknown argument is an error.
+- **Telegram bot:** A detached job (`X-Tiiny-Telegram-Chat-ID`) may run for twice the request timeout like a bot handler; one that runs out of time sends the "took too long" message under its job id.
+- **Agents:** Errors from `/router/agents/*` and `/a2a/tasks` use the OpenAI error shape, and their `405` replies name the accepted methods in `Allow`. A deny or cancel of a job that has already finished answers `409 job_finished` and leaves its result alone.
+- **Anthropic API:** A local `/anthropic/v1/messages` model reply carries `X-Tiiny-Served-By: local:<model>` for every model name, as on `/v1/chat/completions`.
+- **Routing:** `GET /router/route` and the WebUI Routing panel list every client named in `BRIDGE_CLIENT_TOKENS`, also before a route was stored for it; token values are never listed.
+- **WireGuard:** `add_peer` on a host without `uci` answers `503 wireguard_unavailable` instead of a config and QR code for a peer that was never registered.
+- **Install:** The systemd unit no longer passes `--responses-mode translate`, so `TIINY_RESPONSES_MODE` from `/etc/tiiny-bridge.env` takes effect; the default stays `translate`.
 - **WebUI:** The page is regrouped into seven tabs (Overview, Models, Chat, Media, Connect, Network, System) with everyday tasks first, advanced controls and raw JSON folded into sections, readable status tiles on the overview, one consistent layout that works on a phone, and language, theme and token behind a Settings button. Every label is translatable, and the Hungarian catalog covers the whole page.
 - **WebUI:** The hand-written route catalog and MCP tool list are gone; the page points to the route table in `SPEC.md` and to the server's own `tools/list`.
 - **Telegram bot:** `/help`, the command menu and the pinned dashboard are filtered by role: non-admins see the user-level commands only, and the last error line and the Logs button only appear in admin chats. Admin commands appear in Telegram's command menu only in admin chats. `/about` is open to all users.
@@ -124,6 +135,16 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - **Prototype:** The Python prototype `bridge.py`. The Go bridge is the only implementation and the repository contains no Python.
 
 ### Fixed
+- **Build and deployment:** An image built with `build-openwrt-wr1043nd-v1.sh` no longer turns off Wi-Fi and LAN DHCP or resets the hostname after a `sysupgrade` that keeps settings; these defaults apply only on a first install, marked by `/etc/tiiny-bridge/first-install-done`.
+- **Telegram bot:** A slow detached job still delivers its answer when it ends close to its deadline.
+- **Telegram bot:** The `/menu` and `/start` keyboard shows the Logs and Benchmark buttons only to an admin in a private chat, and the Benchmark button is refused for other users.
+- **CLI:** The remote CLI reads at most 4 MiB of a reply and reports a larger one as an error; `logs --follow` streams line by line with at most 256 KiB per line and exits 1 when the stream breaks.
+- **CLI:** `codex-setup` writes nothing and says so when the config already has `[profiles.tiiny]`, and says "Wrote new" without a backup note when it created the file.
+- **Agents:** A deny or cancel that lands after an approval but before the job starts is no longer overwritten; the job stays cancelled and does no work.
+- **Agents:** The (still unwired) PC runner starts its command through the guarded system-command path, stops it when the request ends and caps its output.
+- **Anthropic API:** Local error replies no longer carry `X-Tiiny-Served-By`.
+- **WireGuard:** QR codes have the 4-module quiet zone the QR standard requires.
+- **Documentation:** The TL-WR1043ND v1 guide describes upgrading with kept settings and the image size check; `SPEC.md` 7.3 describes web tools as runs of the built-in `web` agent.
 - **WebUI:** The page names itself as client `webui`, and the Routing panel lists clients that are still in the default mode, so their route can be set.
 - **WebUI:** The kiosk view sends no protected request until a kiosk token is stored, so it no longer throttles its own address.
 - **WebUI:** Script-built texts follow a language switch at once; speech generation and the model-test export report network failures; the Agents tab shows which tools a run did not get; the Copy buttons work over plain HTTP; a route without a time limit shows "No expiry".
@@ -194,6 +215,8 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - **CLI:** `codex-setup` reports its result and keeps top-level TOML keys at the top level; `hf-del` sends the field the bridge reads.
 
 ### Security
+- **Telegram bot:** Health incidents, auth lockouts and cloud budget alerts go only to the private chats of the bot admins (`TELEGRAM_ADMIN_USERS`, or every allowed user when that list is empty), no longer to every allowed user.
+- **Telegram bot:** `/research` and other in-process requests of a user who is not a bot admin no longer run an agent model with admin privilege, also when the research job continues in the background.
 - **Telegram bot:** A user who is not an admin can no longer select a `tiiny-agent:` model with `/model`, and the bot's chat requests for such a user never run agents with admin privilege.
 - **Telegram bot:** A refused `/login`, `/dyndns` or `/wifi_connect` (group chat or non-admin) has its secret-bearing message deleted, and the reply says whether that worked.
 - **Access control:** `--lan-passthrough` and `/webapp/<port>/` no longer send the caller's bridge token to the device.

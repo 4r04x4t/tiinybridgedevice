@@ -91,7 +91,9 @@ The bridge no longer switches to a device just because a host answered the LAN d
 - **`/use_device`:** it accepts only a bare IP address from a private, link-local or CGNAT range. A host name, an address with a port, a public address or loopback is refused.
 - **`/route`:** a change needs a client name and a mode (`/route <client> <local|cloud|auto> [duration]`), it is an admin command, and every change asks for confirmation. `/route` alone shows the bot's own mode and `/route <client>` shows that client's mode.
 - **Roles in what users see:** `/help`, the command menu and the pinned dashboard show non-admins only the user-level commands; the last error line and the Logs button appear only in admin chats. `/model tiiny-agent:<name>` is admin-only. `/about` is open to all users.
-- **Long requests:** a handler may run for twice the request timeout (480 seconds by default); after that the user gets a "took too long" message.
+- **Long requests:** a handler may run for twice the request timeout (480 seconds by default); after that the user gets a "took too long" message. The same holds for a detached job (`X-Tiiny-Telegram-Chat-ID`), which keeps one of the two job slots for that long.
+- **Alerts:** bridge alerts (component health, auth lockouts, cloud budget) go only to the admins' private chats: `TELEGRAM_ADMIN_USERS`, or every allowed user when it is empty. Allowed users who are not admins stop receiving them.
+- **Menu:** non-admins no longer see the Logs and Benchmark buttons in `/menu`, and pressing an old Benchmark button answers "admin only".
 - **Size limits:** photos above 2 MiB, audio above 8 MiB and forwarded text documents above 128 KiB are refused or cut with a message. Detached Telegram jobs (`X-Tiiny-Telegram-Chat-ID`) are limited to two at a time and a 512 KiB request body.
 
 ### Telegram Serverless (`tgcloud-bot`)
@@ -109,7 +111,7 @@ The serverless bot no longer reads the bridge address and token from placeholder
 
 ## Replies
 
-`X-Tiiny-Served-By` and `X-Tiiny-Degraded` are sent only with a model reply, never with an error. On `/v1/responses` (translate mode) an upstream reply above 4 MiB is refused with `502 upstream_response_too_large`. When a structured-output repair call fails, the model's first reply is returned. A JSON schema that needs more than 50,000 validation steps is not validated.
+`X-Tiiny-Served-By` and `X-Tiiny-Degraded` are sent only with a model reply, never with an error; on `/anthropic/v1/messages` a local model reply carries `local:<model>` for every model name, not only for `tiiny-auto`. Errors from `/router/agents/*` and `/a2a/tasks` are `{"error":{"message","type","code"}}` instead of `{"error":"text"}`, and a `405` carries an `Allow` header; a script that read the error as a string must read `error.message`. Denying or cancelling an agent job that has already finished answers `409 job_finished`. On `/v1/responses` (translate mode) an upstream reply above 4 MiB is refused with `502 upstream_response_too_large`. When a structured-output repair call fails, the model's first reply is returned. A JSON schema that needs more than 50,000 validation steps is not validated.
 
 ## Credentials sent upstream
 
@@ -124,6 +126,8 @@ Once the bridge has any bridge, client or kiosk token configured, a caller's own
 - **Model pulls:** a pull is refused with `409 hf_preflight_unverified` when the size of the file cannot be checked on HuggingFace (unknown size, unknown tag, hub unreachable). Send `"skip_preflight": true` to pull anyway.
 - **Local GGUF upload:** `pull-url` answers 501 and the `hf-upload` CLI command is disabled, because the bridge has no upload path for local files. Publish a merged file as a single-file repository and use `hf-pull`.
 - **Pull progress:** `POST /router/hf/ollama/pull` streams Ollama's progress lines unless the request carries `"stream": false`. A script that expects a single JSON reply must send `"stream": false` (the `hf-pull` CLI command does) or read the stream.
+- **WireGuard peers:** `POST /router/vpn` with `"action": "add_peer"` on a host without `uci` answers `503` (`wireguard_unavailable`) with no `client_conf` or `qr_svg`, instead of `200` with `"peer_registered": false`.
+- **CLI:** `codex-setup` writes nothing (and no `.bak`) when the config already has `[profiles.tiiny]`; remove that table to merge again. `hf-pull` treats an argument starting with `-` (other than `--skip-preflight`) or a second model name as a usage error (exit 2), and the CLI refuses a reply larger than 4 MiB.
 - **OpenWebUI is private:** `/webapp/9891/...` answers `403` (`openwebui_private`); the same holds for the port set with `--ollama-port`. Use `/router/hf/ollama/*` and `hf.co/` model names on `/v1` instead; a client configuration that pointed at `/webapp/9891/ollama/v1` must point at `/v1`.
 - **OpenWebUI admin password:** on first use the bridge signs in with the bootstrap account (`OPENWEBUI_BOOTSTRAP_EMAIL` / `OPENWEBUI_BOOTSTRAP_PASSWORD`), replaces its password and keeps the new one in `/etc/tiiny-bridge/state/openwebui.cred` (mode `0600`). The bootstrap password stops working once the change has gone through. **Do this:** put the bootstrap account, or an account you rotated yourself (`OPENWEBUI_EMAIL` / `OPENWEBUI_PASSWORD`), into `secrets.env`.
 
@@ -137,6 +141,17 @@ Saved settings now survive a restart, and a setting the init script cannot carry
 - **Listen address:** the shipped init script listens on `127.0.0.1:11435` and refuses to start on another address without `BRIDGE_AUTH_TOKEN`. **Do this:** after the token is in `secrets.env`, set `LISTEN_ADDR` in the init script (for example `0.0.0.0:11435`) to serve the LAN.
 - **State directory:** the bridge state, the crash record, route modes, agent jobs and the OpenWebUI credential live in `/etc/tiiny-bridge/state` (mode `0700`, files `0600`). When that directory cannot be used the bridge writes nothing and keeps the state in memory; it no longer falls back to `/tmp`. **Do this:** make sure `/etc/tiiny-bridge` exists and is writable for the bridge.
 - **Binary path:** the init script starts `/usr/bin/tiiny-bridge` (or the path in `TIINY_BRIDGE_BIN`) and no longer prefers a binary in `/tmp/tiiny-bridge`. **Do this:** install the binary to `/usr/bin/tiiny-bridge`.
+
+## Firmware image (`build-openwrt-wr1043nd-v1.sh`)
+
+- **First boot:** the image's first-boot script sets the hostname, turns off LAN DHCP and disables `radio0`/`wpad` only on a first install, and writes `/etc/tiiny-bridge/first-install-done`, which sysupgrade keeps. After a `sysupgrade` that keeps settings, Wi-Fi, DHCP and hostname stay as the owner left them. A router that already has `/etc/tiiny-bridge` is treated as upgraded.
+- **Go toolchain:** the script builds the bridge in `docker.io/library/golang:1.22-alpine` through podman or docker even when a `go` is on PATH. **Do this:** set `GO_BUILD=host` to use the host toolchain.
+- **Size check:** a build whose image is larger than `FIRMWARE_PARTITION_SIZE` (8,192,000 bytes) fails. An unknown command-line argument is an error instead of being ignored.
+- **Init script after an upgrade:** `/etc/init.d/tiiny-bridge` is kept by sysupgrade, so settings added since an older build are missing from it. **Do this:** compare it with `/rom/etc/init.d/tiiny-bridge`.
+
+## systemd unit
+
+`go-bridge/tiiny-bridge.service` no longer passes `--responses-mode translate`; the default is still `translate`. **Do this:** to use `passthrough`, set `TIINY_RESPONSES_MODE=passthrough` in `/etc/tiiny-bridge.env`.
 
 ## Local mode (Claude Code hook)
 
