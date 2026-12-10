@@ -2112,6 +2112,10 @@ func TestQ1SmartRoutingAndHeader(t *testing.T) {
 		HelperModel:    "fast-helper",
 		VisionModel:    "vision-model",
 		Timeout:        2 * time.Second,
+		// Its own route file: the shared one may hold an "auto" route that an
+		// earlier test saved for the same anonymous client, which turns on the
+		// quality guard and changes the chosen model.
+		routeStatePath: filepath.Join(t.TempDir(), "routes.json"),
 	})
 	if err != nil {
 		t.Fatalf("newBridge failed: %v", err)
