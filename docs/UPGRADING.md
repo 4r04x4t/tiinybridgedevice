@@ -4,8 +4,13 @@ Behaviour that changed on purpose in the unreleased version. Read this before re
 
 ## Routing
 
+### Callers without a client token have fixed names
+Route modes are stored per client name. A request with the admin bridge token is named `admin` unless it sends `X-Tiiny-Client`; the CLI sends `cli`, the WebUI `webui` and the Telegram bot `telegram`. With no tokens configured at all, the header is honoured as well and a caller without it is named `local`. These names are always listed by `GET /router/route` and in the WebUI Routing panel. A client token cannot choose a name through the header.
+
+- **Do this:** to let the WebUI, the CLI or a bridge without tokens reach the cloud, or use web tools in agents, set the route of that name, for example `tiiny-bridge --cli route cli auto`. A route stored earlier for an `anonymous-...` name no longer applies to these callers.
+
 ### `claude-*` models need `auto` or `cloud` route mode
-Every client starts in `local` route mode, and in that mode nothing is sent to a cloud API. A request for a `claude-*` model on `/anthropic/v1/messages` is therefore refused with `403` (`permission_error`) instead of being forwarded to the Anthropic API.
+Every client starts in `local` route mode, and in that mode nothing is sent to a cloud API. A request for a `claude-*` model on `/anthropic/v1/messages` is therefore refused with `403` (`permission_error`) instead of being forwarded to the Anthropic API. The message names the client whose route has to be changed.
 
 - **If you used the hybrid router before:** set the route of each client that should reach the cloud to `auto` or `cloud`. Use the WebUI Routing panel, `tiiny-bridge --cli route <client> auto`, the Telegram `/route <client> auto` command, or `POST /router/route` with `{"client":"<name>","mode":"auto"}`. The token still needs `cloud=true` and the daily cloud budget still applies.
 - **If a tool insists on `claude-*` model names but must stay local:** add a per-client alias, for example `POST /router/route/aliases` with `{"client":"<name>","aliases":{"claude-*":"<local model>"}}`. Aliases now apply on the Anthropic path as well.
@@ -20,6 +25,9 @@ The reply header `X-Tiiny-Served-By` is always `local:<model>` or `cloud:<provid
 - **If a script reads the header:** compare the part after the colon, or the whole value including the prefix.
 
 ## Access control
+
+### Requests without a token
+A request without any token still gets `401` but no longer counts toward the per-address throttle. On a bridge without tokens, admin-only MCP tools are available over HTTP, as agent runs already were. The MCP tool `tiiny_health` reports the recorded state, like `/health`.
 
 ### Admin routes only from the local network
 Requests to `/router/*` (except `/router/about`), to the device's system paths (`/api/v1/sys/...`, also through `/manage/auth/` and `/manage/wifi/`) and to `unload_all` are answered with `403` (`admin_lan_only`) unless they come from loopback, a private or link-local address, or the `100.64.0.0/10` range that Tailscale uses. No setting turns this off.
@@ -95,9 +103,13 @@ The serverless bot no longer reads the bridge address and token from placeholder
 - **Confirmations:** Vault and fallback model delete, Unload All, Clear Logs, router Wi-Fi off and the "Save & Restart" buttons ask before they act.
 - **Content-Security-Policy:** inline scripts and inline event handlers are blocked. A browser extension or a custom snippet that injected inline code into the page will stop working.
 
+## Replies
+
+`X-Tiiny-Served-By` and `X-Tiiny-Degraded` are sent only with a model reply, never with an error. On `/v1/responses` (translate mode) an upstream reply above 4 MiB is refused with `502 upstream_response_too_large`. When a structured-output repair call fails, the model's first reply is returned. A JSON schema that needs more than 50,000 validation steps is not validated.
+
 ## Credentials sent upstream
 
-Once the bridge has any bridge, client or kiosk token configured, a caller's own `Authorization` / `x-api-key` is never forwarded to the device. If the bridge has no device token or password yet, upstream requests then carry no credential.
+Once the bridge has any bridge, client or kiosk token configured, a caller's own `Authorization` / `x-api-key` is never forwarded to the device. If the bridge has no device token or password yet, upstream requests then carry no credential. This also holds for `--lan-passthrough` and `/webapp/<port>/`; the TiinyOS compatibility listeners still pass the desktop client's own session on.
 
 - **Do this:** log the bridge in to the device (`TIINY_PASSWORD` or the WebUI login) so it holds its own device token.
 
@@ -113,7 +125,7 @@ Once the bridge has any bridge, client or kiosk token configured, a caller's own
 
 ## Settings saved from the WebUI
 
-Saved settings now survive a restart, and a setting the init script cannot carry is reported as not saved. If you run an older copy of `/etc/init.d/tiiny-bridge`, replace it with the shipped `go-bridge/tiiny-bridge.openwrt` so the new settings (`TELEGRAM_ADMIN_USERS`, kiosk token, cloud keys, OpenWebUI credentials) are forwarded to the service.
+Saved settings now survive a restart, and a setting the init script cannot carry is reported as not saved. If you run an older copy of `/etc/init.d/tiiny-bridge`, replace it with the shipped `go-bridge/tiiny-bridge.openwrt` so the new settings (`TELEGRAM_ADMIN_USERS`, kiosk token, cloud keys, OpenWebUI credentials) are forwarded to the service. The shipped script also forwards `TIINY_INSECURE_NO_AUTH`, `TIINY_LANG`, `TIINY_MCP_ROOT`, `TIINY_CLOUD_DAILY_TOKEN_BUDGET`, `TIINY_CLOUD_PRICE_PER_M`, `TIINY_FALLBACK_CHAIN`, `TIINY_MODEL_MAP`, `TIINY_VISION_MODEL`, `BRIDGE_LOG_LEVEL` and `TIINY_RESPONSES_MODE`; the responses mode is no longer a fixed `--responses-mode "translate"` argument. With an older init script, saving the responses mode is reported as not saved.
 
 ## Files on the router
 

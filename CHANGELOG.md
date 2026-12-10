@@ -97,6 +97,9 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - **Build and deployment:** `WITH_WIREGUARD=1` and `WITH_MDNS=1` options and the `kmod-usb-net-cdc-ncm` driver in `build-openwrt-wr1043nd-v1.sh`; `scripts/setup-direct-lan-pc.sh` for a PC connected straight to the router; `scripts/router-restore.sh` for factory reset and firmware restore; `scripts/preflight.sh`, a read-only firewall and exposure check to run on the router.
 
 ### Changed
+- **Routing:** Callers without a client token have fixed client names: a request with the admin bridge token is `admin` unless it sends `X-Tiiny-Client`, the CLI sends `cli`, the WebUI `webui` and the Telegram bot `telegram`; on a bridge without tokens the header is honoured and a caller without it is `local`. These names are always listed by `GET /router/route` and in the WebUI Routing panel, so their route can be set.
+- **Routing:** The `403` for a `claude-*` model in `local` route mode names the client whose route has to change.
+- **Settings:** The responses mode is saved as `TIINY_RESPONSES_MODE`, which the shipped init script forwards instead of passing `--responses-mode translate`.
 - **Routing:** `claude-*` models on `/anthropic/v1/messages` reach the cloud only for a client in `auto` or `cloud` route mode. In the default `local` mode they are refused with `403`, unless a per-client alias maps them to a local model.
 - **Web tools:** `--web-tools` chats are run by the agent runtime (the built-in `web` agent) and can be streamed.
 - **Device link:** The bridge no longer selects a device because a host answered the LAN discovery broadcast, and `/health` reports the state recorded by the monitor loop instead of probing the device.
@@ -113,6 +116,15 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - **Prototype:** The Python prototype `bridge.py`. The Go bridge is the only implementation and the repository contains no Python.
 
 ### Fixed
+- **Routing:** The WebUI, the CLI and a bridge without tokens could not leave `local` route mode, because they had no stable client name.
+- **Models:** A small nested JSON schema could keep structured-output validation, and the inference slot, busy for an exponential time; one validation run is now capped at 50,000 steps and stops when the request ends.
+- **Models:** A failed structured-output repair call no longer replaces the model's reply with the repair call's error.
+- **Responses API:** `/v1/responses` read upstream replies without a size limit; replies above 4 MiB are now refused with `502 upstream_response_too_large`.
+- **Models:** `/v1/fim/completions` returned `401` for clients that authenticate with `x-api-key`.
+- **Routing:** Error replies on `/v1/chat/completions` and from the cloud passthrough no longer carry `X-Tiiny-Served-By` or `X-Tiiny-Degraded`.
+- **Access control:** Requests without any token (for example the kiosk view before its token is entered) no longer throttle the whole address.
+- **Access control:** On a bridge without tokens, admin-only MCP tools were refused although agent runs were already treated as admin.
+- **Router admin:** The OpenWrt init script forwards `TIINY_INSECURE_NO_AUTH`, `TIINY_LANG`, `TIINY_MCP_ROOT`, `TIINY_CLOUD_DAILY_TOKEN_BUDGET`, `TIINY_CLOUD_PRICE_PER_M`, `TIINY_FALLBACK_CHAIN`, `TIINY_MODEL_MAP`, `TIINY_VISION_MODEL` and `BRIDGE_LOG_LEVEL`; before, these could not be set on the router.
 - **Routing:** A request for a model that is not installed no longer unloads every running model; models are swapped only for a model the device lists.
 - **Routing:** A model that the device reports as still loading is no longer treated as running, and the bridge waits up to 120 seconds for a model to load.
 - **Routing:** Model fallback no longer triggers on error texts that contain "oom" inside another word.
@@ -163,6 +175,8 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - **CLI:** `codex-setup` reports its result and keeps top-level TOML keys at the top level; `hf-del` sends the field the bridge reads.
 
 ### Security
+- **Access control:** `--lan-passthrough` and `/webapp/<port>/` no longer send the caller's bridge token to the device.
+- **Agents and MCP:** The MCP tool `tiiny_health` reports the recorded state, like `/health`, instead of probing the device and starting discovery for any client token.
 - **Access control:** The bridge refuses to listen on a non-loopback address without an admin bridge token (opt-out: `TIINY_INSECURE_NO_AUTH=true`). The systemd unit listens on loopback by default.
 - **Access control:** Admin routes (`/router/*` except `/router/about`, the device's system paths and `unload_all`) are accepted only from loopback, private, link-local and CGNAT (Tailscale) source addresses, and only with the admin bridge token. Client, kiosk and ephemeral tokens are refused there, also when no admin token is configured.
 - **Access control:** Repeated authentication failures from one address are slowed down from the tenth failure within five minutes and locked out for 15 minutes after the fiftieth, with `429 auth_throttled` and `Retry-After`. Loopback is exempt, a valid token refused on an admin route does not count, and each lockout sends one Telegram alert.
