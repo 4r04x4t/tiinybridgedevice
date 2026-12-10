@@ -199,10 +199,14 @@ var (
 	deniedSystemRoots  = []string{"/proc", "/sys", "/dev"}
 )
 
+// isDeniedSecretPath compares every path part in lower case: on a
+// case-insensitive filesystem (macOS, Windows) ".GIT/config" or ".ENV" opens
+// the real file, so the deny list must match any spelling.
 func isDeniedSecretPath(rel string) bool {
 	clean := filepath.ToSlash(filepath.Clean(rel))
 	for _, part := range strings.Split(clean, "/") {
-		if deniedPathDirs[part] || isDeniedSecretName(strings.ToLower(part)) {
+		lower := strings.ToLower(part)
+		if deniedPathDirs[lower] || isDeniedSecretName(lower) {
 			return true
 		}
 	}
