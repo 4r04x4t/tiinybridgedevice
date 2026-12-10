@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -167,27 +166,39 @@ func executeBridgeWebTool(ctx context.Context, name string, argsJSON string) str
 	}
 }
 
+// handleChatWithWebTools adds the bridge web tools (through the "web" agent)
+// to a chat request that brings no tools of its own; any other request is
+// proxied. The request waits for the inference slot before its body is read,
+// as doProxy does, so requests queued behind a running one hold no body. The
+// agent loop hands the slot back and takes it per model call
+// (handleTiinyAgentChat); the proxy gets the bytes read here and does not
+// read a second copy.
 func (b *Bridge) handleChatWithWebTools(w http.ResponseWriter, r *http.Request, start time.Time) {
+	release, ok := b.acquireProxyInferenceSlot(w, r, start)
+	if !ok {
+		return
+	}
+	defer release()
 	rawReq, err := io.ReadAll(r.Body)
 	if err != nil {
 		writeBodyReadError(w, err)
 		return
 	}
+	if chatRequestWantsWebTools(rawReq) {
+		b.handleTiinyAgentChat(w, r, rawReq, "web")
+		return
+	}
+	targetURL, hostHeader := b.effectiveTarget(b.openaiURL, r.URL.Path, r.URL.RawQuery)
+	b.proxyReadBody(w, r, targetURL, hostHeader, rawReq, start)
+}
 
+// chatRequestWantsWebTools reports whether raw is a JSON chat request without
+// tools of its own. Invalid JSON is proxied unchanged.
+func chatRequestWantsWebTools(raw []byte) bool {
 	var reqMap map[string]any
-	if err := json.Unmarshal(rawReq, &reqMap); err != nil {
-		// Fall back to regular proxy if not valid JSON
-		r.Body = io.NopCloser(bytes.NewReader(rawReq))
-		b.proxyOpenAI(w, r, start)
-		return
+	if err := json.Unmarshal(raw, &reqMap); err != nil {
+		return false
 	}
-
-	// Only inject bridge web tools when client didn't pass its own tools
 	_, hasTools := reqMap["tools"]
-	if hasTools {
-		r.Body = io.NopCloser(bytes.NewReader(rawReq))
-		b.proxyOpenAI(w, r, start)
-		return
-	}
-	b.handleTiinyAgentChat(w, r, rawReq, "web")
+	return !hasTools
 }

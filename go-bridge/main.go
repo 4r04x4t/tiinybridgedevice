@@ -1161,18 +1161,7 @@ func (b *Bridge) doProxy(w http.ResponseWriter, r *http.Request, hostHeader stri
 		return
 	}
 	defer release()
-	pipeline := newProxyPipeline(r, targetURL, hostHeader, isModels)
-	if !b.prepareProxyPipeline(w, r, pipeline) {
-		return
-	}
-	if !b.runProxyAttempts(w, r, pipeline, start) {
-		return
-	}
-	if !b.applyProxyModelFallback(w, r, pipeline, start) {
-		return
-	}
-	defer pipeline.response.Body.Close()
-	b.writeProxyPipelineResponse(w, r, pipeline, start)
+	b.runProxyPipeline(w, r, newProxyPipeline(r, targetURL, hostHeader, isModels), start)
 }
 
 // handleResponsesViaChat serves POST /v1/responses by translating it to a

@@ -19,6 +19,10 @@ const maxProxyStreamLineBytes = 32 * 1024
 // Tests use it to see what the pipeline still holds at that point.
 var proxyReplyReadHook = func(*proxyPipeline) {}
 
+// readProxyRequestBody reads a client body into the pipeline. It is a variable
+// so that tests can count the reads.
+var readProxyRequestBody = io.ReadAll
+
 type proxyPipeline struct {
 	targetURL        string
 	hostHeader       string
@@ -30,6 +34,7 @@ type proxyPipeline struct {
 	inferenceRequest map[string]any
 	isModels         bool
 	isLargeUpload    bool
+	bodyRead         bool
 	maxAttempts      int
 	authRefreshed    bool
 	degradedFallback bool
@@ -118,12 +123,10 @@ func (b *Bridge) prepareProxyPipeline(w http.ResponseWriter, r *http.Request, pi
 	if r.Body == nil || pipeline.isLargeUpload {
 		return true
 	}
-	raw, err := io.ReadAll(r.Body)
-	if err != nil {
-		writeBodyReadError(w, err)
+	if !pipeline.readBody(w, r) {
 		return false
 	}
-	pipeline.rawRequest = raw
+	raw := pipeline.rawRequest
 	if r.Method != http.MethodPost || !isInferencePath(r.URL.Path) {
 		return true
 	}
@@ -710,4 +713,61 @@ func streamProxyBody(w http.ResponseWriter, r *http.Request, response *http.Resp
 	if _, err := copyAndFlush(w, io.MultiReader(bytes.NewReader(prefix), response.Body)); err != nil {
 		logDisconnect(r, start, "upstream_body", err)
 	}
+}
+
+// readBody reads the client body into the pipeline, unless the caller has
+// already handed it over (proxyReadBody).
+func (pipeline *proxyPipeline) readBody(w http.ResponseWriter, r *http.Request) bool {
+	if pipeline.bodyRead {
+		return true
+	}
+	raw, err := readProxyRequestBody(r.Body)
+	if err != nil {
+		writeBodyReadError(w, err)
+		return false
+	}
+	pipeline.rawRequest = raw
+	pipeline.bodyRead = true
+	return true
+}
+
+// runProxyPipeline sends the request upstream and writes the reply. The
+// caller holds the inference slot when the request needs one.
+func (b *Bridge) runProxyPipeline(w http.ResponseWriter, r *http.Request, pipeline *proxyPipeline, start time.Time) {
+	if !b.prepareProxyPipeline(w, r, pipeline) {
+		return
+	}
+	if !b.runProxyAttempts(w, r, pipeline, start) {
+		return
+	}
+	if !b.applyProxyModelFallback(w, r, pipeline, start) {
+		return
+	}
+	defer pipeline.response.Body.Close()
+	b.writeProxyPipelineResponse(w, r, pipeline, start)
+}
+
+// proxyReadBody proxies a request whose body the caller has already read and
+// hands over, so the pipeline does not read a second copy of it. The caller
+// holds the inference slot.
+func (b *Bridge) proxyReadBody(w http.ResponseWriter, r *http.Request, targetURL, hostHeader string, body []byte, start time.Time) {
+	pipeline := newProxyPipeline(r, targetURL, hostHeader, false)
+	pipeline.rawRequest = body
+	pipeline.bodyRead = true
+	b.runProxyPipeline(w, r, pipeline, start)
+}
+
+// proxyWithHostBody is proxyWithHost for a body the caller has already read.
+// It waits for the inference slot first, as doProxy does.
+func (b *Bridge) proxyWithHostBody(w http.ResponseWriter, r *http.Request, base *url.URL, hostHeader, path string, body []byte, start time.Time) {
+	targetURL, effHost := b.effectiveTarget(base, path, r.URL.RawQuery)
+	if hostHeader != "" {
+		effHost = hostHeader
+	}
+	release, ok := b.acquireProxyInferenceSlot(w, r, start)
+	if !ok {
+		return
+	}
+	defer release()
+	b.proxyReadBody(w, r, targetURL, effHost, body, start)
 }

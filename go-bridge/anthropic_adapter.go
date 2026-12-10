@@ -767,8 +767,7 @@ func (b *Bridge) handleAnthropicMessages(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if _, hasMsgs := reqMap["messages"]; !hasMsgs && b.anthroURL != nil {
-		r.Body = io.NopCloser(bytes.NewReader(body))
-		b.proxyWithHost(w, r, b.anthroURL, b.anthroURL.Host, "/v1/messages", start)
+		b.proxyWithHostBody(w, r, b.anthroURL, b.anthroURL.Host, "/v1/messages", body, start)
 		return
 	}
 
