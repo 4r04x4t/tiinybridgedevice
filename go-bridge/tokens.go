@@ -44,6 +44,7 @@ type TokenStats struct {
 	cloudAlert80              bool
 	cloudAlert100             bool
 	history                   usageHistory
+	persist                   statsPersistState
 }
 
 func (s *TokenStats) RecordClientCloudUsage(client string, inTok, outTok int64) {

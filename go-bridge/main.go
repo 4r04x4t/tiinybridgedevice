@@ -1473,6 +1473,7 @@ func main() {
 
 	botCtx, botCancel := context.WithCancel(context.Background())
 	defer botCancel()
+	b.startTokenStatsPersistence(botCtx)
 	b.goSafe("boot-init", func() {
 		b.waitForDeviceBoot(botCtx)
 		if !isClockSane() {
@@ -1572,5 +1573,6 @@ func main() {
 	for _, s := range extraSrvs {
 		_ = s.Shutdown(ctx)
 	}
+	b.tokens.SavePersisted("shutdown")
 	log.Println("tiiny-bridge stopped.")
 }
