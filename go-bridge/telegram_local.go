@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 )
 
@@ -73,4 +74,25 @@ func (b *Bridge) tgLocalJSON(ctx context.Context, method, path string, payload a
 		b.ServeHTTP(recorder, req)
 	}
 	return strings.TrimSpace(string(recorder.body.kept))
+}
+
+// tgChatCompletion runs a chat completion against the bridge's own API, in
+// process. The request carries the admin token, like every in-process call
+// of the bot. For a sender who is not an admin its context therefore says
+// that no admin privilege may be derived from it: a "tiiny-agent:" model must
+// not run with more rights than the admin-only /agent command would give.
+func (b *Bridge) tgChatCompletion(ctx context.Context, payload map[string]any) *httptest.ResponseRecorder {
+	if tgSenderIsNonAdmin(ctx) {
+		ctx = withoutAgentAdmin(ctx)
+	}
+	raw, _ := json.Marshal(payload)
+	req := newInternalRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(raw)).WithContext(ctx)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Tiiny-Client", "telegram")
+	if b.cfg.BridgeToken != "" {
+		req.Header.Set("Authorization", "Bearer "+b.cfg.BridgeToken)
+	}
+	rec := httptest.NewRecorder()
+	b.ServeHTTP(rec, req)
+	return rec
 }

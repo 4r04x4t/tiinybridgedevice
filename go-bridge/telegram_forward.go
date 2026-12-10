@@ -118,9 +118,9 @@ func (b *Bridge) handleTGForwardCallback(ctx context.Context, client *http.Clien
 		b.tgSendMessage(ctx, client, chatID, trCtx(ctx, "telegram.forward.expired"))
 		return true
 	}
-	// The action outlives the callback, so only the sender's language is
-	// carried over from ctx.
-	replyCtx := withLang(context.Background(), langFromContext(ctx))
+	// The action outlives the callback: it keeps the values of ctx (reply
+	// language, sender, admin rights) but not its deadline.
+	replyCtx := context.WithoutCancel(ctx)
 	b.goSafe("telegram-forward-"+parts[2], func() {
 		runCtx, cancel := context.WithTimeout(replyCtx, b.cfg.Timeout+30*time.Second)
 		defer cancel()

@@ -30,10 +30,24 @@ func agentPrivilegeFrom(ctx context.Context) agentPrivilege {
 	return privilege
 }
 
+type agentAdminWithheldKey struct{}
+
+// withoutAgentAdmin marks a context that acts on behalf of someone who is not
+// an admin, such as a Telegram user without admin rights whose in-process
+// request carries the admin token. No run started from it gains admin
+// privilege.
+func withoutAgentAdmin(ctx context.Context) context.Context {
+	return context.WithValue(ctx, agentAdminWithheldKey{}, true)
+}
+
 // withAgentAdmin marks a context that does not come from an HTTP request but
 // from a channel that is already admin-only (durable jobs, the whitelisted
 // Telegram bot, local stdio MCP).
+// A context marked by withoutAgentAdmin is returned unchanged.
 func withAgentAdmin(ctx context.Context) context.Context {
+	if withheld, _ := ctx.Value(agentAdminWithheldKey{}).(bool); withheld {
+		return ctx
+	}
 	privilege := agentPrivilegeFrom(ctx)
 	privilege.admin = true
 	return withAgentPrivilege(ctx, privilege)

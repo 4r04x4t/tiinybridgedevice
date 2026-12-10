@@ -60,6 +60,28 @@ func (b *Bridge) tgAdminAllowed(ctx context.Context, chatID int64) bool {
 	return sender == chatID && b.tgIsAdminUser(sender)
 }
 
+// tgNonAdminKey marks the context of an update whose sender may not use admin
+// rights in the chat it came from.
+type tgNonAdminKey struct{}
+
+// tgUpdateContext prepares the context of one update: the reply language,
+// the sender, and a mark when the sender is not an admin in this chat.
+func (b *Bridge) tgUpdateContext(ctx context.Context, from *tgUser, chatID int64) context.Context {
+	ctx = withTGSender(tgLangContext(ctx, from), from)
+	if !b.tgAdminAllowed(ctx, chatID) {
+		ctx = context.WithValue(ctx, tgNonAdminKey{}, true)
+	}
+	return ctx
+}
+
+// tgSenderIsNonAdmin reports whether ctx belongs to a Telegram update from a
+// sender without admin rights. A context that is not from an update at all
+// (the admin API behind POST /router/telegram/command) is not restricted.
+func tgSenderIsNonAdmin(ctx context.Context) bool {
+	nonAdmin, _ := ctx.Value(tgNonAdminKey{}).(bool)
+	return nonAdmin
+}
+
 const maxTelegramUserIDDigits = 19
 
 // normalizeTelegramUserList checks a comma-separated list of Telegram user

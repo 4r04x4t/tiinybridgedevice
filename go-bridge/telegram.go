@@ -10,7 +10,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"strings"
@@ -229,7 +228,7 @@ func (b *Bridge) sendBridgeAlert(name, message string) {
 
 func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg *tgMessage) {
 	chatID := msg.Chat.ID
-	ctx = withTGSender(tgLangContext(ctx, msg.From), msg.From)
+	ctx = b.tgUpdateContext(ctx, msg.From, chatID)
 	if tgIsAdminCommand(msg.Text) && !b.tgAdminAllowed(ctx, chatID) {
 		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.admin_only"))
 		return
@@ -488,19 +487,11 @@ func (b *Bridge) tgChat(ctx context.Context, prompt string) string {
 	if model == "" {
 		return trCtx(ctx, "telegram.no_active_model")
 	}
-	reqBody, _ := json.Marshal(map[string]any{
+	rec := b.tgChatCompletion(ctx, map[string]any{
 		"model":    model,
 		"messages": []map[string]string{{"role": "user", "content": prompt}},
 		"stream":   false,
 	})
-	req := newInternalRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(reqBody)).WithContext(ctx)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Tiiny-Client", "telegram")
-	if b.cfg.BridgeToken != "" {
-		req.Header.Set("Authorization", "Bearer "+b.cfg.BridgeToken)
-	}
-	rec := httptest.NewRecorder()
-	b.ServeHTTP(rec, req)
 	if rec.Code >= 400 {
 		return fmt.Sprintf("HTTP %d: %s", rec.Code, strings.TrimSpace(rec.Body.String()))
 	}

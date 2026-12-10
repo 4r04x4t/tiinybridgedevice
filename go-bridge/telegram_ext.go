@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"strings"
@@ -147,7 +146,7 @@ func (b *Bridge) handleTGCallbackQuery(ctx context.Context, tgClient *http.Clien
 		return
 	}
 	chatID := cq.Message.Chat.ID
-	ctx = withTGSender(tgLangContext(ctx, cq.From), cq.From)
+	ctx = b.tgUpdateContext(ctx, cq.From, chatID)
 	data := strings.TrimSpace(cq.Data)
 	if tgAdminCallbacks[data] && !b.tgAdminAllowed(ctx, chatID) {
 		b.tgAnswerCallbackQuery(ctx, tgClient, cq.ID, "OK")
@@ -266,19 +265,11 @@ func (b *Bridge) tgChatWithMemory(ctx context.Context, chatID int64, prompt stri
 	msgs = append(msgs, hist...)
 	msgs = append(msgs, tgConvMessage{Role: "user", Content: prompt})
 
-	reqBody, _ := json.Marshal(map[string]any{
+	rec := b.tgChatCompletion(ctx, map[string]any{
 		"model":    model,
 		"messages": msgs,
 		"stream":   false,
 	})
-	req := newInternalRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(reqBody)).WithContext(ctx)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Tiiny-Client", "telegram")
-	if b.cfg.BridgeToken != "" {
-		req.Header.Set("Authorization", "Bearer "+b.cfg.BridgeToken)
-	}
-	rec := httptest.NewRecorder()
-	b.ServeHTTP(rec, req)
 	if rec.Code >= 400 {
 		return fmt.Sprintf("HTTP %d: %s", rec.Code, strings.TrimSpace(rec.Body.String()))
 	}
@@ -402,6 +393,9 @@ func (b *Bridge) handleTGConversationCommand(ctx context.Context, chatID int64, 
 		tgConvMu.Unlock()
 		return trCtx(ctx, "telegram.system_prompt_updated")
 	case tgExtendedModel:
+		if _, isAgent := parseTiinyAgentModel(argument); isAgent && tgSenderIsNonAdmin(ctx) {
+			return trCtx(ctx, "telegram.agent_model_admin_only")
+		}
 		tgConvMu.Lock()
 		state.Model = argument
 		tgConvMu.Unlock()
