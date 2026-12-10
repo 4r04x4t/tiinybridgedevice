@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -33,16 +34,59 @@ func outboundDialContext(dialer *net.Dialer) safeDialContext {
 	}
 }
 
-func newSafePublicHTTPClient(timeout time.Duration, allowPrivate bool) *http.Client {
-	dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
-	lookup := func(ctx context.Context, host string) ([]net.IPAddr, error) { return lookupOutbound(ctx, host) }
-	return newSafePublicHTTPClientWithDial(timeout, allowPrivate, lookup, outboundDialContext(dialer))
+// The SSRF-checked clients are built once per call (web_fetch, web_search,
+// agent http_request, webhooks, HF lookups), so they share one Transport per
+// policy. A private Transport per call kept its keep-alive connection, two
+// goroutines and their buffers alive for 90 s after the client was dropped.
+// The shared idle pool is small and short-lived to fit the router's RAM.
+const (
+	safeTransportMaxIdle        = 4
+	safeTransportMaxIdlePerHost = 2
+	safeTransportIdleTimeout    = 30 * time.Second
+)
+
+var (
+	safeTransportOnce [2]sync.Once
+	safeTransports    [2]*http.Transport
+)
+
+// sharedSafeTransport returns the process-wide Transport for one policy. Its
+// dial and lookup go through dialOutbound and lookupOutbound at call time.
+func sharedSafeTransport(allowPrivate bool) *http.Transport {
+	index := 0
+	if allowPrivate {
+		index = 1
+	}
+	safeTransportOnce[index].Do(func() {
+		dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
+		lookup := func(ctx context.Context, host string) ([]net.IPAddr, error) { return lookupOutbound(ctx, host) }
+		transport := newSafeTransport(allowPrivate, lookup, outboundDialContext(dialer))
+		transport.MaxIdleConns = safeTransportMaxIdle
+		transport.MaxIdleConnsPerHost = safeTransportMaxIdlePerHost
+		transport.IdleConnTimeout = safeTransportIdleTimeout
+		safeTransports[index] = transport
+	})
+	return safeTransports[index]
 }
 
+func newSafePublicHTTPClient(timeout time.Duration, allowPrivate bool) *http.Client {
+	return newSafeHTTPClient(timeout, allowPrivate, sharedSafeTransport(allowPrivate))
+}
+
+// newSafePublicHTTPClientWithDial builds a client with its own Transport
+// around the given lookup and dial; tests use it to fake the network.
 func newSafePublicHTTPClientWithDial(timeout time.Duration, allowPrivate bool, lookup safeIPLookup, dial safeDialContext) *http.Client {
+	return newSafeHTTPClient(timeout, allowPrivate, newSafeTransport(allowPrivate, lookup, dial))
+}
+
+func newSafeTransport(allowPrivate bool, lookup safeIPLookup, dial safeDialContext) *http.Transport {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	transport.DialContext = safeDialContextFunc(allowPrivate, lookup, dial)
+	return transport
+}
+
+func newSafeHTTPClient(timeout time.Duration, allowPrivate bool, transport http.RoundTripper) *http.Client {
 	return &http.Client{
 		Transport: transport,
 		Timeout:   timeout,
