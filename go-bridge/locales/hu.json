@@ -97,6 +97,7 @@
   "telegram.pinned_model": "Rögzített modell: {model}",
   "telegram.preset_applied": "Preset alkalmazva: {name}",
   "telegram.restarting": "A tiiny-bridge újraindul...",
+  "telegram.admin_only": "Ez a parancs csak a bot adminisztrátorainak érhető el, a bottal folytatott privát csevegésben.",
   "telegram.route_admin_only": "Hozzáférés megtagadva: a /route parancsot csak admin használhatja.",
   "telegram.route_current": "Útvonal: {mode}",
   "telegram.route_for_client": "Útvonal ({client}): {mode}",

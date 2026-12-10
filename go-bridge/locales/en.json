@@ -99,6 +99,7 @@
   "telegram.pinned_model": "Pinned model: {model}",
   "telegram.preset_applied": "Applied preset: {name}",
   "telegram.restarting": "Restarting tiiny-bridge...",
+  "telegram.admin_only": "This command is only for bot admins, in a private chat with the bot.",
   "telegram.route_admin_only": "Permission denied: /route is admin-only.",
   "telegram.route_current": "Route: {mode}",
   "telegram.route_for_client": "Route for {client}: {mode}",

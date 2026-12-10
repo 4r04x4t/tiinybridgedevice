@@ -24,6 +24,7 @@ TIINY_WEB_TOOLS="true"           # Enable built-in web_search/web_fetch tools
 TIINY_MAX_OUTPUT_TOKENS="4096"   # Optional output token cap (0 = unlimited)
 TIINY_MAX_CONTEXT_CHARS="48000"  # Optional context char budget before trimming (0 = disabled)
 TELEGRAM_ALLOWED_USERS=""        # Comma-separated Telegram user IDs allowed to use the bot
+TELEGRAM_ADMIN_USERS=""          # Optional: the allowed users who may run admin commands (empty = all allowed users)
 TELEGRAM_MODEL=""                # Optional model for Telegram chats
 TELEGRAM_MODE=""                 # "polling", "webhook" or "serverless"
 DYNDNS_PROVIDER=""               # "duckdns" or "dynv6" (token lives in secrets.env)
@@ -81,6 +82,7 @@ start_service() {
     [ -n "$OPENWEBUI_BOOTSTRAP_PASSWORD" ] && procd_append_param env "OPENWEBUI_BOOTSTRAP_PASSWORD=$OPENWEBUI_BOOTSTRAP_PASSWORD"
     [ -n "$TELEGRAM_BOT_TOKEN" ] && procd_append_param env "TELEGRAM_BOT_TOKEN=$TELEGRAM_BOT_TOKEN"
     [ -n "$TELEGRAM_ALLOWED_USERS" ] && procd_append_param env "TELEGRAM_ALLOWED_USERS=$TELEGRAM_ALLOWED_USERS"
+    [ -n "$TELEGRAM_ADMIN_USERS" ] && procd_append_param env "TELEGRAM_ADMIN_USERS=$TELEGRAM_ADMIN_USERS"
     [ -n "$TELEGRAM_MODEL" ] && procd_append_param env "TELEGRAM_MODEL=$TELEGRAM_MODEL"
     [ -n "$TELEGRAM_MODE" ] && procd_append_param env "TELEGRAM_MODE=$TELEGRAM_MODE"
     [ -n "$TELEGRAM_WEBHOOK_SECRET" ] && procd_append_param env "TELEGRAM_WEBHOOK_SECRET=$TELEGRAM_WEBHOOK_SECRET"

@@ -79,6 +79,7 @@ type Config struct {
 	IdleUnloadMinutes          int
 	TGToken                    string
 	TGAllowedUsers             string
+	TGAdminUsers               string
 	TGModel                    string
 	TGMode                     string
 	TGWebhookSecret            string
@@ -1322,6 +1323,7 @@ func main() {
 	flag.IntVar(&cfg.IdleUnloadMinutes, "idle-unload-minutes", idleEnv, "Auto-unload idle NPU models after N minutes to quiet Tiiny fan (0 = disabled)")
 	flag.StringVar(&cfg.TGToken, "tg-token", os.Getenv("TELEGRAM_BOT_TOKEN"), "Optional Telegram Bot API token")
 	flag.StringVar(&cfg.TGAllowedUsers, "tg-allowed-users", os.Getenv("TELEGRAM_ALLOWED_USERS"), "Comma-separated allowed Telegram numeric user IDs")
+	flag.StringVar(&cfg.TGAdminUsers, "tg-admin-users", os.Getenv("TELEGRAM_ADMIN_USERS"), "Comma-separated Telegram user IDs that may run admin commands (default: every allowed user)")
 	flag.StringVar(&cfg.TGModel, "tg-model", os.Getenv("TELEGRAM_MODEL"), "Default model ID for Telegram chat (auto-detected if empty)")
 	flag.StringVar(&cfg.TGMode, "tg-mode", envOr("TELEGRAM_MODE", "polling"), "Telegram update mode: polling | webhook")
 	flag.StringVar(&cfg.TGWebhookSecret, "tg-webhook-secret", os.Getenv("TELEGRAM_WEBHOOK_SECRET"), "Secret token for X-Telegram-Bot-Api-Secret-Token verification in webhook mode")

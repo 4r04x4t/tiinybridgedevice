@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Telegram admin list: `--tg-admin-users` / `TELEGRAM_ADMIN_USERS` names the allowed users who may run admin commands. Admin commands (everything except chat and the user-level commands such as `/help`, `/status`, `/models`, `/ask`, `/web`, `/img`, `/tts`, `/vault`) are accepted only in the admin's private chat with the bot, so logs, settings and keys are never posted to a group. Without the list every allowed user stays an admin, as before.
 - Interface translations: embedded message catalog in `go-bridge/locales/<lang>.json` (English base, Hungarian included), `--lang` / `TIINY_LANG` default language, and public `GET /i18n` and `GET /i18n/<lang>.json`. Adding a language is one JSON file; see [TRANSLATING.md](docs/TRANSLATING.md).
 - WebUI language selector in the header; the page title, tabs, section headings and main action buttons are translatable.
 - Added an on-device memory budget check to [LIVE-CHECKS.md](docs/tasks/LIVE-CHECKS.md) so the development-host numbers in `BUDGET.md` can be replaced by router measurements.

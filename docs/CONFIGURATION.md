@@ -57,6 +57,7 @@
 | `--idle-unload-minutes` | `TIINY_IDLE_UNLOAD_MINUTES` | `15` | Idle model unload interval; `0` disables it. |
 | `--tg-token` | `TELEGRAM_BOT_TOKEN` | unset | Telegram bot token. |
 | `--tg-allowed-users` | `TELEGRAM_ALLOWED_USERS` | unset | Default-deny numeric Telegram user allowlist. |
+| `--tg-admin-users` | `TELEGRAM_ADMIN_USERS` | unset | The allowed users who may run admin commands (everything except chat, help, status, models and the other user-level commands). Admin commands are accepted only in the admin's private chat with the bot. Unset: every allowed user is an admin. |
 | `--tg-model` | `TELEGRAM_MODEL` | unset | Default Telegram model. |
 | `--tg-mode` | `TELEGRAM_MODE` | `polling` | Telegram mode: `polling` or `webhook`. |
 | `--tg-webhook-secret` | `TELEGRAM_WEBHOOK_SECRET` | unset | Telegram webhook verification secret. |

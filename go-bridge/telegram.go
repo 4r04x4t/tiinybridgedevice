@@ -365,6 +365,10 @@ func (b *Bridge) sendBridgeAlert(name, message string) {
 func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg *tgMessage) {
 	chatID := msg.Chat.ID
 	ctx = withTGSender(tgLangContext(ctx, msg.From), msg.From)
+	if tgIsAdminCommand(msg.Text) && !b.tgAdminAllowed(ctx, chatID) {
+		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.admin_only"))
+		return
+	}
 	if isForwardedTGMessage(msg) {
 		b.handleTGForwardedMessage(ctx, tgClient, msg)
 		return

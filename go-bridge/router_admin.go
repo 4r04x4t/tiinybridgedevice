@@ -323,6 +323,7 @@ func (b *Bridge) handleRouterTelegram(w http.ResponseWriter, r *http.Request) {
 			"enabled":          b.cfg.TGToken != "",
 			"token_set":        b.cfg.TGToken != "",
 			"allowed_users":    b.cfg.TGAllowedUsers,
+			"admin_users":      b.cfg.TGAdminUsers,
 			"model":            b.cfg.TGModel,
 			"mode":             b.cfg.TGMode,
 			"secret_set":       b.cfg.TGWebhookSecret != "",

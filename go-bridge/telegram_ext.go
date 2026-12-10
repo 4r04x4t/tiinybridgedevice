@@ -148,6 +148,11 @@ func (b *Bridge) handleTGCallbackQuery(ctx context.Context, tgClient *http.Clien
 	chatID := cq.Message.Chat.ID
 	ctx = withTGSender(tgLangContext(ctx, cq.From), cq.From)
 	data := strings.TrimSpace(cq.Data)
+	if tgAdminCallbacks[data] && !b.tgAdminAllowed(ctx, chatID) {
+		b.tgAnswerCallbackQuery(ctx, tgClient, cq.ID, "OK")
+		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.admin_only"))
+		return
+	}
 	b.tgAnswerCallbackQuery(ctx, tgClient, cq.ID, "OK")
 	if strings.HasPrefix(data, "proc:") {
 		b.handleTGForwardCallback(ctx, tgClient, chatID, data)

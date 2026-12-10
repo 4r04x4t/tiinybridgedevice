@@ -60,6 +60,8 @@ func TestTelegramReplyLanguageFollowsLanguageCode(t *testing.T) {
 	t.Cleanup(func() { i18n.setDefault("") })
 	const unknownEN = "Unknown command. Send /help or /menu"
 	const unknownHU = "Ismeretlen parancs. Küldd el a /help vagy a /menu parancsot."
+	// Without a sender nobody can be an admin, so an unknown command is refused.
+	const adminOnlyHU = "Ez a parancs csak a bot adminisztrátorainak érhető el, a bottal folytatott privát csevegésben."
 	cases := []struct {
 		name         string
 		bridgeLang   string
@@ -73,12 +75,12 @@ func TestTelegramReplyLanguageFollowsLanguageCode(t *testing.T) {
 		{"no language code uses the bridge default", "", "", false, unknownEN},
 		{"unknown language uses the bridge default", "", "tlh", false, unknownEN},
 		{"malformed language uses the bridge default", "", "../hu", false, unknownEN},
-		{"no sender uses the bridge default", "hu", "", true, unknownHU},
+		{"no sender uses the bridge default", "hu", "", true, adminOnlyHU},
 		{"unknown language uses a Hungarian bridge default", "hu", "tlh", false, unknownHU},
 		{"English client on a Hungarian bridge", "hu", "en", false, unknownEN},
 	}
 	for _, tc := range cases {
-		bridge := newRouteTestBridge(t, Config{TGToken: "telegram-token", Lang: tc.bridgeLang})
+		bridge := newRouteTestBridge(t, Config{TGToken: "telegram-token", TGAllowedUsers: "900101", Lang: tc.bridgeLang})
 		client, sent := telegramCaptureClient(t)
 		message := &tgMessage{MessageID: 1, Chat: tgChat{ID: 900101}, Text: "/definitely_not_a_command"}
 		if !tc.noSender {
