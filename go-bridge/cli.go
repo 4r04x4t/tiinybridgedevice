@@ -3,8 +3,6 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -104,6 +102,13 @@ func newCLIRequestFunc(baseURL, token string) cliRequestFunc {
 	}
 }
 
+// hfUploadUnavailableMessage replaces the hf-upload command. It posted the file
+// to /webapp/9891 on the bridge, a path the bridge refuses because OpenWebUI
+// is a private backend, so it could only fail, and only after hashing a
+// multi-gigabyte file.
+const hfUploadUnavailableMessage = "hf-upload is not available: the bridge has no upload path for local GGUF files. " +
+	"Pull a single-file GGUF repository with: hf-pull hf.co/<owner>/<repo>[:<quant>]"
+
 func runCLISpecialCommand(baseURL, token, command string, args []string) (int, bool) {
 	switch command {
 	case "local-hook":
@@ -117,11 +122,8 @@ func runCLISpecialCommand(baseURL, token, command string, args []string) (int, b
 	case "local":
 		return runLocalControl(args), true
 	case "hf-upload":
-		if len(args) < 2 {
-			fmt.Fprintln(os.Stderr, "usage: hf-upload <local_merged.gguf> <model_name>")
-			return 2, true
-		}
-		return runCLIUploadGGUF(baseURL, token, args[0], args[1]), true
+		fmt.Fprintln(os.Stderr, hfUploadUnavailableMessage)
+		return 1, true
 	default:
 		return 0, false
 	}
@@ -148,7 +150,7 @@ func printCLIHelp() {
 Commands:
   health | doctor | about | donate | status | npu | stats | logs [filter]
   models | load <id> | unload <id> | unload-all
-  hf-models | hf-pull <hf.co/owner/repo> | hf-del <id> | hf-upload <file.gguf> <name>
+  hf-models | hf-pull <hf.co/owner/repo> | hf-del <id>
   ask <model> <prompt...> | modeltest <suite> <m1,m2>
   client-config <codex|claude|opencode|mcp> [model]
   route [client [local|cloud|auto] [duration]]
@@ -303,64 +305,6 @@ func followSSELogs(streamURL, token string) int {
 		if strings.HasPrefix(ln, "data:") {
 			fmt.Println(strings.TrimSpace(strings.TrimPrefix(ln, "data:")))
 		}
-	}
-	return 0
-}
-
-func runCLIUploadGGUF(baseURL, token, filePath, modelName string) int {
-	f, err := os.Open(filePath)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "open %s: %v\n", filePath, err)
-		return 1
-	}
-	defer f.Close()
-	h := sha256.New()
-	size, err := io.Copy(h, f)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "hash %s: %v\n", filePath, err)
-		return 1
-	}
-	digest := "sha256:" + hex.EncodeToString(h.Sum(nil))
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		fmt.Fprintf(os.Stderr, "seek %s: %v\n", filePath, err)
-		return 1
-	}
-	fmt.Printf("Uploading %s (%d bytes, %s)...\n", filePath, size, digest)
-	req, err := http.NewRequest(http.MethodPost, baseURL+"/webapp/9891/ollama/api/blobs/"+digest, f)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "request: %v\n", err)
-		return 1
-	}
-	req.ContentLength = size
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	resp, err := (&http.Client{}).Do(req)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "upload error: %v\n", err)
-		return 1
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		fmt.Fprintf(os.Stderr, "blob upload failed: HTTP %d\n", resp.StatusCode)
-		return 1
-	}
-	createBody, _ := json.Marshal(map[string]any{"model": modelName, "files": map[string]string{filePath: digest}})
-	creq, _ := http.NewRequest(http.MethodPost, baseURL+"/webapp/9891/ollama/api/create", bytes.NewReader(createBody))
-	creq.Header.Set("Content-Type", "application/json")
-	if token != "" {
-		creq.Header.Set("Authorization", "Bearer "+token)
-	}
-	cresp, err := (&http.Client{}).Do(creq)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "create error: %v\n", err)
-		return 1
-	}
-	defer cresp.Body.Close()
-	raw, _ := io.ReadAll(cresp.Body)
-	fmt.Println(string(bytes.TrimSpace(raw)))
-	if cresp.StatusCode >= 400 {
-		return 1
 	}
 	return 0
 }

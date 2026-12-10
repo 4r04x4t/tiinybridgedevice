@@ -155,7 +155,9 @@ func TestRouterHFOllamaPullURLMemoryPreflight(t *testing.T) {
 	body, _ := json.Marshal(map[string]string{"url": oversize.URL + "/large.gguf", "model": "large"})
 	recorder := httptest.NewRecorder()
 	bridge.ServeHTTP(recorder, lanTestRequest(http.MethodPost, "/router/hf/ollama/pull-url", bytes.NewReader(body)))
-	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "model_too_large") {
-		t.Fatalf("oversize preflight = %d %s", recorder.Code, recorder.Body.String())
+	// pull-url never downloaded anything; it no longer probes the URL either
+	// and answers 501 instead of judging a size it would not use.
+	if recorder.Code != http.StatusNotImplemented || !strings.Contains(recorder.Body.String(), "not_implemented") {
+		t.Fatalf("pull-url = %d %s", recorder.Code, recorder.Body.String())
 	}
 }

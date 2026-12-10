@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # Host-side helper for sharded GGUF repos (never run on the 24.9 MB OpenWrt router).
-# Uses only curl + awk/grep + llama-gguf-split + tiiny-bridge (shell tools only).
-# Usage: ./scripts/gguf-merge-import.sh <owner/repo> [quant-substring] [bridge_url]
-REPO="${1:?usage: $0 <owner/repo> [quant] [bridge_url]}"
+# Uses only curl + awk/grep + llama-gguf-split (shell tools only).
+# It downloads the shards and merges them into one file. It does NOT import
+# the result: the bridge has no upload path for local GGUF files, so publish
+# the merged file as a single-file GGUF repository and pull that one.
+# Usage: ./scripts/gguf-merge-import.sh <owner/repo> [quant-substring] [output.gguf]
+REPO="${1:?usage: $0 <owner/repo> [quant] [output.gguf]}"
 QUANT="${2:-Q4_K_M}"
-BRIDGE_URL="${3:-http://192.168.1.1:11435}"
+OUT="${3:-$PWD/$(printf '%s' "$REPO" | tr '/' '_')-$QUANT.gguf}"
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
 
@@ -40,7 +43,7 @@ if [ -z "$FIRST" ]; then
   echo "No first shard (*-00001-of-*.gguf) was downloaded for $QUANT" >&2
   exit 1
 fi
-MERGED="$WORKDIR/merged.gguf"
-llama-gguf-split --merge "$FIRST" "$MERGED"
-NAME="hf.co/${REPO}:${QUANT}"
-tiiny-bridge --cli --url "$BRIDGE_URL" hf-upload "$MERGED" "$NAME"
+llama-gguf-split --merge "$FIRST" "$OUT"
+echo "Merged GGUF written to $OUT"
+echo "Not imported: publish it as a single-file GGUF repository, then run" >&2
+echo "  tiiny-bridge --cli hf-pull hf.co/<owner>/<repo>" >&2

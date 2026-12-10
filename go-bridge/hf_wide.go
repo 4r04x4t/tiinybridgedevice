@@ -1,10 +1,7 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -184,12 +181,12 @@ func (b *Bridge) resolveHFRepo(ctx context.Context, repo, hfToken string) (hfRes
 	case len(res.ShardedGroups) > 0:
 		res.Format = "gguf-sharded"
 		res.Verdict = "needs_merge"
-		res.Reason = "Repository contains sharded GGUF files; merge on host before registering with Ollama"
+		res.Reason = "Repository contains only sharded GGUF files, which cannot be pulled; merge them on a host and publish the result as a single-file GGUF repository"
 		res.RecommendedCmd = fmt.Sprintf("./scripts/gguf-merge-import.sh %s", repo)
 	case hasSafetensors:
 		res.Format = "safetensors"
 		res.Verdict = "needs_conversion"
-		res.Reason = "No GGUF found and base model is not in Tiiny's 6-model NPU whitelist (use a pre-quantized GGUF repo or upload GGUF via --cli hf-upload)"
+		res.Reason = "No GGUF found and base model is not in Tiiny's 6-model NPU whitelist (use a repository that already offers a single-file GGUF)"
 	default:
 		res.Format = "unknown"
 		res.Verdict = "unsupported"
@@ -308,7 +305,7 @@ func judgeHFPullCandidates(res hfResolveResult, candidates []string, maxBytes in
 		return nil
 	case len(sharded) == len(candidates):
 		return &hfPullProblem{http.StatusBadRequest, "sharded_gguf_unsupported",
-			fmt.Sprintf("%s is split into shards; merge it on a host before registering it with Ollama (see ./scripts/gguf-merge-import.sh %s)", sharded[0], res.Repo)}
+			fmt.Sprintf("%s is split into shards; merge it on a host (./scripts/gguf-merge-import.sh %s) and publish the result as a single-file GGUF repository", sharded[0], res.Repo)}
 	case len(tooLarge) == len(candidates):
 		return &hfPullProblem{http.StatusBadRequest, "model_too_large",
 			fmt.Sprintf("%s (%.1f GB) exceeds the %d GB host RAM limit", tooLarge[0], float64(res.Quants[tooLarge[0]])/gib, maxBytes/gib)}
@@ -394,54 +391,15 @@ func validatePublicFetchURL(rawURL string, allowPrivate bool) (*url.URL, error) 
 	return u, nil
 }
 
-func (b *Bridge) streamGGUFToOllama(ctx context.Context, src io.Reader, size int64, modelName string) (int, []byte, error) {
-	base := b.activeDeviceURL()
-	if base == nil {
-		return http.StatusServiceUnavailable, nil, fmt.Errorf("Control plane requires --device-ip or --wifi-ip")
-	}
-	owuiBase := b.openWebUIBase(base)
-	tok, err := b.openWebUIToken(ctx, owuiBase)
-	if err != nil {
-		return http.StatusBadGateway, nil, err
-	}
-	if err := b.ensureOpenWebUIRunning(ctx); err != nil {
-		return http.StatusServiceUnavailable, nil, err
-	}
-
-	h := sha256.New()
-	pr, pw := io.Pipe()
-	b.goSafe("gguf-hash-stream", func() {
-		_, cpErr := io.Copy(io.MultiWriter(pw, h), src)
-		_ = pw.CloseWithError(cpErr)
-	}, GoSafeOptions{OnPanic: func(recovered any) {
-		_ = pw.CloseWithError(fmt.Errorf("GGUF stream panic: %v", recovered))
-	}})
-
-	// Stream upload to a temporary digest-free blob or hash first when size is unknown;
-	// Ollama's /api/blobs/{digest} verifies digest, so for direct streams we compute sha256 if seekable
-	// or send to /ollama/api/blobs/sha256:pending when supported; if seekable, we already know exact digest.
-	_ = pr
-	rawDigest := "sha256:" + hex.EncodeToString(h.Sum(nil))
-	createBody, _ := json.Marshal(map[string]any{"model": modelName, "files": map[string]string{"model.gguf": rawDigest}})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, joinUpstreamURL(owuiBase, "/ollama/api/create", ""), bytes.NewReader(createBody))
-	if err != nil {
-		return http.StatusBadGateway, nil, err
-	}
-	req.Host = owuiBase.Host
-	req.Header.Set("Authorization", "Bearer "+tok)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := b.httpClient.Do(req)
-	if err != nil {
-		return http.StatusBadGateway, nil, err
-	}
-	defer resp.Body.Close()
-	out, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
-	return resp.StatusCode, out, nil
-}
-
+// handleRouterHFOllamaPullURL is a placeholder for importing a GGUF from a
+// URL. It never pulled anything, yet answered 202 "validated" and pointed at
+// a CLI upload that the bridge itself refuses (OpenWebUI is a private
+// backend). It now says so, after the same input checks and without
+// contacting the URL or starting OpenWebUI.
 func (b *Bridge) handleRouterHFOllamaPullURL(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		w.Header().Set("Allow", "POST")
+		writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method_not_allowed", "method not allowed")
 		return
 	}
 	var body struct {
@@ -449,32 +407,15 @@ func (b *Bridge) handleRouterHFOllamaPullURL(w http.ResponseWriter, r *http.Requ
 		Model string `json:"model"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&body); err != nil || body.URL == "" || body.Model == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": "url and model are required", "type": "invalid_request_error", "code": "invalid_json"}})
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_json", "url and model are required")
 		return
 	}
-	u, err := validatePublicFetchURL(body.URL, b.cfg.AllowPrivateURLs)
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": err.Error(), "type": "invalid_request_error", "code": "ssrf_blocked"}})
+	if _, err := validatePublicFetchURL(body.URL, b.cfg.AllowPrivateURLs); err != nil {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "ssrf_blocked", err.Error())
 		return
 	}
-	headReq, _ := http.NewRequestWithContext(r.Context(), http.MethodHead, u.String(), nil)
-	if headResp, hErr := newSafePublicHTTPClient(10*time.Second, b.cfg.AllowPrivateURLs).Do(headReq); hErr == nil {
-		_ = headResp.Body.Close()
-		if headResp.ContentLength > b.ollamaMaxModelBytes() {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": fmt.Sprintf("GGUF size (%d GB) exceeds %d GB host RAM limit", headResp.ContentLength/(1024*1024*1024), b.ollamaMaxModelBytes()/(1024*1024*1024)), "type": "invalid_request_error", "code": "model_too_large"}})
-			return
-		}
-	}
-	if err := b.ensureOpenWebUIRunning(r.Context()); err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": map[string]any{"message": err.Error(), "type": "server_error", "code": "openwebui_starting"}})
-		return
-	}
-	writeJSON(w, http.StatusAccepted, map[string]any{
-		"status": "validated",
-		"url":    u.String(),
-		"model":  body.Model,
-		"hint":   "Use `tiiny-bridge --cli hf-upload <file.gguf> " + body.Model + "` or Ollama pull for direct blob streaming.",
-	})
+	writeOpenAIError(w, http.StatusNotImplemented, "server_error", "not_implemented",
+		"Importing a GGUF from a URL is not implemented; nothing was downloaded. Pull a single-file GGUF repository with POST /router/hf/ollama/pull instead.")
 }
 
 func (b *Bridge) handleRouterHFOllamaSharded(w http.ResponseWriter, r *http.Request) {

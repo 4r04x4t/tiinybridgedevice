@@ -109,8 +109,6 @@ func cliCommandCases(configPath, modelPath string) []cliCommandCase {
 			want: []string{"GET /router/client-config?client=codex&format=raw&mode=profile"}},
 		// Whatever route the upload uses, it must not be the private
 		// OpenWebUI backend path, which the bridge never proxies.
-		{name: "hf upload", args: []string{"hf-upload", modelPath, "hf.co/org/model:Q4"},
-			knownDefect: "hf-upload posts to /webapp/9891/ollama/..., the private backend path the bridge refuses to proxy"},
 	}
 }
 
@@ -161,6 +159,8 @@ func TestRemoteCLIRejectsBadUsageBeforeAnyRequest(t *testing.T) {
 
 	for _, args := range [][]string{
 		{"load"},
+		// hf-upload has no working path through the bridge and now says so.
+		{"hf-upload", modelPath, "hf.co/org/model:Q4"},
 		{"unload"},
 		{"hf-pull"},
 		{"hf-del"},
