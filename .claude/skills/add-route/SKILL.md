@@ -21,14 +21,16 @@ unless named otherwise.
 
 1. `handlePublicHTTPRoute`: `/`, `/ui`, `/manifest.json`, `/sw.js`, `/i18n*`,
    `/cgi-bin/luci*`, `/health`. No token, no body cap, no path check.
-2. `handleBridgeMetadataRoute`: `/router/about`, `/metrics`, `/stats`,
+2. `handleBridgeMetadataRoute`: `/router/about`,
    `POST /telegram/webhook`. Also before every gate.
 3. `handleBridgePreAuthPolicy`: 400 `invalid_path` (`hasAmbiguousControlPath`),
    the `requestBodyCap` `http.MaxBytesReader` (4 MiB default, 1 MiB on the router) unless `isLargeUploadPath`, 403 `admin_lan_only`
    when `isAdminRoute` and the peer is not `isLANOrLoopback`, 403
    `kiosk_read_only` when a kiosk token asks for more than `kioskRequestAllowed`.
 4. `handleBridgeAuthentication`: backoff, `checkBridgeAuth` (main.go), 401, 429.
-5. `handleImmediateBridgeRoute`: async Telegram inference, `/mcp`.
+5. `handleImmediateBridgeRoute`: `/stats`, `/stats/history`, `/metrics`
+   (`handleBridgeStatsRoute`, any bridge token, quota-exempt), async Telegram
+   inference, `/mcp`.
 6. `acquireBridgeRouteSlot`: `longRunningRouteLimits` (main.go), else one of two
    admin slots for `/router/*` (503 `router_busy` after 10 s).
 7. `handleSpecialBridgeRoute`: prefix routes (`/router/agents`, `/router/modeltest`,
@@ -87,7 +89,8 @@ func (b *Bridge) handleRouterThing(w http.ResponseWriter, r *http.Request) {
    `isLargeUploadPath` plus a row in `TestOnlyStreamedUploadPathsSkipTheBodyLimit`
    (auth_throttle_test.go) and [mips-router-budget](../mips-router-budget/SKILL.md).
    A stream or long job goes into `longRunningRouteLimits`, or it holds an admin slot.
-5. A write calls `recordAudit(r, action, result, reason)` (logbuf.go). Host
+5. An admin write is audited by `beginAdminAudit` (audit.go); add detail with
+   `recordAudit(r, action, result, reason)` (audit.go). Host
    programs only through `routerExec` / `systemCommand`.
 
 ## 4. Other kinds of route

@@ -10,10 +10,10 @@ name first (`git grep -n 'func (b \*Bridge) handleRouterInfo' go-bridge/`).
 | 0 | `ServeHTTP` (main.go:647) | `recoverHTTPPanic`, `applySecurityHeaders` (CSP only on `/` and `/ui`) |
 | 1 | `handlePublicHTTPRoute` (http_dispatch.go:9) | WebUI, PWA files, `/i18n*`, luci redirect, `/health` |
 | 1b | `setBridgeRequestID` (http_dispatch.go:29) | sets `X-Tiiny-Request-Id`; public routes in step 1 do not get one |
-| 2 | `handleBridgeMetadataRoute` (http_dispatch.go:40) | `/router/about`, `/metrics`, `/stats`, `POST /telegram/webhook` |
+| 2 | `handleBridgeMetadataRoute` (http_dispatch.go:40) | `/router/about`, `POST /telegram/webhook` |
 | 3 | `handleBridgePreAuthPolicy` (http_dispatch.go:68) | 400 `invalid_path`; body cap; 403 `admin_lan_only`; 403 `kiosk_read_only` |
 | 4 | `handleBridgeAuthentication` (http_dispatch.go:93) | 429 `auth_throttled` (auth_limit.go:153); 401 via `rejectBridgeAuthentication`; 429 `rate_limit_exceeded` from `checkClientQuota` |
-| 5 | `handleImmediateBridgeRoute` (http_dispatch.go:166) | `X-Tiiny-Telegram-Chat-ID` async inference; `/mcp` → `handleMCPHTTP` |
+| 5 | `handleImmediateBridgeRoute` (http_dispatch.go:166) | `handleBridgeStatsRoute`: `/stats`, `/stats/history`, `/metrics` (any bridge token, quota-exempt via `isStatsReadPath`); `X-Tiiny-Telegram-Chat-ID` async inference; `/mcp` → `handleMCPHTTP` |
 | 6 | `acquireBridgeRouteSlot` (http_dispatch.go:179) | 503 `stream_limit` / `pull_busy` (`writeLongRunningBusy`); 503 `router_busy` |
 | 7 | `handleSpecialBridgeRoute` (http_dispatch.go:200) | prefix routes, mock inference, A2A |
 | 8 | `handleExactBridgeRoute` (http_dispatch.go:336) | `bridgeCoreRoutes` (:279), `bridgeHFRoutes` (:313) |

@@ -141,3 +141,15 @@ AUTH=(-H "Authorization: Bearer ${TIINY_API_KEY}")
 - **Expected:** `RssAnon` stays below the `GOMEMLIMIT` set in the init script (`VmRSS` also counts the file-backed pages of the 9.3 MB binary, so it is not compared with the limit), `free_ram_kb` does not fall below about 3000, the bridge process ID is the same before and after (no OOM restart), and `Threads` returns to the idle value.
 - **Record:** Add the idle, load and after-load values to the "Measured results" table in `BUDGET.md` in a new "On device" column.
 - **Rollback:** None; observation only. Stop the client requests with Ctrl-C if the router becomes unresponsive.
+
+## P10 / L4 — Usage routes need a token
+- **Prerequisites:** A bridge with at least one token configured and a test client token exported as `TIINY_CLIENT_TOKEN` (not typed on the command line).
+- **Check:** `curl -s -o /dev/null -w '%{http_code}\n' "${BRIDGE_URL}/metrics"`, then `curl -fsS "${BRIDGE_URL}/metrics" -H "Authorization: Bearer ${TIINY_CLIENT_TOKEN}" | head -n 5`; repeat both for `/stats`. If Prometheus scrapes the bridge, add `authorization: { credentials_file: <path> }` to its scrape job and check the target page.
+- **Expected:** `401` without a token; Prometheus text (or `/stats` JSON) with the client token; the Prometheus target is `UP`. The client's `rpm=`/`tpd=` usage does not grow from these reads.
+- **Rollback:** None; observation only. Remove the scrape-job change if Prometheus is not meant to scrape the bridge.
+
+## L5 — Audit trail on flash (`TIINY_AUDIT_PERSIST=1`)
+- **Prerequisites:** Owner approval to enable `TIINY_AUDIT_PERSIST=1` in `/etc/init.d/tiiny-bridge` and restart the bridge; an owner SSH session to the router (read-only commands only).
+- **Check:** Make a few harmless admin changes (for example `POST /router/logs/level` with the current level), restart the bridge once, then run `ls -l /etc/tiiny-bridge/state/audit.jsonl*` on the router and `curl -fsS "${BRIDGE_URL}/router/audit" "${AUTH[@]}"`.
+- **Expected:** `audit.jsonl` is mode `0600`; `audit.jsonl` and `audit.jsonl.1` together stay under 32 KiB; the records from before the restart, including the change that preceded it, are listed after it; no denials are in the file.
+- **Rollback:** Remove `TIINY_AUDIT_PERSIST` from the init script or set it to `0`, restart the bridge, and delete `audit.jsonl` and `audit.jsonl.1` if the records are not wanted.

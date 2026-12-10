@@ -48,7 +48,7 @@ What they do (`go-bridge/tokens.go`):
 - **`--max-context-chars`**: Preserves `system` and `developer` messages at the front, then trims the oldest user/assistant/tool turns until the serialized `messages` payload fits under the character budget. Increments `trimmed_requests`.
 
 ### 3. Monitoring Live Consumption
-- **HTTP:** `curl -s http://<bridge-host>:11435/stats | jq .`
+- **HTTP:** `curl -s -H "Authorization: Bearer <token>" http://<bridge-host>:11435/stats | jq .` (any bridge, client or kiosk token; `/stats` answers `401` without one once a token is configured)
   Returns `requests_total`, `prompt_tokens`, `completion_tokens`, `total_tokens`, `trimmed_requests`, and the savings fields `local_tokens`, `cloud_tokens`, `estimated_cloud_tokens_saved`, `estimated_cloud_cost_saved_usd`, `savings_digest` plus a `cloud` block.
 - **Telegram:** Send `/usage` to the bridge bot for an instant summary.
 

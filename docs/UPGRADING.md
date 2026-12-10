@@ -63,9 +63,14 @@ The bridge refuses to start on a non-loopback listen address without `BRIDGE_AUT
 Over HTTP, a client or ephemeral token may only call the read-only MCP tools. The `local_*` file tools and every unknown tool need the admin token. An agent started with a client token cannot use admin-only tools, and tools listed in an agent's `approvals` only run inside a durable job that an admin approved.
 
 ### Agents follow the caller's route mode
-An agent run started over HTTP (`tiiny-agent:<name>` models, `/a2a/tasks`, MCP `agent_run`, `/router/agents/*`) inherits the strictest network policy of `--offline`, the calling client's route mode and its parent agent. Because every client starts in `local` mode, such runs have no web tools (`web_search`, `web_fetch`, `http_request`) until that client's route is `auto` or `cloud`. Telegram and scheduled jobs are not affected.
+An agent run started over HTTP (`tiiny-agent:<name>` models, `/a2a/tasks`, MCP `agent_run`, `/router/agents/*`) inherits the strictest network policy of `--offline`, the calling client's route mode and its parent agent. Because every client starts in `local` mode, such runs have no web tools (`web_search`, `web_fetch`, `http_request`) until that client's route is `auto` or `cloud`. Telegram and scheduled jobs are not affected, except Telegram `/research` (next section).
 
 - **Do this:** set the route of the client that runs web-using agents to `auto`.
+
+### Research follows the caller's route mode
+`POST /router/research` and Telegram `/research` no longer search DuckDuckGo for a client in `local` route mode, the default for every client including `admin` and `telegram`, or for a request that sends `X-EGRESS: local`. A skipped search shows as `tools_unavailable: [{"tool":"web_search","reason":...}]` on the job, also in the `202` reply. The job's model call now uses the calling client's route instead of always `admin`'s. Telegram `/research` follows the `telegram` client's route mode on every path (the bot, the serverless bot and `POST /router/telegram/command`), whatever the caller's own route mode; only an `X-EGRESS: local` header sent with that request still keeps it off the web.
+
+- **Do this:** to keep web search in research, set the route mode of `admin` (HTTP callers without `X-Tiiny-Client`) or `telegram` to `auto` or `cloud` in the WebUI or with `POST /router/route`.
 
 ### Local file tools need an explicit root on the bridge
 On the HTTP MCP endpoint and inside agent runs, the `local_*` tools that read files are refused unless `TIINY_MCP_ROOT` names the directory they may read; `/` is never accepted. The stdio MCP server on a PC keeps using its working directory.
@@ -80,6 +85,11 @@ Job ids are random strings, a non-admin token can read only the jobs it created,
 `BRIDGE_KIOSK_TOKEN` opens only the exact paths in the `SPEC.md` kiosk column; sub-paths are no longer included. A wall display or script that reads `/router/logs/report`, `/router/logs/stream`, `/router/logs/level`, `/api/v1/models/<id>` or the importer paths with the kiosk token now gets `403 kiosk_read_only`. The WebUI kiosk view (`?kiosk=1`) keeps working.
 
 - **Do this:** use the admin token for those reads.
+
+### Usage routes need a token
+`/stats`, `/stats/history` and `/metrics` require a bridge token (admin, client, ephemeral or kiosk) when any token is configured; without one they answer `401`. Bridges with no token configured are unchanged.
+
+- **Do this:** give Prometheus scrapers and scripts that read them an `Authorization: Bearer <token>` header with a client or kiosk token (Prometheus: `authorization: { credentials: <token> }` in the scrape config).
 
 ## Device discovery
 
@@ -102,6 +112,8 @@ The bridge no longer switches to a device just because a host answered the LAN d
 - **Size limits:** photos above 2 MiB, audio above 8 MiB and forwarded text documents above 128 KiB are refused or cut with a message. Detached Telegram jobs (`X-Tiiny-Telegram-Chat-ID`) are limited to two at a time and a 512 KiB request body.
 - **`/wg_peer`:** it needs the device's own WireGuard public key (`/wg_peer [name] <client_pubkey>`) and no longer makes a key pair or a QR code in the chat. Without the key it adds no peer and explains how to make one. **Do this:** run `wg genkey | tee priv | wg pubkey` on the device, or add the device in the WebUI on the LAN.
 - **Scheduled runs:** with the agent scheduler on, the admins' private chats get one message each time a scheduled or event agent run ends.
+- **Health alerts:** admin chats get a second message when a component incident closes ("Component recovered: ..."). Both health alert texts follow `--lang` / `TIINY_LANG`; the English texts are unchanged.
+- **Command API errors:** `POST /router/telegram/command` answers a bad body with an OpenAI-shaped error (`invalid_json`, `missing_text`) instead of `{"error":"text is required"}`. Clients that parse that error text need a change.
 
 ### Telegram Serverless (`tgcloud-bot`)
 The serverless bot no longer reads the bridge address and token from placeholders in its code. Until both are stored, every bridge call answers with a set-up message.
@@ -109,6 +121,9 @@ The serverless bot no longer reads the bridge address and token from placeholder
 - **Do this:** before upgrading, give at least one account admin rights: put its numeric ID in `ALLOWED_USER_IDS` in `tgcloud/lib/bridge.js`, or run `UPDATE allowed_users SET role = 'admin' WHERE user_id = <id>;`. Then send `/setup <https-url> <token>` once from that admin account, in a private chat with the bot. The address must be HTTPS; the bot tries to delete the message that carried the token and says whether that worked, and the chat that sent it receives the bridge outage notices.
 - **Roles:** a row in `allowed_users` with the default role `user` may now run only the user commands the Go bot allows everyone, in any allowed chat. `/setup`, admin commands, the Logs and Benchmark buttons and confirmations need an admin in a private chat with the bot, and the Mini App approvals and model commands need an admin.
 - **Agent models:** agent models (`tiiny-agent`, `tiiny-agent:<name>`) and `/research` need an admin in a private chat: `/model tiiny-agent:...`, `/preset use` of a preset with an agent model, and an agent model in the Mini App `ask` or `settings` endpoint are refused for users. A user whose saved Mini App model is an agent model gets an error from `ask` until the model is changed.
+- **Upgrade order:** upgrade the bridge before tgcloud. tgcloud now sends `"sender_admin": false` with users' commands and allows users `/research` and `/preset use` with an agent preset only when the bridge confirms that it honours the field; an older bridge ignores it, and users keep getting refused as before.
+- **Running button:** it reads `GET /api/v1/models/running` directly and shows the JSON, because `/running` is an admin command the bridge refuses for a user's relayed command.
+- **DEFAULT_MODEL:** an agent model (`tiiny-agent`, `tiiny-agent:<name>`) in `DEFAULT_MODEL` (`tgcloud/lib/bridge.js`) is ignored, with an error in the log. **Do this:** if you set one, change it to an ordinary model or leave it empty.
 
 ## WebUI
 
@@ -127,6 +142,9 @@ The serverless bot no longer reads the bridge address and token from placeholder
 - **Cap:** `--max-body-bytes` / `TIINY_MAX_BODY_BYTES` sets the request body cap: 4 MiB by default and 1 MiB in the shipped OpenWrt init script. A request whose `Content-Length` is over the cap is answered `413 request_too_large` before authentication and before any queue (Anthropic error shape on `/anthropic/*`), so an unauthenticated client sending such a body sees 413, not 401. **Do this:** a client that sends large images or very long histories to the router must stay under 1 MiB or the owner raises `TIINY_MAX_BODY_BYTES` (each extra MiB costs several MiB of router RAM).
 - **Cloud routes:** over-cap bodies get `413` instead of `400 cloud_request_body` or `502 cloud_upstream_error`. In route mode `cloud`, bodies the bridge streams to the cloud unread (`/anthropic/v1/messages`, `/anthropic/v1/messages/count_tokens`, `/v1/responses`, `/v1/embeddings`) keep a 4 MiB cap even where the configured cap is lower.
 - **Queue:** with `--web-tools`, `/v1/chat/completions` requests wait in the inference queue before their body is read.
+- **JSON value limit:** a body with more than `--max-json-values` / `TIINY_MAX_JSON_VALUES` JSON values (default: body cap / 16, 65,536 on the router; an object counts as 4) is refused with `413 request_too_large`. Ordinary chats stay far below it (4,000 turns count about 24,000). It also applies to `/v1/embeddings`, where input sent as token ids counts one value per token. **Do this:** split embeddings batches of more than about 65,000 token ids on the router, or set `TIINY_MAX_JSON_VALUES` in the init script.
+- **count_tokens:** `/anthropic/v1/messages/count_tokens` shares the body budget with `/anthropic/v1/messages`, so many parallel `count_tokens` calls can make a `/v1/messages` request wait (`503 overloaded_error` if its client gives up).
+- **Vault subdomain:** requests to `vault.*` / `kb.*` are exempt from `--max-body-bytes` like `/manage/vault/*`, so an oversized request without a token now gets `401` instead of an early `413`. Bridge routes under that Host keep the cap.
 - **Memory limit:** the shipped init script sets `GOMEMLIMIT=8MiB`. A kept `/etc/init.d/tiiny-bridge` from an older build still says `14MiB`; compare it with `/rom/etc/init.d/tiiny-bridge` after an upgrade.
 
 ## Large numbers
@@ -156,6 +174,10 @@ Once the bridge has any bridge, client or kiosk token configured, a caller's own
 - **Hanging reloads:** a `uci` reload (`/etc/init.d/network`, `/etc/init.d/firewall`, `wifi`) that runs longer than 60 seconds is stopped. The VPN or Wi-Fi request then fails and its staged change is reverted.
 - **DynDNS domain:** `POST /router/dyndns` answers `400` (`invalid_dyndns_domain`) for a domain that is not an ASCII host name, for example one with non-ASCII letters or an underscore. **Do this:** write an international name in its `xn--` form.
 - **Presets and webhooks:** `POST /router/presets` and `/router/webhooks` answer `507` (`preset_storage_full` / `webhook_storage_full`) when a change would make the saved file pass its cap (128 KiB / 64 KiB); delete or shorten entries. Webhook URLs are trimmed of surrounding spaces, and a URL of only spaces answers `400 webhook_url_required` instead of `ssrf_blocked`.
+- **OpenWebUI sign-in failure:** if the bridge cannot sign in to OpenWebUI, `hf.co/` chat requests to `/v1/chat/completions` fail with `502 openwebui_auth_failed` instead of reaching OpenWebUI with the device token. **Do this:** if you see it, check the `OPENWEBUI_*` credentials in `secrets.env`.
+- **Vault RAG and `--max-context-chars`:** with a context budget set, the Vault RAG context is cut to the room left in the budget, or left out when there is none, instead of being added on top of an already trimmed request; with no budget it is capped at 16 KiB. Smart routing (`tiiny-auto`) now sees the Vault context when it measures the prompt.
+- **Config import:** `POST /router/config/import` writes `/etc/init.d/tiiny-bridge` like `POST /router/settings`, so an imported backup survives a restart. The reply reports `persisted`, `persist_note` and the `skipped` deployment addresses, which are never applied. **Do this:** delete any old `/etc/tiiny-bridge/state/bridge-state.json`; nothing reads it.
+- **Audit trail (`GET /router/audit`):** `actor` names the credential the bridge checked (`admin`, `client:<name>`, `kiosk`, `open`, `telegram:<user id>`, `internal`, or `unverified`/`unknown` for denials before authentication) instead of the User-Agent, `X-Tiiny-Client` or `anonymous`; the self-declared name moves to the new `label` field, and `ip` no longer carries the port. New fields: `class` (`admin` or `denial`), `count`, `method`, `path`; a failed admin change shows `error <status>`, `error panic` or `error aborted`. The reply lists admin records only by default; use `?class=denial` or `?class=all` for denials. **Do this:** update scripts that matched the old actor values or parsed `ip` as host:port.
 
 ## Settings saved from the WebUI
 
@@ -172,6 +194,7 @@ Saved settings now survive a restart, and a setting the init script cannot carry
 - **Usage counters:** the bridge writes `token-stats.json` (at most 16 KB, about once an hour and on a graceful stop) to its state directory and restores the counters, cloud-budget day and usage history from it at start. Delete it while the bridge is stopped to reset all counters.
 - **Presets and webhooks:** added presets and webhooks are saved to `presets.json` and `webhooks.json` in the state directory. A file larger than its cap (128 KiB / 64 KiB) is ignored at start with one log line, and the built-in presets and no webhooks are used until they are saved again.
 - **TLS-auto certificate:** the bridge overwrites the self-signed certificate and key under `/etc/tiiny-bridge` when they do not match, expire within 30 days or do not name the local domain and the DynDNS domain. It checks at start and once a day. **Do this:** if you put your own certificate at those paths, turn TLS-auto off or keep a copy, because it can be replaced.
+- **Audit trail on flash (optional):** `--audit-persist` / `TIINY_AUDIT_PERSIST=1` (off by default) saves admin audit records to `/etc/tiiny-bridge/state/audit.jsonl` (mode `0600`), at most 32 KiB together with `audit.jsonl.1`, with at most 30 writes an hour plus one when the bridge stops. Nothing changes unless you turn it on. To turn it off again, remove `TIINY_AUDIT_PERSIST` from the init script or set it to `0`, restart the bridge, then delete `audit.jsonl` and `audit.jsonl.1` if you do not want the saved records.
 
 ## Firmware image (`build-openwrt-wr1043nd-v1.sh`)
 
@@ -191,6 +214,7 @@ When `.tiiny/local-mode` exists but cannot be read or parsed, the hook blocks th
 - **Do this:** run `tiiny-bridge cli local off` or `tiiny-bridge cli local on` in the project to write the file again. `TIINY_LOCAL_ON_FAIL=cloud` lets prompts through when local mode fails.
 - **Project root:** the hook and `local on`/`off`, `local-status` and `local-session-start` find `.tiiny/local-mode` in parent directories and from `CLAUDE_PROJECT_DIR`, so local mode stays on in subdirectories; `local off` run in a subdirectory also removes a state file in a parent directory.
 - **Time and size limits:** the prompt hook gives up after 270 s (installed hook timeout 300 s) and applies `TIINY_LOCAL_ON_FAIL`; each tool output sent to the bridge is cut to 32 KiB and one turn to 512 KiB.
+- **Session store on the bridge:** the bridge keeps at most 512 KiB and 8 local sessions (least recently used evicted, 2 h idle expiry kept). A tool loop whose session was evicted gets `409 local_session_expired`; send the prompt again.
 
 ## Removed
 

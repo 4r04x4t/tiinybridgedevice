@@ -53,7 +53,7 @@ git diff --stat main...HEAD                          # branch against main
 ## JSON and HTTP
 
 ```sh
-curl -s http://127.0.0.1:11435/stats | jq -c . | head -c 1500
+curl -s -H "Authorization: Bearer <token>" http://127.0.0.1:11435/stats | jq -c . | head -c 1500
 curl -s ... | jq '.error'                            # only the error object
 curl -s ... | jq -r '.data[].id' | head -n 20        # only the ids
 ```
