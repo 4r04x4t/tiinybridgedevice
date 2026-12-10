@@ -844,6 +844,9 @@ func newestTurnsWithin(history []map[string]any) []map[string]any {
 }
 
 func (b *Bridge) handleTiinyAgentChat(w http.ResponseWriter, r *http.Request, body []byte, agentName string) {
+	if b.refuseTooManyJSONValues(w, r, body) {
+		return
+	}
 	request, err := parseAgentChatRequest(body)
 	if err != nil {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_agent_request", err.Error())

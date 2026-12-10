@@ -30,6 +30,7 @@ TIINY_SCHEDULE_UTC_OFFSET=""     # Fixed UTC offset for agent schedule times, e.
 TIINY_MAX_OUTPUT_TOKENS="4096"   # Optional output token cap (0 = unlimited)
 TIINY_MAX_CONTEXT_CHARS="48000"  # Optional context char budget before trimming (0 = disabled)
 TIINY_MAX_BODY_BYTES="1048576"   # Request body cap in bytes, uploads excepted (empty = 4 MiB); larger bodies get 413
+TIINY_MAX_JSON_VALUES=""         # Most JSON values a request body may hold before it is decoded (empty or 0 = body cap / 16, 65536 at 1 MiB); more get 413
 TIINY_CLOUD_DAILY_TOKEN_BUDGET="" # Optional daily token limit for cloud routing (empty or 0 = no limit)
 TIINY_CLOUD_PRICE_PER_M=""       # Optional price in USD per million cloud tokens, for the cost estimate in /stats
 TIINY_MCP_ROOT=""                # Directory the local_* MCP file tools may read (empty = file tools disabled; "/" is refused)
@@ -85,6 +86,7 @@ start_service() {
     [ -n "$TIINY_FALLBACK_CHAIN" ] && procd_append_param env "TIINY_FALLBACK_CHAIN=$TIINY_FALLBACK_CHAIN"
     [ -n "$TIINY_RESPONSES_MODE" ] && procd_append_param env "TIINY_RESPONSES_MODE=$TIINY_RESPONSES_MODE"
     [ -n "$TIINY_MAX_BODY_BYTES" ] && procd_append_param env "TIINY_MAX_BODY_BYTES=$TIINY_MAX_BODY_BYTES"
+    [ -n "$TIINY_MAX_JSON_VALUES" ] && procd_append_param env "TIINY_MAX_JSON_VALUES=$TIINY_MAX_JSON_VALUES"
     [ -n "$TIINY_CLOUD_DAILY_TOKEN_BUDGET" ] && procd_append_param env "TIINY_CLOUD_DAILY_TOKEN_BUDGET=$TIINY_CLOUD_DAILY_TOKEN_BUDGET"
     [ -n "$TIINY_CLOUD_PRICE_PER_M" ] && procd_append_param env "TIINY_CLOUD_PRICE_PER_M=$TIINY_CLOUD_PRICE_PER_M"
     [ -n "$TIINY_MCP_ROOT" ] && procd_append_param env "TIINY_MCP_ROOT=$TIINY_MCP_ROOT"

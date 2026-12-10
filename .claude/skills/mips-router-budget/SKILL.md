@@ -24,6 +24,7 @@ Pitfall catalogue with repo examples: [reference.md](reference.md).
 | Toolchain | `docker.io/library/golang:1.22-alpine`, `go 1.22` | `go-bridge/go.mod` (go 1.22); `scripts/verify.sh`, `GO_IMAGE` in the build script (image) |
 | Runtime | `GOMEMLIMIT=8MiB GOGC=50` | `go-bridge/tiiny-bridge.openwrt` (procd env) |
 | Body cap | `--max-body-bytes` / `TIINY_MAX_BODY_BYTES`: 4 MiB by default, 1 MiB in the init script, every route except streamed uploads; route mode `cloud` keeps 4 MiB for bodies streamed to the cloud unread | `go-bridge/body_limit.go` (`requestBodyCap`), `go-bridge/http_dispatch.go` (`isLargeUploadPath`) |
+| Decoded JSON values | `--max-json-values` / `TIINY_MAX_JSON_VALUES`: body cap / 16 (65,536 at 1 MiB); counted before every decode of a client body into `map[string]any`, more get 413 | `go-bridge/json_budget.go` (`refuseTooManyJSONValues`, `decodeJSONWithin`) |
 | Firmware partition | 8,192,000 bytes (`0x7d0000`) | `FIRMWARE_PARTITION_SIZE` in the build script |
 
 ## Checklist for a change in go-bridge/*.go
@@ -48,6 +49,10 @@ Pitfall catalogue with repo examples: [reference.md](reference.md).
    Add a row to the tables in `docs/tasks/BUDGET.md`.
 7. **Bodies.** Read with `io.LimitReader` / `http.MaxBytesReader`; stream
    uploads (`AGENTS.md` invariant 4). No `io.ReadAll` of an unbounded body.
+   Budget the decoded size too, not just the bytes: on 32-bit, 1 MiB of small
+   values decodes to up to 26 MiB of heap. Before decoding a client body into
+   `map[string]any`, call `b.refuseTooManyJSONValues` (or `decodeJSONWithin`);
+   when only validity matters, use `json.Valid` instead of a decode.
 8. **Allocation in loops.** No `json.Marshal` or slice copy of the whole
    message list per loop step (the context-trim loop in `go-bridge/tokens.go`
    is the known example). Compile regexps once at package level.

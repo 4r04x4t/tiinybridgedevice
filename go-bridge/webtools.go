@@ -184,6 +184,9 @@ func (b *Bridge) handleChatWithWebTools(w http.ResponseWriter, r *http.Request, 
 		writeBodyReadError(w, err)
 		return
 	}
+	if b.refuseTooManyJSONValues(w, r, rawReq) {
+		return
+	}
 	if chatRequestWantsWebTools(rawReq) {
 		b.handleTiinyAgentChat(w, r, rawReq, "web")
 		return

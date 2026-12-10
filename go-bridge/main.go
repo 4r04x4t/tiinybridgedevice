@@ -65,6 +65,7 @@ type Config struct {
 	MaxOutputTokens            int
 	MaxContextChars            int
 	MaxBodyBytes               int64
+	MaxJSONValues              int // JSON values a request body may hold before it is decoded (0 = body cap / 16)
 	ModelMap                   string
 	DefaultModel               string
 	HelperModel                string
@@ -1187,7 +1188,7 @@ func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	defer release()
-	reqMap, ok := readResponsesRequest(w, r)
+	reqMap, ok := readResponsesRequest(w, r, b.maxJSONValues())
 	if !ok {
 		return
 	}

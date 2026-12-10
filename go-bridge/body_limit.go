@@ -25,10 +25,11 @@ const defaultMaxBodyBytes int64 = 4 * 1024 * 1024
 var marshalProxyRequest = json.Marshal
 
 // registerBodyLimitFlag adds --max-body-bytes, whose default comes from
-// TIINY_MAX_BODY_BYTES.
+// TIINY_MAX_BODY_BYTES, and --max-json-values, the decode limit derived from it.
 func registerBodyLimitFlag(fs *flag.FlagSet, cfg *Config) {
 	fs.Int64Var(&cfg.MaxBodyBytes, "max-body-bytes", maxBodyBytesFromEnv(),
 		"Request body cap in bytes for every route except streamed uploads (0 = 4 MiB)")
+	registerJSONValuesFlag(fs, cfg)
 }
 
 // maxBodyBytesFromEnv reads TIINY_MAX_BODY_BYTES; a missing, invalid or
@@ -138,12 +139,17 @@ func (b *Bridge) requestBodyCap(r *http.Request) int64 {
 // writeBodyTooLarge answers 413 request_too_large, in the Anthropic error
 // shape on the Anthropic routes and in the OpenAI shape everywhere else.
 func writeBodyTooLarge(w http.ResponseWriter, r *http.Request, limit int64) {
+	writeRequestTooLarge(w, r, bodyTooLargeMessage(limit))
+}
+
+// writeRequestTooLarge answers 413 request_too_large with message, in the
+// error shape of the route.
+func writeRequestTooLarge(w http.ResponseWriter, r *http.Request, message string) {
 	if strings.HasPrefix(r.URL.Path, "/anthropic/") || strings.HasPrefix(strings.ToLower(r.Host), "anthropic.") {
-		writeAnthropicError(w, http.StatusRequestEntityTooLarge, "request_too_large", bodyTooLargeMessage(limit), 0)
+		writeAnthropicError(w, http.StatusRequestEntityTooLarge, "request_too_large", message, 0)
 		return
 	}
-	writeOpenAIError(w, http.StatusRequestEntityTooLarge, "invalid_request_error", "request_too_large",
-		bodyTooLargeMessage(limit))
+	writeOpenAIError(w, http.StatusRequestEntityTooLarge, "invalid_request_error", "request_too_large", message)
 }
 
 // writeBodyReadError answers a failed body read: 413 when the body went past

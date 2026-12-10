@@ -762,6 +762,9 @@ func (b *Bridge) handleAnthropicMessages(w http.ResponseWriter, r *http.Request,
 	if !ok {
 		return
 	}
+	if b.refuseTooManyJSONValues(w, r, body) {
+		return
+	}
 	var reqMap map[string]any
 	if err := json.Unmarshal(body, &reqMap); err != nil {
 		writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", "invalid JSON body", 0)

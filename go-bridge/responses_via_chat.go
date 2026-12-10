@@ -46,10 +46,16 @@ func (call *responsesChatCall) markServed(w http.ResponseWriter) {
 	}
 }
 
-func readResponsesRequest(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
+// readResponsesRequest reads and decodes the request; a body with more than
+// maxValues JSON values gets 413 and is not decoded.
+func readResponsesRequest(w http.ResponseWriter, r *http.Request, maxValues int) (map[string]any, bool) {
 	rawReq, err := io.ReadAll(r.Body)
 	if err != nil {
 		writeBodyReadError(w, err)
+		return nil, false
+	}
+	if jsonValueCountExceeds(rawReq, maxValues) {
+		writeTooManyJSONValues(w, r, maxValues)
 		return nil, false
 	}
 	var reqMap map[string]any

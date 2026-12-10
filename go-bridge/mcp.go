@@ -459,6 +459,9 @@ func (b *Bridge) handleMCPHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, mcpErrorResponse(nil, rpcInvalidRequest, "Invalid Request: message is unreadable or too large"))
 		return
 	}
+	if b.refuseTooManyJSONValues(w, r, raw) {
+		return
+	}
 	req, invalid := parseMCPMessage(raw)
 	if invalid != nil {
 		writeJSON(w, http.StatusBadRequest, invalid)

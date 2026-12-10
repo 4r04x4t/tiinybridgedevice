@@ -130,6 +130,11 @@ func (b *Bridge) prepareProxyPipeline(w http.ResponseWriter, r *http.Request, pi
 	if r.Method != http.MethodPost || !isInferencePath(r.URL.Path) {
 		return true
 	}
+	// A body with more JSON values than the limit is refused, not forwarded
+	// undecoded: decoding it could take many times its size in memory.
+	if b.refuseTooManyJSONValues(w, r, raw) {
+		return false
+	}
 	var request map[string]any
 	if json.Unmarshal(raw, &request) != nil {
 		return true

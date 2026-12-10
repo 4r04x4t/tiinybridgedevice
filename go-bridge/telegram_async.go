@@ -62,11 +62,17 @@ func (b *Bridge) tgAsyncChatID(w http.ResponseWriter, r *http.Request) (int64, b
 
 // decodeTGAsyncRequest reads the bounded request body, or writes the error
 // and returns false.
-func decodeTGAsyncRequest(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
+func decodeTGAsyncRequest(w http.ResponseWriter, r *http.Request, maxValues int) (map[string]any, bool) {
 	var reqMap map[string]any
-	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, tgMaxAsyncBodyBytes)).Decode(&reqMap)
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, tgMaxAsyncBodyBytes))
+	if err == nil {
+		err = decodeJSONWithin(raw, &reqMap, maxValues)
+	}
 	var tooLarge *http.MaxBytesError
 	switch {
+	case errors.Is(err, errTooManyJSONValues):
+		writeTooManyJSONValues(w, r, maxValues)
+		return nil, false
 	case errors.As(err, &tooLarge):
 		writeOpenAIError(w, http.StatusRequestEntityTooLarge, "invalid_request_error", "request_too_large",
 			fmt.Sprintf("a detached Telegram job accepts at most %d bytes", tgMaxAsyncBodyBytes))
@@ -94,7 +100,7 @@ func (b *Bridge) handleAsyncTelegramInference(w http.ResponseWriter, r *http.Req
 			"too many detached Telegram jobs are running; retry later")
 		return
 	}
-	reqMap, ok := decodeTGAsyncRequest(w, r)
+	reqMap, ok := decodeTGAsyncRequest(w, r, b.maxJSONValues())
 	if !ok {
 		release()
 		return
