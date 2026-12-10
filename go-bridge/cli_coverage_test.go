@@ -81,7 +81,7 @@ func cliCommandCases(configPath, modelPath string) []cliCommandCase {
 		{name: "hf pull", args: []string{"hf-pull", "hf.co/org/model:Q4"},
 			want: []string{`POST /router/hf/ollama/pull {"model":"hf.co/org/model:Q4","stream":false}`}},
 		{name: "hf delete", args: []string{"hf-del", "hf.co/org/model:Q4"},
-			want: []string{`DELETE /router/hf/ollama/delete {"name":"hf.co/org/model:Q4"}`}},
+			want: []string{`DELETE /router/hf/ollama/delete {"model":"hf.co/org/model:Q4"}`}},
 		{name: "ask", args: []string{"ask", "model-a", "hello", "world"},
 			want: []string{`POST /v1/chat/completions {"messages":[{"content":"hello world","role":"user"}],"model":"model-a","stream":false}`}},
 		{name: "client config", args: []string{"client-config", "codex", "model-a"},
@@ -159,8 +159,6 @@ func TestRemoteCLIRejectsBadUsageBeforeAnyRequest(t *testing.T) {
 
 	for _, args := range [][]string{
 		{"load"},
-		// hf-upload has no working path through the bridge and now says so.
-		{"hf-upload", modelPath, "hf.co/org/model:Q4"},
 		{"unload"},
 		{"hf-pull"},
 		{"hf-del"},

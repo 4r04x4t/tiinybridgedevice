@@ -1,27 +1,15 @@
 package main
 
 import (
-	"fmt"
-	"os/exec"
 	"strings"
 	"sync"
 	"testing"
 )
 
-// harmlessCommands only read system state. Every other command a handler
-// tries to run during the tests is refused, so a test run can never change
-// the network, Wi-Fi, WireGuard, flash or service state of the machine it
-// runs on, not even as root on a router.
-var harmlessCommands = map[string]bool{"uname": true, "uptime": true, "free": true, "df": true, "ip": true}
-
-func init() {
-	routerExec = func(name string, args ...string) ([]byte, error) {
-		if !harmlessCommands[name] {
-			return nil, fmt.Errorf("command %q is disabled in tests", name)
-		}
-		return exec.Command(name, args...).CombinedOutput()
-	}
-}
+// By default routerExec goes through systemCommand, which TestMain replaces
+// for the whole run (see testmain_test.go and system_command_test.go): no
+// test can start a real host program. The recorder below is for tests that
+// need scripted answers from uci, wifi, wg and the like.
 
 // routerExecRecorder replaces routerExec with a scripted fake.
 type routerExecRecorder struct {

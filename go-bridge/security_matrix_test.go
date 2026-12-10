@@ -291,9 +291,15 @@ func TestOpenWebUICredentialFileIsPrivateAfterRotation(t *testing.T) {
 		}
 		var saved struct {
 			Password string `json:"password"`
+			Pending  string `json:"pending_password"`
 		}
 		if err := json.Unmarshal(raw, &saved); err != nil {
 			t.Fatalf("credential file is not JSON: %v", err)
+		}
+		// A freshly rotated password is stored as pending until a sign-in
+		// proves it; either field may hold it.
+		if saved.Pending != "" {
+			return info.Mode().Perm(), saved.Pending
 		}
 		return info.Mode().Perm(), saved.Password
 	}
@@ -383,7 +389,6 @@ func TestWebhookRegistrationRefusesPrivateAddresses(t *testing.T) {
 	}
 	t.Run("error shape", func(t *testing.T) {
 		rec := post("http://192.168.1.20/hook")
-		t.Skip(`known defect: /router/webhooks answers {"error":"<text>"} instead of the OpenAI error shape`)
 		assertRefused(t, "private webhook", rec, http.StatusBadRequest, "")
 	})
 }

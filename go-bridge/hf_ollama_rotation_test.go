@@ -85,7 +85,7 @@ func (f *scriptedOpenWebUI) setMode(mode string) {
 	f.mu.Unlock()
 }
 
-const testBootstrapPassword = "bootstrap-placeholder"
+const testBootstrapPassword = "bootstrap-placeholder" // preflight-allow: test placeholder, not a credential
 
 func newRotationFixture(t *testing.T, mode string) (*Bridge, *scriptedOpenWebUI, *url.URL) {
 	t.Helper()

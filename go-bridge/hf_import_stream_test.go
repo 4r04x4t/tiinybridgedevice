@@ -76,7 +76,7 @@ func TestRouterHFImportBoundsDeviceErrorReplies(t *testing.T) {
 		{http.MethodGet, "/router/hf/import/events", ""},
 	} {
 		rec := httptest.NewRecorder()
-		bridge.ServeHTTP(rec, httptest.NewRequest(target.method, target.path, strings.NewReader(target.body)))
+		bridge.ServeHTTP(rec, lanTestRequest(target.method, target.path, strings.NewReader(target.body)))
 		if rec.Code != http.StatusInternalServerError {
 			t.Fatalf("%s: status = %d", target.path, rec.Code)
 		}
