@@ -118,6 +118,12 @@ func (b *Bridge) codingAgentQualityPassed(model string) bool {
 
 // --- X-FIM: Fill-In-the-Middle completions (/v1/fim/completions) ---
 
+// fimForwardedHeaders carry the caller's credential, client name and egress
+// restriction. The inner chat request needs all of them: with only
+// Authorization copied, a client that authenticates with x-api-key got a 401
+// from it.
+var fimForwardedHeaders = []string{"Authorization", "x-api-key", "X-Tiiny-Client", "X-EGRESS"}
+
 func (b *Bridge) handleFIMCompletions(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
@@ -151,8 +157,10 @@ func (b *Bridge) handleFIMCompletions(w http.ResponseWriter, r *http.Request) {
 	})
 	subReq := newInternalRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(chatBody)).WithContext(r.Context())
 	subReq.Header.Set("Content-Type", "application/json")
-	if auth := r.Header.Get("Authorization"); auth != "" {
-		subReq.Header.Set("Authorization", auth)
+	for _, name := range fimForwardedHeaders {
+		if value := r.Header.Get(name); value != "" {
+			subReq.Header.Set(name, value)
+		}
 	}
 	rec := httptest.NewRecorder()
 	b.ServeHTTP(rec, subReq)
