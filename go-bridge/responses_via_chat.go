@@ -230,11 +230,32 @@ func waitResponsesChatRetry(r *http.Request, resp *http.Response) bool {
 	}
 }
 
-func (b *Bridge) writeResponsesJSONReply(w http.ResponseWriter, r *http.Request, resp *http.Response, call *responsesChatCall, start time.Time) {
-	rawResp, _ := io.ReadAll(resp.Body)
+// readResponsesChatReply reads a complete chat reply. It has to be held in
+// memory to be translated, so it is limited like the replies the chat path
+// inspects; a larger one can be neither translated nor passed through and is
+// refused. It returns false when an error reply has been written.
+func readResponsesChatReply(w http.ResponseWriter, body io.Reader) (map[string]any, []byte, bool) {
+	rawResp, err := io.ReadAll(io.LimitReader(body, maxProxyJSONResponseBytes+1))
+	if err != nil {
+		writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
+		return nil, nil, false
+	}
+	if len(rawResp) > maxProxyJSONResponseBytes {
+		writeOpenAIError(w, http.StatusBadGateway, "server_error", "upstream_response_too_large",
+			fmt.Sprintf("upstream reply exceeded %d bytes", maxProxyJSONResponseBytes))
+		return nil, nil, false
+	}
 	var chatResp map[string]any
 	if err := json.Unmarshal(rawResp, &chatResp); err != nil {
 		writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
+		return nil, nil, false
+	}
+	return chatResp, rawResp, true
+}
+
+func (b *Bridge) writeResponsesJSONReply(w http.ResponseWriter, r *http.Request, resp *http.Response, call *responsesChatCall, start time.Time) {
+	chatResp, rawResp, ok := readResponsesChatReply(w, resp.Body)
+	if !ok {
 		return
 	}
 	b.tokens.RecordClientUsageFromBytes(detectClientName(r), rawResp)
@@ -290,10 +311,8 @@ func chatReplyIsJSON(resp *http.Response, body *bufio.Reader) bool {
 // streamResponsesJSONReply replays a complete chat reply as the event
 // sequence a streaming client expects.
 func (b *Bridge) streamResponsesJSONReply(w http.ResponseWriter, r *http.Request, body io.Reader, call *responsesChatCall, start time.Time) {
-	rawResp, _ := io.ReadAll(body)
-	var chatResp map[string]any
-	if err := json.Unmarshal(rawResp, &chatResp); err != nil {
-		writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
+	chatResp, rawResp, ok := readResponsesChatReply(w, body)
+	if !ok {
 		return
 	}
 	b.tokens.RecordClientUsageFromBytes(detectClientName(r), rawResp)
