@@ -57,6 +57,17 @@ func compatTokenCases() []compatTokenCase {
 		{name: "device system path in upper case", path: "/API/V1/SYS/reboot", host: "api.tiiny"},
 		{name: "ambiguous system path", path: "/api/v1//sys/reboot", host: "api.tiiny"},
 		{name: "unload all", path: "/api/v1/models/unload_all", host: "api.tiiny"},
+		// The relay passes the path on verbatim and an upstream such as
+		// nginx merges slashes and resolves dot segments, so a path that
+		// only becomes a system path there must not get the token either.
+		{name: "leading double slash", path: "//api/v1/sys/reboot", host: "api.tiiny"},
+		{name: "dot-dot segment before the prefix", path: "/x/../api/v1/sys/reboot", host: "api.tiiny"},
+		{name: "percent-encoded dot-dot segment", path: "/x/%2e%2e/api/v1/sys/reboot", host: "api.tiiny"},
+		{name: "dot segment before the prefix", path: "/./api/v1/sys/reboot", host: "api.tiiny"},
+		{name: "empty segment in an ordinary path", path: "/kb//status", host: "kb.api.tiiny"},
+		{name: "backslash separators", path: "/api\\v1\\sys\\reboot", host: "api.tiiny"},
+		{name: "ordinary path with a trailing slash", path: "/kb/status/", host: "kb.api.tiiny", wantToken: true},
+		{name: "root path", path: "/", host: "api.tiiny", wantToken: true},
 	}
 }
 

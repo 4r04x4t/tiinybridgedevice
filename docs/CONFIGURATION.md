@@ -67,7 +67,7 @@
 | `--tiinyos-compat` | `TIINYOS_COMPAT` | `false` | Enable TiinyOS relay listeners. |
 | `--tiinyos-udp-addr` | `TIINYOS_UDP_ADDR` | `0.0.0.0:39217` | TiinyOS discovery UDP address. |
 | `--tiinyos-discovery-addr` | `TIINYOS_DISCOVERY_ADDR` | `127.0.0.1:39218` | TiinyOS `device.json` TCP address. |
-| `--tiinyos-http-addr` | `TIINYOS_HTTP_ADDR` | `127.0.0.1:80` | TiinyOS virtual-host/WebSocket relay address. The relay adds the bridge's device token to a request without a credential only when its `Host` is a TiinyOS name (`api.tiiny`, `*.api.tiiny`, `*.tiiny.local`) or this listener's own IP, it carries no `Origin` and no cross-site `Sec-Fetch-Site`, and the path is not a device system path (`/api/v1/sys/*`). |
+| `--tiinyos-http-addr` | `TIINYOS_HTTP_ADDR` | `127.0.0.1:80` | TiinyOS virtual-host/WebSocket relay address. The relay adds the bridge's device token to a request without a credential only when its `Host` is a TiinyOS name (`api.tiiny`, `*.api.tiiny`, `*.tiiny.local`) or this listener's own IP, it carries no `Origin` and no cross-site `Sec-Fetch-Site`, and the path is canonical (no empty, `.` or `..` segment, no backslash) and not a device system path (`/api/v1/sys/*`). |
 | `--tiinyos-upgrade-addr` | `TIINYOS_UPGRADE_ADDR` | `127.0.0.1:5555` | TiinyOS firmware relay address. The bridge never adds its device token here; the desktop client's own session is passed on. |
 | `--mcp-stdio` | — | `false` | Run the MCP server over stdio. |
 | `--mcp-url` | `TIINY_MCP_URL` | unset | Remote bridge URL used by MCP stdio mode. |

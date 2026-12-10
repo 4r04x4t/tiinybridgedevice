@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -86,11 +87,28 @@ func isTiinyOSCompatHost(r *http.Request) bool {
 }
 
 // isTiinyOSSystemPath reports the paths the main listener treats as admin
-// routes. The relay passes the path on unchanged, so case variants and
-// ambiguous segments count too.
-func isTiinyOSSystemPath(path string) bool {
-	lower := strings.ToLower(path)
-	return isAdminRoute(lower) || hasAmbiguousControlPath(lower)
+// routes. The relay passes the path on verbatim and an upstream such as
+// nginx merges slashes and resolves dot segments, so a path that is not
+// canonical counts too, wherever its odd segment is, as do case variants.
+func isTiinyOSSystemPath(p string) bool {
+	lower := strings.ToLower(p)
+	return hasNonCanonicalSegment(lower) || isAdminRoute(path.Clean("/"+lower))
+}
+
+// hasNonCanonicalSegment reports an empty, "." or ".." segment anywhere in
+// the path (a single trailing slash is fine) or a backslash, which some
+// servers read as a separator.
+func hasNonCanonicalSegment(p string) bool {
+	if strings.Contains(p, "\\") {
+		return true
+	}
+	segments := strings.Split(strings.TrimPrefix(p, "/"), "/")
+	for i, segment := range segments {
+		if segment == "." || segment == ".." || (segment == "" && i < len(segments)-1) {
+			return true
+		}
+	}
+	return false
 }
 
 func (b *Bridge) serveTransparentProxy(w http.ResponseWriter, r *http.Request, targetHostPort, overrideHost string, authenticate func(*httputil.ProxyRequest)) {
