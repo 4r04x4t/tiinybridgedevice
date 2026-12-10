@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -156,7 +157,13 @@ func runCLILogsCommand(do cliRequestFunc, baseURL, token string, args []string) 
 		if level != "" {
 			query += "level=" + url.QueryEscape(level)
 		}
-		return cliResult{code: followSSELogs(baseURL+"/router/logs/stream"+query, token)}
+		// followSSELogs has already said what went wrong; a non-zero exit
+		// code must still reach the shell, which a cliResult code below 400
+		// does not.
+		if code := followSSELogs(baseURL+"/router/logs/stream"+query, token); code != 0 {
+			return cliResult{code: code, err: errors.New("log stream failed")}
+		}
+		return cliResult{}
 	}
 	query := "?format=text"
 	if level != "" {

@@ -79,6 +79,13 @@ func normalizeCLIBaseURL(baseURL string) string {
 // it, so "route cli auto" changes what the CLI itself may reach.
 const cliClientName = "cli"
 
+// cliMaxResponseBytes bounds every reply the remote CLI reads in one piece
+// (4 MiB, like the local hook). A larger reply is an error, not a silent cut.
+const cliMaxResponseBytes = 4 << 20
+
+// cliMaxStreamLineBytes bounds one line of a streamed reply (logs --follow).
+const cliMaxStreamLineBytes = 256 << 10
+
 func setCLIRequestIdentity(req *http.Request, token string) {
 	req.Header.Set("X-Tiiny-Client", cliClientName)
 	if token != "" {
@@ -107,9 +114,18 @@ func newCLIRequestFunc(baseURL, token string) cliRequestFunc {
 			return 0, nil, err
 		}
 		defer resp.Body.Close()
-		raw, err := io.ReadAll(resp.Body)
+		raw, err := readCLIResponseBody(resp.Body)
 		return resp.StatusCode, raw, err
 	}
+}
+
+// readCLIResponseBody reads a whole reply of at most cliMaxResponseBytes.
+func readCLIResponseBody(body io.Reader) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(body, cliMaxResponseBytes+1))
+	if err == nil && len(raw) > cliMaxResponseBytes {
+		return nil, fmt.Errorf("response larger than %d bytes", cliMaxResponseBytes)
+	}
+	return raw, err
 }
 
 // hfUploadUnavailableMessage replaces the hf-upload command. It posted the file
@@ -430,12 +446,16 @@ func followSSELogs(streamURL, token string) int {
 		return 1
 	}
 	sc := bufio.NewScanner(resp.Body)
-	sc.Buffer(make([]byte, 1024), 256*1024)
+	sc.Buffer(make([]byte, 1024), cliMaxStreamLineBytes)
 	for sc.Scan() {
 		ln := sc.Text()
 		if strings.HasPrefix(ln, "data:") {
 			fmt.Println(strings.TrimSpace(strings.TrimPrefix(ln, "data:")))
 		}
+	}
+	if err := sc.Err(); err != nil {
+		fmt.Fprintf(os.Stderr, "stream error: %v\n", err)
+		return 1
 	}
 	return 0
 }
