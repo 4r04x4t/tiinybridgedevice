@@ -2633,7 +2633,7 @@ func TestAgentDurableJobsAndApprovals(t *testing.T) {
 	}
 
 	// Verify MCP job_status
-	res := b.executeMCPTool(context.Background(), "job_status", map[string]any{"job_id": created.ID})
+	res := b.executeMCPTool(withAgentAdmin(context.Background()), "job_status", map[string]any{"job_id": created.ID})
 	if isErr, _ := res["isError"].(bool); isErr {
 		t.Fatalf("job_status failed: %#v", res)
 	}

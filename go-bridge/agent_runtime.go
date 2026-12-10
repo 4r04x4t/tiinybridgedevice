@@ -50,7 +50,7 @@ func recordAgentStep(trace *AgentRunTrace, step AgentStep, onStep func(AgentStep
 	if onStep != nil {
 		onStep(step)
 	}
-	step.Output = truncateForRecord(step.Output, maxAgentStepRecordBytes)
+	step.Output = redactForRecord(step.Output, maxAgentStepRecordBytes)
 	trace.Steps = append(trace.Steps, step)
 }
 
@@ -361,19 +361,6 @@ func wrapToolOutputAsData(toolName, raw string) string {
 	return fmt.Sprintf("<tool_output name=%q trust=\"untrusted_data\">\n%s\n</tool_output>", toolName, raw)
 }
 
-func redactToolArgs(raw string) string {
-	lower := strings.ToLower(raw)
-	for _, kw := range []string{"token", "password", "secret", "api_key", "authorization"} {
-		if strings.Contains(lower, kw) {
-			return "[REDACTED]"
-		}
-	}
-	if len(raw) > 200 {
-		return raw[:200] + "..."
-	}
-	return raw
-}
-
 func parseTiinyAgentModel(model string) (agentName string, ok bool) {
 	m := strings.TrimSpace(model)
 	if strings.EqualFold(m, "tiiny-agent") {
@@ -485,7 +472,7 @@ func (b *Bridge) runAgentLoop(ctx context.Context, agentName, task, modelOverrid
 		return &AgentRunTrace{
 			ID:     fmt.Sprintf("run_%d", time.Now().UnixNano()),
 			Agent:  agentName,
-			Task:   truncateForRecord(task, maxAgentTaskRecordBytes),
+			Task:   redactForRecord(task, maxAgentTaskRecordBytes),
 			Status: "failed",
 			Error:  "max agent recursion depth exceeded",
 		}, fmt.Errorf("max agent recursion depth exceeded")
@@ -537,7 +524,7 @@ func (b *Bridge) runAgentLoop(ctx context.Context, agentName, task, modelOverrid
 		Agent:     def.Name,
 		Model:     model,
 		RequestID: reqID,
-		Task:      truncateForRecord(task, maxAgentTaskRecordBytes),
+		Task:      redactForRecord(task, maxAgentTaskRecordBytes),
 		Status:    "running",
 		StartedAt: start.UTC().Format(time.RFC3339),
 	}
@@ -570,7 +557,7 @@ func (b *Bridge) runAgentLoop(ctx context.Context, agentName, task, modelOverrid
 		msg, err := b.callAgentModel(runCtx, targetURL, hostHeader, reqMap)
 		if err != nil {
 			trace.Status = "failed"
-			trace.Error = truncateForRecord(err.Error(), maxAgentErrorBytes)
+			trace.Error = redactForRecord(err.Error(), maxAgentErrorBytes)
 			break
 		}
 		trace.TotalTokens += msg.Tokens

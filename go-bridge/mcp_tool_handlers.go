@@ -269,14 +269,17 @@ func (b *Bridge) executeMCPModelTest(_ context.Context, args map[string]any) map
 	return mcpTextResult(rec.Body.String(), rec.Code >= 400)
 }
 
-func (b *Bridge) executeMCPJobStatus(_ context.Context, args map[string]any) map[string]any {
+func (b *Bridge) executeMCPJobStatus(ctx context.Context, args map[string]any) map[string]any {
 	id, _ := args["job_id"].(string)
 	job, ok := loadAgentJobCheckpoint(id)
-	if !ok {
+	// A job the caller may not read is reported exactly like a missing one,
+	// so the answer does not confirm that the id exists.
+	if !ok || !agentJobVisibleTo(ctx, job) {
 		return mcpTextResult("job not found: "+id, true)
 	}
-	out, _ := json.MarshalIndent(job, "", "  ")
-	return mcpTextResult(string(out), false)
+	var out bytes.Buffer
+	_ = json.Indent(&out, job.snapshotJSON(), "", "  ")
+	return mcpTextResult(out.String(), false)
 }
 
 func (b *Bridge) executeMCPAgentRun(ctx context.Context, args map[string]any) map[string]any {

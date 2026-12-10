@@ -34,7 +34,7 @@ func (b *Bridge) handleRouterAgentTriggerRun(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		j := b.startDurableAgentJob(r.Context(), name, req.Task, req.Model)
-		writeJSON(w, http.StatusAccepted, j)
+		writeJSON(w, http.StatusAccepted, j.snapshotJSON())
 		return
 	}
 	trace, _ := b.runAgentLoop(r.Context(), name, req.Task, req.Model, w.Header().Get("X-Tiiny-Request-Id"), nil)

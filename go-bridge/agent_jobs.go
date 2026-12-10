@@ -27,9 +27,13 @@ type AgentJob struct {
 	Error       string             `json:"error,omitempty"`
 	UpdatedAt   string             `json:"updated_at"`
 	Egress      string             `json:"egress,omitempty"` // "local" when the creator was local-only
+	Client      string             `json:"client,omitempty"` // creating client; empty for admin and system jobs
 	Steps       []AgentStep        `json:"steps,omitempty"`
 	mu          sync.Mutex         `json:"-"`
 	cancel      context.CancelFunc `json:"-"`
+	// runTask is the task as submitted. The recorded Task is redacted, so a job
+	// loaded from flash after a restart only has the redacted text to run.
+	runTask string
 }
 
 var (
@@ -177,12 +181,14 @@ func (b *Bridge) startDurableAgentJob(ctx context.Context, agentName, task, mode
 		b.agents = newAgentStore()
 	}
 	j := &AgentJob{
-		ID:     fmt.Sprintf("job_%d", time.Now().UnixNano()),
-		Agent:  agentName,
-		Task:   truncateForRecord(task, maxAgentTaskRecordBytes),
-		Model:  model,
-		Status: "queued",
+		ID:      randID("job"), // unguessable: the id is all a client needs to ask for a job
+		Agent:   agentName,
+		Task:    redactForRecord(task, maxAgentTaskRecordBytes),
+		Model:   model,
+		Status:  "queued",
+		runTask: truncateForRecord(task, maxAgentTaskRecordBytes),
 	}
+	j.Client, _ = ctx.Value(requestClientNameKey{}).(string)
 	if hasLocalEgress(ctx) {
 		j.Egress = "local"
 	}
@@ -237,7 +243,7 @@ func (b *Bridge) executeDurableAgentJob(j *AgentJob, approvedPending bool) {
 
 	// The loop takes the inference slot per model call; holding it here as
 	// well would block every tool that runs inference itself.
-	trace, _ := b.runAgentLoop(ctx, j.Agent, j.Task, j.Model, j.ID, nil)
+	trace, _ := b.runAgentLoop(ctx, j.Agent, j.taskToRun(), j.Model, j.ID, nil)
 
 	j.mu.Lock()
 	if j.Status != "cancelled" {
@@ -258,9 +264,9 @@ func (b *Bridge) handleRouterAgentJobs(w http.ResponseWriter, r *http.Request, r
 		switch r.Method {
 		case http.MethodGet:
 			agentJobsMu.RLock()
-			list := make([]*AgentJob, 0, len(agentJobsMap))
+			list := make([]json.RawMessage, 0, len(agentJobsMap))
 			for _, j := range agentJobsMap {
-				list = append(list, j)
+				list = append(list, j.snapshotJSON())
 			}
 			agentJobsMu.RUnlock()
 			writeJSON(w, http.StatusOK, map[string]any{"jobs": list})
@@ -281,7 +287,7 @@ func (b *Bridge) handleRouterAgentJobs(w http.ResponseWriter, r *http.Request, r
 				return
 			}
 			j := b.startDurableAgentJob(r.Context(), req.Agent, req.Task, req.Model)
-			writeJSON(w, http.StatusAccepted, j)
+			writeJSON(w, http.StatusAccepted, j.snapshotJSON())
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
@@ -322,7 +328,7 @@ func (b *Bridge) handleRouterAgentJobs(w http.ResponseWriter, r *http.Request, r
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, j)
+	writeJSON(w, http.StatusOK, j.snapshotJSON())
 }
 
 // rejectOversizedJobTask refuses a task that would be cut when the job is
@@ -343,4 +349,32 @@ func (b *Bridge) runAgentJobAsync(name string, j *AgentJob, approved bool) {
 		defer agentJobsRunning.Done()
 		b.executeDurableAgentJob(j, approved)
 	})
+}
+
+func (j *AgentJob) taskToRun() string {
+	if j.runTask != "" {
+		return j.runTask
+	}
+	return j.Task
+}
+
+// snapshotJSON marshals the job under its lock: the job goroutine keeps
+// writing to it while clients read it.
+func (j *AgentJob) snapshotJSON() json.RawMessage {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	raw, _ := json.Marshal(j)
+	return raw
+}
+
+// agentJobVisibleTo reports whether the caller may read the job: an admin
+// reads every job, any other caller only the jobs its own client created.
+func agentJobVisibleTo(ctx context.Context, j *AgentJob) bool {
+	if agentPrivilegeFrom(ctx).admin {
+		return true
+	}
+	caller, _ := ctx.Value(requestClientNameKey{}).(string)
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return caller != "" && j.Client == caller
 }
