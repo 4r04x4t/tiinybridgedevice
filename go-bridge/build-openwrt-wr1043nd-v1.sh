@@ -19,7 +19,10 @@
 #   OPENWRT_VER, IB_MIRROR, IB_SHA256  ImageBuilder release [22.03.5], mirror, checksum
 #   KEEP_WIFI       0 leaves out the Wi-Fi driver and wpad [1]
 #   WITH_MDNS, WITH_WIREGUARD  include umdns / WireGuard [1, 1]
-#   USE_UPX         1 packs the binary with UPX [0]
+#   USE_UPX         1 packs the binary with UPX [0]. Do not use it for this
+#                   router: a packed binary unpacks itself into about 9.8 MB
+#                   of RAM at every start, more than the about 7.9 MB the
+#                   TL-WR1043ND v1 has free
 #   UCI_HOSTNAME    hostname set on a first install [tiiny-bridge]
 
 set -euo pipefail

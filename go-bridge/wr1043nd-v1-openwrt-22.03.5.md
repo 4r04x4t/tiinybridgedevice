@@ -14,9 +14,10 @@ Target hardware:
 ```sh
 cd go-bridge
 CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -ldflags="-s -w" -o tiiny-bridge-mips .
-upx -q --best --lzma tiiny-bridge-mips
 ```
-Measured on 2026-12-10 with Go 1.22 (`GOARCH=mips GOMIPS=softfloat`, `-ldflags="-s -w"`) and UPX 5.2.0: the stripped binary is `9,568,439` bytes (`9.13 MiB`) and packs to **`2,183,660` bytes (`2.08 MiB`, `22.82%`)**. The size grows with the code; measure your own build with `ls -l`.
+Measured on 2026-12-10 with Go 1.22 (`GOARCH=mips GOMIPS=softfloat`, `-ldflags="-s -w"`): the stripped binary is `9,633,975` bytes (`9.19 MiB`), and in the XZ SquashFS of an Option A image (section 4) it takes `2,398,646` bytes (`2.29 MiB`). The size grows with the code; measure your own build with `ls -l`.
+
+- **Do not pack it with UPX:** a UPX-packed binary unpacks itself into anonymous RAM at every start, wherever it is stored: about 9.8 MB for this build (its writable segment has a `MemSiz` of `9,824,012` bytes), more than the about 7.9 MB the router has free.
 
 ---
 
@@ -74,7 +75,7 @@ Apply network changes:
 ## 4. Deployment Options on 8 MB Flash / 32 MB RAM (24.9 MB Usable)
 
 > **Verified Hardware Findings:**
-> - **UPX in `/tmp` OOMs on stock OpenWrt:** On stock OpenWrt `22.03.5` (`~8 MB` free RAM with `uhttpd`/`dnsmasq`/`firewall4` running), running `tiiny-bridge-linux-mips-upx` from `/tmp` triggers an OOM reboot because UPX unpacks the whole binary (about 9 MB for the build measured in section 1) into RAM. Use **Option A** (SquashFS XZ ImageBuilder, `USE_UPX=0`).
+> - **A UPX binary OOMs on stock OpenWrt:** On stock OpenWrt `22.03.5` (`~8 MB` free RAM with `uhttpd`/`dnsmasq`/`firewall4` running), running `tiiny-bridge-linux-mips-upx` from `/tmp` triggered an OOM reboot because UPX unpacks the whole binary (about 9.8 MB for the build measured in section 1) into RAM. The unpacking is the same wherever the file is stored. Use **Option A** (SquashFS XZ ImageBuilder, `USE_UPX=0`).
 > - **Tiiny AC Power Loss:** Verified on hardware that Tiiny does **not** auto-boot after power is cut and restored (use a mini UPS or physical button pusher).
 
 - **Option A (Recommended — Stripped SquashFS ImageBuilder):**
@@ -89,13 +90,7 @@ Apply network changes:
   - **Go toolchain:** the binary is built in the pinned `docker.io/library/golang:1.22-alpine` container (`GO_IMAGE`) through `podman` or `docker`, the toolchain the gate and CI test with. `GO_BUILD=host` uses the `go` on `PATH` instead. The build prints the Go version it used.
   - **Size check:** the firmware partition of the TL-WR1043ND v1 is `8,192,000` bytes (`0x7d0000`; override with `FIRMWARE_PARTITION_SIZE`). It holds the sysupgrade image and, after it, the writable overlay that keeps your settings. The build fails when the image is larger than the partition, and prints the space left for the overlay, rounded down to whole 64 KiB erase blocks; below 512 KiB it warns. A trial build on 2026-12-10 gave a `7,340,861`-byte image, which leaves 768 KiB. `./build-openwrt-wr1043nd-v1.sh --check-image <file>` runs the same check on an image built earlier.
   - **First boot:** on a first install the image sets the hostname (`UCI_HOSTNAME`, default `tiiny-bridge`), turns off LAN DHCP, disables `radio0` and `wpad`, and adds `/etc/init.d/tiiny-bridge`, `/etc/wireguard` and `/etc/tiiny-bridge` to `/etc/sysupgrade.conf`. It then writes `/etc/tiiny-bridge/first-install-done`. An upgrade that keeps the settings (section 5) leaves the hostname, LAN DHCP and Wi-Fi as they were.
-- **Option B (`tiiny-bridge-linux-mips-upx` from GitHub Releases):**
-  Download the UPX-packed binary from GitHub Releases (`v0.2.0+`; about 2.1 MiB when built from the current code) for a stripped overlay or USB flash drive:
-  ```sh
-  scp tiiny-bridge-linux-mips-upx root@192.168.1.250:/usr/bin/tiiny-bridge
-  scp go-bridge/tiiny-bridge.openwrt root@192.168.1.250:/etc/init.d/tiiny-bridge
-  ssh root@192.168.1.250 "chmod +x /usr/bin/tiiny-bridge /etc/init.d/tiiny-bridge && /etc/init.d/tiiny-bridge enable && /etc/init.d/tiiny-bridge start"
-  ```
+- **Not supported: Option B, the UPX-packed `tiiny-bridge-linux-mips-upx` from GitHub Releases.** A UPX binary unpacks itself into about 9.8 MB of RAM at every start, on the overlay or a USB drive as much as in `/tmp`, and this router has about 7.9 MB free (see the finding above). Use Option A.
 - **Not supported: a binary fetched into `/tmp` at boot.** The init script starts `/usr/bin/tiiny-bridge` (or the path in `TIINY_BRIDGE_BIN`); it no longer looks for `/tmp/tiiny-bridge`. A binary in `/tmp` also occupies RAM, which this router does not have to spare (see the finding above).
 
 Note: Tiiny's default USB gadget IP is `172.29.41.121` (the default of `TIINY_DEVICE_IP` in the init script).
