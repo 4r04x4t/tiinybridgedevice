@@ -38,6 +38,8 @@ func TestMCPSideEffectPermissionsCoverAllTools(t *testing.T) {
 		{"agent_run", map[string]any{}},
 		{"local_agent_task", map[string]any{}},
 		{"tiiny_webapp_control", map[string]any{"action": "start"}},
+		{"tiiny_hf_pull", map[string]any{}},
+		{"tiiny_hf_delete", map[string]any{}},
 	}
 	seen := make(map[string]bool)
 	for _, test := range cases {

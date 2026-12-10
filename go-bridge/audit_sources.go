@@ -48,6 +48,7 @@ func auditTGConfirmed(ctx context.Context, cmd string) {
 // tiiny_webapp_control counts only for its changing actions.
 var mcpAuditedTools = map[string]bool{
 	"route_set": true, "tiiny_model_control": true, "tiiny_webapp_control": true, "agent_run": true,
+	"tiiny_hf_pull": true, "tiiny_hf_delete": true,
 }
 
 func auditMCPTool(name string, args, result map[string]any) {

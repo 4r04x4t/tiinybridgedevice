@@ -182,6 +182,27 @@ func mcpToolList() []map[string]any {
 			},
 		},
 		{
+			"name":        "tiiny_hf_pull",
+			"description": "Pull a single-file GGUF model from Hugging Face onto the Tiiny (POST /router/hf/ollama/pull). Admin only.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"model":          map[string]any{"type": "string", "description": "hf.co/<owner>/<repo>[:<quant>]"},
+					"skip_preflight": map[string]any{"type": "boolean"},
+				},
+				"required": []string{"model"},
+			},
+		},
+		{
+			"name":        "tiiny_hf_delete",
+			"description": "Delete a pulled hf.co model from the Tiiny (DELETE /router/hf/ollama/delete). Admin only.",
+			"inputSchema": map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"model": map[string]any{"type": "string", "description": "hf.co/<owner>/<repo>:<tag>"}},
+				"required":   []string{"model"},
+			},
+		},
+		{
 			"name":        "agent_run",
 			"description": "Run a named bridge agent (default: web) with a task and return the trace result.",
 			"inputSchema": map[string]any{
@@ -218,7 +239,7 @@ func mcpToolList() []map[string]any {
 		name, _ := tool["name"].(string)
 		tool["annotations"] = map[string]any{
 			"readOnlyHint":    !mcpToolSideEffect(name, nil),
-			"destructiveHint": name == "route_set" || name == "tiiny_model_control" || name == "tiiny_webapp_control",
+			"destructiveHint": name == "route_set" || name == "tiiny_model_control" || name == "tiiny_webapp_control" || name == "tiiny_hf_delete",
 		}
 	}
 	return tools
@@ -233,6 +254,8 @@ var staticMCPSideEffectTools = map[string]bool{
 	"tiiny_model_test":     true,
 	"agent_run":            true,
 	"local_agent_task":     true,
+	"tiiny_hf_pull":        true,
+	"tiiny_hf_delete":      true,
 }
 
 func mcpToolSideEffect(name string, args map[string]any) bool {
@@ -364,6 +387,8 @@ func (b *Bridge) executeMCPTool(ctx context.Context, name string, args map[strin
 		b.executeMCPJobStatus,
 		b.executeMCPAgentRun,
 		b.executeMCPLocalAgentTask,
+		b.executeMCPHFPull,
+		b.executeMCPHFDelete,
 	}
 	result := handlers[kind](ctx, args)
 	auditMCPTool(name, args, result)

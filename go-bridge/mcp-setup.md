@@ -6,7 +6,7 @@
 
 ## Exposed MCP Tools
 
-`tools/list` returns 24 tools. On the HTTP endpoint (`POST /mcp`) the token decides which of them may be called (`mcpClientAllowedTools` and `mcpToolNeedsAdmin` in `go-bridge/mcp.go`); a tool that is not on the client list, including a name the bridge does not know, needs the admin bridge token.
+`tools/list` returns 26 tools. On the HTTP endpoint (`POST /mcp`) the token decides which of them may be called (`mcpClientAllowedTools` and `mcpToolNeedsAdmin` in `go-bridge/mcp.go`); a tool that is not on the client list, including a name the bridge does not know, needs the admin bridge token.
 
 ### Any client token
 - `tiiny_health` — bridge health, active USB/Wi-Fi transport, Tailscale IP, and Model Watchdog status
@@ -27,6 +27,8 @@
 - `tiiny_model_test` — run a model test suite (`smoke`, `multilingual`, `coding`, `coding-agent`, `reasoning`)
 - `tiiny_webapp_control` with `action` `start` or `stop`
 - `agent_run` — run a named bridge agent (default `web`) with a task
+- `tiiny_hf_pull` — pull a single-file GGUF model `hf.co/<owner>/<repo>[:<quant>]` onto the Tiiny (`POST /router/hf/ollama/pull`)
+- `tiiny_hf_delete` — delete a pulled `hf.co/...` model (`DELETE /router/hf/ollama/delete`)
 - `local_summarize_file`, `local_summarize_dir`, `local_grep_explain`, `local_log_digest`, `local_extract`, `local_draft`, `local_llm` — hand reading, searching, digesting and drafting to the local model to save cloud tokens
 - `local_agent_task` — run a complete task on the local model with read-only PC tools
 

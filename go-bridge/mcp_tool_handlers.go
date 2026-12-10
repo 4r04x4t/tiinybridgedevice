@@ -31,6 +31,8 @@ const (
 	mcpToolJobStatus
 	mcpToolAgentRun
 	mcpToolLocalAgentTask
+	mcpToolHFPull
+	mcpToolHFDelete
 )
 
 var mcpToolKinds = map[string]mcpToolKind{
@@ -51,6 +53,8 @@ var mcpToolKinds = map[string]mcpToolKind{
 	"job_result":           mcpToolJobStatus,
 	"agent_run":            mcpToolAgentRun,
 	"local_agent_task":     mcpToolLocalAgentTask,
+	"tiiny_hf_pull":        mcpToolHFPull,
+	"tiiny_hf_delete":      mcpToolHFDelete,
 }
 
 func (b *Bridge) executeMCPRouteSet(_ context.Context, args map[string]any) map[string]any {
