@@ -600,17 +600,11 @@ func (b *Bridge) tgVaultQuery(ctx context.Context, q string) string {
 	if q == "" {
 		return tgUsageFor(ctx, "/vault")
 	}
-	code, raw, err := b.tgCallTiinyQuery(ctx, http.MethodGet, "/kb/query", url.Values{"question": {q}}.Encode(), "kb.tiiny.local", nil)
-	if err != nil || code >= 400 {
-		return trCtx(ctx, "telegram.vault_error", "code", strconv.Itoa(code), "error", tgErrText(err), "detail", strings.TrimSpace(string(raw)))
+	answer, err := b.vaultQueryAnswer(ctx, q)
+	if failed, ok := err.(*vaultQueryError); ok {
+		return trCtx(ctx, "telegram.vault_error", "code", strconv.Itoa(failed.code), "error", tgErrText(failed.err), "detail", failed.detail)
 	}
-	var parsed map[string]any
-	if json.Unmarshal(raw, &parsed) == nil {
-		if ans, ok := parsed["answer"].(string); ok && ans != "" {
-			return ans
-		}
-	}
-	return strings.TrimSpace(string(raw))
+	return answer
 }
 
 func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string, bool) {

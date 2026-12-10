@@ -141,7 +141,10 @@ func (b *Bridge) executePipeline(ctx context.Context, steps []PipelineStep, inpu
 				}
 			}
 		case "vault":
-			stepRes = b.tgVaultQuery(ctx, prompt)
+			var vaultErr error
+			if stepRes, vaultErr = b.vaultQueryAnswer(ctx, prompt); vaultErr != nil {
+				err = fmt.Errorf("step %d (vault) failed: %w", i, vaultErr)
+			}
 		case "image":
 			if model == "" {
 				model = b.pickInstalledModelByType(ctx, "text-to-image", "image")
@@ -220,7 +223,7 @@ func (b *Bridge) injectVaultRAGIfRequested(r *http.Request, reqMap map[string]an
 	if strings.TrimSpace(query) == "" {
 		return hasRagKey
 	}
-	ctxText := b.tgVaultQuery(r.Context(), query)
+	ctxText := b.vaultRAGContext(r.Context(), query)
 	if strings.TrimSpace(ctxText) == "" {
 		return hasRagKey
 	}
