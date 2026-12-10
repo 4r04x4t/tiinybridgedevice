@@ -66,3 +66,24 @@ func stubRouterExec(t *testing.T, reply func(line string) ([]byte, error)) *rout
 	t.Cleanup(func() { routerExec = previous })
 	return rec
 }
+
+func init() {
+	// Nothing below /dev/null can be created, so a test that forgets to
+	// redirect the WireGuard directory cannot write keys into /etc.
+	wireGuardDir = "/dev/null/wireguard-disabled-in-tests"
+}
+
+const testWGPrivateKey = "cHJpdmF0ZS1rZXktcGxhY2Vob2xkZXItMDAwMDAwMDA="
+const testWGPublicKey = "cHVibGljLWtleS1wbGFjZWhvbGRlci0wMDAwMDAwMDA="
+
+// stubWireGuard makes the VPN handler believe wg and uci are installed and
+// routes every command to the returned recorder.
+func stubWireGuard(t *testing.T, reply func(line string) ([]byte, error)) *routerExecRecorder {
+	t.Helper()
+	previousDir, previousKeys, previousHas := wireGuardDir, wgKeyPair, routerHasCommand
+	wireGuardDir = t.TempDir()
+	wgKeyPair = func() (string, string, error) { return testWGPrivateKey, testWGPublicKey, nil }
+	routerHasCommand = func(string) bool { return true }
+	t.Cleanup(func() { wireGuardDir, wgKeyPair, routerHasCommand = previousDir, previousKeys, previousHas })
+	return stubRouterExec(t, reply)
+}

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
 )
 
 const maxTPLinkFirmwareBytes = 8126464 // 0x7C0000
@@ -25,7 +26,7 @@ const tpLinkBootloaderBytes = 131584   // 0x20200
 type routerVPNRequest struct {
 	Action       string `json:"action"`
 	Address      string `json:"address"`
-	ListenPort   int    `json:"listen_port"`
+	ListenPort   *int   `json:"listen_port"`
 	PeerName     string `json:"peer_name"`
 	ClientPubKey string `json:"client_pubkey"`
 	AllowedIP    string `json:"allowed_ip"`
@@ -526,6 +527,16 @@ func (b *Bridge) handleRouterWifi(w http.ResponseWriter, r *http.Request) {
 	writeRouterWifiState(w, true)
 }
 
+// Replaceable in tests, like routerExec.
+var (
+	wireGuardDir     = "/etc/wireguard"
+	wgKeyPair        = genWGKeyPair
+	routerHasCommand = func(name string) bool {
+		_, err := systemLookPath(name)
+		return err == nil
+	}
+)
+
 func genWGKeyPair() (priv, pub string, err error) {
 	pOut, err := systemCommand("wg", "genkey").Output()
 	if err != nil {
@@ -541,23 +552,74 @@ func genWGKeyPair() (priv, pub string, err error) {
 	return priv, strings.TrimSpace(string(pubOut)), nil
 }
 
-func (b *Bridge) handleRouterVPN(w http.ResponseWriter, r *http.Request) {
-	_, hasWG := systemLookPath("wg")
-	if r.Method == http.MethodGet {
-		wgAddr := runCmdTrimmed("ip", "-4", "addr", "show", "wg0")
-		wgShow := ""
-		if hasWG == nil {
-			wgShow = runCmdTrimmed("wg", "show")
+// routerStep is one command of a configuration change.
+type routerStep struct {
+	args     []string
+	optional bool // may fail in normal operation, e.g. deleting an option that is not set yet
+	secret   bool // values must not show up in error messages
+}
+
+func (step routerStep) describe() string {
+	if !step.secret {
+		return strings.Join(step.args, " ")
+	}
+	shown := make([]string, len(step.args))
+	for i, arg := range step.args {
+		name, _, hasValue := strings.Cut(arg, "=")
+		shown[i] = name
+		if hasValue {
+			shown[i] = name + "=<hidden>"
 		}
-		pubBytes, _ := os.ReadFile("/etc/wireguard/router.pub")
-		writeJSON(w, http.StatusOK, map[string]any{
-			"wireguard_installed": hasWG == nil,
-			"router_pubkey":       strings.TrimSpace(string(pubBytes)),
-			"wg0_addr":            wgAddr,
-			"wg_show":             wgShow,
-			"tailscale_ip":        detectTailscaleIP(),
-			"listen_addr":         b.cfg.ListenAddr,
-		})
+	}
+	return strings.Join(shown, " ")
+}
+
+// runRouterSteps stops at the first command that fails, so a half-applied
+// change is never committed or reported as done.
+func runRouterSteps(steps []routerStep) error {
+	for _, step := range steps {
+		out, err := routerExec(step.args[0], step.args[1:]...)
+		if err == nil || step.optional {
+			continue
+		}
+		if step.secret {
+			return fmt.Errorf("%s failed: %w", step.describe(), err)
+		}
+		return fmt.Errorf("%s failed: %w (%s)", step.describe(), err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func revertUCIPackages(packages ...string) {
+	for _, pkg := range packages {
+		_, _ = routerExec("uci", "revert", pkg)
+	}
+}
+
+func hasControlChars(s string) bool {
+	return strings.IndexFunc(s, unicode.IsControl) >= 0
+}
+
+func (b *Bridge) writeRouterVPNStatus(w http.ResponseWriter, hasWG bool) {
+	wgShow := ""
+	if hasWG {
+		wgShow = runCmdTrimmed("wg", "show")
+	}
+	pubBytes, _ := os.ReadFile(filepath.Join(wireGuardDir, "router.pub"))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"wireguard_installed": hasWG,
+		"router_pubkey":       strings.TrimSpace(string(pubBytes)),
+		"wg0_addr":            runCmdTrimmed("ip", "-4", "addr", "show", "wg0"),
+		"wg_show":             wgShow,
+		"tailscale_ip":        detectTailscaleIP(),
+		"listen_addr":         b.cfg.ListenAddr,
+	})
+}
+
+func (b *Bridge) handleRouterVPN(w http.ResponseWriter, r *http.Request) {
+	hasWG := routerHasCommand("wg")
+	if r.Method == http.MethodGet {
+		b.writeRouterVPNStatus(w, hasWG)
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -565,159 +627,248 @@ func (b *Bridge) handleRouterVPN(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method_not_allowed", "method not allowed")
 		return
 	}
-	if hasWG != nil {
+	if !hasWG {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "wireguard_unavailable", "wireguard-tools (wg) not installed")
 		return
 	}
 	var req routerVPNRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req); err != nil {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_json", "invalid request body")
 		return
 	}
 	switch req.Action {
 	case "setup_server":
-		addr := strings.TrimSpace(req.Address)
-		if addr == "" {
-			addr = "10.66.66.1/24"
-		}
-		port := req.ListenPort
-		if port <= 0 {
-			port = 51820
-		}
-		_ = os.MkdirAll("/etc/wireguard", 0700)
-		privBytes, pErr := os.ReadFile("/etc/wireguard/router.key")
-		pubBytes, pubErr := os.ReadFile("/etc/wireguard/router.pub")
-		priv, pub := strings.TrimSpace(string(privBytes)), strings.TrimSpace(string(pubBytes))
-		if pErr != nil || pubErr != nil || priv == "" {
-			var gErr error
-			priv, pub, gErr = genWGKeyPair()
-			if gErr != nil {
-				writeOpenAIError(w, http.StatusInternalServerError, "server_error", "wireguard_keygen_failed", gErr.Error())
-				return
-			}
-			_ = os.WriteFile("/etc/wireguard/router.key", []byte(priv+"\n"), 0600)
-			_ = os.WriteFile("/etc/wireguard/router.pub", []byte(pub+"\n"), 0644)
-		}
-		_ = systemCommand("uci", "set", "network.wg0=interface").Run()
-		_ = systemCommand("uci", "set", "network.wg0.proto=wireguard").Run()
-		_ = systemCommand("uci", "set", "network.wg0.private_key="+priv).Run()
-		_ = systemCommand("uci", "set", fmt.Sprintf("network.wg0.listen_port=%d", port)).Run()
-		_ = systemCommand("uci", "delete", "network.wg0.addresses").Run()
-		_ = systemCommand("uci", "add_list", "network.wg0.addresses="+addr).Run()
-		_ = systemCommand("uci", "commit", "network").Run()
-		_ = systemCommand("uci", "add_list", "firewall.@zone[0].network=wg0").Run()
-		_ = systemCommand("uci", "set", "firewall.allow_wg=rule").Run()
-		_ = systemCommand("uci", "set", "firewall.allow_wg.name=Allow-WireGuard").Run()
-		_ = systemCommand("uci", "set", "firewall.allow_wg.src=wan").Run()
-		_ = systemCommand("uci", "set", fmt.Sprintf("firewall.allow_wg.dest_port=%d", port)).Run()
-		_ = systemCommand("uci", "set", "firewall.allow_wg.proto=udp").Run()
-		_ = systemCommand("uci", "set", "firewall.allow_wg.target=ACCEPT").Run()
-		_ = systemCommand("uci", "commit", "firewall").Run()
-		_ = systemCommand("/etc/init.d/network", "reload").Run()
-		_ = systemCommand("/etc/init.d/firewall", "reload").Run()
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "address": addr, "listen_port": port, "router_pubkey": pub})
-
+		b.vpnSetupServer(w, req)
 	case "add_peer":
-		if code, message := validateWireGuardPeerRequest(req); code != "" {
-			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", code, message)
-			return
-		}
-		clientPriv := ""
-		clientPub := strings.TrimSpace(req.ClientPubKey)
-		if clientPub == "" {
-			var gErr error
-			clientPriv, clientPub, gErr = genWGKeyPair()
-			if gErr != nil {
-				writeOpenAIError(w, http.StatusInternalServerError, "server_error", "wireguard_keygen_failed", gErr.Error())
-				return
-			}
-		}
-		allowedIP := strings.TrimSpace(req.AllowedIP)
-		if allowedIP == "" {
-			allowedIP = "10.66.66.2/32"
-		}
-		desc := sanitizeShellValue(req.PeerName)
-		if desc == "" {
-			desc = "remote-client"
-		}
-		_, uciErr := systemLookPath("uci")
-		if uciErr == nil {
-			sec := runCmdTrimmed("uci", "add", "network", "wireguard_wg0")
-			if sec != "" {
-				_ = systemCommand("uci", "set", "network."+sec+".description="+desc).Run()
-				_ = systemCommand("uci", "set", "network."+sec+".public_key="+clientPub).Run()
-				_ = systemCommand("uci", "set", "network."+sec+".route_allowed_ips=1").Run()
-				_ = systemCommand("uci", "add_list", "network."+sec+".allowed_ips="+allowedIP).Run()
-				_ = systemCommand("uci", "commit", "network").Run()
-				_ = systemCommand("/etc/init.d/network", "reload").Run()
-			}
-		}
-		routerPubBytes, _ := os.ReadFile("/etc/wireguard/router.pub")
-		routerPub := strings.TrimSpace(string(routerPubBytes))
-		ep := strings.TrimSpace(req.Endpoint)
-		if ep == "" {
-			ep = b.cfg.DynDNSDomain
-		}
-		if ep == "" {
-			ep = "<YOUR_PUBLIC_IP_OR_DYNDNS>"
-		}
-		privLine := "<YOUR_CLIENT_PRIVATE_KEY>"
-		if clientPriv != "" {
-			privLine = clientPriv
-		}
-		wgPort := ""
-		if uciErr == nil {
-			wgPort = runCmdTrimmed("uci", "-q", "get", "network.wg0.listen_port")
-		}
-		if wgPort == "" {
-			wgPort = "51820"
-		}
-		allowedList := []string{}
-		if uciErr == nil {
-			if wgAddr := runCmdTrimmed("uci", "-q", "get", "network.wg0.addresses"); wgAddr != "" {
-				if ip, ipNet, pErr := net.ParseCIDR(strings.Fields(wgAddr)[0]); pErr == nil {
-					_ = ip
-					allowedList = append(allowedList, ipNet.String())
-				}
-			}
-		}
-		if len(allowedList) == 0 {
-			if ip, _, pErr := net.ParseCIDR(allowedIP); pErr == nil {
-				if v4 := ip.To4(); v4 != nil {
-					allowedList = append(allowedList, fmt.Sprintf("%d.%d.%d.0/24", v4[0], v4[1], v4[2]))
-				}
-			}
-		}
-		if uciErr == nil {
-			if lanIP := runCmdTrimmed("uci", "-q", "get", "network.lan.ipaddr"); lanIP != "" {
-				if ip := net.ParseIP(lanIP).To4(); ip != nil {
-					allowedList = append(allowedList, fmt.Sprintf("%d.%d.%d.0/24", ip[0], ip[1], ip[2]))
-				}
-			}
-		}
-		allowedCSV := strings.Join(allowedList, ", ")
-		if allowedCSV == "" {
-			allowedCSV = "0.0.0.0/0"
-		}
-		conf := fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = %s\n\n[Peer]\nPublicKey = %s\nEndpoint = %s:%s\nAllowedIPs = %s\nPersistentKeepalive = 25\n",
-			privLine, allowedIP, routerPub, ep, wgPort, allowedCSV)
-		qrSVG := encodeQRSvg(conf)
-		respData := map[string]any{"ok": true, "client_pubkey": clientPub, "allowed_ip": allowedIP, "client_conf": conf, "qr_svg": qrSVG}
-		if qrSVG == "" {
-			respData["qr_error"] = "config too long for QR — download .conf"
-		}
-		writeJSON(w, http.StatusOK, respData)
-
+		b.vpnAddPeer(w, req)
 	default:
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_vpn_action", "unsupported VPN action")
 	}
+}
+
+// wireGuardServerParams validates the setup_server input. The values end up
+// in uci and in the firewall, so nothing unparsed may pass.
+func wireGuardServerParams(req routerVPNRequest) (addr string, port int, code, message string) {
+	addr = strings.TrimSpace(req.Address)
+	if addr == "" {
+		addr = "10.66.66.1/24"
+	}
+	prefix, err := netip.ParsePrefix(addr)
+	if err != nil {
+		return "", 0, "invalid_address", "address must be a valid IP prefix such as 10.66.66.1/24"
+	}
+	port = 51820
+	if req.ListenPort != nil {
+		port = *req.ListenPort
+	}
+	if port < 1 || port > 65535 {
+		return "", 0, "invalid_listen_port", "listen_port must be between 1 and 65535"
+	}
+	return prefix.String(), port, "", ""
+}
+
+func loadOrCreateWireGuardKeys() (priv, pub string, err error) {
+	keyPath, pubPath := filepath.Join(wireGuardDir, "router.key"), filepath.Join(wireGuardDir, "router.pub")
+	privBytes, privErr := os.ReadFile(keyPath)
+	pubBytes, pubErr := os.ReadFile(pubPath)
+	priv, pub = strings.TrimSpace(string(privBytes)), strings.TrimSpace(string(pubBytes))
+	if privErr == nil && pubErr == nil && priv != "" {
+		return priv, pub, nil
+	}
+	if err := os.MkdirAll(wireGuardDir, 0700); err != nil {
+		return "", "", err
+	}
+	if priv, pub, err = wgKeyPair(); err != nil {
+		return "", "", err
+	}
+	if err := os.WriteFile(keyPath, []byte(priv+"\n"), 0600); err != nil {
+		return "", "", err
+	}
+	if err := os.WriteFile(pubPath, []byte(pub+"\n"), 0644); err != nil {
+		return "", "", err
+	}
+	return priv, pub, nil
+}
+
+func wireGuardServerSteps(priv, addr string, port int) []routerStep {
+	uci := func(args ...string) routerStep { return routerStep{args: append([]string{"uci"}, args...)} }
+	return []routerStep{
+		uci("set", "network.wg0=interface"),
+		uci("set", "network.wg0.proto=wireguard"),
+		{args: []string{"uci", "set", "network.wg0.private_key=" + priv}, secret: true},
+		uci("set", fmt.Sprintf("network.wg0.listen_port=%d", port)),
+		{args: []string{"uci", "delete", "network.wg0.addresses"}, optional: true},
+		uci("add_list", "network.wg0.addresses="+addr),
+		uci("commit", "network"),
+		// Dropped first so that running the setup again does not list wg0 twice.
+		{args: []string{"uci", "del_list", "firewall.@zone[0].network=wg0"}, optional: true},
+		uci("add_list", "firewall.@zone[0].network=wg0"),
+		uci("set", "firewall.allow_wg=rule"),
+		uci("set", "firewall.allow_wg.name=Allow-WireGuard"),
+		uci("set", "firewall.allow_wg.src=wan"),
+		uci("set", fmt.Sprintf("firewall.allow_wg.dest_port=%d", port)),
+		uci("set", "firewall.allow_wg.proto=udp"),
+		uci("set", "firewall.allow_wg.target=ACCEPT"),
+		uci("commit", "firewall"),
+		{args: []string{"/etc/init.d/network", "reload"}},
+		{args: []string{"/etc/init.d/firewall", "reload"}},
+	}
+}
+
+func (b *Bridge) vpnSetupServer(w http.ResponseWriter, req routerVPNRequest) {
+	addr, port, code, message := wireGuardServerParams(req)
+	if code != "" {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", code, message)
+		return
+	}
+	priv, pub, err := loadOrCreateWireGuardKeys()
+	if err != nil {
+		writeOpenAIError(w, http.StatusInternalServerError, "server_error", "wireguard_keygen_failed", err.Error())
+		return
+	}
+	if err := runRouterSteps(wireGuardServerSteps(priv, addr, port)); err != nil {
+		revertUCIPackages("network", "firewall")
+		writeOpenAIError(w, http.StatusInternalServerError, "server_error", "wireguard_setup_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "address": addr, "listen_port": port, "router_pubkey": pub})
+}
+
+func isUCISectionName(s string) bool {
+	return s != "" && strings.IndexFunc(s, func(r rune) bool {
+		return !(r == '_' || (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z'))
+	}) < 0
+}
+
+// registerWireGuardPeer adds the peer to the router. It reports false without
+// an error only when this host has no uci at all (not an OpenWrt router).
+func registerWireGuardPeer(desc, clientPub, allowedIP string) (bool, error) {
+	if !routerHasCommand("uci") {
+		return false, nil
+	}
+	out, err := routerExec("uci", "add", "network", "wireguard_wg0")
+	sec := strings.TrimSpace(string(out))
+	if err != nil || !isUCISectionName(sec) {
+		revertUCIPackages("network")
+		return false, fmt.Errorf("uci add network wireguard_wg0 failed: %v", err)
+	}
+	steps := []routerStep{
+		{args: []string{"uci", "set", "network." + sec + ".description=" + desc}},
+		{args: []string{"uci", "set", "network." + sec + ".public_key=" + clientPub}},
+		{args: []string{"uci", "set", "network." + sec + ".route_allowed_ips=1"}},
+		{args: []string{"uci", "add_list", "network." + sec + ".allowed_ips=" + allowedIP}},
+		{args: []string{"uci", "commit", "network"}},
+		{args: []string{"/etc/init.d/network", "reload"}},
+	}
+	if err := runRouterSteps(steps); err != nil {
+		revertUCIPackages("network")
+		return false, err
+	}
+	return true, nil
+}
+
+// wireGuardEndpoint picks the host clients connect to. The value is written
+// into a config file and a QR code, so a control character (a line break
+// above all) would let it add settings of its own.
+func (b *Bridge) wireGuardEndpoint(req routerVPNRequest) (string, bool) {
+	endpoint := strings.TrimSpace(req.Endpoint)
+	if endpoint == "" {
+		b.state.mu.RLock()
+		endpoint = strings.TrimSpace(b.cfg.DynDNSDomain)
+		b.state.mu.RUnlock()
+	}
+	if endpoint == "" {
+		return "<YOUR_PUBLIC_IP_OR_DYNDNS>", true
+	}
+	return endpoint, !hasControlChars(endpoint) && !strings.ContainsAny(endpoint, "' ")
+}
+
+// wireGuardClientRoutes lists the networks the client reaches through the
+// tunnel: the WireGuard subnet and the router's LAN.
+func wireGuardClientRoutes(allowedIP string, hasUCI bool) string {
+	routes := []string{}
+	if hasUCI {
+		if fields := strings.Fields(runCmdTrimmed("uci", "-q", "get", "network.wg0.addresses")); len(fields) > 0 {
+			if _, ipNet, err := net.ParseCIDR(fields[0]); err == nil {
+				routes = append(routes, ipNet.String())
+			}
+		}
+	}
+	if len(routes) == 0 {
+		if ip, _, err := net.ParseCIDR(allowedIP); err == nil && ip.To4() != nil {
+			v4 := ip.To4()
+			routes = append(routes, fmt.Sprintf("%d.%d.%d.0/24", v4[0], v4[1], v4[2]))
+		}
+	}
+	if hasUCI {
+		if ip := net.ParseIP(runCmdTrimmed("uci", "-q", "get", "network.lan.ipaddr")).To4(); ip != nil {
+			routes = append(routes, fmt.Sprintf("%d.%d.%d.0/24", ip[0], ip[1], ip[2]))
+		}
+	}
+	if len(routes) == 0 {
+		return "0.0.0.0/0"
+	}
+	return strings.Join(routes, ", ")
+}
+
+func wireGuardListenPort(hasUCI bool) string {
+	if hasUCI {
+		if port := runCmdTrimmed("uci", "-q", "get", "network.wg0.listen_port"); port != "" {
+			return port
+		}
+	}
+	return "51820"
+}
+
+func (b *Bridge) vpnAddPeer(w http.ResponseWriter, req routerVPNRequest) {
+	if code, message := validateWireGuardPeerRequest(req); code != "" {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", code, message)
+		return
+	}
+	endpoint, ok := b.wireGuardEndpoint(req)
+	if !ok {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_endpoint", "endpoint (or the configured DynDNS domain) contains invalid characters")
+		return
+	}
+	clientPriv, clientPub := "<YOUR_CLIENT_PRIVATE_KEY>", strings.TrimSpace(req.ClientPubKey)
+	if clientPub == "" {
+		var err error
+		if clientPriv, clientPub, err = wgKeyPair(); err != nil {
+			writeOpenAIError(w, http.StatusInternalServerError, "server_error", "wireguard_keygen_failed", err.Error())
+			return
+		}
+	}
+	allowedIP := strings.TrimSpace(req.AllowedIP)
+	if allowedIP == "" {
+		allowedIP = "10.66.66.2/32"
+	}
+	desc := sanitizeShellValue(req.PeerName)
+	if desc == "" {
+		desc = "remote-client"
+	}
+	registered, err := registerWireGuardPeer(desc, clientPub, allowedIP)
+	if err != nil {
+		// No config and no QR code for a peer the router does not know.
+		writeOpenAIError(w, http.StatusInternalServerError, "server_error", "wireguard_peer_failed", "peer was not added: "+err.Error())
+		return
+	}
+	hasUCI := routerHasCommand("uci")
+	routerPub, _ := os.ReadFile(filepath.Join(wireGuardDir, "router.pub"))
+	conf := fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = %s\n\n[Peer]\nPublicKey = %s\nEndpoint = %s:%s\nAllowedIPs = %s\nPersistentKeepalive = 25\n",
+		clientPriv, allowedIP, strings.TrimSpace(string(routerPub)), endpoint, wireGuardListenPort(hasUCI), wireGuardClientRoutes(allowedIP, hasUCI))
+	qrSVG := encodeQRSvg(conf)
+	respData := map[string]any{"ok": true, "peer_registered": registered, "client_pubkey": clientPub, "allowed_ip": allowedIP, "client_conf": conf, "qr_svg": qrSVG}
+	if qrSVG == "" {
+		respData["qr_error"] = "config too long for QR — download .conf"
+	}
+	writeJSON(w, http.StatusOK, respData)
 }
 
 func validateWireGuardPeerRequest(req routerVPNRequest) (string, string) {
 	if strings.ContainsAny(req.PeerName, "\n\r'") {
 		return "invalid_peer_name", "peer_name contains invalid control characters"
 	}
-	if strings.ContainsAny(req.Endpoint, "\n\r'") {
+	if hasControlChars(req.Endpoint) || strings.ContainsAny(req.Endpoint, "'") {
 		return "invalid_endpoint", "endpoint contains invalid control characters"
 	}
 	clientPubKey := strings.TrimSpace(req.ClientPubKey)

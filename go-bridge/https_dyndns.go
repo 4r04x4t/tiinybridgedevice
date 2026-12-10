@@ -229,6 +229,12 @@ func (b *Bridge) handleRouterDynDNS(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(`{"error":"invalid_request","message":"Invalid JSON body"}`)))
 		return
 	}
+	// The domain ends up in the init script, in update URLs and, as the
+	// WireGuard endpoint, in client configs: a line break must never get in.
+	if hasControlChars(req.Domain) || hasControlChars(req.Provider) {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_dyndns_domain", "provider and domain must not contain control characters")
+		return
+	}
 	updates := map[string]string{
 		"DYNDNS_PROVIDER": req.Provider,
 		"DYNDNS_DOMAIN":   req.Domain,
