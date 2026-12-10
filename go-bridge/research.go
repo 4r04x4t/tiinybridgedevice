@@ -100,7 +100,7 @@ func (b *Bridge) startResearchJob(w http.ResponseWriter, r *http.Request) {
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 		// Known before the job starts, so the 202 reply (and the Telegram
 		// reply) already says when the job will not search the web.
-		ToolsUnavailable: b.researchWebSearchUnavailable(r.Context()),
+		ToolsUnavailable: b.researchWebSearchUnavailable(r),
 	}
 	accepted := *job // copied before the job's goroutine can touch it
 	if !admitResearchJob(job) {
@@ -182,20 +182,44 @@ func researchJobContext(requestCtx context.Context, caller string) context.Conte
 	return ctx
 }
 
-// researchWebSearchUnavailable says why a job started from ctx may not search
-// the web, or returns nil when it may. A research job follows the same rule
-// as an agent's web tools: --offline, or a caller limited to the local route,
-// keeps it off the web; a caller in auto or cloud mode may search.
-func (b *Bridge) researchWebSearchUnavailable(ctx context.Context) []AgentToolUnavailable {
-	if !b.cfg.OfflineMode && !hasLocalEgress(ctx) {
-		return nil
-	}
-	return []AgentToolUnavailable{{Tool: "web_search", Reason: b.egressBlockReason(ctx)}}
+// researchMaySearch reports whether a job started from ctx may search the
+// web. A research job follows the same rule as an agent's web tools:
+// --offline, or a caller limited to the local route, keeps it off the web; a
+// caller in auto or cloud mode may search.
+func (b *Bridge) researchMaySearch(ctx context.Context) bool {
+	return !b.cfg.OfflineMode && !hasLocalEgress(ctx)
 }
 
-// researchCloudRefused is the error of a job whose caller sent X-EGRESS: local
-// while its route mode is cloud: the model call would leave the bridge.
-const researchCloudRefused = "egress: the caller is limited to the local route (X-EGRESS: local), but its route mode is cloud; the model was not called"
+// researchReasonLocalHeader is the reason web search is unavailable to a
+// request that sent X-EGRESS: local: its route mode may already allow it.
+const researchReasonLocalHeader = "egress: the request sent X-EGRESS: local (send it without that header to allow web search)"
+
+// researchWebSearchUnavailable says why a job started by r may not search the
+// web, or returns nil when it may. The reason is --offline, or the caller's
+// local route mode, or else the X-EGRESS: local header r sent (or that its
+// in-process parent carried on).
+func (b *Bridge) researchWebSearchUnavailable(r *http.Request) []AgentToolUnavailable {
+	if b.researchMaySearch(r.Context()) {
+		return nil
+	}
+	reason := b.egressBlockReason(r.Context())
+	if reason == toolReasonCallerLocal && !b.routeModeIsLocal(r) {
+		reason = researchReasonLocalHeader
+	}
+	return []AgentToolUnavailable{{Tool: "web_search", Reason: reason}}
+}
+
+// routeModeIsLocal reports whether the client of r is in local route mode.
+func (b *Bridge) routeModeIsLocal(r *http.Request) bool {
+	return b.routes != nil && b.routes.Get(b.clientTokenName(r)).Mode == routeModeLocal
+}
+
+// researchCloudRefusal is the error of a job that is limited to the local
+// route by X-EGRESS: local while the calling client's route mode is cloud:
+// the model call would leave the bridge. Route mode local cannot cause it.
+func researchCloudRefusal(client string) string {
+	return fmt.Sprintf("egress: the request sent X-EGRESS: local, but the route mode of client %q is cloud; the model was not called", client)
+}
 
 func (b *Bridge) runResearchJob(base context.Context, job *ResearchJob, model string) {
 	ctx, cancel := context.WithTimeout(base, 2*time.Minute)
@@ -216,7 +240,7 @@ func (b *Bridge) runResearchJob(base context.Context, job *ResearchJob, model st
 // local model.
 func (b *Bridge) researchAnswer(ctx context.Context, query, model string) (report, failure string) {
 	prompt := "Summarize findings with clear sections and caveats for: " + query
-	if b.researchWebSearchUnavailable(ctx) == nil {
+	if b.researchMaySearch(ctx) {
 		if sr, err := webSearchDDG(ctx, query); err == nil && sr != "" {
 			prompt += "\n\nWeb snippets:\n" + sr
 		}
@@ -225,8 +249,8 @@ func (b *Bridge) researchAnswer(ctx context.Context, query, model string) (repor
 		model = b.cfg.DefaultModel
 	}
 	req := b.researchModelRequest(ctx, model, prompt)
-	if hasLocalEgress(ctx) && b.routes != nil && b.routes.Get(b.clientTokenName(req)).Mode == routeModeCloud {
-		return "", researchCloudRefused
+	if client := b.clientTokenName(req); hasLocalEgress(ctx) && b.routes != nil && b.routes.Get(client).Mode == routeModeCloud {
+		return "", researchCloudRefusal(client)
 	}
 	rec := httptest.NewRecorder()
 	b.ServeHTTP(rec, req)

@@ -64,13 +64,13 @@ func postResearchAs(t *testing.T, bridge *Bridge, query, egress string) Research
 	return waitResearchJob(t, query)
 }
 
-func assertWebSearchSkipped(t *testing.T, job ResearchJob, fakes *researchEgressFakes) {
+func assertWebSearchSkipped(t *testing.T, job ResearchJob, fakes *researchEgressFakes, reason string) {
 	t.Helper()
 	if hits := fakes.search.Load(); hits != 0 {
 		t.Fatalf("web search was contacted %d times, want none; job: %+v", hits, job)
 	}
 	if len(job.ToolsUnavailable) != 1 || job.ToolsUnavailable[0].Tool != "web_search" ||
-		job.ToolsUnavailable[0].Reason != toolReasonCallerLocal {
+		job.ToolsUnavailable[0].Reason != reason {
 		t.Fatalf("job does not say why web search was skipped: %+v", job.ToolsUnavailable)
 	}
 }
@@ -82,7 +82,7 @@ func TestResearchInLocalRouteModeDoesNotSearchTheWeb(t *testing.T) {
 
 	job := postResearchAs(t, bridge, "local mode topic", "")
 
-	assertWebSearchSkipped(t, job, fakes)
+	assertWebSearchSkipped(t, job, fakes, toolReasonCallerLocal)
 	if job.Status != "completed" || job.Report != "report text" || fakes.local.Load() != 1 || fakes.cloud.Load() != 0 {
 		t.Fatalf("job did not answer from the local model: %+v local=%d cloud=%d", job, fakes.local.Load(), fakes.cloud.Load())
 	}
@@ -113,11 +113,11 @@ func TestResearchWithLocalEgressHeaderNeverLeavesTheBridge(t *testing.T) {
 
 			job := postResearchAs(t, bridge, "header topic in "+mode, "local")
 
-			assertWebSearchSkipped(t, job, fakes)
+			assertWebSearchSkipped(t, job, fakes, researchReasonLocalHeader)
 			if fakes.cloud.Load() != 0 {
 				t.Fatalf("the job's model call went to the cloud: %+v", job)
 			}
-			if mode == routeModeCloud && (job.Status != "failed" || job.Error != researchCloudRefused) {
+			if mode == routeModeCloud && (job.Status != "failed" || job.Error != researchCloudRefusal(clientNameAdmin)) {
 				t.Fatalf("a cloud caller limited to local did not get a clear failure: %+v", job)
 			}
 		})
