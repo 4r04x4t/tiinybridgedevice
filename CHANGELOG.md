@@ -48,6 +48,8 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - `X-Tiiny-Served-By` always uses `local:<model>` or `cloud:<provider>`.
 
 ### Security
+- The admin LAN gate no longer treats an empty or documentation-range peer address as local (a leftover test convenience in production code); the bridge's own internal requests carry a loopback address explicitly.
+- Secret scan covers Telegram, HuggingFace, OpenAI/Anthropic, `github_pat_`, WireGuard and password/psk literals, scans every tracked file from the repository root, fails when git fails, and has a self-test that runs in `verify.sh` and CI.
 - The `local_*` MCP file tools are refused on the HTTP server and in agent runs unless `TIINY_MCP_ROOT` is set, never accept `/` as root, deny more credential files and `/proc`, `/sys`, `/dev`, skip FIFOs and devices, and stop on cancellation.
 - Agent egress is now the strictest of `--offline`, the caller's route (`X-EGRESS: local` or local route mode) and the parent agent, and is inherited by nested `agent_run`, patterns and durable jobs; `http_request` no longer follows redirects off its allowlisted host.
 - Durable job ids are random, `job_status` / `job_result` only show a client its own jobs, and stored tasks, errors and tool outputs are redacted for common secret key names.
@@ -92,6 +94,9 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - Added read-only router firewall check [preflight.sh](scripts/preflight.sh) (`G-BLOCK 7`) and removed Python from all scripts (`G-BLOCK 8`).
 
 ### Fixed
+- Scripts: `setup-direct-lan-pc.sh` no longer leaves `/etc/hosts` unreadable for normal users; `preflight.sh` fails closed and checks port forwards and the secrets file mode; `router-restore.sh` verifies board and checksum before flashing; `gguf-merge-import.sh` no longer word-splits shard names.
+- The no-Python check covers every tracked file and runs in CI together with the secret-scanner self-test.
+- Tests can no longer reach the network (a guard in the test binary fails the run on any non-loopback dial or lookup) or start host programs; the search endpoint and the Telegram API base are injectable. Tests that could not fail were rewritten to assert behaviour, and admin, kiosk, webhook and credential security matrices were added.
 - Agent runs no longer hold the inference slot across tool calls, which deadlocked `local_*`, `tiiny_chat` and nested agents until the run timed out.
 - Agent traces and job records are size-bounded, at most 20 finished jobs are kept (older ones are deleted with their file), one model reply runs at most 4 tool calls, and `local_llm` / `local_log_digest` inline input is capped at 64 KiB.
 - `tiiny-agent:` chats (OpenAI and Anthropic format) pass the conversation, system prompt and `max_tokens` to the agent, return a normalized error when the run fails, and report a run that hit its step limit as incomplete.
