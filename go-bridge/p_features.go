@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"io"
 	"math"
@@ -127,12 +128,15 @@ type clientQuotaBucket struct {
 	minuteStart time.Time
 	minCount    int
 	dayStart    time.Time
-	dayTokens   int64
+	// dayBaseline is the client's cumulative token count when the current
+	// day started; the daily quota applies to what was used since then.
+	dayBaseline int64
 }
 
 var (
 	quotaMu      sync.Mutex
 	quotaBuckets = map[string]*clientQuotaBucket{}
+	quotaNow     = time.Now
 )
 
 func parseClientTokenLimits(spec, tok string) (name string, rpm int, tpd int64, ok bool) {
@@ -146,7 +150,7 @@ func parseClientTokenLimits(spec, tok string) (name string, rpm int, tpd int64, 
 			continue
 		}
 		n, secret := strings.TrimSpace(kv[0]), strings.TrimSpace(kv[1])
-		if n == "" || secret == "" || tok != secret {
+		if n == "" || secret == "" || subtle.ConstantTimeCompare([]byte(tok), []byte(secret)) != 1 {
 			continue
 		}
 		for _, opt := range segs[1:] {
@@ -167,7 +171,8 @@ func (b *Bridge) checkClientQuota(r *http.Request) (bool, string) {
 	if !ok || (rpm <= 0 && tpd <= 0) {
 		return true, ""
 	}
-	now := time.Now()
+	now := quotaNow()
+	used := b.clientTotalTokens(name)
 	quotaMu.Lock()
 	defer quotaMu.Unlock()
 	bk, exists := quotaBuckets[name]
@@ -182,23 +187,24 @@ func (b *Bridge) checkClientQuota(r *http.Request) (bool, string) {
 		bk.minuteStart = now
 		bk.minCount = 0
 	}
-	if now.Sub(bk.dayStart) >= 24*time.Hour {
+	if now.Sub(bk.dayStart) >= 24*time.Hour || used < bk.dayBaseline {
 		bk.dayStart = now
-		bk.dayTokens = 0
+		bk.dayBaseline = used
 	}
 	if rpm > 0 && bk.minCount >= rpm {
 		return false, "client RPM quota exceeded"
 	}
-	if tpd > 0 {
-		snap := b.tokens.SnapshotWithClients()
-		if clients, ok := snap["clients"].(map[string]ClientUsage); ok {
-			if cu, ok := clients[name]; ok && cu.TotalTokens >= tpd {
-				return false, "client daily token quota exceeded"
-			}
-		}
+	if tpd > 0 && used-bk.dayBaseline >= tpd {
+		return false, "client daily token quota exceeded"
 	}
 	bk.minCount++
 	return true, ""
+}
+
+// clientTotalTokens returns the cumulative token count recorded for a client.
+func (b *Bridge) clientTotalTokens(name string) int64 {
+	clients, _ := b.tokens.SnapshotWithClients()["clients"].(map[string]ClientUsage)
+	return clients[name].TotalTokens
 }
 
 // --- P13: POST /v1/rerank ---
