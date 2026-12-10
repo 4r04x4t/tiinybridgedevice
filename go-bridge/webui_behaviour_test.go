@@ -247,3 +247,45 @@ func TestWebUIHiddenAttributeHidesTheKioskBadge(t *testing.T) {
 		t.Error("the kiosk badge is not revealed in kiosk mode only")
 	}
 }
+
+// Finding 7: the kiosk view never reads or sends the stored admin token. It
+// uses only a kiosk token typed into that view and kept in sessionStorage,
+// and it refuses to send anything but read requests.
+func TestWebUIKioskViewNeverUsesTheAdminToken(t *testing.T) {
+	page := servedWebUI(t)
+	if strings.Count(page, "'tiiny_bridge_token'") != 1 || strings.Contains(page, "localStorage.getItem('tiiny_bridge_token')") {
+		t.Error("the admin token key must appear once, behind the kiosk check")
+	}
+	for _, marker := range []string{
+		"const TOKEN_KEY = kioskMode ? 'tiiny_kiosk_token' : 'tiiny_bridge_token';",
+		`<input id="bridgeToken" class="kiosk-keep" type="password"`,
+		`<button class="sec kiosk-keep" data-i18n="webui.header.save_token"`,
+		`[data-kiosk="true"] button:not(.tab):not(.mt-sort):not(.kiosk-keep), [data-kiosk="true"] input:not(.kiosk-keep),`,
+		"t('webui.kiosk.token_placeholder', ",
+		"t('webui.kiosk.token_label', ",
+	} {
+		if !strings.Contains(page, marker) {
+			t.Errorf("WebUI lacks %q", marker)
+		}
+	}
+	bodies := map[string]string{
+		"tokenStore":   "return kioskMode ? sessionStorage : localStorage;",
+		"currentToken": "return kioskMode ? kioskToken : tokenEl.value.trim();",
+		"hdrs":         "const token = currentToken();",
+		"api":          "if (kioskMode && !/^(GET|HEAD)$/i.test(opts.method || 'GET')) return kioskRefusal();",
+	}
+	for name, marker := range bodies {
+		if !strings.Contains(webuiFunction(t, page, name), marker) {
+			t.Errorf("%s lacks %q", name, marker)
+		}
+	}
+	if api := webuiFunction(t, page, "api"); strings.Index(api, "kioskRefusal()") > strings.Index(api, "fetch(") {
+		t.Error("api() must refuse a kiosk write before it calls fetch")
+	}
+	// The token travels in the Authorization header only.
+	for _, leak := range []string{"?token=", "&token=", "token=' +", "access_token="} {
+		if strings.Contains(page, leak) {
+			t.Errorf("WebUI seems to put a token into a URL (%q)", leak)
+		}
+	}
+}

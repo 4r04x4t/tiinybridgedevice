@@ -161,6 +161,8 @@
   "webui.header.token_placeholder": "Bridge token (nem kötelező)",
   "webui.heading.running_models": "Futó modellek",
   "webui.heading.token_usage": "Tokenhasználat (/stats)",
+  "webui.kiosk.token_label": "Kioszk token",
+  "webui.kiosk.token_placeholder": "Kioszk token (csak olvasás)",
   "webui.status.form_not_loaded": "Nincs mentve. A jelenlegi beállításokat nem sikerült betölteni, a mentés most üres értékekkel írná felül őket. Ellenőrizd a kapcsolatot, és próbáld újra.",
   "webui.status.no_telemetry": "Nincs elérhető telemetria.",
   "webui.status.request_failed": "A kérés sikertelen (HTTP {status}): {error}",

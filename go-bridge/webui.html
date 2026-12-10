@@ -45,7 +45,7 @@
     th button { margin:0; padding:0; border:0; background:none; color:inherit; cursor:pointer; font:inherit; font-weight:700; }
     tr:last-child td { border-bottom:0; }
     td.best { color:var(--ok); font-weight:700; }
-    [data-kiosk="true"] button:not(.tab):not(.mt-sort), [data-kiosk="true"] input, [data-kiosk="true"] select:not(#langSel), [data-kiosk="true"] textarea, [data-kiosk="true"] dialog, [data-kiosk="true"] a.sec { display:none !important; }
+    [data-kiosk="true"] button:not(.tab):not(.mt-sort):not(.kiosk-keep), [data-kiosk="true"] input:not(.kiosk-keep), [data-kiosk="true"] select:not(#langSel), [data-kiosk="true"] textarea, [data-kiosk="true"] dialog, [data-kiosk="true"] a.sec { display:none !important; }
     .badge { display:inline-block; padding:2px 8px; border-radius:99px; font-size:11px; font-weight:600; background:#334155; }
     .badge.ok { background:#14532d; color:#86efac; }
     .badge.warn { background:#78350f; color:#fde68a; }
@@ -82,8 +82,8 @@
         <option value="classic">Classic</option>
         <option value="pastel-night">Pastel Night</option>
       </select>
-      <input id="bridgeToken" type="password" placeholder="Optional Bridge Token" aria-label="Bridge token" data-i18n-attr="placeholder:webui.header.token_placeholder;aria-label:webui.header.token_label" style="width:180px" />
-      <button class="sec" data-i18n="webui.header.save_token" style="margin-top:0" onclick="saveToken()">Save Token</button>
+      <input id="bridgeToken" class="kiosk-keep" type="password" placeholder="Optional Bridge Token" aria-label="Bridge token" data-i18n-attr="placeholder:webui.header.token_placeholder;aria-label:webui.header.token_label" style="width:180px" />
+      <button class="sec kiosk-keep" data-i18n="webui.header.save_token" style="margin-top:0" onclick="saveToken()">Save Token</button>
       <button data-i18n="webui.header.refresh" style="margin-top:0" onclick="refreshAll()">Refresh</button>
       <button type="button" class="sec" id="supportBtn" data-i18n="webui.header.support" commandfor="supportDlg" command="show-modal" style="margin-top:0">❤️ Support</button>
     </div>
@@ -837,11 +837,41 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     const tokenEl = document.getElementById('bridgeToken');
     const kioskMode = document.documentElement.dataset.kiosk === 'true';
     if (kioskMode) document.getElementById('kioskBadge').hidden = false;
-    tokenEl.value = localStorage.getItem('tiiny_bridge_token') || '';
-    function saveToken() { localStorage.setItem('tiiny_bridge_token', tokenEl.value.trim()); refreshAll(); }
+    // The kiosk view (?kiosk=1) never reads or sends the admin token kept in localStorage.
+    // It uses only a kiosk token typed into that view, kept in sessionStorage for this tab.
+    const TOKEN_KEY = kioskMode ? 'tiiny_kiosk_token' : 'tiiny_bridge_token';
+    function tokenStore() {
+      return kioskMode ? sessionStorage : localStorage;
+    }
+    function readStoredToken() {
+      try { return tokenStore().getItem(TOKEN_KEY) || ''; } catch (err) { return ''; }
+    }
+    let kioskToken = kioskMode ? readStoredToken() : '';
+    tokenEl.value = readStoredToken();
+    if (kioskMode) {
+      // Same field, other meaning: from here on the language loader translates it by these keys.
+      tokenEl.setAttribute('data-i18n-attr', 'placeholder:webui.kiosk.token_placeholder;aria-label:webui.kiosk.token_label');
+      tokenEl.placeholder = t('webui.kiosk.token_placeholder', null, 'Kiosk token (read-only)');
+      tokenEl.setAttribute('aria-label', t('webui.kiosk.token_label', null, 'Kiosk token'));
+      tokenEl.autocomplete = 'off';
+    }
+    function saveToken() {
+      const token = tokenEl.value.trim();
+      if (kioskMode) kioskToken = token;
+      try { tokenStore().setItem(TOKEN_KEY, token); } catch (err) { /* used for this page view only */ }
+      refreshAll();
+    }
+    // In kiosk mode only the saved kiosk token counts, not whatever a password manager
+    // may have filled into the field.
+    function currentToken() {
+      return kioskMode ? kioskToken : tokenEl.value.trim();
+    }
     function hdrs(extra = {}) {
-      const t = tokenEl.value.trim();
-      return t ? Object.assign({ 'Authorization': 'Bearer ' + t }, extra) : extra;
+      const token = currentToken();
+      return token ? Object.assign({ 'Authorization': 'Bearer ' + token }, extra) : extra;
+    }
+    function kioskRefusal() {
+      return { ok: false, status: 0, data: { error: { message: 'The kiosk view is read-only.', type: 'permission_error', code: 'kiosk_read_only' } } };
     }
     async function loadAgentsTab() {
       const aEl = document.getElementById('agentsList');
@@ -903,6 +933,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     // api() never throws: a network failure comes back as status 0 with an error in the
     // usual shape, so every caller has an answer to render.
     async function api(path, opts = {}) {
+      if (kioskMode && !/^(GET|HEAD)$/i.test(opts.method || 'GET')) return kioskRefusal();
       opts.headers = hdrs(opts.headers || {});
       try {
         const r = await fetch(path, opts);
