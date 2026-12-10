@@ -81,9 +81,7 @@ func TestRequestPrivilegeFollowsTheToken(t *testing.T) {
 }
 
 func TestDeniedJobCannotBeApprovedAfterwards(t *testing.T) {
-	previousDir := agentJobsDir
-	agentJobsDir = t.TempDir()
-	t.Cleanup(func() { agentJobsDir = previousDir })
+	useIsolatedAgentJobs(t) // waits for the job goroutines before it restores the directory
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"done"}}],"usage":{"total_tokens":2}}`))

@@ -2728,9 +2728,7 @@ func TestAgentDurableJobsAndApprovals(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	origDir := agentJobsDir
-	agentJobsDir = t.TempDir()
-	defer func() { agentJobsDir = origDir }()
+	useIsolatedAgentJobs(t) // waits for the job goroutines before it restores the directory
 
 	b, err := newBridge(Config{
 		DeviceIP:       srv.URL[7:],
@@ -2801,9 +2799,7 @@ func TestAgentTriggers(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	origDir := agentJobsDir
-	agentJobsDir = t.TempDir()
-	defer func() { agentJobsDir = origDir }()
+	useIsolatedAgentJobs(t) // waits for the job goroutines before it restores the directory
 
 	b, err := newBridge(Config{
 		DeviceIP:       srv.URL[7:],
