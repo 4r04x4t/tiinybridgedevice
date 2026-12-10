@@ -88,7 +88,7 @@ func validateResponsesInput(w http.ResponseWriter, reqMap map[string]any) bool {
 // upstream. It returns false, with a 400 written, when no model results.
 func (b *Bridge) newResponsesChatCall(w http.ResponseWriter, r *http.Request, reqMap map[string]any) (*responsesChatCall, bool) {
 	chatReq := responsesToChatRequest(reqMap)
-	if _, ok := b.prepareInferenceMapWithWriter(w, r, chatReq); !ok {
+	if _, ok := b.prepareInferenceMapWithWriter(w, r, chatReq, true); !ok {
 		return nil, false
 	}
 	model, _ := chatReq["model"].(string)

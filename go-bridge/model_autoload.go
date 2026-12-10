@@ -252,3 +252,13 @@ func writeModelStartError(w http.ResponseWriter, err error) {
 	}
 	writeOpenAIError(w, http.StatusServiceUnavailable, "server_error", "model_start_failed", err.Error())
 }
+
+// isOllamaUpstreamHost reports whether host is the Ollama upstream's own Host
+// header (the /ollama/* route and the ollama.* subdomain). When the Ollama and
+// OpenAI upstreams share a host the two cannot be told apart, so it is false.
+func (b *Bridge) isOllamaUpstreamHost(host string) bool {
+	if b.ollamaURL == nil || host == "" || !strings.EqualFold(host, b.ollamaURL.Host) {
+		return false
+	}
+	return b.openaiURL == nil || !strings.EqualFold(host, b.openaiURL.Host)
+}

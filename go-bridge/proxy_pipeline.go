@@ -159,7 +159,10 @@ func (b *Bridge) applyProxyInferenceTransforms(
 	// The tool instruction is part of the prompt: it goes in before the
 	// context guardrail so that the guardrail counts it.
 	changed := prepareToolCallingProtocol(request)
-	mapChanged, ok := b.prepareInferenceMapWithWriter(w, r, request)
+	// Ollama models are not in the Tiiny model lists: a request for the Ollama
+	// upstream is neither refused nor autoloaded by those lists.
+	autoload := !b.isOllamaUpstreamHost(pipeline.baseHostHeader)
+	mapChanged, ok := b.prepareInferenceMapWithWriter(w, r, request, autoload)
 	if !ok {
 		return false
 	}
