@@ -87,6 +87,7 @@ type Config struct {
 	TGModel                    string
 	TGMode                     string
 	TGWebhookSecret            string
+	AuditPersist               bool
 	TiinyOSCompat              bool
 	TiinyOSUDPAddr             string
 	TiinyOSDiscoveryAddr       string
@@ -1367,6 +1368,7 @@ func main() {
 	flag.IntVar(&pinIntervalSec, "pin-interval", 20, "Model watchdog check interval in seconds")
 	flag.BoolVar(&cfg.PinForceReload, "pin-force-reload", os.Getenv("TIINY_PIN_FORCE_RELOAD") == "true", "If start fails, call unload_all then start again")
 	flag.BoolVar(&cfg.WebTools, "web-tools", os.Getenv("TIINY_WEB_TOOLS") == "true", "Inject web_search/web_fetch tools for non-streaming chat without client tools")
+	flag.BoolVar(&cfg.AuditPersist, "audit-persist", auditPersistFromEnv(), "Save admin audit records to /etc/tiiny-bridge/state/audit.jsonl (at most 32 KiB, 30 writes an hour; env TIINY_AUDIT_PERSIST=1)")
 	flag.BoolVar(&cfg.AgentScheduler, "agent-scheduler", os.Getenv("TIINY_AGENT_SCHEDULER") == "true", "Run agent schedule:* and event:* triggers (a scheduled run takes the inference slot)")
 	flag.StringVar(&cfg.ScheduleUTCOffset, "schedule-utc-offset", envOr("TIINY_SCHEDULE_UTC_OFFSET", "+00:00"), "Fixed UTC offset for agent schedule times, e.g. +01:00 or -05:30 (no time zone data on the router)")
 	flag.IntVar(&cfg.MaxOutputTokens, "max-output-tokens", 0, "Optional cap on max_tokens / max_output_tokens (0 = unlimited)")
@@ -1483,6 +1485,7 @@ func main() {
 	botCtx, botCancel := context.WithCancel(context.Background())
 	defer botCancel()
 	b.startTokenStatsPersistence(botCtx)
+	b.startAuditPersistence(botCtx)
 	b.goSafe("boot-init", func() {
 		b.waitForDeviceBoot(botCtx)
 		if !isClockSane() {

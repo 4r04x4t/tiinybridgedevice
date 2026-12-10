@@ -79,6 +79,9 @@ func addAuditRecord(rec AuditRecord) {
 	auditMu.Unlock()
 	if added && rec.Class == auditClassAdmin {
 		logAuditRecord(rec)
+		if p := auditPersist.Load(); p != nil {
+			p.enqueue(rec)
+		}
 	}
 }
 

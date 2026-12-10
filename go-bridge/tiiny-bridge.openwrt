@@ -37,6 +37,7 @@ TIINY_MCP_ROOT=""                # Directory the local_* MCP file tools may read
 TIINY_LANG=""                    # Default language of the WebUI and Telegram replies, e.g. "en" or "hu" (empty = en)
 BRIDGE_LOG_LEVEL=""              # "debug", "info", "warn" or "error" (empty = info)
 TIINY_INSECURE_NO_AUTH=""        # "true" = allow a non-loopback LISTEN_ADDR without BRIDGE_AUTH_TOKEN (isolated test network only)
+TIINY_AUDIT_PERSIST=""           # "1" = save admin audit records to /etc/tiiny-bridge/state/audit.jsonl (max 32 KiB, 30 writes/h; empty = RAM only)
 TELEGRAM_ALLOWED_USERS=""        # Comma-separated Telegram user IDs allowed to use the bot
 TELEGRAM_ADMIN_USERS=""          # Optional: the allowed users who may run admin commands (empty = all allowed users)
 TELEGRAM_MODEL=""                # Optional model for Telegram chats
@@ -93,6 +94,7 @@ start_service() {
     [ -n "$TIINY_LANG" ] && procd_append_param env "TIINY_LANG=$TIINY_LANG"
     [ -n "$BRIDGE_LOG_LEVEL" ] && procd_append_param env "BRIDGE_LOG_LEVEL=$BRIDGE_LOG_LEVEL"
     [ -n "$TIINY_INSECURE_NO_AUTH" ] && procd_append_param env "TIINY_INSECURE_NO_AUTH=$TIINY_INSECURE_NO_AUTH"
+    [ -n "$TIINY_AUDIT_PERSIST" ] && procd_append_param env "TIINY_AUDIT_PERSIST=$TIINY_AUDIT_PERSIST"
     [ -n "$BRIDGE_CLIENT_TOKENS" ] && procd_append_param env "BRIDGE_CLIENT_TOKENS=$BRIDGE_CLIENT_TOKENS"
     [ -n "$TIINY_WEB_TOOLS" ] && procd_append_param env "TIINY_WEB_TOOLS=$TIINY_WEB_TOOLS"
     [ -n "$TIINY_AGENT_SCHEDULER" ] && procd_append_param env "TIINY_AGENT_SCHEDULER=$TIINY_AGENT_SCHEDULER"
