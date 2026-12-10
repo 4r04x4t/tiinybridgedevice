@@ -82,3 +82,51 @@ func TestWebUIDestructiveActionsAskFirst(t *testing.T) {
 		t.Error("Vault file Delete still calls the API directly")
 	}
 }
+
+// Finding 2: a failed fetch is a result, not an unhandled rejection, and a
+// panel never stays on its "Loading..." placeholder.
+func TestWebUIReportsFailedRequestsInThePanel(t *testing.T) {
+	page := servedWebUI(t)
+	api := webuiFunction(t, page, "api")
+	for _, marker := range []string{"try {", "} catch (err) {", "ok: false, status: 0, data: { error: {"} {
+		if !strings.Contains(api, marker) {
+			t.Errorf("api() lacks %q", marker)
+		}
+	}
+	for _, marker := range []string{
+		"status.className = 'panel-status'",
+		"status.setAttribute('role', 'status')",
+		"status.setAttribute('aria-live', 'polite')",
+		"t('webui.status.unreachable', ",
+		"t('webui.status.request_failed', ",
+	} {
+		if !strings.Contains(page, marker) {
+			t.Errorf("WebUI lacks %q", marker)
+		}
+	}
+	// Placeholders that are covered by the status line of another element.
+	coveredBy := map[string]string{"npuOut": "metersBox"}
+	placeholders := regexp.MustCompile(`<(?:pre|div) id="([A-Za-z]+)"[^>]*>(?:Loading|Checking)\.\.\.<`).FindAllStringSubmatch(page, -1)
+	if len(placeholders) < 12 {
+		t.Fatalf("only %d loading placeholders found", len(placeholders))
+	}
+	for _, placeholder := range placeholders {
+		id := placeholder[1]
+		if other, ok := coveredBy[id]; ok {
+			id = other
+		}
+		if !strings.Contains(page, "reportPanel('"+id+"', ") {
+			t.Errorf("no request reports its failure for the %q placeholder", placeholder[1])
+		}
+	}
+	// An error answer must not be written into a settings form.
+	for name, guard := range map[string]string{
+		"loadSettings": "if (!reportPanel('settingsOut', res)) return;",
+		"loadDynDNS":   "if (!reportPanel('dynOut', res)) return;",
+		"loadTelegram": "if (!reportPanel('tgOut', res)) {",
+	} {
+		if !strings.Contains(webuiFunction(t, page, name), guard) {
+			t.Errorf("%s fills the form from a failed answer (%s missing)", name, guard)
+		}
+	}
+}

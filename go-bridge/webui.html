@@ -61,6 +61,8 @@
     .route-duration { width:100%; margin:0; }
     .route-status { min-height:20px; margin-top:8px; font-size:12px; color:var(--muted); }
     .route-status.err { color:var(--err); }
+    .panel-status { margin:0; font-size:12px; color:var(--err); }
+    .panel-status:not(:empty) { margin:0 0 8px; }
     @media (max-width:560px) { .route-row { grid-template-columns:1fr; } .route-duration { max-width:220px; } }
     dialog { background:var(--card); color:var(--text); border:1px solid var(--err); border-radius:10px; max-width:440px; padding:18px; }
     dialog::backdrop { background:rgba(0,0,0,.7); }
@@ -845,9 +847,11 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const rEl = document.getElementById('agentRunsList');
       if (!aEl || !rEl) return;
       const aRes = await api('/router/agents');
+      reportPanel('agentsList', aRes);
       const list = (aRes && aRes.data && aRes.data.agents) || [];
       aEl.innerHTML = list.map(a => `<div class="row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)"><span><b>${esc(a.name)}</b> (v${esc(String(a.version||1))}, egress: ${esc(a.egress||'local')}) — ${esc(a.description||'')}</span><button class="sec" data-agent-run="${esc(a.name)}">Run</button></div>`).join('') || '<p>No agents.</p>';
       const rRes = await api('/router/agents/runs');
+      reportPanel('agentRunsList', rRes);
       const runs = (rRes && rRes.data && rRes.data.runs) || [];
       rEl.innerHTML = runs.map(r => `<div class="row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)"><span><b>${esc(r.agent)}</b> [${esc(r.status)}] ${esc(r.id)} (${esc(String(r.total_tokens||0))} tok)</span><button class="sec" data-run-replay="${esc(r.id)}">Replay</button></div>`).join('') || '<p>No runs yet.</p>';
     }
@@ -895,12 +899,42 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       if (typeof data.answer === 'string') return data.answer;
       return JSON.stringify(data, null, 2);
     }
+    // api() never throws: a network failure comes back as status 0 with an error in the
+    // usual shape, so every caller has an answer to render.
     async function api(path, opts = {}) {
       opts.headers = hdrs(opts.headers || {});
-      const r = await fetch(path, opts);
-      const txt = await r.text();
-      try { return { ok: r.ok, status: r.status, data: JSON.parse(txt) }; }
-      catch { return { ok: r.ok, status: r.status, data: txt }; }
+      try {
+        const r = await fetch(path, opts);
+        const txt = await r.text();
+        try { return { ok: r.ok, status: r.status, data: JSON.parse(txt) }; }
+        catch { return { ok: r.ok, status: r.status, data: txt }; }
+      } catch (err) {
+        return { ok: false, status: 0, data: { error: { message: String((err && err.message) || err), type: 'network_error', code: 'network_error' } } };
+      }
+    }
+    // Every card (and the support dialog) gets one polite status line. It is empty and takes
+    // no room until a request of that card fails.
+    document.querySelectorAll('main .card, #supportDlg').forEach(card => {
+      const status = document.createElement('p');
+      status.className = 'panel-status';
+      status.setAttribute('role', 'status');
+      status.setAttribute('aria-live', 'polite');
+      card.querySelector('h2, h3').after(status);
+    });
+    function failureText(res) {
+      const detail = res.data && res.data.error && res.data.error.message ? res.data.error.message : (typeof res.data === 'string' ? res.data : '');
+      const error = String(detail).slice(0, 200);
+      if (res.status === 0) return t('webui.status.unreachable', { error }, 'The bridge could not be reached: {error}');
+      return t('webui.status.request_failed', { status: res.status, error }, 'Request failed (HTTP {status}): {error}');
+    }
+    // Shows the failure of res in the status line of the card around outId, or clears the
+    // line after a success. Returns res.ok. Unchanged text is not written again, so a
+    // repeated failure is announced once.
+    function reportPanel(outId, res) {
+      const status = document.getElementById(outId)?.closest('.card, dialog')?.querySelector('.panel-status');
+      const text = res.ok ? '' : failureText(res);
+      if (status && status.textContent !== text) status.textContent = text;
+      return res.ok;
     }
     function setPre(id, val) { document.getElementById(id).textContent = typeof val === 'string' ? val : JSON.stringify(val, null, 2); }
     function addBadge(parent, label, ok) {
@@ -923,6 +957,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       if (f) params.set('filter', f);
       if (lvl) params.set('level', lvl);
       const res = await api('/router/logs?' + params.toString());
+      reportPanel('logsOut', res);
       setPre('logsOut', res.data || '(no logs yet)');
     }
     const maxLiveLogLines = 500;
@@ -1014,8 +1049,11 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     const ri = await api('/router/info');
       loadLogs();
       setPre('healthOut', h.data); setPre('statsOut', st.data); setPre('deviceOut', d.data); setPre('npuOut', n.data);
+      reportPanel('healthOut', h); reportPanel('statsOut', st); reportPanel('deviceOut', d); reportPanel('clientConnectOut', h);
       const mb = document.getElementById('metersBox');
-      if (mb) {
+      if (!reportPanel('metersBox', n)) {
+        mb.textContent = t('webui.status.no_telemetry', null, 'No telemetry available.');
+      } else {
         const cpu = n.data?.cpu?.total_percent ?? 0;
         const mem = n.data?.memory?.usage_percent ?? 0;
         const npuState = n.data?.npu?.status || 'unknown';
@@ -1034,7 +1072,8 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
           renderMeter('Router RAM (WR1043ND)', rPct, rSub);
       }
       const hb = document.getElementById('healthBadges'); hb.replaceChildren();
-      if (h.data && typeof h.data === 'object') {
+      if (!h.ok) setPre('clientConnectOut', humanText(h.data));
+      if (h.ok && h.data && typeof h.data === 'object') {
         document.getElementById('authBanner').style.display = h.data.tiiny_token_loaded ? 'none' : 'block';
         addBadge(hb, 'USB: ' + (h.data.usb_reachable ? 'UP' : 'DOWN'), !!h.data.usb_reachable);
         addBadge(hb, 'Wi-Fi: ' + (h.data.wifi_reachable ? 'UP' : 'DOWN'), !!h.data.wifi_reachable);
@@ -1307,6 +1346,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       renderDownloadedModels(all.data);
       setPre('runningOut', run.data);
       setPre('autostartOut', auto.data);
+      reportPanel('downloadedList', all); reportPanel('runningOut', run); reportPanel('autostartOut', auto);
       if (auto.data?.pinned_model) document.getElementById('pinModelId').value = auto.data.pinned_model;
     }
     async function setAutoStart(model) {
@@ -1730,7 +1770,11 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         setPre('imgOut', humanText(res.data));
       }
     }
-    async function loadVPN() { setPre('vpnOut', (await api('/router/vpn')).data); }
+    async function loadVPN() {
+      const res = await api('/router/vpn');
+      reportPanel('vpnOut', res);
+      setPre('vpnOut', res.data);
+    }
     async function setupWGServer() {
       const address = (document.getElementById('wgServerAddr')?.value || '10.66.66.1/24').trim();
       const listen_port = Number(document.getElementById('wgServerPort')?.value || 51820);
@@ -1778,6 +1822,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const box = document.getElementById('supportList');
       if (!box) return;
       const res = await api('/router/about?qr=1');
+      reportPanel('supportList', res);
       box.innerHTML = '';
       const list = res.data?.donate || [];
       list.forEach(item => {
@@ -1963,6 +2008,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     async function loadSettings() {
       const res = await api('/router/settings');
       setPre('settingsOut', res.data);
+      if (!reportPanel('settingsOut', res)) return;
       if (res.data && typeof res.data === 'object') {
         document.getElementById('setIdle').value = res.data.idle_unload_minutes ?? 15;
         document.getElementById('setMaxOut').value = res.data.max_output_tokens ?? 0;
@@ -1999,6 +2045,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     async function loadDynDNS() {
       const res = await api('/router/dyndns');
       setPre('dynOut', res.data);
+      if (!reportPanel('dynOut', res)) return;
       if (res.data?.dyndns) {
         document.getElementById('dynProv').value = res.data.dyndns.provider || '';
         document.getElementById('dynDom').value = res.data.dyndns.domain || '';
@@ -2020,7 +2067,11 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         setPre('dynOut', res.data);
       });
     }
-    async function loadRouterWifi() { setPre('routerWifiOut', (await api('/router/wifi')).data); }
+    async function loadRouterWifi() {
+      const res = await api('/router/wifi');
+      reportPanel('routerWifiOut', res);
+      setPre('routerWifiOut', res.data);
+    }
     function setRouterWifi(enabled) {
       // The server refuses to switch the radio off without this confirm word.
       const body = enabled ? { enabled: true } : { enabled: false, confirm: 'WIFI_OFF' };
@@ -2145,10 +2196,19 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const res = await api('/manage/vault/kb/query?question=' + encodeURIComponent(q));
       setPre('vaultOut', humanText(res.data));
     }
-    async function loadRouterInfo() { setPre('routerOut', (await api('/router/info')).data); }
+    async function loadRouterInfo() {
+      const res = await api('/router/info');
+      reportPanel('routerOut', res);
+      setPre('routerOut', res.data);
+    }
     async function loadTelegram() {
       const res = await api('/router/telegram');
       setPre('tgOut', res.data);
+      reportPanel('serverlessOut', res);
+      if (!reportPanel('tgOut', res)) {
+        setPre('serverlessOut', humanText(res.data));
+        return;
+      }
       if (res.data && typeof res.data === 'object') {
         document.getElementById('tgUsers').value = res.data.allowed_users || '';
         document.getElementById('tgAdmins').value = res.data.admin_users || '';
