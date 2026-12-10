@@ -2209,9 +2209,9 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       setPre('vaultOut', 'Loading ' + path + '...');
       setPre('vaultOut', humanText((await api(path)).data));
     }
-    async function viewTiinySys(path, method = 'GET') {
+    async function viewTiinySys(path, method = 'GET', body = {}) {
       setPre('tiinySysOut', 'Loading ' + path + '...');
-      const opts = method === 'POST' ? { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' } : {};
+      const opts = method === 'POST' ? { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) } : {};
       setPre('tiinySysOut', (await api(path, opts)).data);
     }
     async function controlWebApp(action) {

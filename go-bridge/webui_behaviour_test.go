@@ -213,3 +213,20 @@ func TestWebUIFormsAreNotSavedUnloaded(t *testing.T) {
 		}
 	}
 }
+
+// Finding 5: "AC Power ON" must post its body instead of "{}".
+func TestWebUIACPowerOnSendsItsBody(t *testing.T) {
+	page := servedWebUI(t)
+	view := webuiFunction(t, page, "viewTiinySys")
+	for _, marker := range []string{"viewTiinySys(path, method = 'GET', body = {})", "body:JSON.stringify(body)"} {
+		if !strings.Contains(view, marker) {
+			t.Errorf("viewTiinySys lacks %q", marker)
+		}
+	}
+	if strings.Contains(view, "body:'{}'") {
+		t.Error("viewTiinySys still posts a fixed empty body")
+	}
+	if !regexp.MustCompile(`viewTiinySys\('/api/v1/sys/ac_power/', 'POST', \{ ?ac_power: ?true, ?enabled: ?true ?\}\)`).MatchString(page) {
+		t.Error("AC Power ON does not pass {ac_power:true, enabled:true}")
+	}
+}
