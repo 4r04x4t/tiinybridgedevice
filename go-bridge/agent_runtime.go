@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -108,12 +109,50 @@ type AgentStore struct {
 	traces []AgentRunTrace
 }
 
+// maxAgentsFileBytes bounds agents.json in both directions: a larger file is
+// neither written nor loaded, so a restart never reads more than this.
+const maxAgentsFileBytes = 512 * 1024
+
+func agentsFilePath() string {
+	return filepath.Join(openWebUICredDir, "agents.json")
+}
+
 func newAgentStore() *AgentStore {
 	s := &AgentStore{
 		defs: make(map[string]AgentDefinition),
 	}
 	s.seedDefaultAgents()
+	s.loadPersisted()
 	return s
+}
+
+// loadPersisted restores the agents an admin defined or edited before the
+// last restart. Untouched built-in agents are skipped, so an upgrade can ship
+// a newer built-in definition.
+func (s *AgentStore) loadPersisted() {
+	file, err := os.Open(agentsFilePath())
+	if err != nil {
+		return
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(file, maxAgentsFileBytes+1))
+	if err != nil || len(raw) > maxAgentsFileBytes {
+		log.Printf("[agents] ignoring %s: unreadable or larger than %d bytes", agentsFilePath(), maxAgentsFileBytes)
+		return
+	}
+	var saved map[string]AgentDefinition
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		log.Printf("[agents] ignoring %s: %v", agentsFilePath(), err)
+		return
+	}
+	for _, def := range saved {
+		key := strings.ToLower(strings.TrimSpace(def.Name))
+		if key == "" || def.Builtin {
+			continue
+		}
+		def.Name = key
+		s.defs[key] = def
+	}
 }
 
 func (s *AgentStore) seedDefaultAgents() {
@@ -143,6 +182,7 @@ func (s *AgentStore) Upsert(d AgentDefinition) AgentDefinition {
 	defer s.mu.Unlock()
 	key := strings.ToLower(strings.TrimSpace(d.Name))
 	d.Name = key
+	d.Builtin = false // a saved definition is the admin's own, also when it replaces a built-in
 	if existing, ok := s.defs[key]; ok {
 		d.Version = existing.Version + 1
 	} else if d.Version <= 0 {
@@ -176,7 +216,15 @@ func (s *AgentStore) persistLocked() {
 	if err != nil {
 		return
 	}
-	_ = os.WriteFile(filepath.Join(openWebUICredDir, "agents.json"), raw, 0600)
+	if len(raw) > maxAgentsFileBytes {
+		log.Printf("[agents] not saving agents.json: %d bytes is over the %d byte limit; the change is lost on restart", len(raw), maxAgentsFileBytes)
+		return
+	}
+	// Write to a temporary file first: a power cut must not leave half a file.
+	tmp := agentsFilePath() + ".tmp"
+	if os.WriteFile(tmp, raw, 0600) == nil {
+		_ = os.Rename(tmp, agentsFilePath())
+	}
 }
 
 func (b *Bridge) handleRouterAgents(w http.ResponseWriter, r *http.Request) {

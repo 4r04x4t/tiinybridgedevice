@@ -92,7 +92,9 @@ func executeLocalGitLog(root string, args map[string]any) (string, error) {
 	if limit > 50 {
 		limit = 50
 	}
-	return runLocalGitCommand("-C", root, "log", "--no-pager", "--oneline", "-n", strconv.Itoa(limit))
+	// --no-pager is an option of git itself and must come before the subcommand;
+	// after "log" git rejects it and the tool always failed.
+	return runLocalGitCommand("-C", root, "--no-pager", "log", "--oneline", "-n", strconv.Itoa(limit))
 }
 
 func runLocalGitCommand(args ...string) (string, error) {

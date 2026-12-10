@@ -56,10 +56,13 @@ func runLocalHookCommand(baseURL string, input io.Reader, output io.Writer) int 
 		root, _ = os.Getwd()
 	}
 	enabled, _, err := localModeEnabled(root)
-	if err != nil || !enabled {
-		if err != nil && strings.EqualFold(os.Getenv("TIINY_LOCAL_ON_FAIL"), "block") {
-			writeLocalHookFailure(output, err.Error())
-		}
+	if err != nil {
+		// The state file exists but cannot be read or parsed, so the user may
+		// well have switched local mode on. Fail closed like a bridge failure
+		// does, instead of letting the prompt go to the cloud.
+		return handleLocalHookFailure(output, err)
+	}
+	if !enabled {
 		return 0
 	}
 	token := strings.TrimSpace(os.Getenv("TIINY_API_KEY"))
@@ -115,7 +118,7 @@ func localModeEnabled(root string) (bool, time.Time, error) {
 		return false, time.Time{}, nil
 	}
 	if err != nil {
-		return false, time.Time{}, err
+		return false, time.Time{}, fmt.Errorf("unreadable .tiiny/local-mode: %w", err)
 	}
 	var state localModeState
 	if err := json.Unmarshal(raw, &state); err != nil {
@@ -309,8 +312,11 @@ func ensureTiinyGitignore(root string) {
 
 func runLocalStatus() int {
 	root, _ := os.Getwd()
-	enabled, _, _ := localModeEnabled(root)
-	if enabled {
+	enabled, _, err := localModeEnabled(root)
+	switch {
+	case err != nil:
+		fmt.Println("TIINY LOCAL (state file unreadable, prompts are blocked)")
+	case enabled:
 		fmt.Println("TIINY LOCAL")
 	}
 	return 0
@@ -331,23 +337,32 @@ func runLocalSessionStart(output io.Writer) int {
 	return 0
 }
 
+const (
+	localHookPromptCommand  = "tiiny-bridge --cli local-hook"
+	localHookSessionCommand = "tiiny-bridge --cli local-session-start"
+	localHookStatusCommand  = "tiiny-bridge --cli local-status"
+)
+
+// installLocalHookSettings adds the Tiiny hooks to .claude/settings.local.json.
+// It only adds: hooks the user already has stay in place, and a settings file
+// that cannot be parsed is left untouched, because rewriting it would discard
+// whatever the user wrote there.
 func installLocalHookSettings(root string) error {
 	settingsPath := filepath.Join(root, ".claude", "settings.local.json")
-	settings := map[string]any{}
-	if raw, err := os.ReadFile(settingsPath); err == nil {
-		_ = json.Unmarshal(raw, &settings)
+	settings, err := readClaudeSettings(settingsPath)
+	if err != nil {
+		return err
 	}
-	hook := func(command string) []any {
-		return []any{map[string]any{"hooks": []any{map[string]any{
-			"type": "command", "command": command, "timeout": 300, "onFailure": "block",
-		}}}}
-	}
-	settings["hooks"] = mergeClaudeHooks(settings["hooks"], map[string]any{
-		"UserPromptSubmit": hook("tiiny-bridge --cli local-hook"),
-		"SessionStart":     hook("tiiny-bridge --cli local-session-start"),
+	hooks, err := mergeClaudeHooks(settings["hooks"], map[string]string{
+		"UserPromptSubmit": localHookPromptCommand,
+		"SessionStart":     localHookSessionCommand,
 	})
-	settings["statusLine"] = map[string]any{
-		"type": "command", "command": "tiiny-bridge --cli local-status",
+	if err != nil {
+		return fmt.Errorf("%s: %w; nothing was changed", settingsPath, err)
+	}
+	settings["hooks"] = hooks
+	if _, hasStatusLine := settings["statusLine"]; !hasStatusLine {
+		settings["statusLine"] = map[string]any{"type": "command", "command": localHookStatusCommand}
 	}
 	settings["respondToBashCommands"] = false
 	if err := os.MkdirAll(filepath.Dir(settingsPath), 0700); err != nil {
@@ -357,15 +372,60 @@ func installLocalHookSettings(root string) error {
 	return os.WriteFile(settingsPath, append(raw, '\n'), 0600)
 }
 
-func mergeClaudeHooks(existing any, additions map[string]any) any {
-	hooks, _ := existing.(map[string]any)
+func readClaudeSettings(path string) (map[string]any, error) {
+	settings := map[string]any{}
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return settings, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("cannot read %s: %w", path, err)
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return settings, nil
+	}
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		return nil, fmt.Errorf("%s is not valid JSON (%v); fix or remove it, nothing was changed", path, err)
+	}
+	return settings, nil
+}
+
+// mergeClaudeHooks appends one command hook per event to the hooks that are
+// already configured, unless that command is installed already.
+func mergeClaudeHooks(existing any, commands map[string]string) (map[string]any, error) {
+	hooks, isObject := existing.(map[string]any)
+	if existing != nil && !isObject {
+		return nil, fmt.Errorf("\"hooks\" is not an object")
+	}
 	if hooks == nil {
 		hooks = make(map[string]any)
 	}
-	for name, value := range additions {
-		hooks[name] = value
+	for event, command := range commands {
+		entries, isList := hooks[event].([]any)
+		if hooks[event] != nil && !isList {
+			return nil, fmt.Errorf("hooks.%s is not a list", event)
+		}
+		if claudeHookInstalled(entries, command) {
+			continue
+		}
+		hooks[event] = append(entries, map[string]any{"hooks": []any{map[string]any{
+			"type": "command", "command": command, "timeout": 300, "onFailure": "block",
+		}}})
 	}
-	return hooks
+	return hooks, nil
+}
+
+func claudeHookInstalled(entries []any, command string) bool {
+	for _, entry := range entries {
+		group, _ := entry.(map[string]any)
+		commands, _ := group["hooks"].([]any)
+		for _, item := range commands {
+			if hook, _ := item.(map[string]any); hook["command"] == command {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func runLocalInstall() int {
