@@ -181,7 +181,8 @@ func (b *Bridge) doResponsesChatAttempt(w http.ResponseWriter, r *http.Request, 
 
 	resp, err := b.httpClient.Do(upReq)
 	if err != nil {
-		b.circuits.Record(call.targetURL, false)
+		// A client that left says nothing about the upstream's health.
+		b.circuits.RecordError(r.Context(), call.targetURL, err)
 		logDisconnect(r, start, "upstream_do", err)
 		writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
 		return nil, false
