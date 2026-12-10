@@ -299,7 +299,7 @@ func printCLIHelp() {
 Commands:
   health | doctor | about | donate | status | npu | stats | logs [filter]
   models | load <id> | unload <id> | unload-all
-  hf-models | hf-pull <hf.co/owner/repo> | hf-del <id>
+  hf-models | hf-pull [--skip-preflight] <hf.co/owner/repo[:quant]> | hf-del <id>
   ask <model> <prompt...> | modeltest <suite> <m1,m2>
   client-config <codex|claude|opencode|mcp> [model]
   route [client [local|cloud|auto] [duration]]

@@ -60,9 +60,7 @@ func cliModelCommands() map[string]cliCommand {
 		}),
 		"unload-all": cliStaticCommand(http.MethodPost, "/api/v1/models/unload_all", map[string]any{}),
 		"hf-models":  cliStaticCommand(http.MethodGet, "/router/hf/ollama/models", nil),
-		"hf-pull": cliRequiredCommand("hf-pull <hf.co/owner/repo[:quant]>", 1, func(do cliRequestFunc, args []string) (cliResult, int) {
-			return cliRequestResult(do, http.MethodPost, "/router/hf/ollama/pull", map[string]any{"model": args[0], "stream": false})
-		}),
+		"hf-pull":    cliRequiredCommand("hf-pull [--skip-preflight] <hf.co/owner/repo[:quant]>", 1, runCLIHFPull),
 		"hf-del": cliRequiredCommand("hf-del <hf.co/owner/repo:tag>", 1, func(do cliRequestFunc, args []string) (cliResult, int) {
 			return cliRequestResult(do, http.MethodDelete, "/router/hf/ollama/delete", map[string]any{"model": args[0]})
 		}),
@@ -174,6 +172,26 @@ func runCLILogsCommand(do cliRequestFunc, baseURL, token string, args []string) 
 	}
 	result, _ := cliRequestResult(do, http.MethodGet, "/router/logs"+query, nil)
 	return result
+}
+
+// runCLIHFPull pulls one model. --skip-preflight sends "skip_preflight":
+// true, which the bridge needs to pull a file whose size it cannot verify.
+func runCLIHFPull(do cliRequestFunc, args []string) (cliResult, int) {
+	body := map[string]any{"stream": false}
+	for _, arg := range args {
+		switch {
+		case arg == "--skip-preflight":
+			body["skip_preflight"] = true
+		case strings.HasPrefix(arg, "-"), body["model"] != nil:
+			return cliResult{}, 2
+		default:
+			body["model"] = arg
+		}
+	}
+	if body["model"] == nil {
+		return cliResult{}, 2
+	}
+	return cliRequestResult(do, http.MethodPost, "/router/hf/ollama/pull", body)
 }
 
 func runCLIAsk(do cliRequestFunc, args []string) (cliResult, int) {
