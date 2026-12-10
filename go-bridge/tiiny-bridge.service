@@ -8,9 +8,10 @@ Type=simple
 # Loopback by default. To serve the LAN, put BRIDGE_AUTH_TOKEN (and optionally
 # BRIDGE_LISTEN=0.0.0.0:11435) into /etc/tiiny-bridge.env with mode 0600; the
 # bridge refuses a non-loopback address without a bridge token.
+# The responses mode defaults to translate; set TIINY_RESPONSES_MODE in that
+# file to change it.
 ExecStart=/usr/local/bin/tiiny-bridge \
   --openai-upstream http://openai.api.tiiny/v1 \
-  --responses-mode translate \
   --debug
 EnvironmentFile=-/etc/tiiny-bridge.env
 Restart=always
