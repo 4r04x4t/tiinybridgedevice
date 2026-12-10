@@ -31,11 +31,12 @@ sh "$ROOT/scripts/test-build-script.sh"
 
 # The router never runs commands for a client: the PC runner is left out
 # of the MIPS build by build tags, and an unstripped MIPS build must not
-# hold any of its symbols. The stripped size is printed for the flash
+# hold any of its symbols (the runnerServer methods and the runner
+# functions, checked by name). The stripped size is printed for the flash
 # budget; VERIFY_SIZE_BASELINE may name a file holding an earlier size in
 # bytes, and then the delta against it is printed too.
 ROUTER_BUILD_CHECK='CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -o /tmp/tb-syms . || exit 1
-if go tool nm /tmp/tb-syms | grep -E "main\.(runRunner|runRunnerCommand|executePCRunnerCommand|newRunnerServer|ttyApprove)\$"; then
+if go tool nm /tmp/tb-syms | grep -E "[[:space:]]main\.(\(\*runnerServer\)\.[A-Za-z]+|(prepareRunner|readRunnerConfig|runRunnerCommand|killProcessGroup|startInProcessGroup|ttyApprove|newRunnerServer|serveRunner|executePCRunnerCommand)\$)"; then
     echo "FAIL: the PC runner is linked into the router (MIPS) build" >&2; exit 1
 fi
 size=$(wc -c < /tmp/tb); echo "mips binary size: $size bytes"
