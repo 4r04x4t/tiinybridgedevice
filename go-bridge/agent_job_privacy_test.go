@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -118,7 +119,10 @@ func TestStoredJobAndTraceRecordsAreRedacted(t *testing.T) {
 		t.Fatalf("pending arguments are not redacted: %q", stored.PendingArgs)
 	}
 
-	bridge.executeDurableAgentJob(waiting, true)
+	if code, body := approveJob(bridge, waiting.ID); code != http.StatusOK {
+		t.Fatalf("approve = %d %s", code, body)
+	}
+	agentJobsRunning.Wait()
 	if bodies := model.requestBodies(); !strings.Contains(bodies, value) {
 		t.Fatalf("the approved job did not run its original task: %.200s", bodies)
 	}

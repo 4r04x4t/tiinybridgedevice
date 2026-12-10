@@ -181,13 +181,11 @@ func (b *Bridge) startDurableAgentJob(ctx context.Context, agentName, task, mode
 
 func (b *Bridge) executeDurableAgentJob(j *AgentJob, approvedPending bool) {
 	ctx, cancel := context.WithCancel(context.Background())
-	j.mu.Lock()
-	j.cancel = cancel
-	j.Status = "running"
-	pendingTool := j.PendingTool
-	j.PendingTool = ""
-	j.PendingArgs = ""
-	j.mu.Unlock()
+	pendingTool, ok := j.beginRun(approvedPending, cancel)
+	if !ok {
+		cancel() // a deny or an expiry won the race: the job does no work
+		return
+	}
 	saveAgentJobCheckpoint(j)
 
 	// Jobs are created through the admin-only job route. Tools listed in the
@@ -202,20 +200,12 @@ func (b *Bridge) executeDurableAgentJob(j *AgentJob, approvedPending bool) {
 	}
 	if !approvedPending && len(def.Approvals) > 0 && pendingTool == "" {
 		// Pause before the run: the approval covers the gated tools of this job.
-		j.mu.Lock()
-		j.Status = "waiting_approval"
-		j.PendingTool = strings.Join(def.Approvals, ", ")
-		j.PendingArgs = j.Task
-		j.Step++
-		j.mu.Unlock()
+		j.pauseForApproval(def.Approvals)
 		saveAgentJobCheckpoint(j)
 		return
 	}
 	if approvedPending && pendingTool != "" {
-		j.mu.Lock()
-		j.Step++
-		j.Steps = append(j.Steps, AgentStep{Step: j.Step, Kind: "approval", Tool: pendingTool, Output: "approved by admin"})
-		j.mu.Unlock()
+		j.recordStepIfRunning(AgentStep{Kind: "approval", Tool: pendingTool, Output: "approved by admin"})
 		saveAgentJobCheckpoint(j)
 	}
 
@@ -224,7 +214,7 @@ func (b *Bridge) executeDurableAgentJob(j *AgentJob, approvedPending bool) {
 	trace, _ := b.runAgentLoop(ctx, j.Agent, j.taskToRun(), j.Model, j.ID, nil)
 
 	j.mu.Lock()
-	if j.Status != "cancelled" {
+	if j.Status == "running" {
 		j.Status = trace.Status
 		j.Result = truncateForRecord(trace.Result, maxAgentResultRecordBytes)
 		j.Error = trace.Error
@@ -235,6 +225,54 @@ func (b *Bridge) executeDurableAgentJob(j *AgentJob, approvedPending bool) {
 	j.mu.Unlock()
 	saveAgentJobCheckpoint(j)
 	pruneAgentJobs()
+}
+
+// beginRun moves the job to "running" if it is still in the state its starter
+// left it in: "queued" for a new job, "resuming" after an approval. The check
+// and the change happen under the job's lock, so a deny that lands before the
+// goroutine starts is never overwritten and the job does no work.
+func (j *AgentJob) beginRun(approved bool, cancel context.CancelFunc) (pendingTool string, ok bool) {
+	want := "queued"
+	if approved {
+		want = "resuming"
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.Status != want {
+		return "", false
+	}
+	j.cancel = cancel
+	j.Status = "running"
+	pendingTool = j.PendingTool
+	j.PendingTool = ""
+	j.PendingArgs = ""
+	return pendingTool, true
+}
+
+// pauseForApproval parks a running job until an admin approves it. A job that
+// was denied in the meantime stays cancelled.
+func (j *AgentJob) pauseForApproval(approvals []string) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.Status != "running" {
+		return
+	}
+	j.Status = "waiting_approval"
+	j.PendingTool = strings.Join(approvals, ", ")
+	j.PendingArgs = j.Task
+	j.Step++
+}
+
+// recordStepIfRunning appends a step to a job that has not been stopped.
+func (j *AgentJob) recordStepIfRunning(step AgentStep) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.Status != "running" {
+		return
+	}
+	j.Step++
+	step.Step = j.Step
+	j.Steps = append(j.Steps, step)
 }
 
 func (b *Bridge) handleRouterAgentJobs(w http.ResponseWriter, r *http.Request, rest string) {
