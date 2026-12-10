@@ -1204,13 +1204,21 @@ func (s *anthropicStreamWriter) closeBlocks() {
 	}
 }
 
+// handleAnthropicCountTokens estimates the tokens of a request. It reads the
+// body under the body budget, as /v1/messages does, and only validates it:
+// decoding it into a map would cost many times the body size for nothing.
 func (b *Bridge) handleAnthropicCountTokens(w http.ResponseWriter, r *http.Request) {
+	releaseBudget, ok := b.acquireBodyBudget(r)
+	if !ok {
+		writeAnthropicError(w, http.StatusServiceUnavailable, "overloaded_error", "request cancelled while waiting to be read", 5)
+		return
+	}
+	defer releaseBudget()
 	body, ok := readLimitedJSONBody(w, r)
 	if !ok {
 		return
 	}
-	var reqMap map[string]any
-	if err := json.Unmarshal(body, &reqMap); err != nil {
+	if trimmed := bytes.TrimSpace(body); len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed) {
 		writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", "invalid JSON body", 0)
 		return
 	}
