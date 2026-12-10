@@ -364,7 +364,9 @@ func isBlockedSSRFIP(ip net.IP) bool {
 	if ip4 := ip.To4(); ip4 != nil && ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127 {
 		return true
 	}
-	return false
+	// The router's own WAN and global IPv6 addresses, and LAN hosts on a
+	// global IPv6 prefix, are public by the tests above but local in fact.
+	return isLocalInterfaceIP(ip)
 }
 
 func validatePublicFetchURL(rawURL string, allowPrivate bool) (*url.URL, error) {

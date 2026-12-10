@@ -178,3 +178,81 @@ func lookupHostAddresses(ctx context.Context, host string, lookup safeIPLookup) 
 	}
 	return addresses, nil
 }
+
+// localInterfaceAddrs lists this host's interface addresses; tests replace it.
+var localInterfaceAddrs = net.InterfaceAddrs
+
+// The router's own addresses are refreshed at most this often, and at most
+// this many are kept.
+const (
+	localAddrCacheTTL = 30 * time.Second
+	maxLocalAddrs     = 64
+)
+
+var localAddrCache struct {
+	mu      sync.Mutex
+	fetched time.Time
+	nets    []*net.IPNet
+}
+
+// isLocalInterfaceIP reports whether ip belongs to this host: an address of
+// one of its interfaces, or a host on the on-link prefix of a global IPv6
+// interface address. The router's WAN address and the global IPv6 addresses
+// on br-lan are public by every other test, but a connection to them reaches
+// the router itself (through lo) or a LAN device, never the internet.
+func isLocalInterfaceIP(ip net.IP) bool {
+	for _, network := range cachedLocalAddrs() {
+		if network.IP.Equal(ip) {
+			return true
+		}
+		if isOnLinkGlobalIPv6(network) && network.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// isOnLinkGlobalIPv6 accepts a global IPv6 interface prefix of /48 or longer;
+// a shorter one would block a large part of the internet.
+func isOnLinkGlobalIPv6(network *net.IPNet) bool {
+	ones, bits := network.Mask.Size()
+	return network.IP.To4() == nil && network.IP.IsGlobalUnicast() && bits == 128 && ones >= 48
+}
+
+// cachedLocalAddrs returns the interface addresses, read again once the cache
+// is older than localAddrCacheTTL. A failed read keeps the last list, so an
+// error never empties the deny-list.
+func cachedLocalAddrs() []*net.IPNet {
+	localAddrCache.mu.Lock()
+	defer localAddrCache.mu.Unlock()
+	if !localAddrCache.fetched.IsZero() && time.Since(localAddrCache.fetched) < localAddrCacheTTL {
+		return localAddrCache.nets
+	}
+	localAddrCache.fetched = time.Now()
+	addrs, err := localInterfaceAddrs()
+	if err != nil {
+		return localAddrCache.nets
+	}
+	nets := make([]*net.IPNet, 0, len(addrs))
+	for _, addr := range addrs {
+		if network, ok := addr.(*net.IPNet); ok && len(nets) < maxLocalAddrs {
+			nets = append(nets, network)
+		}
+	}
+	localAddrCache.nets = nets
+	return nets
+}
+
+// resetLocalAddrCache forgets the cached list; expireLocalAddrCache keeps it
+// but makes the next check read the interfaces again.
+func resetLocalAddrCache() {
+	localAddrCache.mu.Lock()
+	localAddrCache.fetched, localAddrCache.nets = time.Time{}, nil
+	localAddrCache.mu.Unlock()
+}
+
+func expireLocalAddrCache() {
+	localAddrCache.mu.Lock()
+	localAddrCache.fetched = time.Time{}
+	localAddrCache.mu.Unlock()
+}
