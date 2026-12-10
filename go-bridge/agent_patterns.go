@@ -82,7 +82,7 @@ func (b *Bridge) runDebateVerify(ctx context.Context, task, modelA, modelB, judg
 
 func (b *Bridge) handleRouterAgentPattern(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		writeMethodNotAllowed(w, http.MethodPost)
 		return
 	}
 	var req struct {
@@ -94,7 +94,7 @@ func (b *Bridge) handleRouterAgentPattern(w http.ResponseWriter, r *http.Request
 		HybridPlanner bool   `json:"hybrid_planner"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req); err != nil || strings.TrimSpace(req.Task) == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "task required"})
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "missing_task", "task required")
 		return
 	}
 	switch req.Pattern {

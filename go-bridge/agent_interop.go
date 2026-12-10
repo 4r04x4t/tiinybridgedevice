@@ -32,7 +32,7 @@ func (b *Bridge) handleA2AAgentCard(w http.ResponseWriter, r *http.Request) {
 }
 func (b *Bridge) handleA2ATask(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		writeMethodNotAllowed(w, http.MethodPost)
 		return
 	}
 	var req struct {
@@ -41,7 +41,7 @@ func (b *Bridge) handleA2ATask(w http.ResponseWriter, r *http.Request) {
 		Task  string `json:"task"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req); err != nil || strings.TrimSpace(req.Task) == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "task required"})
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "missing_task", "task required")
 		return
 	}
 	if req.Agent == "" {
@@ -59,12 +59,12 @@ func (b *Bridge) handleA2ATask(w http.ResponseWriter, r *http.Request) {
 func (b *Bridge) handleRouterTiinyNativeAgents(w http.ResponseWriter, r *http.Request) {
 	base := b.activeDeviceURL()
 	if base == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "no device IP configured"})
+		writeOpenAIError(w, http.StatusServiceUnavailable, "server_error", "device_ip_not_configured", "no device IP configured")
 		return
 	}
 	code, raw, err := b.callDevice(r.Context(), base, http.MethodGet, "/agents", "agents.api.tiiny", nil)
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+		writeOpenAIError(w, http.StatusBadGateway, "server_error", "tiiny_unreachable", err.Error())
 		return
 	}
 	var parsed any

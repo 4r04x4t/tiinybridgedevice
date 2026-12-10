@@ -14,7 +14,7 @@ func (b *Bridge) handleRouterAgentTriggerRun(w http.ResponseWriter, r *http.Requ
 		b.agents = newAgentStore()
 	}
 	if _, ok := b.agents.Get(name); !ok {
-		writeJSON(w, http.StatusNotFound, map[string]any{"error": "agent not found"})
+		writeOpenAIError(w, http.StatusNotFound, "invalid_request_error", "agent_not_found", "agent not found")
 		return
 	}
 	var req struct {
@@ -24,7 +24,7 @@ func (b *Bridge) handleRouterAgentTriggerRun(w http.ResponseWriter, r *http.Requ
 		Client string `json:"client"` // optional owner of an async job
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON"})
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_json", "invalid JSON")
 		return
 	}
 	if strings.TrimSpace(req.Task) == "" {

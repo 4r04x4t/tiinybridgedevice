@@ -241,13 +241,13 @@ func (b *Bridge) handleRouterAgents(w http.ResponseWriter, r *http.Request) {
 		case http.MethodPost:
 			var def AgentDefinition
 			if err := json.NewDecoder(io.LimitReader(r.Body, 256*1024)).Decode(&def); err != nil || strings.TrimSpace(def.Name) == "" {
-				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "valid JSON with non-empty name required"})
+				writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_agent", "valid JSON with non-empty name required")
 				return
 			}
 			saved := b.agents.Upsert(def)
 			writeJSON(w, http.StatusOK, saved)
 		default:
-			w.WriteHeader(http.StatusMethodNotAllowed)
+			writeMethodNotAllowed(w, "GET, POST")
 		}
 		return
 	}
@@ -276,26 +276,26 @@ func (b *Bridge) handleRouterAgents(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		def, ok := b.agents.Get(rest)
 		if !ok {
-			writeJSON(w, http.StatusNotFound, map[string]any{"error": "agent not found"})
+			writeOpenAIError(w, http.StatusNotFound, "invalid_request_error", "agent_not_found", "agent not found")
 			return
 		}
 		writeJSON(w, http.StatusOK, def)
 	case http.MethodPut:
 		var def AgentDefinition
 		if err := json.NewDecoder(io.LimitReader(r.Body, 256*1024)).Decode(&def); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON"})
+			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_json", "invalid JSON")
 			return
 		}
 		def.Name = rest
 		writeJSON(w, http.StatusOK, b.agents.Upsert(def))
 	case http.MethodDelete:
 		if !b.agents.Delete(rest) {
-			writeJSON(w, http.StatusNotFound, map[string]any{"error": "agent not found"})
+			writeOpenAIError(w, http.StatusNotFound, "invalid_request_error", "agent_not_found", "agent not found")
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"deleted": rest})
 	default:
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		writeMethodNotAllowed(w, "GET, PUT, DELETE")
 	}
 }
 
@@ -357,7 +357,7 @@ func (b *Bridge) handleRouterAgentRuns(w http.ResponseWriter, r *http.Request, r
 	id := parts[0]
 	tr, ok := b.agents.GetTrace(id)
 	if !ok {
-		writeJSON(w, http.StatusNotFound, map[string]any{"error": "run trace not found"})
+		writeOpenAIError(w, http.StatusNotFound, "invalid_request_error", "run_not_found", "run trace not found")
 		return
 	}
 	if len(parts) == 2 && parts[1] == "replay" && r.Method == http.MethodPost {

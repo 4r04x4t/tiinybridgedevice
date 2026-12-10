@@ -291,14 +291,14 @@ func (b *Bridge) handleRouterAgentJobs(w http.ResponseWriter, r *http.Request, r
 		case http.MethodPost:
 			b.createAgentJob(w, r)
 		default:
-			w.WriteHeader(http.StatusMethodNotAllowed)
+			writeMethodNotAllowed(w, "GET, POST")
 		}
 		return
 	}
 	parts := strings.Split(sub, "/")
 	j, ok := loadAgentJobCheckpoint(parts[0])
 	if !ok {
-		writeJSON(w, http.StatusNotFound, map[string]any{"error": "job not found"})
+		writeOpenAIError(w, http.StatusNotFound, "invalid_request_error", "job_not_found", "job not found")
 		return
 	}
 	expireWaitingAgentJobs(time.Now()) // an approval must not revive a job that waited too long
@@ -343,7 +343,7 @@ func (b *Bridge) createAgentJob(w http.ResponseWriter, r *http.Request) {
 		Client string `json:"client"` // optional owner: the client that may poll the job
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req); err != nil || strings.TrimSpace(req.Task) == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "task required"})
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "missing_task", "task required")
 		return
 	}
 	if req.Agent == "" {
