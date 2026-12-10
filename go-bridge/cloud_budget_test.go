@@ -33,8 +33,8 @@ func TestCloudBudgetStatsAndAlerts(t *testing.T) {
 		t.Fatalf("budget alerts = %#v", alerts)
 	}
 
-	rec := httptest.NewRecorder()
-	bridge.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stats", nil))
+	// /stats needs a bridge token once one is configured.
+	rec := authTestRequest(bridge, http.MethodGet, "/stats", "", "client-token", lanTestRemoteAddr)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("stats status = %d: %s", rec.Code, rec.Body.String())
 	}

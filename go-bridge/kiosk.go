@@ -14,6 +14,7 @@ var kioskReadOnlyPaths = map[string]bool{
 	"/ui":                            true,
 	"/health":                        true,
 	"/stats":                         true,
+	"/stats/history":                 true,
 	"/metrics":                       true,
 	"/device.json":                   true,
 	"/v1/models":                     true,

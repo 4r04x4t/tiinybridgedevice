@@ -41,15 +41,6 @@ func (b *Bridge) handleBridgeMetadataRoute(w http.ResponseWriter, r *http.Reques
 	switch {
 	case r.URL.Path == "/router/about":
 		b.handleRouterAbout(w, r)
-	case r.URL.Path == "/metrics":
-		b.handleMetrics(w, r)
-	case r.URL.Path == "/stats":
-		stats := b.tokens.SnapshotWithClients()
-		stats["background_panics"] = supervisorPanicSnapshot()
-		stats["circuits"] = b.circuits.Snapshot()
-		writeJSON(w, http.StatusOK, stats)
-	case r.URL.Path == "/stats/history":
-		b.handleStatsHistory(w, r)
 	case r.URL.Path == "/telegram/webhook" && r.Method == http.MethodPost:
 		b.handleTelegramWebhook(w, r)
 	default:
@@ -106,6 +97,10 @@ func (b *Bridge) handleBridgeAuthentication(w http.ResponseWriter, r *http.Reque
 	}
 	b.authFailures.Clear(remoteIP)
 	b.markAgentPrivilege(r)
+	// Reading usage must not spend the quota it reports on.
+	if isStatsReadPath(r.URL.Path) {
+		return false
+	}
 	if ok, message := b.checkClientQuota(r); !ok {
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": map[string]any{
 			"message": message,
@@ -165,7 +160,36 @@ func (b *Bridge) rejectBridgeAuthentication(w http.ResponseWriter, r *http.Reque
 	return true
 }
 
+// isStatsReadPath reports the usage routes. They list client token names,
+// per-client usage and the upstream hosts, so they are client routes (any
+// bridge token, or open mode) that a kiosk token may read; they are exempt
+// from the client quota.
+func isStatsReadPath(path string) bool {
+	return path == "/stats" || path == "/metrics" || path == "/stats/history"
+}
+
+// handleBridgeStatsRoute serves the usage routes after authentication.
+func (b *Bridge) handleBridgeStatsRoute(w http.ResponseWriter, r *http.Request) bool {
+	switch r.URL.Path {
+	case "/metrics":
+		b.handleMetrics(w, r)
+	case "/stats":
+		stats := b.tokens.SnapshotWithClients()
+		stats["background_panics"] = supervisorPanicSnapshot()
+		stats["circuits"] = b.circuits.Snapshot()
+		writeJSON(w, http.StatusOK, stats)
+	case "/stats/history":
+		b.handleStatsHistory(w, r)
+	default:
+		return false
+	}
+	return true
+}
+
 func (b *Bridge) handleImmediateBridgeRoute(w http.ResponseWriter, r *http.Request) bool {
+	if b.handleBridgeStatsRoute(w, r) {
+		return true
+	}
 	if r.Method == http.MethodPost && r.Header.Get("X-Tiiny-Telegram-Chat-ID") != "" &&
 		(r.URL.Path == "/v1/chat/completions" || r.URL.Path == "/v1/responses") {
 		b.handleAsyncTelegramInference(w, r, r.URL.Path == "/v1/responses")
