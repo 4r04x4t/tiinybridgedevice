@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -519,7 +520,9 @@ func TestTelegramDeviceRepliesAreBounded(t *testing.T) {
 
 	_, raw, err := bridge.tgCallTiiny(context.Background(), http.MethodGet, "/api/v1/npu/status", "", nil)
 
-	if err != nil || len(raw) > tgMaxDeviceReplyBytes || served.Load() > tgMaxDeviceReplyBytes+64*1024 {
+	// The read stops at the limit, and the cut is reported, not hidden.
+	var tooLarge *tgReplyTooLargeError
+	if !errors.As(err, &tooLarge) || len(raw) != 0 || served.Load() > tgMaxDeviceReplyBytes+64*1024 {
 		t.Fatalf("device reply: kept %d bytes, read %d, err=%v; limit is %d", len(raw), served.Load(), err, tgMaxDeviceReplyBytes)
 	}
 }

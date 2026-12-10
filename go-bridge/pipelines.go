@@ -147,22 +147,22 @@ func (b *Bridge) executePipeline(ctx context.Context, steps []PipelineStep, inpu
 				model = b.pickInstalledModelByType(ctx, "text-to-image", "image")
 			}
 			body, _ := json.Marshal(map[string]any{"model": model, "prompt": prompt, "n": 1, "size": "512x512"})
-			code, raw, callErr := b.tgCallTiiny(ctx, http.MethodPost, "/v1/images/generations", b.openaiURL.Host, body)
+			code, size, _, callErr := b.tgDeviceReplySize(ctx, "/v1/images/generations", b.openaiURL.Host, body, tgMaxImageReplyBytes)
 			if callErr != nil || code >= 400 {
 				err = fmt.Errorf("step %d (image) failed: http=%d err=%v", i, code, callErr)
 			} else {
-				stepRes = fmt.Sprintf("generated_image_bytes=%d", len(raw))
+				stepRes = fmt.Sprintf("generated_image_bytes=%d", size)
 			}
 		case "tts":
 			if model == "" {
 				model = b.pickInstalledModelByType(ctx, "text-to-speech", "tts")
 			}
 			body, _ := json.Marshal(map[string]any{"model": model, "input": prompt})
-			code, raw, callErr := b.tgCallTiiny(ctx, http.MethodPost, "/v1/audio/speech", b.openaiURL.Host, body)
+			code, size, _, callErr := b.tgDeviceReplySize(ctx, "/v1/audio/speech", b.openaiURL.Host, body, tgMaxSpeechBytes)
 			if callErr != nil || code >= 400 {
 				err = fmt.Errorf("step %d (tts) failed: http=%d err=%v", i, code, callErr)
 			} else {
-				stepRes = fmt.Sprintf("generated_audio_bytes=%d", len(raw))
+				stepRes = fmt.Sprintf("generated_audio_bytes=%d", size)
 			}
 		default:
 			err = fmt.Errorf("unsupported step kind: %s", st.Kind)

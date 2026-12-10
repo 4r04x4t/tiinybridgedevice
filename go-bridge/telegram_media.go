@@ -25,7 +25,8 @@ const (
 	tgMaxImageReplyBytes  = 8 << 20   // image generation reply (streamed, base64 inside JSON)
 	tgMaxForwardDocBytes  = 128 << 10 // forwarded text document (read into memory, cut here)
 	tgForwardTextLimit    = 32 << 10  // forwarded text handed to the model or the Vault
-	tgMaxDeviceReplyBytes = 256 << 10 // device JSON reply kept in memory
+	tgMaxDeviceReplyBytes = 256 << 10 // device JSON reply kept in memory by the bot
+	tgMaxChatReplyBytes   = 1 << 20   // chat completion kept in memory by the MCP chat tools
 	tgMaxFileInfoBytes    = 16 << 10  // Telegram getFile reply
 	tgMaxErrorDetailBytes = 2 << 10   // error body quoted in a chat message
 	tgMaxCaptionUnits     = 1024      // Telegram caption limit, in UTF-16 units
@@ -328,7 +329,7 @@ func (b *Bridge) tgVisionStream(model, prompt string, photo io.Reader, size int6
 }
 
 // tgPostStream posts a streamed body to the device and returns the status and
-// the reply, of which at most tgMaxDeviceReplyBytes are kept.
+// the reply. A reply over tgMaxDeviceReplyBytes is an error.
 func (b *Bridge) tgPostStream(ctx context.Context, base *url.URL, path, host string, body *tgStreamBody) (int, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, joinUpstreamURL(base, path, ""), body.reader)
 	if err != nil {
@@ -349,7 +350,7 @@ func (b *Bridge) tgPostStream(ctx context.Context, base *url.URL, path, host str
 		return 0, nil, tgStreamError(streamErr, err)
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, tgMaxDeviceReplyBytes))
+	raw, err := tgReadBounded(resp.Body, tgMaxDeviceReplyBytes)
 	if streamErr != nil {
 		return resp.StatusCode, raw, streamErr
 	}

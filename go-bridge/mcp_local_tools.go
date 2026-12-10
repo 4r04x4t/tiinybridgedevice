@@ -465,7 +465,7 @@ func (b *Bridge) runBridgeChatForLocalMCP(ctx context.Context, model, system, pr
 		applyTokenGuardrails(reqMap, b.cfg.MaxOutputTokens, b.cfg.MaxContextChars)
 	}
 	body, _ := json.Marshal(reqMap)
-	code, raw, err := b.tgCallTiiny(ctx, http.MethodPost, "/v1/chat/completions", b.openaiURL.Host, body)
+	code, raw, err := b.tgCallTiinyLimit(ctx, http.MethodPost, "/v1/chat/completions", "", b.openaiURL.Host, body, tgMaxChatReplyBytes)
 	if err != nil {
 		return "", err
 	}

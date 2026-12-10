@@ -403,7 +403,7 @@ func (b *Bridge) executeMCPChat(ctx context.Context, args map[string]any) map[st
 	}
 
 	body, _ := json.Marshal(reqMap)
-	code, raw, err := b.tgCallTiiny(ctx, http.MethodPost, "/v1/chat/completions", b.openaiURL.Host, body)
+	code, raw, err := b.tgCallTiinyLimit(ctx, http.MethodPost, "/v1/chat/completions", "", b.openaiURL.Host, body, tgMaxChatReplyBytes)
 	if err != nil {
 		return mcpTextResult("Tiiny error: "+err.Error(), true)
 	}

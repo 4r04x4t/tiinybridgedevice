@@ -350,8 +350,29 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 	}
 }
 
-// tgCallTiiny calls the device and returns the status and the reply, of which
-// at most tgMaxDeviceReplyBytes are kept.
+// tgReplyTooLargeError reports a device reply over the limit of the call
+// that read it.
+type tgReplyTooLargeError struct {
+	limit int64
+}
+
+func (e *tgReplyTooLargeError) Error() string {
+	return "device reply is larger than " + tgByteSize(e.limit)
+}
+
+// tgReadBounded reads a reply of at most limit bytes into memory. A longer
+// reply is an error and nothing of it is returned: cut silently, it would be
+// a broken JSON document that the caller reports as an empty answer.
+func tgReadBounded(reply io.Reader, limit int64) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(reply, limit+1))
+	if err == nil && int64(len(raw)) > limit {
+		return nil, &tgReplyTooLargeError{limit: limit}
+	}
+	return raw, err
+}
+
+// tgCallTiiny calls the device and returns the status and the reply. A reply
+// over tgMaxDeviceReplyBytes is an error.
 func (b *Bridge) tgCallTiiny(ctx context.Context, method, path, hostHeader string, body []byte) (int, []byte, error) {
 	return b.tgCallTiinyQuery(ctx, method, path, "", hostHeader, body)
 }
@@ -359,13 +380,35 @@ func (b *Bridge) tgCallTiiny(ctx context.Context, method, path, hostHeader strin
 // tgCallTiinyQuery is tgCallTiiny with a query string. The query must be
 // passed here and not appended to path, where "?" would be percent-encoded.
 func (b *Bridge) tgCallTiinyQuery(ctx context.Context, method, path, rawQuery, hostHeader string, body []byte) (int, []byte, error) {
+	return b.tgCallTiinyLimit(ctx, method, path, rawQuery, hostHeader, body, tgMaxDeviceReplyBytes)
+}
+
+// tgCallTiinyLimit is tgCallTiinyQuery for a caller with a reply limit of its
+// own, such as the MCP chat tools, whose answers are longer than the short
+// replies the bot reads.
+func (b *Bridge) tgCallTiinyLimit(ctx context.Context, method, path, rawQuery, hostHeader string, body []byte, limit int64) (int, []byte, error) {
 	resp, err := b.tgDeviceResponse(ctx, method, path, rawQuery, hostHeader, body)
 	if err != nil {
 		return 0, nil, err
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, tgMaxDeviceReplyBytes))
+	raw, err := tgReadBounded(resp.Body, limit)
 	return resp.StatusCode, raw, err
+}
+
+// tgDeviceReplySize posts a small request to the device and measures the
+// reply without keeping it, for callers that only report how much was
+// generated (an image, speech). It returns the status, the size and the start
+// of the reply for error messages. A reply over limit is an error.
+func (b *Bridge) tgDeviceReplySize(ctx context.Context, path, hostHeader string, body []byte, limit int64) (int, int64, string, error) {
+	resp, err := b.tgDeviceResponse(ctx, http.MethodPost, path, "", hostHeader, body)
+	if err != nil {
+		return 0, 0, "", err
+	}
+	defer resp.Body.Close()
+	head := &tgHeadBuffer{max: tgMaxErrorDetailBytes}
+	size, err := io.Copy(head, &tgCappedReader{src: resp.Body, limit: limit})
+	return resp.StatusCode, size, strings.TrimSpace(string(head.kept)), err
 }
 
 // tgDeviceResponse sends a small request to the device and returns the open

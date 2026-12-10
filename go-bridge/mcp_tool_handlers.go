@@ -249,11 +249,11 @@ func (b *Bridge) executeMCPGenerateImage(ctx context.Context, args map[string]an
 	}
 	b.ensureModelRunning(ctx, model)
 	body, _ := json.Marshal(map[string]any{"model": model, "prompt": prompt, "n": 1, "size": size})
-	code, raw, err := b.tgCallTiiny(ctx, http.MethodPost, "/v1/images/generations", b.openaiURL.Host, body)
+	code, imageBytes, detail, err := b.tgDeviceReplySize(ctx, "/v1/images/generations", b.openaiURL.Host, body, tgMaxImageReplyBytes)
 	if err != nil || code >= 400 {
-		return mcpTextResult(fmt.Sprintf("Image generation failed (http=%d err=%v): %s", code, err, string(raw)), true)
+		return mcpTextResult(fmt.Sprintf("Image generation failed (http=%d err=%v): %s", code, err, detail), true)
 	}
-	return mcpTextResult(fmt.Sprintf("Generated image (%d bytes) with model %s", len(raw), model), false)
+	return mcpTextResult(fmt.Sprintf("Generated image (%d bytes) with model %s", imageBytes, model), false)
 }
 
 func (b *Bridge) executeMCPTTS(ctx context.Context, args map[string]any) map[string]any {
@@ -275,11 +275,11 @@ func (b *Bridge) executeMCPTTS(ctx context.Context, args map[string]any) map[str
 		payload["voice"] = voice
 	}
 	body, _ := json.Marshal(payload)
-	code, raw, err := b.tgCallTiiny(ctx, http.MethodPost, "/v1/audio/speech", b.openaiURL.Host, body)
+	code, audioBytes, detail, err := b.tgDeviceReplySize(ctx, "/v1/audio/speech", b.openaiURL.Host, body, tgMaxSpeechBytes)
 	if err != nil || code >= 400 {
-		return mcpTextResult(fmt.Sprintf("TTS failed (http=%d err=%v): %s", code, err, string(raw)), true)
+		return mcpTextResult(fmt.Sprintf("TTS failed (http=%d err=%v): %s", code, err, detail), true)
 	}
-	return mcpTextResult(fmt.Sprintf("Synthesized %d audio bytes with model %s", len(raw), model), false)
+	return mcpTextResult(fmt.Sprintf("Synthesized %d audio bytes with model %s", audioBytes, model), false)
 }
 
 func (b *Bridge) executeMCPModelTest(_ context.Context, args map[string]any) map[string]any {
