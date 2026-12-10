@@ -240,7 +240,7 @@ func newClientConfigGoldenRequest(tc clientConfigGoldenCase, token string) *http
 	if tc.query != "" {
 		target += "?" + tc.query
 	}
-	req := httptest.NewRequest(tc.method, target, strings.NewReader(tc.body))
+	req := lanTestRequest(tc.method, target, strings.NewReader(tc.body))
 	req.Host = clientConfigGoldenHost
 	if tc.host != "" || tc.noHost {
 		req.Host = tc.host
@@ -352,7 +352,7 @@ func assertNoStaleClientConfigGolden(t *testing.T, seen map[string]bool) {
 func TestClientConfigGoldenCoversAdvertisedClients(t *testing.T) {
 	b := newRouteTestBridge(t, Config{DefaultModel: clientConfigGoldenModel})
 	rec := httptest.NewRecorder()
-	b.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/router/client-config?client=nope", nil))
+	b.ServeHTTP(rec, lanTestRequest(http.MethodGet, "/router/client-config?client=nope", nil))
 	body := rec.Body.String()
 	start, end := strings.Index(body, "(use "), strings.LastIndex(body, ")")
 	if rec.Code != http.StatusBadRequest || start < 0 || end < start {

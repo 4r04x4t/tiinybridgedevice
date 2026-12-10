@@ -67,7 +67,7 @@ func TestLogAndAuditHandlersUseBoundedState(t *testing.T) {
 	bridge := newRouteTestBridge(t, Config{})
 	assertHandlerStatus(t, http.MethodGet, "/router/logs?level=error&client=codex&format=text&limit=1", "", http.StatusOK, bridge.handleRouterLogs)
 	rec := httptest.NewRecorder()
-	bridge.handleRouterLogs(rec, httptest.NewRequest(http.MethodGet, "/router/logs?event=model", nil))
+	bridge.handleRouterLogs(rec, lanTestRequest(http.MethodGet, "/router/logs?event=model", nil))
 	var payload struct {
 		Count   int         `json:"count"`
 		Records []LogRecord `json:"records"`
@@ -107,7 +107,7 @@ func TestLogAndAuditHandlersUseBoundedState(t *testing.T) {
 func TestLogStreamEmitsRecordAndStopsOnCancellation(t *testing.T) {
 	globalLogBuf.Clear()
 	ctx, cancel := context.WithCancel(context.Background())
-	req := httptest.NewRequest(http.MethodGet, "/router/logs/stream?level=warn", nil).WithContext(ctx)
+	req := lanTestRequest(http.MethodGet, "/router/logs/stream?level=warn", nil).WithContext(ctx)
 	rec := httptest.NewRecorder()
 	bridge := newRouteTestBridge(t, Config{})
 	done := make(chan struct{})
@@ -171,7 +171,7 @@ func TestLogMetricsAndDisconnectStateRemainBounded(t *testing.T) {
 		t.Fatalf("metrics = %s", rec.Body.String())
 	}
 	report := httptest.NewRecorder()
-	bridge.handleRouterLogsReport(report, httptest.NewRequest(http.MethodGet, "/router/logs/report", nil))
+	bridge.handleRouterLogsReport(report, lanTestRequest(http.MethodGet, "/router/logs/report", nil))
 	if report.Code != http.StatusOK || !strings.Contains(report.Header().Get("Content-Disposition"), "tiiny-bridge-report") {
 		t.Fatalf("report = %d %q", report.Code, report.Header().Get("Content-Disposition"))
 	}

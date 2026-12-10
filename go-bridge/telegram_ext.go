@@ -271,7 +271,7 @@ func (b *Bridge) tgChatWithMemory(ctx context.Context, chatID int64, prompt stri
 		"messages": msgs,
 		"stream":   false,
 	})
-	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(reqBody)).WithContext(ctx)
+	req := newInternalRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(reqBody)).WithContext(ctx)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Tiiny-Client", "telegram")
 	if b.cfg.BridgeToken != "" {

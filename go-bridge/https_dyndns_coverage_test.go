@@ -113,7 +113,7 @@ func TestDynDNSRouterHandlerBranches(t *testing.T) {
 		http.StatusOK, bridge.handleRouterDynDNS)
 
 	rec := httptest.NewRecorder()
-	bridge.handleRouterDynDNS(rec, httptest.NewRequest(http.MethodGet, "/router/dyndns", nil))
+	bridge.handleRouterDynDNS(rec, lanTestRequest(http.MethodGet, "/router/dyndns", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "tls_enabled") {
 		t.Fatalf("DynDNS GET = %d %s", rec.Code, rec.Body.String())
 	}

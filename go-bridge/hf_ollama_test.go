@@ -113,13 +113,13 @@ func TestRouterHFOllamaFallback(t *testing.T) {
 		t.Fatalf("newBridge failed: %v", err)
 	}
 	recorder := httptest.NewRecorder()
-	bridge.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/router/hf/ollama/models", nil))
+	bridge.ServeHTTP(recorder, lanTestRequest(http.MethodGet, "/router/hf/ollama/models", nil))
 	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "hf.co/owner/repo:Q4_K_M") {
 		t.Fatalf("models = %d %s", recorder.Code, recorder.Body.String())
 	}
 
 	recorder = httptest.NewRecorder()
-	bridge.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/router/hf/ollama/pull", strings.NewReader(`{"hf_url":"https://huggingface.co/owner/repo","quantization":"Q4_K_M"}`)))
+	bridge.ServeHTTP(recorder, lanTestRequest(http.MethodPost, "/router/hf/ollama/pull", strings.NewReader(`{"hf_url":"https://huggingface.co/owner/repo","quantization":"Q4_K_M"}`)))
 	if recorder.Code != http.StatusOK || recorder.Body.String() != `{"status":"success"}` {
 		t.Fatalf("pull = %d %s", recorder.Code, recorder.Body.String())
 	}
@@ -128,7 +128,7 @@ func TestRouterHFOllamaFallback(t *testing.T) {
 	}
 
 	recorder = httptest.NewRecorder()
-	bridge.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/router/hf/ollama/chat", strings.NewReader(`{"model":"https://huggingface.co/owner/repo","quantization":"Q4_K_M","messages":[{"role":"user","content":"hi"}]}`)))
+	bridge.ServeHTTP(recorder, lanTestRequest(http.MethodPost, "/router/hf/ollama/chat", strings.NewReader(`{"model":"https://huggingface.co/owner/repo","quantization":"Q4_K_M","messages":[{"role":"user","content":"hi"}]}`)))
 	if recorder.Code != http.StatusOK || recorder.Body.String() != `{"message":{"content":"ok"}}` {
 		t.Fatalf("chat = %d %s", recorder.Code, recorder.Body.String())
 	}
@@ -153,7 +153,7 @@ func TestRouterHFOllamaPullURLMemoryPreflight(t *testing.T) {
 	}
 	body, _ := json.Marshal(map[string]string{"url": oversize.URL + "/large.gguf", "model": "large"})
 	recorder := httptest.NewRecorder()
-	bridge.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/router/hf/ollama/pull-url", bytes.NewReader(body)))
+	bridge.ServeHTTP(recorder, lanTestRequest(http.MethodPost, "/router/hf/ollama/pull-url", bytes.NewReader(body)))
 	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "model_too_large") {
 		t.Fatalf("oversize preflight = %d %s", recorder.Code, recorder.Body.String())
 	}

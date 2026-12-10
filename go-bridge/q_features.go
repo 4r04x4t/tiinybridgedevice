@@ -149,7 +149,7 @@ func (b *Bridge) handleFIMCompletions(w http.ResponseWriter, r *http.Request) {
 		"temperature": 0.1,
 		"stream":      false,
 	})
-	subReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(chatBody)).WithContext(r.Context())
+	subReq := newInternalRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(chatBody)).WithContext(r.Context())
 	subReq.Header.Set("Content-Type", "application/json")
 	if auth := r.Header.Get("Authorization"); auth != "" {
 		subReq.Header.Set("Authorization", auth)

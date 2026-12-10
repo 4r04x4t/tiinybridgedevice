@@ -700,14 +700,14 @@ func TestRouterInfoAndResetGuard(t *testing.T) {
 		t.Fatalf("newBridge failed: %v", err)
 	}
 
-	infoReq := httptest.NewRequest(http.MethodGet, "/router/info", nil)
+	infoReq := lanTestRequest(http.MethodGet, "/router/info", nil)
 	infoRec := httptest.NewRecorder()
 	b.ServeHTTP(infoRec, infoReq)
 	if infoRec.Code != http.StatusOK || !strings.Contains(infoRec.Body.String(), `"has_sysupgrade"`) {
 		t.Fatalf("expected /router/info 200 JSON, got %d: %s", infoRec.Code, infoRec.Body.String())
 	}
 
-	resetReq := httptest.NewRequest(http.MethodPost, "/router/factory-reset", strings.NewReader(`{"confirm":"NO"}`))
+	resetReq := lanTestRequest(http.MethodPost, "/router/factory-reset", strings.NewReader(`{"confirm":"NO"}`))
 	resetRec := httptest.NewRecorder()
 	b.ServeHTTP(resetRec, resetReq)
 	if resetRec.Code != http.StatusBadRequest {
@@ -735,7 +735,7 @@ func TestDiscoverSlash30PeerAndSelect(t *testing.T) {
 		t.Fatalf("newBridge failed: %v", err)
 	}
 
-	selReq := httptest.NewRequest(http.MethodPost, "/router/devices/select", strings.NewReader(`{"ip":"172.27.3.45","transport":"usb"}`))
+	selReq := lanTestRequest(http.MethodPost, "/router/devices/select", strings.NewReader(`{"ip":"172.27.3.45","transport":"usb"}`))
 	selRec := httptest.NewRecorder()
 	b.ServeHTTP(selRec, selReq)
 	if selRec.Code != http.StatusOK || b.activeDeviceURL() == nil || b.activeDeviceURL().Hostname() != "172.27.3.45" {
@@ -755,7 +755,7 @@ func TestRouterTelegramStatus(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newBridge failed: %v", err)
 	}
-	req := httptest.NewRequest(http.MethodGet, "/router/telegram", nil)
+	req := lanTestRequest(http.MethodGet, "/router/telegram", nil)
 	rec := httptest.NewRecorder()
 	b.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"allowed_users":"12345"`) {
@@ -834,7 +834,7 @@ func TestRouterTokenEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newBridge failed: %v", err)
 	}
-	req := httptest.NewRequest(http.MethodGet, "/router/token", nil)
+	req := lanTestRequest(http.MethodGet, "/router/token", nil)
 	rec := httptest.NewRecorder()
 	b.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"tiiny-secret-key"`) {
@@ -924,14 +924,14 @@ func TestScopedClientTokensAndStreamStats(t *testing.T) {
 		t.Fatalf("newBridge failed: %v", err)
 	}
 
-	reqUnauth := httptest.NewRequest(http.MethodGet, "/router/info", nil)
+	reqUnauth := lanTestRequest(http.MethodGet, "/router/info", nil)
 	recUnauth := httptest.NewRecorder()
 	b.ServeHTTP(recUnauth, reqUnauth)
 	if recUnauth.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 without client token, got %d", recUnauth.Code)
 	}
 
-	reqCodex := httptest.NewRequest(http.MethodGet, "/router/info", nil)
+	reqCodex := lanTestRequest(http.MethodGet, "/router/info", nil)
 	reqCodex.Header.Set("Authorization", "Bearer tok-codex")
 	recCodex := httptest.NewRecorder()
 	b.ServeHTTP(recCodex, reqCodex)
@@ -1033,7 +1033,7 @@ func TestRouterClientConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newBridge failed: %v", err)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/router/client-config", strings.NewReader(`{"client":"codex","model":"Qwen/Qwen3-Coder-Next","approval_policy":"never","sandbox_mode":"danger-full-access","trusted_projects":"/home/ot4/Documents/DECOMPILE_OLAHACTION"}`))
+	req := lanTestRequest(http.MethodPost, "/router/client-config", strings.NewReader(`{"client":"codex","model":"Qwen/Qwen3-Coder-Next","approval_policy":"never","sandbox_mode":"danger-full-access","trusted_projects":"/home/ot4/Documents/DECOMPILE_OLAHACTION"}`))
 	req.Host = "192.168.1.1:11435"
 	rec := httptest.NewRecorder()
 	b.ServeHTTP(rec, req)
@@ -1266,7 +1266,7 @@ func TestHFRoutingAuthAndGuardrails(t *testing.T) {
 		t.Fatalf("expected guardrail max_tokens=256, got %v", gotMaxTokens)
 	}
 
-	aboutReq := httptest.NewRequest(http.MethodGet, "/router/about", nil)
+	aboutReq := lanTestRequest(http.MethodGet, "/router/about", nil)
 	aboutRec := httptest.NewRecorder()
 	b.ServeHTTP(aboutRec, aboutReq)
 	if aboutRec.Code != http.StatusOK || !strings.Contains(aboutRec.Body.String(), projectRepoURL) {
@@ -1290,7 +1290,7 @@ func TestStructuredLogsMetricsAuditAndReport(t *testing.T) {
 	recordAudit(nil, "test_action", "ok", "unit")
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/router/logs?level=info&contains=test+event", nil)
+	req := lanTestRequest(http.MethodGet, "/router/logs?level=info&contains=test+event", nil)
 	b.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || rec.Header().Get("X-Tiiny-Request-Id") == "" {
 		t.Fatalf("logs or request-id failed: code=%d id=%q", rec.Code, rec.Header().Get("X-Tiiny-Request-Id"))
@@ -1303,7 +1303,7 @@ func TestStructuredLogsMetricsAuditAndReport(t *testing.T) {
 	}
 
 	rRec := httptest.NewRecorder()
-	b.ServeHTTP(rRec, httptest.NewRequest(http.MethodGet, "/router/logs/report", nil))
+	b.ServeHTTP(rRec, lanTestRequest(http.MethodGet, "/router/logs/report", nil))
 	if rRec.Code != http.StatusOK || !strings.Contains(rRec.Body.String(), "test_action") {
 		t.Fatalf("report failed: code=%d body=%s", rRec.Code, rRec.Body.String())
 	}
@@ -1336,19 +1336,19 @@ func TestHFResolveOracleAndSSRF(t *testing.T) {
 	}
 
 	rec1 := httptest.NewRecorder()
-	b.ServeHTTP(rec1, httptest.NewRequest(http.MethodPost, "/router/hf/resolve", strings.NewReader(`{"repo":"org/sharded-gguf"}`)))
+	b.ServeHTTP(rec1, lanTestRequest(http.MethodPost, "/router/hf/resolve", strings.NewReader(`{"repo":"org/sharded-gguf"}`)))
 	if rec1.Code != http.StatusOK || !strings.Contains(rec1.Body.String(), `"needs_merge"`) {
 		t.Fatalf("expected needs_merge verdict, got %d: %s", rec1.Code, rec1.Body.String())
 	}
 
 	rec2 := httptest.NewRecorder()
-	b.ServeHTTP(rec2, httptest.NewRequest(http.MethodPost, "/router/hf/resolve", strings.NewReader(`{"repo":"org/small-gguf"}`)))
+	b.ServeHTTP(rec2, lanTestRequest(http.MethodPost, "/router/hf/resolve", strings.NewReader(`{"repo":"org/small-gguf"}`)))
 	if rec2.Code != http.StatusOK || !strings.Contains(rec2.Body.String(), `"ollama_runnable"`) {
 		t.Fatalf("expected ollama_runnable verdict, got %d: %s", rec2.Code, rec2.Body.String())
 	}
 
 	ssrfRec := httptest.NewRecorder()
-	b.ServeHTTP(ssrfRec, httptest.NewRequest(http.MethodPost, "/router/hf/ollama/pull-url", strings.NewReader(`{"url":"http://127.0.0.1:8080/a.gguf","model":"test"}`)))
+	b.ServeHTTP(ssrfRec, lanTestRequest(http.MethodPost, "/router/hf/ollama/pull-url", strings.NewReader(`{"url":"http://127.0.0.1:8080/a.gguf","model":"test"}`)))
 	if ssrfRec.Code != http.StatusBadRequest || !strings.Contains(ssrfRec.Body.String(), "ssrf_blocked") {
 		t.Fatalf("expected SSRF block, got %d: %s", ssrfRec.Code, ssrfRec.Body.String())
 	}
@@ -1382,7 +1382,7 @@ func TestModelTestSequentialRunner(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	b.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/router/modeltest", strings.NewReader(`{"suite":"smoke","models":["m1"]}`)))
+	b.ServeHTTP(rec, lanTestRequest(http.MethodPost, "/router/modeltest", strings.NewReader(`{"suite":"smoke","models":["m1"]}`)))
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("expected 202, got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -1393,10 +1393,10 @@ func TestModelTestSequentialRunner(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		gRec := httptest.NewRecorder()
-		b.ServeHTTP(gRec, httptest.NewRequest(http.MethodGet, "/router/modeltest/"+runID, nil))
+		b.ServeHTTP(gRec, lanTestRequest(http.MethodGet, "/router/modeltest/"+runID, nil))
 		if strings.Contains(gRec.Body.String(), `"status":"completed"`) {
 			mdRec := httptest.NewRecorder()
-			b.ServeHTTP(mdRec, httptest.NewRequest(http.MethodGet, "/router/modeltest/"+runID+"?format=markdown", nil))
+			b.ServeHTTP(mdRec, lanTestRequest(http.MethodGet, "/router/modeltest/"+runID+"?format=markdown", nil))
 			if mdRec.Code != http.StatusOK || !strings.Contains(mdRec.Body.String(), "| m1 |") {
 				t.Fatalf("unexpected markdown: %s", mdRec.Body.String())
 			}
@@ -1434,7 +1434,7 @@ func TestPresetsWebhooksBatchAndTelegramParity(t *testing.T) {
 	}
 
 	pRec := httptest.NewRecorder()
-	b.ServeHTTP(pRec, httptest.NewRequest(http.MethodPost, "/router/presets", strings.NewReader(`{"name":"fast","model":"m1","system_prompt":"hi"}`)))
+	b.ServeHTTP(pRec, lanTestRequest(http.MethodPost, "/router/presets", strings.NewReader(`{"name":"fast","model":"m1","system_prompt":"hi"}`)))
 	if pRec.Code != http.StatusOK {
 		t.Fatalf("preset save failed: %d %s", pRec.Code, pRec.Body.String())
 	}
@@ -1449,7 +1449,7 @@ func TestPresetsWebhooksBatchAndTelegramParity(t *testing.T) {
 	defer webhookServer.Close()
 	webhookBody, _ := json.Marshal(map[string]any{"id": "v2-test", "url": webhookServer.URL, "events": []string{"batch_done"}})
 	wRec := httptest.NewRecorder()
-	b.ServeHTTP(wRec, httptest.NewRequest(http.MethodPost, "/router/webhooks", bytes.NewReader(webhookBody)))
+	b.ServeHTTP(wRec, lanTestRequest(http.MethodPost, "/router/webhooks", bytes.NewReader(webhookBody)))
 	if wRec.Code != http.StatusOK {
 		t.Fatalf("webhook save failed: %d %s", wRec.Code, wRec.Body.String())
 	}
@@ -1475,7 +1475,7 @@ func TestPresetsWebhooksBatchAndTelegramParity(t *testing.T) {
 	}
 
 	tgRec := httptest.NewRecorder()
-	b.ServeHTTP(tgRec, httptest.NewRequest(http.MethodPost, "/router/telegram/command", strings.NewReader(`{"chat_id":42,"text":"/preset use fast"}`)))
+	b.ServeHTTP(tgRec, lanTestRequest(http.MethodPost, "/router/telegram/command", strings.NewReader(`{"chat_id":42,"text":"/preset use fast"}`)))
 	if tgRec.Code != http.StatusOK || !strings.Contains(tgRec.Body.String(), "Applied preset: fast") {
 		t.Fatalf("telegram forwarder failed: %d %s", tgRec.Code, tgRec.Body.String())
 	}
@@ -1527,7 +1527,7 @@ func TestPipelinesComputePlanAndVaultRAG(t *testing.T) {
 	}
 
 	pRec := httptest.NewRecorder()
-	b.ServeHTTP(pRec, httptest.NewRequest(http.MethodPost, "/router/pipelines", strings.NewReader(`{"name":"vault_qa","input":"NPU?"}`)))
+	b.ServeHTTP(pRec, lanTestRequest(http.MethodPost, "/router/pipelines", strings.NewReader(`{"name":"vault_qa","input":"NPU?"}`)))
 	if pRec.Code != http.StatusOK || !strings.Contains(pRec.Body.String(), "48GB NPU") {
 		t.Fatalf("pipeline failed: code=%d body=%s", pRec.Code, pRec.Body.String())
 	}
@@ -1547,7 +1547,7 @@ func TestPreLANBlockers(t *testing.T) {
 	}
 
 	// Non-RFC1918 WAN IP must be blocked from admin routes (G-BLOCK 4)
-	wanReq := httptest.NewRequest(http.MethodGet, "/router/info", nil)
+	wanReq := lanTestRequest(http.MethodGet, "/router/info", nil)
 	wanReq.RemoteAddr = "8.8.8.8:5555"
 	wanReq.Header.Set("Authorization", "Bearer admin-secret")
 	wanRec := httptest.NewRecorder()
@@ -1557,7 +1557,7 @@ func TestPreLANBlockers(t *testing.T) {
 	}
 
 	// Client token must not access admin routes when BridgeToken is set (G-BLOCK 4)
-	cliAdminReq := httptest.NewRequest(http.MethodGet, "/router/info", nil)
+	cliAdminReq := lanTestRequest(http.MethodGet, "/router/info", nil)
 	cliAdminReq.RemoteAddr = "192.168.1.50:5555"
 	cliAdminReq.Header.Set("Authorization", "Bearer client-secret")
 	cliAdminRec := httptest.NewRecorder()
@@ -1632,7 +1632,7 @@ func TestTransportFailoverHysteresis(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	b.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/router/transport", strings.NewReader(`{"transport":"usb"}`)))
+	b.ServeHTTP(rec, lanTestRequest(http.MethodPost, "/router/transport", strings.NewReader(`{"transport":"usb"}`)))
 	if rec.Code != http.StatusOK || b.state.activeTransport != "usb" {
 		t.Fatalf("manual transport pin failed: code=%d active=%q", rec.Code, b.state.activeTransport)
 	}
@@ -1649,12 +1649,12 @@ func TestSecurityAuditPresetAndKaliProfile(t *testing.T) {
 		t.Fatalf("newBridge failed: %v", err)
 	}
 	rec := httptest.NewRecorder()
-	b.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/router/client-config?client=kali&model=Qwen/Qwen3-Coder-Next", nil))
+	b.ServeHTTP(rec, lanTestRequest(http.MethodGet, "/router/client-config?client=kali&model=Qwen/Qwen3-Coder-Next", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "CHANGE_ME") {
 		t.Fatalf("kali client-config failed: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 	tgRec := httptest.NewRecorder()
-	b.ServeHTTP(tgRec, httptest.NewRequest(http.MethodPost, "/router/telegram/command", strings.NewReader(`{"chat_id":99,"text":"/preset use security_audit"}`)))
+	b.ServeHTTP(tgRec, lanTestRequest(http.MethodPost, "/router/telegram/command", strings.NewReader(`{"chat_id":99,"text":"/preset use security_audit"}`)))
 	if tgRec.Code != http.StatusOK || !strings.Contains(tgRec.Body.String(), "Applied preset: security_audit") {
 		t.Fatalf("security_audit preset failed: code=%d body=%s", tgRec.Code, tgRec.Body.String())
 	}
@@ -1720,7 +1720,7 @@ func TestOpenWebUIPrivateAndCredRotation(t *testing.T) {
 		}
 	}
 
-	reqM := httptest.NewRequest(http.MethodGet, "/router/hf/ollama/models", nil)
+	reqM := lanTestRequest(http.MethodGet, "/router/hf/ollama/models", nil)
 	reqM.Header.Set("Authorization", "Bearer admin-tok")
 	recM := httptest.NewRecorder()
 	b.ServeHTTP(recM, reqM)
@@ -1914,7 +1914,7 @@ func TestUnifiedModelsQuotaRerankConfigAndHeaders(t *testing.T) {
 	}
 
 	// Config export/import (P15)
-	expReq := httptest.NewRequest(http.MethodGet, "/router/config/export", nil)
+	expReq := lanTestRequest(http.MethodGet, "/router/config/export", nil)
 	expReq.Header.Set("Authorization", "Bearer admin-exp")
 	expRec := httptest.NewRecorder()
 	b.ServeHTTP(expRec, expReq)
@@ -1971,7 +1971,7 @@ func TestResearchFIMAndPWA(t *testing.T) {
 
 	// Research job (R-RES)
 	resRec := httptest.NewRecorder()
-	b.ServeHTTP(resRec, httptest.NewRequest(http.MethodPost, "/router/research", strings.NewReader(`{"query":"test topic"}`)))
+	b.ServeHTTP(resRec, lanTestRequest(http.MethodPost, "/router/research", strings.NewReader(`{"query":"test topic"}`)))
 	if resRec.Code != http.StatusAccepted {
 		t.Fatalf("research start failed: %d %s", resRec.Code, resRec.Body.String())
 	}
@@ -2223,7 +2223,7 @@ func TestClaudeModeAClientConfig(t *testing.T) {
 		t.Fatalf("newBridge failed: %v", err)
 	}
 	rec := httptest.NewRecorder()
-	b.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/router/client-config?client=claude&model=local-coder", nil))
+	b.ServeHTTP(rec, lanTestRequest(http.MethodGet, "/router/client-config?client=claude&model=local-coder", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -2264,18 +2264,18 @@ func TestAgentClientConfigProfiles(t *testing.T) {
 		{"cursor", "--mcp-stdio"},
 	} {
 		rec := httptest.NewRecorder()
-		b.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/router/client-config?client="+tc.client+"&model=local-coder", nil))
+		b.ServeHTTP(rec, lanTestRequest(http.MethodGet, "/router/client-config?client="+tc.client+"&model=local-coder", nil))
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), tc.want) {
 			t.Fatalf("client %s failed: code=%d want=%q body=%s", tc.client, rec.Code, tc.want, rec.Body.String())
 		}
 	}
 	goose := httptest.NewRecorder()
-	b.ServeHTTP(goose, httptest.NewRequest(http.MethodGet, "/router/client-config?client=goose&model=local-coder", nil))
+	b.ServeHTTP(goose, lanTestRequest(http.MethodGet, "/router/client-config?client=goose&model=local-coder", nil))
 	if !strings.Contains(goose.Body.String(), "GOOSE_PROVIDER=openai") || !strings.Contains(goose.Body.String(), "GOOSE_MODEL=local-coder") {
 		t.Fatalf("goose environment profile missing: %s", goose.Body.String())
 	}
 	cursor := httptest.NewRecorder()
-	b.ServeHTTP(cursor, httptest.NewRequest(http.MethodGet, "/router/client-config?client=cursor&model=local-coder", nil))
+	b.ServeHTTP(cursor, lanTestRequest(http.MethodGet, "/router/client-config?client=cursor&model=local-coder", nil))
 	if !strings.Contains(cursor.Body.String(), "apiBase") || !strings.Contains(cursor.Body.String(), "/v1") || !strings.Contains(cursor.Body.String(), "--mcp-stdio") {
 		t.Fatalf("cursor dual profile missing: %s", cursor.Body.String())
 	}
@@ -2300,7 +2300,7 @@ func TestAPIKeySeparationAndEphemeralToken(t *testing.T) {
 	}
 
 	// Issue ephemeral token as admin
-	reqIssue := httptest.NewRequest(http.MethodPost, "/router/tokens/ephemeral", strings.NewReader(`{"name":"claude-laptop","ttl":"1h","cloud":false}`))
+	reqIssue := lanTestRequest(http.MethodPost, "/router/tokens/ephemeral", strings.NewReader(`{"name":"claude-laptop","ttl":"1h","cloud":false}`))
 	reqIssue.Header.Set("Authorization", "Bearer admin-secret")
 	recIssue := httptest.NewRecorder()
 	b.ServeHTTP(recIssue, reqIssue)
@@ -2327,7 +2327,7 @@ func TestAPIKeySeparationAndEphemeralToken(t *testing.T) {
 		t.Fatalf("expected cloud=false ephemeral token to deny cloud")
 	}
 
-	reqAdmin := httptest.NewRequest(http.MethodPost, "/router/tokens/ephemeral", strings.NewReader(`{}`))
+	reqAdmin := lanTestRequest(http.MethodPost, "/router/tokens/ephemeral", strings.NewReader(`{}`))
 	reqAdmin.Header.Set("x-api-key", issued.Token)
 	recAdmin := httptest.NewRecorder()
 	b.ServeHTTP(recAdmin, reqAdmin)
@@ -2545,28 +2545,28 @@ func TestAgentDefinitionsCRUD(t *testing.T) {
 
 	// Create
 	rCreate := httptest.NewRecorder()
-	b.ServeHTTP(rCreate, httptest.NewRequest(http.MethodPost, "/router/agents", strings.NewReader(`{"name":"reviewer","description":"Reviews diffs","tools":["local_summarize_file"],"max_steps":3,"egress":"local"}`)))
+	b.ServeHTTP(rCreate, lanTestRequest(http.MethodPost, "/router/agents", strings.NewReader(`{"name":"reviewer","description":"Reviews diffs","tools":["local_summarize_file"],"max_steps":3,"egress":"local"}`)))
 	if rCreate.Code != http.StatusOK || !strings.Contains(rCreate.Body.String(), `"version":1`) {
 		t.Fatalf("create agent failed: %d %s", rCreate.Code, rCreate.Body.String())
 	}
 
 	// Update -> version 2
 	rUpd := httptest.NewRecorder()
-	b.ServeHTTP(rUpd, httptest.NewRequest(http.MethodPut, "/router/agents/reviewer", strings.NewReader(`{"description":"Updated","tools":["local_summarize_file"]}`)))
+	b.ServeHTTP(rUpd, lanTestRequest(http.MethodPut, "/router/agents/reviewer", strings.NewReader(`{"description":"Updated","tools":["local_summarize_file"]}`)))
 	if rUpd.Code != http.StatusOK || !strings.Contains(rUpd.Body.String(), `"version":2`) {
 		t.Fatalf("update agent failed: %d %s", rUpd.Code, rUpd.Body.String())
 	}
 
 	// Export includes agents
 	rExp := httptest.NewRecorder()
-	b.ServeHTTP(rExp, httptest.NewRequest(http.MethodGet, "/router/config/export", nil))
+	b.ServeHTTP(rExp, lanTestRequest(http.MethodGet, "/router/config/export", nil))
 	if rExp.Code != http.StatusOK || !strings.Contains(rExp.Body.String(), "reviewer") {
 		t.Fatalf("export missing agent: %d %s", rExp.Code, rExp.Body.String())
 	}
 
 	// Delete
 	rDel := httptest.NewRecorder()
-	b.ServeHTTP(rDel, httptest.NewRequest(http.MethodDelete, "/router/agents/reviewer", nil))
+	b.ServeHTTP(rDel, lanTestRequest(http.MethodDelete, "/router/agents/reviewer", nil))
 	if rDel.Code != http.StatusOK {
 		t.Fatalf("delete agent failed: %d", rDel.Code)
 	}
@@ -2592,21 +2592,21 @@ func TestAgentTracesAndMetrics(t *testing.T) {
 
 	// List runs
 	rList := httptest.NewRecorder()
-	b.ServeHTTP(rList, httptest.NewRequest(http.MethodGet, "/router/agents/runs", nil))
+	b.ServeHTTP(rList, lanTestRequest(http.MethodGet, "/router/agents/runs", nil))
 	if rList.Code != http.StatusOK || !strings.Contains(rList.Body.String(), tr.ID) {
 		t.Fatalf("runs list missing %s: %s", tr.ID, rList.Body.String())
 	}
 
 	// Markdown export
 	rMD := httptest.NewRecorder()
-	b.ServeHTTP(rMD, httptest.NewRequest(http.MethodGet, "/router/agents/runs/"+tr.ID+"?format=md", nil))
+	b.ServeHTTP(rMD, lanTestRequest(http.MethodGet, "/router/agents/runs/"+tr.ID+"?format=md", nil))
 	if rMD.Code != http.StatusOK || !strings.Contains(rMD.Body.String(), "# Agent Run") {
 		t.Fatalf("markdown export failed: %d %s", rMD.Code, rMD.Body.String())
 	}
 
 	// Replay with another model
 	rRep := httptest.NewRecorder()
-	b.ServeHTTP(rRep, httptest.NewRequest(http.MethodPost, "/router/agents/runs/"+tr.ID+"/replay", strings.NewReader(`{"model":"alt-model"}`)))
+	b.ServeHTTP(rRep, lanTestRequest(http.MethodPost, "/router/agents/runs/"+tr.ID+"/replay", strings.NewReader(`{"model":"alt-model"}`)))
 	if rRep.Code != http.StatusOK || !strings.Contains(rRep.Body.String(), `"model":"alt-model"`) {
 		t.Fatalf("replay failed: %d %s", rRep.Code, rRep.Body.String())
 	}
@@ -2646,7 +2646,7 @@ func TestAgentDurableJobsAndApprovals(t *testing.T) {
 	})
 
 	rCreate := httptest.NewRecorder()
-	b.ServeHTTP(rCreate, httptest.NewRequest(http.MethodPost, "/router/agents/jobs", strings.NewReader(`{"agent":"guarded","task":"check"}`)))
+	b.ServeHTTP(rCreate, lanTestRequest(http.MethodPost, "/router/agents/jobs", strings.NewReader(`{"agent":"guarded","task":"check"}`)))
 	if rCreate.Code != http.StatusAccepted {
 		t.Fatalf("expected 202, got %d %s", rCreate.Code, rCreate.Body.String())
 	}
@@ -2669,7 +2669,7 @@ func TestAgentDurableJobsAndApprovals(t *testing.T) {
 
 	// Approve and verify completion
 	rApp := httptest.NewRecorder()
-	b.ServeHTTP(rApp, httptest.NewRequest(http.MethodPost, "/router/agents/jobs/"+created.ID+"/approve", nil))
+	b.ServeHTTP(rApp, lanTestRequest(http.MethodPost, "/router/agents/jobs/"+created.ID+"/approve", nil))
 	if rApp.Code != http.StatusOK {
 		t.Fatalf("approve failed: %d", rApp.Code)
 	}
@@ -2719,7 +2719,7 @@ func TestAgentTriggers(t *testing.T) {
 
 	// 1. Webhook trigger POST /router/agents/<name>/run
 	rHook := httptest.NewRecorder()
-	b.ServeHTTP(rHook, httptest.NewRequest(http.MethodPost, "/router/agents/ops-watcher/run", strings.NewReader(`{"task":"diagnose"}`)))
+	b.ServeHTTP(rHook, lanTestRequest(http.MethodPost, "/router/agents/ops-watcher/run", strings.NewReader(`{"task":"diagnose"}`)))
 	if rHook.Code != http.StatusOK || !strings.Contains(rHook.Body.String(), "Triggered OK") {
 		t.Fatalf("webhook trigger failed: %d %s", rHook.Code, rHook.Body.String())
 	}
@@ -2809,13 +2809,13 @@ func TestMultiAgentPatterns(t *testing.T) {
 	}
 
 	r1 := httptest.NewRecorder()
-	b.ServeHTTP(r1, httptest.NewRequest(http.MethodPost, "/router/agents/pattern", strings.NewReader(`{"pattern":"planner_worker_reviewer","task":"audit"}`)))
+	b.ServeHTTP(r1, lanTestRequest(http.MethodPost, "/router/agents/pattern", strings.NewReader(`{"pattern":"planner_worker_reviewer","task":"audit"}`)))
 	if r1.Code != http.StatusOK || !strings.Contains(r1.Body.String(), "planner_worker_reviewer") {
 		t.Fatalf("planner_worker_reviewer failed: %d %s", r1.Code, r1.Body.String())
 	}
 
 	r2 := httptest.NewRecorder()
-	b.ServeHTTP(r2, httptest.NewRequest(http.MethodPost, "/router/agents/pattern", strings.NewReader(`{"pattern":"debate_verify","task":"compare"}`)))
+	b.ServeHTTP(r2, lanTestRequest(http.MethodPost, "/router/agents/pattern", strings.NewReader(`{"pattern":"debate_verify","task":"compare"}`)))
 	if r2.Code != http.StatusOK || !strings.Contains(r2.Body.String(), "extra_tokens") {
 		t.Fatalf("debate_verify failed: %d %s", r2.Code, r2.Body.String())
 	}
@@ -2866,7 +2866,7 @@ func TestAgentInterop(t *testing.T) {
 
 	// 3. Tiiny native agent inventory
 	rn := httptest.NewRecorder()
-	b.ServeHTTP(rn, httptest.NewRequest(http.MethodGet, "/router/agents/tiiny-native", nil))
+	b.ServeHTTP(rn, lanTestRequest(http.MethodGet, "/router/agents/tiiny-native", nil))
 	if rn.Code != http.StatusOK || !strings.Contains(rn.Body.String(), "native-1") {
 		t.Fatalf("tiiny-native failed: %d %s", rn.Code, rn.Body.String())
 	}
@@ -2914,7 +2914,7 @@ func TestCodexSwitchProfilesAndSetup(t *testing.T) {
 	}
 
 	rProf := httptest.NewRecorder()
-	b.ServeHTTP(rProf, httptest.NewRequest(http.MethodGet, "/router/client-config?client=codex&mode=profile&format=raw", nil))
+	b.ServeHTTP(rProf, lanTestRequest(http.MethodGet, "/router/client-config?client=codex&mode=profile&format=raw", nil))
 	if rProf.Code != http.StatusOK {
 		t.Fatalf("codex profile failed: %d", rProf.Code)
 	}

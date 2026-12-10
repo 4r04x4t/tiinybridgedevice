@@ -283,7 +283,7 @@ func (b *Bridge) executeModelTestRun(ctx context.Context, run *ModelTestRun, pro
 				"max_tokens": 256,
 				"stream":     false,
 			})
-			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body)).WithContext(pCtx)
+			req := newInternalRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body)).WithContext(pCtx)
 			req.Header.Set("Content-Type", "application/json")
 			if b.cfg.BridgeToken != "" {
 				req.Header.Set("Authorization", "Bearer "+b.cfg.BridgeToken)

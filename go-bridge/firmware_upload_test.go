@@ -23,7 +23,7 @@ func firmwareUploadRequest(t *testing.T, field string, payload []byte) *http.Req
 	}
 	_, _ = part.Write(payload)
 	_ = writer.Close()
-	req := httptest.NewRequest(http.MethodPost, "/router/upload-sysupgrade", &body)
+	req := lanTestRequest(http.MethodPost, "/router/upload-sysupgrade", &body)
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	return req
 }
@@ -76,7 +76,7 @@ func TestStreamUploadedFileDoesNotWaitForTheWholeBody(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "firmware.bin")
 	bodyReader, bodyWriter := io.Pipe()
 	writer := multipart.NewWriter(bodyWriter)
-	req := httptest.NewRequest(http.MethodPost, "/router/upload-sysupgrade", bodyReader)
+	req := lanTestRequest(http.MethodPost, "/router/upload-sysupgrade", bodyReader)
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	done := make(chan error, 1)
 	go func() {

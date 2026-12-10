@@ -14,6 +14,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/signal"
@@ -519,10 +520,23 @@ func hasAmbiguousControlPath(path string) bool {
 	return false
 }
 
+// internalRemoteAddr is the peer address of requests the bridge sends to
+// itself (see newInternalRequest). They never cross a socket, so they are
+// marked as loopback explicitly.
+const internalRemoteAddr = "127.0.0.1:0"
+
+// newInternalRequest builds a request that the bridge serves to itself
+// through ServeHTTP, for features that reuse an HTTP route in-process.
+func newInternalRequest(method, target string, body io.Reader) *http.Request {
+	req := httptest.NewRequest(method, target, body)
+	req.RemoteAddr = internalRemoteAddr
+	return req
+}
+
+// isLANOrLoopback reports whether the peer is on loopback, a private or
+// link-local network, or the Tailscale/CGNAT range. An empty or unparsable
+// address is an unknown peer and is never treated as local.
 func isLANOrLoopback(remoteAddr string) bool {
-	if remoteAddr == "" || remoteAddr == "192.0.2.1:1234" {
-		return true
-	}
 	host := remoteAddr
 	if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
 		host = h

@@ -56,20 +56,20 @@ func TestTiinyImportRouting(t *testing.T) {
 	}
 	for _, path := range []string{"/api/v1/models/import/toolkits", "/router/hf/import/toolkits"} {
 		recorder := httptest.NewRecorder()
-		bridge.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+		bridge.ServeHTTP(recorder, lanTestRequest(http.MethodGet, path, nil))
 		if recorder.Code != http.StatusOK || recorder.Body.String() != `{"ok":true}` {
 			t.Fatalf("GET %s = %d %s", path, recorder.Code, recorder.Body.String())
 		}
 	}
 
 	recorder := httptest.NewRecorder()
-	bridge.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/router/hf/import/inspect", http.NoBody))
+	bridge.ServeHTTP(recorder, lanTestRequest(http.MethodPost, "/router/hf/import/inspect", http.NoBody))
 	if recorder.Code != http.StatusBadRequest {
 		t.Fatalf("empty inspect body = %d, want %d", recorder.Code, http.StatusBadRequest)
 	}
 
 	recorder = httptest.NewRecorder()
-	bridge.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/router/hf/import/inspect", http.NoBody))
+	bridge.ServeHTTP(recorder, lanTestRequest(http.MethodPost, "/router/hf/import/inspect", http.NoBody))
 	if recorder.Code == http.StatusOK {
 		t.Fatalf("expected empty body rejection")
 	}
@@ -94,7 +94,7 @@ func TestRouterHFImportStreamsSuccess(t *testing.T) {
 	}
 	body := strings.NewReader(`{"hf_url":"https://huggingface.co/owner/repo"}`)
 	recorder := httptest.NewRecorder()
-	bridge.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/router/hf/import", body))
+	bridge.ServeHTTP(recorder, lanTestRequest(http.MethodPost, "/router/hf/import", body))
 	if recorder.Code != http.StatusOK || recorder.Body.String() != "event: init\ndata: {}\n\n" {
 		t.Fatalf("router import = %d %q", recorder.Code, recorder.Body.String())
 	}
@@ -118,7 +118,7 @@ func TestRouterHFImportPreservesOptionalFields(t *testing.T) {
 	}
 	body := strings.NewReader(`{"hf_url":"https://www.huggingface.co/owner/repo?ref=x","toolkit_id":"llama4","hf_token":"secret","force":true}`)
 	recorder := httptest.NewRecorder()
-	bridge.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/router/hf/import", body))
+	bridge.ServeHTTP(recorder, lanTestRequest(http.MethodPost, "/router/hf/import", body))
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("import = %d %s", recorder.Code, recorder.Body.String())
 	}
@@ -143,7 +143,7 @@ func TestRouterHFImportSurfacesJSONError(t *testing.T) {
 	}
 	body := strings.NewReader(`{"hf_url":"https://huggingface.co/owner/repo"}`)
 	recorder := httptest.NewRecorder()
-	bridge.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/router/hf/import", body))
+	bridge.ServeHTTP(recorder, lanTestRequest(http.MethodPost, "/router/hf/import", body))
 	if recorder.Code != http.StatusConflict {
 		t.Fatalf("JSON error = %d %s", recorder.Code, recorder.Body.String())
 	}
@@ -164,7 +164,7 @@ func TestRouterHFImportToolkitsHTTPError(t *testing.T) {
 		t.Fatalf("newBridge failed: %v", err)
 	}
 	recorder := httptest.NewRecorder()
-	bridge.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/router/hf/import/toolkits", nil))
+	bridge.ServeHTTP(recorder, lanTestRequest(http.MethodGet, "/router/hf/import/toolkits", nil))
 	if recorder.Code != http.StatusForbidden {
 		t.Fatalf("toolkits error = %d %s", recorder.Code, recorder.Body.String())
 	}
@@ -191,7 +191,7 @@ func TestRouterHFImportEventsForwardQuery(t *testing.T) {
 		t.Fatalf("newBridge failed: %v", err)
 	}
 	recorder := httptest.NewRecorder()
-	bridge.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/router/hf/import/events?model_id=owner%2Frepo", nil))
+	bridge.ServeHTTP(recorder, lanTestRequest(http.MethodGet, "/router/hf/import/events?model_id=owner%2Frepo", nil))
 	if recorder.Code != http.StatusOK || recorder.Body.String() != `{"events":[]}` {
 		t.Fatalf("events = %d %s", recorder.Code, recorder.Body.String())
 	}

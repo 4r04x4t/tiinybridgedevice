@@ -36,7 +36,7 @@ func TestKioskTokenAllowsOnlyReadOnlyRequests(t *testing.T) {
 
 	for _, request := range []*http.Request{
 		httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"local"}`)),
-		httptest.NewRequest(http.MethodGet, "/router/token", nil),
+		lanTestRequest(http.MethodGet, "/router/token", nil),
 	} {
 		request.Header.Set("Authorization", "Bearer kiosk-token")
 		rec := httptest.NewRecorder()

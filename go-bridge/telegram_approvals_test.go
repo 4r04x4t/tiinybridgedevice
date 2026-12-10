@@ -24,7 +24,7 @@ func TestTelegramApprovalsListAndReject(t *testing.T) {
 	bridge := &Bridge{}
 
 	listRec := httptest.NewRecorder()
-	bridge.handleRouterTelegramApprovals(listRec, httptest.NewRequest(http.MethodGet, "/router/telegram/approvals", nil))
+	bridge.handleRouterTelegramApprovals(listRec, lanTestRequest(http.MethodGet, "/router/telegram/approvals", nil))
 	if listRec.Code != http.StatusOK || !strings.Contains(listRec.Body.String(), "/power off") {
 		t.Fatalf("list = %d %s", listRec.Code, listRec.Body.String())
 	}

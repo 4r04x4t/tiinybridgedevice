@@ -248,7 +248,7 @@ func TestRouterTelegramCommandHonoursAcceptLanguage(t *testing.T) {
 		"de;q=0.9, hu;q=.8": "A beszélgetés előzményei törölve.",
 	}
 	for accept, want := range cases {
-		req := httptest.NewRequest(http.MethodPost, "/router/telegram/command", strings.NewReader(`{"chat_id":900104,"text":"/new"}`))
+		req := lanTestRequest(http.MethodPost, "/router/telegram/command", strings.NewReader(`{"chat_id":900104,"text":"/new"}`))
 		if accept != "" {
 			req.Header.Set("Accept-Language", accept)
 		}

@@ -58,7 +58,7 @@ func TestRouteModeValidationAndAdminErrors(t *testing.T) {
 	bridge := newRouteTestBridge(t, Config{BridgeToken: "admin-token"})
 
 	post := func(body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/router/route", strings.NewReader(body))
+		req := lanTestRequest(http.MethodPost, "/router/route", strings.NewReader(body))
 		req.RemoteAddr = "192.168.1.10:1234"
 		req.Header.Set("Authorization", "Bearer admin-token")
 		rec := httptest.NewRecorder()
@@ -75,7 +75,7 @@ func TestRouteModeValidationAndAdminErrors(t *testing.T) {
 		t.Fatalf("invalid duration = %d %s", invalidDuration.Code, invalidDuration.Body.String())
 	}
 
-	methodReq := httptest.NewRequest(http.MethodPut, "/router/route", nil)
+	methodReq := lanTestRequest(http.MethodPut, "/router/route", nil)
 	methodReq.RemoteAddr = "192.168.1.10:1234"
 	methodReq.Header.Set("Authorization", "Bearer admin-token")
 	methodRec := httptest.NewRecorder()
@@ -91,7 +91,7 @@ func TestRouteModeValidationAndAdminErrors(t *testing.T) {
 		t.Fatalf("405 not OpenAI error shape: %s", methodRec.Body.String())
 	}
 
-	clientReq := httptest.NewRequest(http.MethodGet, "/router/route", nil)
+	clientReq := lanTestRequest(http.MethodGet, "/router/route", nil)
 	clientReq.RemoteAddr = "192.168.1.10:1234"
 	clientReq.Header.Set("Authorization", "Bearer client-token")
 	clientRec := httptest.NewRecorder()
@@ -737,7 +737,7 @@ func TestSwitchSafetyAndAliases(t *testing.T) {
 	}
 
 	aliasBody := strings.NewReader(`{"client":"codex","aliases":{"gpt-*":"local-model"}}`)
-	aliasReq := httptest.NewRequest(http.MethodPost, "/router/route/aliases", aliasBody)
+	aliasReq := lanTestRequest(http.MethodPost, "/router/route/aliases", aliasBody)
 	aliasReq.RemoteAddr = "127.0.0.1:1234"
 	aliasReq.Header.Set("Authorization", "Bearer admin-token")
 	aliasRec := httptest.NewRecorder()

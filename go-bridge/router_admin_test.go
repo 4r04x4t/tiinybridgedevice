@@ -74,7 +74,7 @@ func TestWireGuardAddPeerValidation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			req := httptest.NewRequest(http.MethodPost, "/router/vpn", strings.NewReader(string(body)))
+			req := lanTestRequest(http.MethodPost, "/router/vpn", strings.NewReader(string(body)))
 			rec := httptest.NewRecorder()
 
 			bridge.handleRouterVPN(rec, req)

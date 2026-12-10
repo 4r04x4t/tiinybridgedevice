@@ -291,7 +291,7 @@ func (b *Bridge) executeMCPModelTest(_ context.Context, args map[string]any) map
 		return mcpTextResult("Missing required argument: models", true)
 	}
 	body, _ := json.Marshal(map[string]any{"suite": suite, "models": models})
-	req := httptest.NewRequest(http.MethodPost, "/router/modeltest", bytes.NewReader(body))
+	req := newInternalRequest(http.MethodPost, "/router/modeltest", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	if b.cfg.BridgeToken != "" {
 		req.Header.Set("Authorization", "Bearer "+b.cfg.BridgeToken)

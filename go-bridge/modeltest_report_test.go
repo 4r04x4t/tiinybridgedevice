@@ -76,7 +76,7 @@ func TestModelTestLeaderboardHTTPFormat(t *testing.T) {
 		modelTestMu.Unlock()
 	})
 	rec := httptest.NewRecorder()
-	bridge.handleRouterModelTest(rec, httptest.NewRequest(http.MethodGet, "/router/modeltest/report_test?format=leaderboard", nil))
+	bridge.handleRouterModelTest(rec, lanTestRequest(http.MethodGet, "/router/modeltest/report_test?format=leaderboard", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"leaderboard"`) {
 		t.Fatalf("leaderboard = %d %s", rec.Code, rec.Body.String())
 	}

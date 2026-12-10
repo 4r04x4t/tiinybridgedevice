@@ -37,12 +37,12 @@ func TestLocalSessionReturnsPCToolCallsAndFinalAnswer(t *testing.T) {
 	}
 
 	first := httptest.NewRecorder()
-	bridge.ServeHTTP(first, httptest.NewRequest(http.MethodPost, "/router/local-session/session-1", strings.NewReader(`{"prompt":"review"}`)))
+	bridge.ServeHTTP(first, lanTestRequest(http.MethodPost, "/router/local-session/session-1", strings.NewReader(`{"prompt":"review"}`)))
 	if first.Code != http.StatusOK || !strings.Contains(first.Body.String(), `"status":"tool_calls"`) {
 		t.Fatalf("initial session = %d %s", first.Code, first.Body.String())
 	}
 	second := httptest.NewRecorder()
-	bridge.ServeHTTP(second, httptest.NewRequest(http.MethodPost, "/router/local-session/session-1", strings.NewReader(`{"tool_results":[{"id":"call-1","name":"read_file","content":"package main"}]}`)))
+	bridge.ServeHTTP(second, lanTestRequest(http.MethodPost, "/router/local-session/session-1", strings.NewReader(`{"tool_results":[{"id":"call-1","name":"read_file","content":"package main"}]}`)))
 	if second.Code != http.StatusOK || !strings.Contains(second.Body.String(), `"answer":"local answer"`) {
 		t.Fatalf("continued session = %d %s", second.Code, second.Body.String())
 	}

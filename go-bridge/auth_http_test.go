@@ -47,7 +47,7 @@ func TestBridgeAuthAdminAndWANPolicies(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, test.path, nil)
+			req := lanTestRequest(http.MethodGet, test.path, nil)
 			if test.token != "" {
 				req.Header.Set("Authorization", "Bearer "+test.token)
 			}
@@ -66,7 +66,7 @@ func TestBridgeAuthAdminAndWANPolicies(t *testing.T) {
 	}
 
 	bridge.cfg.AllowWANAdmin = true
-	req := httptest.NewRequest(http.MethodGet, "/router/route", nil)
+	req := lanTestRequest(http.MethodGet, "/router/route", nil)
 	req.RemoteAddr = "198.51.100.20:4000"
 	req.Header.Set("Authorization", "Bearer admin-token")
 	rec := httptest.NewRecorder()

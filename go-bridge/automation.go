@@ -227,7 +227,7 @@ func (b *Bridge) handleBatchAPI(w http.ResponseWriter, r *http.Request) {
 		b.goSafe("batch-"+job.ID, func() {
 			for i, item := range items {
 				reqBody, _ := json.Marshal(item)
-				req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(reqBody))
+				req := newInternalRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(reqBody))
 				req.Header.Set("Content-Type", "application/json")
 				if callerAuth != "" {
 					req.Header.Set("Authorization", callerAuth)

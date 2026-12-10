@@ -21,7 +21,7 @@ func TestWebUIRoutingPanelAndKioskRoutePolicy(t *testing.T) {
 		}
 	}
 
-	get := httptest.NewRequest(http.MethodGet, "/router/route", nil)
+	get := lanTestRequest(http.MethodGet, "/router/route", nil)
 	get.Header.Set("Authorization", "Bearer kiosk-token")
 	getRec := httptest.NewRecorder()
 	bridge.ServeHTTP(getRec, get)
@@ -29,7 +29,7 @@ func TestWebUIRoutingPanelAndKioskRoutePolicy(t *testing.T) {
 		t.Fatalf("kiosk route read = %d: %s", getRec.Code, getRec.Body.String())
 	}
 
-	post := httptest.NewRequest(http.MethodPost, "/router/route",
+	post := lanTestRequest(http.MethodPost, "/router/route",
 		strings.NewReader(`{"client":"codex","mode":"cloud"}`))
 	post.Header.Set("Authorization", "Bearer kiosk-token")
 	postRec := httptest.NewRecorder()

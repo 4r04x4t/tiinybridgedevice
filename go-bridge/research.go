@@ -111,7 +111,7 @@ func (b *Bridge) runResearchJob(job *ResearchJob, model string) {
 		"messages": []map[string]string{{"role": "user", "content": prompt}},
 		"stream":   false,
 	})
-	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body)).WithContext(ctx)
+	req := newInternalRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body)).WithContext(ctx)
 	req.Header.Set("Content-Type", "application/json")
 	if b.cfg.BridgeToken != "" {
 		req.Header.Set("Authorization", "Bearer "+b.cfg.BridgeToken)

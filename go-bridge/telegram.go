@@ -493,7 +493,7 @@ func (b *Bridge) tgChat(ctx context.Context, prompt string) string {
 		"messages": []map[string]string{{"role": "user", "content": prompt}},
 		"stream":   false,
 	})
-	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(reqBody)).WithContext(ctx)
+	req := newInternalRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(reqBody)).WithContext(ctx)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Tiiny-Client", "telegram")
 	if b.cfg.BridgeToken != "" {
@@ -770,7 +770,7 @@ func (b *Bridge) tgPullHFOllamaAsync(ctx context.Context, tgClient *http.Client,
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
 		body, _ := json.Marshal(map[string]any{"model": model, "stream": true})
-		req := httptest.NewRequest(http.MethodPost, "/router/hf/ollama/pull", bytes.NewReader(body)).WithContext(ctx)
+		req := newInternalRequest(http.MethodPost, "/router/hf/ollama/pull", bytes.NewReader(body)).WithContext(ctx)
 		req.Header.Set("Content-Type", "application/json")
 		if b.cfg.BridgeToken != "" {
 			req.Header.Set("Authorization", "Bearer "+b.cfg.BridgeToken)
