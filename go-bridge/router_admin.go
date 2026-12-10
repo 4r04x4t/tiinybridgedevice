@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -443,7 +444,15 @@ func (b *Bridge) handleRouterTelegram(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// routerUCIMu serializes every uci change made of several commands: staging,
+// commit or revert, and the reload. The uci staging area is shared by the
+// whole router, so without it one request's "uci revert" wipes, and its
+// "uci commit" commits, another request's half-staged changes.
+var routerUCIMu sync.Mutex
+
 func runUCISteps(steps ...[]string) error {
+	routerUCIMu.Lock()
+	defer routerUCIMu.Unlock()
 	for _, args := range steps {
 		if len(args) == 0 {
 			continue
@@ -606,6 +615,18 @@ func revertUCIPackages(packages ...string) {
 	}
 }
 
+// runRouterStepsLocked runs the steps under routerUCIMu and, when one fails,
+// reverts the staged changes of the given packages before it lets go.
+func runRouterStepsLocked(steps []routerStep, packages ...string) error {
+	routerUCIMu.Lock()
+	defer routerUCIMu.Unlock()
+	if err := runRouterSteps(steps); err != nil {
+		revertUCIPackages(packages...)
+		return err
+	}
+	return nil
+}
+
 func hasControlChars(s string) bool {
 	return strings.IndexFunc(s, unicode.IsControl) >= 0
 }
@@ -736,8 +757,7 @@ func (b *Bridge) vpnSetupServer(w http.ResponseWriter, req routerVPNRequest) {
 		writeOpenAIError(w, http.StatusInternalServerError, "server_error", "wireguard_keygen_failed", err.Error())
 		return
 	}
-	if err := runRouterSteps(wireGuardServerSteps(priv, addr, port)); err != nil {
-		revertUCIPackages("network", "firewall")
+	if err := runRouterStepsLocked(wireGuardServerSteps(priv, addr, port), "network", "firewall"); err != nil {
 		writeOpenAIError(w, http.StatusInternalServerError, "server_error", "wireguard_setup_failed", err.Error())
 		return
 	}
@@ -752,6 +772,7 @@ func isUCISectionName(s string) bool {
 
 // registerWireGuardPeer adds the peer to the router. It reports false without
 // an error only when this host has no uci at all (not an OpenWrt router).
+// The caller holds routerUCIMu.
 func registerWireGuardPeer(desc, clientPub, allowedIP string) (bool, error) {
 	if !routerHasCommand("uci") {
 		return false, nil
@@ -853,18 +874,8 @@ func (b *Bridge) vpnAddPeer(w http.ResponseWriter, req routerVPNRequest) {
 			return
 		}
 	}
-	allowedIP, ok := wireGuardPeerAddress(w, req.AllowedIP)
+	allowedIP, registered, ok := addWireGuardPeer(w, req, clientPub)
 	if !ok {
-		return
-	}
-	desc := sanitizeShellValue(req.PeerName)
-	if desc == "" {
-		desc = "remote-client"
-	}
-	registered, err := registerWireGuardPeer(desc, clientPub, allowedIP)
-	if err != nil {
-		// No config and no QR code for a peer the router does not know.
-		writeOpenAIError(w, http.StatusInternalServerError, "server_error", "wireguard_peer_failed", "peer was not added: "+err.Error())
 		return
 	}
 	routerPub, _ := os.ReadFile(filepath.Join(wireGuardDir, "router.pub"))
@@ -875,6 +886,29 @@ func (b *Bridge) vpnAddPeer(w http.ResponseWriter, req routerVPNRequest) {
 		addWireGuardQR(respData, conf)
 	}
 	writeJSON(w, http.StatusOK, respData)
+}
+
+// addWireGuardPeer picks the peer's address and registers the peer as one
+// step under routerUCIMu, so two requests can neither pick the same address
+// nor mix their staged uci changes. It answers an error itself.
+func addWireGuardPeer(w http.ResponseWriter, req routerVPNRequest, clientPub string) (string, bool, bool) {
+	routerUCIMu.Lock()
+	defer routerUCIMu.Unlock()
+	allowedIP, ok := wireGuardPeerAddress(w, req.AllowedIP)
+	if !ok {
+		return "", false, false
+	}
+	desc := sanitizeShellValue(req.PeerName)
+	if desc == "" {
+		desc = "remote-client"
+	}
+	registered, err := registerWireGuardPeer(desc, clientPub, allowedIP)
+	if err != nil {
+		// No config and no QR code for a peer the router does not know.
+		writeOpenAIError(w, http.StatusInternalServerError, "server_error", "wireguard_peer_failed", "peer was not added: "+err.Error())
+		return "", false, false
+	}
+	return allowedIP, registered, true
 }
 
 func validateWireGuardPeerRequest(req routerVPNRequest) (string, string) {
