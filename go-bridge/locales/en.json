@@ -28,6 +28,7 @@
   "telegram.dashboard.openwebui": "OpenWebUI: {state} · queue: {queue}",
   "telegram.dashboard.title": "Tiiny status",
   "telegram.dashboard.tokens": "Tokens: {tokens} · requests: {requests}",
+  "telegram.device_ip_rejected": "Not accepted: {ip}. Send the IP address of the Tiiny device from a private, link-local or CGNAT range, for example 192.168.1.20.",
   "telegram.device_reachable": "Tiiny USB: reachable (HTTP {code})",
   "telegram.device_switched": "Active Tiiny IP switched to {ip}",
   "telegram.device_unreachable": "Tiiny USB unreachable: {error}",

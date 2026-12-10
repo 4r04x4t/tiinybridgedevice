@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 )
@@ -90,4 +91,36 @@ func telegramUsersMissingFrom(list, allowed string) []string {
 		}
 	}
 	return missing
+}
+
+// tgDeviceAddress checks the argument of /use_device. The bridge sends the
+// device token to the selected address, so only a bare IP address from a
+// private, link-local or CGNAT (100.64.0.0/10, used by VPNs) range is
+// accepted: no host name, no port, no public or loopback address. It returns
+// the address in the form a URL host needs.
+func tgDeviceAddress(text string) (string, bool) {
+	ip := net.ParseIP(strings.TrimSpace(text))
+	if ip == nil {
+		return "", false
+	}
+	ip4 := ip.To4()
+	cgnat := ip4 != nil && ip4[0] == 100 && ip4[1]&0xC0 == 64
+	if !ip.IsPrivate() && !ip.IsLinkLocalUnicast() && !cgnat {
+		return "", false
+	}
+	if ip4 != nil {
+		return ip4.String(), true
+	}
+	return "[" + ip.String() + "]", true
+}
+
+func (b *Bridge) tgUseDevice(ctx context.Context, argument string) string {
+	address, ok := tgDeviceAddress(argument)
+	if !ok {
+		return trCtx(ctx, "telegram.device_ip_rejected", "ip", argument)
+	}
+	if err := b.applyDiscoveredDevice(address, "usb"); err != nil {
+		return trCtx(ctx, "telegram.select_error", "error", err.Error())
+	}
+	return trCtx(ctx, "telegram.device_switched", "ip", address)
 }

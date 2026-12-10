@@ -564,11 +564,7 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 		out, _ := json.MarshalIndent(devs, "", "  ")
 		return string(out), true
 	case strings.HasPrefix(text, "/use_device "):
-		ip := strings.TrimSpace(strings.TrimPrefix(text, "/use_device "))
-		if err := b.applyDiscoveredDevice(ip, "usb"); err != nil {
-			return trCtx(ctx, "telegram.select_error", "error", err.Error()), true
-		}
-		return trCtx(ctx, "telegram.device_switched", "ip", ip), true
+		return b.tgUseDevice(ctx, strings.TrimSpace(strings.TrimPrefix(text, "/use_device "))), true
 	case text == "/npu":
 		return b.tgTiinyGet(ctx, "/api/v1/npu/status", ""), true
 	case text == "/sysstatus":

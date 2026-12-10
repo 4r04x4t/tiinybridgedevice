@@ -28,6 +28,7 @@
   "telegram.dashboard.openwebui": "OpenWebUI: {state} · sor: {queue}",
   "telegram.dashboard.title": "Tiiny állapot",
   "telegram.dashboard.tokens": "Tokenek: {tokens} · kérések: {requests}",
+  "telegram.device_ip_rejected": "Nem fogadható el: {ip}. A Tiiny eszköz IP-címét küldd el privát, link-local vagy CGNAT tartományból, például 192.168.1.20.",
   "telegram.device_reachable": "Tiiny USB: elérhető (HTTP {code})",
   "telegram.device_switched": "Az aktív Tiiny IP mostantól: {ip}",
   "telegram.device_unreachable": "Tiiny USB nem elérhető: {error}",
