@@ -119,7 +119,8 @@
     <h1 data-i18n="webui.header.title">Tiiny Bridge Console</h1>
     <span id="kioskBadge" class="badge ok" role="status" data-i18n="webui.header.kiosk_badge" hidden>Read-only kiosk</span>
     <button class="pri" data-i18n="webui.header.refresh" data-action="refreshAll">Refresh</button>
-    <div id="settingsBar" class="fields bar">
+    <button type="button" id="settingsBtn" class="kiosk-keep" aria-expanded="false" aria-controls="settingsBar" data-i18n="webui.header.settings" data-action="toggleSettings">Settings</button>
+    <div id="settingsBar" class="fields bar" hidden>
       <div>
         <label for="langSel" class="kiosk-keep" data-i18n="webui.header.language">Language</label>
         <select id="langSel" autocomplete="off">
@@ -1034,8 +1035,14 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     function kioskLocked() {
       return kioskMode && !kioskToken;
     }
+    // Language, theme, token and support sit behind the Settings button of the header.
+    function showSettings(open) {
+      byId('settingsBar').hidden = !open;
+      byId('settingsBtn').setAttribute('aria-expanded', open);
+    }
     function showKioskPrompt() {
       const locked = kioskLocked();
+      if (locked) showSettings(true);
       byId('kioskPrompt').hidden = !locked;
       document.querySelector('.tabs').hidden = locked;
       document.querySelector('main').hidden = locked;
@@ -1156,6 +1163,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       opts.headers = hdrs(opts.headers || {});
       try {
         const r = await fetch(path, opts);
+        if (r.status === 401) showSettings(true);
         if (opts.raw && r.ok) return { ok: true, status: r.status, data: await r[opts.raw](), type: r.headers.get('Content-Type') };
         const txt = await r.text();
         try { return { ok: r.ok, status: r.status, data: JSON.parse(txt) }; }
@@ -2654,6 +2662,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     ].forEach(fn => { ACTIONS[fn.name] = el => fn(el.dataset.arg === 'true'); });
     Object.assign(ACTIONS, {
       showTab: el => showTab(el.dataset.arg),
+      toggleSettings: () => showSettings(byId('settingsBar').hidden),
       startSpecificModel: el => startSpecificModel(el.dataset.arg, el.dataset.arg2),
       openAuthTab: () => showTab('system'),
       enableAutoStart: () => setAutoStart(byId('pinModelId').value),

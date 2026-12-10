@@ -514,3 +514,37 @@ func TestWebUIPageDidNotGrow(t *testing.T) {
 		}
 	}
 }
+
+// The header shows the title, Refresh and one Settings button; language,
+// theme, token and support are behind it. The bar opens by itself when the
+// token is needed: for a locked kiosk view and after a 401 answer.
+func TestWebUIHeaderSettingsAreBehindOneButton(t *testing.T) {
+	page := servedWebUI(t)
+	markup := webuiMarkup(t)
+	for _, marker := range []string{
+		`<button type="button" id="settingsBtn" class="kiosk-keep" aria-expanded="false" aria-controls="settingsBar" data-i18n="webui.header.settings" data-action="toggleSettings">`,
+		`<div id="settingsBar" class="fields bar" hidden>`,
+	} {
+		if !strings.Contains(markup, marker) {
+			t.Errorf("WebUI lacks %q", marker)
+		}
+	}
+	bar := markup[strings.Index(markup, `<div id="settingsBar"`):strings.Index(markup, "</header>")]
+	for _, control := range []string{`id="langSel"`, `id="themeSel"`, `id="bridgeToken"`, `data-action="saveToken"`, `id="supportBtn"`} {
+		if !strings.Contains(bar, control) {
+			t.Errorf("the settings bar lacks %s", control)
+		}
+	}
+	show := webuiFunction(t, page, "showSettings")
+	for _, marker := range []string{"byId('settingsBar').hidden = !open;", "byId('settingsBtn').setAttribute('aria-expanded', open);"} {
+		if !strings.Contains(show, marker) {
+			t.Errorf("showSettings lacks %q", marker)
+		}
+	}
+	if !strings.Contains(webuiFunction(t, page, "showKioskPrompt"), "if (locked) showSettings(true);") {
+		t.Error("a locked kiosk view does not open the settings bar with the token field")
+	}
+	if !strings.Contains(webuiFunction(t, page, "api"), "if (r.status === 401) showSettings(true);") {
+		t.Error("a 401 answer does not open the settings bar with the token field")
+	}
+}
