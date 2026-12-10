@@ -1305,8 +1305,34 @@ func isClockSane() bool {
 	return clockSaneAt(time.Now())
 }
 
+// clockDriftLimit is how far the system clock may be from the Tiiny's Date
+// header before the bridge sets it. The router has no battery clock and, on a
+// LAN without internet, no working NTP: after a reboot it restarts from the
+// time of its last saved file, which is sane but can be hours behind.
+const clockDriftLimit = 2 * time.Minute
+
+// clockNeedsSet reports whether a clock reading now must be set to the
+// device time: when it is not sane at all, or off by more than the limit.
+func clockNeedsSet(now, device time.Time) bool {
+	if device.Year() < 2025 {
+		return false
+	}
+	if !clockSaneAt(now) {
+		return true
+	}
+	drift := now.Sub(device)
+	return drift > clockDriftLimit || drift < -clockDriftLimit
+}
+
+// syncClockFromDevice sets the system clock from the Tiiny's Date header when
+// the clock is not sane, or (with checkDrift) when it is off by more than
+// clockDriftLimit.
 func (b *Bridge) syncClockFromDevice(ctx context.Context) {
-	if isClockSane() {
+	b.syncClockFromDeviceMode(ctx, false)
+}
+
+func (b *Bridge) syncClockFromDeviceMode(ctx context.Context, checkDrift bool) {
+	if isClockSane() && !checkDrift {
 		return
 	}
 	base := b.activeDeviceURL()
@@ -1325,7 +1351,7 @@ func (b *Bridge) syncClockFromDevice(ctx context.Context) {
 	}
 	_ = resp.Body.Close()
 	if dateHdr := resp.Header.Get("Date"); dateHdr != "" {
-		if t, pErr := http.ParseTime(dateHdr); pErr == nil && t.Year() >= 2025 {
+		if t, pErr := http.ParseTime(dateHdr); pErr == nil && clockNeedsSet(time.Now(), t) {
 			tv := syscall.NsecToTimeval(t.UnixNano())
 			if err := syscall.Settimeofday(&tv); err != nil {
 				log.Printf("[clock] could not set the system clock from the Tiiny Date header: %v", err)
@@ -1521,6 +1547,9 @@ func main() {
 		if !isClockSane() {
 			log.Printf("[clock] WARNING: system clock %s is before 2025; attempting sync from Tiiny", time.Now().UTC().Format(time.RFC3339))
 			b.syncClockFromDevice(botCtx)
+		} else {
+			// A sane clock can still be hours behind after a reboot.
+			b.syncClockFromDeviceMode(botCtx, true)
 		}
 		if cfg.TiinyPassword != "" && b.auth.Get() == "" {
 			if code, _, lErr := b.loginWithPassword(botCtx, cfg.TiinyPassword); lErr == nil && code < 400 && b.auth.Get() != "" {
