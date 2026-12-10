@@ -161,17 +161,27 @@ Nothing below is allocated or read while `TIINY_EXT_MCP` is `off` (the default).
 
 Uploads continue to stream directly instead of being fully buffered. The stream parser forwards an oversized SSE line fragment-by-fragment; only line fragments up to 32 KiB are retained for usage parsing.
 
-## Go memory limit on the router
+## Go GC tuning on the router
 
-The OpenWrt init script starts the bridge with `GOMEMLIMIT=14MiB` and `GOGC=50`.
+The OpenWrt init script starts the bridge with `GOMEMLIMIT=14MiB` and `GOGC=400`. Both values come from live measurements on the TL-WR1043ND v1 on 2026-12-10.
 
-An `8MiB` limit was tried on 2026-12-10 and reverted the same day after a live measurement on the TL-WR1043ND v1:
+Why the GC frequency matters here: the stripped MIPS binary is about 10.35 MB, of which about 5.6 MB is code, 2.1 MB pclntab and 1.5 MB read-only data. The router has 24.9 MB of RAM, about 7 MB of it unreclaimable kernel slab, so the page cache cannot hold the whole binary. Every GC cycle walks stacks and type metadata and touches code pages all over the binary; pages that were evicted are read again from the xz squashfs and decompressed in the kernel (about 130 ms per 256 KiB block on this CPU). That kernel time is charged to the bridge process as `stime`. The symptom is `%sys` near 90-100%, `stime` far above `utime`, and `workingset_refault_file` in `/proc/vmstat` growing by thousands per request.
 
-- With `GOMEMLIMIT=8MiB` the bridge process used 64% of the single 400 MHz core with 98.5% of its CPU time in the kernel (`/proc/<pid>/stat`: stime 69902 ticks against utime 1012), the system showed 93% sys / 0% idle and a load of 3.2, and the bridge's anonymous memory still grew to 3.2 MB. The Go runtime kept scavenging pages back to the kernel and refaulting them. `GET /v1/models` took 1 m 44 s to 3 m, the WebUI's polls 45 s to 3 m, and a chat request did not complete in 5 minutes. The Tiiny itself answered pings in 25 ms, so the device was not the bottleneck.
-- With `GOMEMLIMIT=14MiB` on the same router, measured 75 s after a restart: 0% sys / 90% idle, stime 903 against utime 32 ticks (start-up included), anonymous memory 1.1 MB, `GET /v1/models` 7.8 s (7.6 s of which is the device's own `/api/v1/models`).
-- The 2026-12-10 32-bit (386) and qemu-mips experiments that argued for 8 MiB ran against fake devices with little live heap and could not show this: they measured GC CPU, not the kernel time of page scavenging on a real 400 MHz MIPS core with real request traffic.
+Measured with the same load (10 parallel `GET /health`, then 10 parallel `GET /stats`), each on a freshly restarted bridge, `GOMEMLIMIT=14MiB`:
 
-Rule: do not lower `GOMEMLIMIT` below 14 MiB on this router. A change needs a live measurement of `stime` and `%sys` under traffic (see docs/tasks/LIVE-CHECKS.md). The hard bound against the OOM killer stays the request caps (`--max-body-bytes` 1 MiB and `--max-json-values` on the router), not the soft limit.
+| GOGC | wall | bridge `stime` | file refaults | RssAnon after |
+|---|---|---|---|---|
+| 50 | 5 s | 3.67 s | 1,229 pages | 2.4 MB |
+| 200 | 1 s | 1.03 s | 178 pages | 1.9 MB |
+| 400 | 1 s | 0.13 s | 8 pages | 1.9 MB |
+
+The same load on a bridge that had run for an hour with `GOGC=50` under WebUI polling took 93 s with 68 s of `stime` and 29,834 refaults; one `GET /health` took 55 s. With `GOGC=200` on that same degraded router the load took 3 s.
+
+`GOMEMLIMIT=8MiB` (tried the same day) made it worse still: stime 69,902 ticks against utime 1,012, 93% sys, 0% idle, requests of minutes. The soft limit is the backstop for the heap (normal use needs 1-3.5 MB of anonymous memory), not a tool for keeping the heap small: a smaller heap only means more GC cycles and more code refaults.
+
+Rules: do not set `GOGC` below 200 or `GOMEMLIMIT` below 14 MiB on this router. A change needs a live measurement of `stime`, `%sys` and `workingset_refault_file` under the load above (see docs/tasks/LIVE-CHECKS.md). The request caps (`--max-body-bytes` 1 MiB and `--max-json-values` on the router) bound the heap against the OOM killer. Shrinking the binary's code (build tags for PC-only code, `-gcflags=-l` for the main package) lowers the refault pressure directly and is the next lever.
+
+The 386 and qemu-mips experiments of the same day ran against fake devices with little live heap and measured GC CPU; they could not show the cost of page refaults on a real 400 MHz core with 24.9 MB of RAM.
 
 ## Limitations and owner checks
 

@@ -163,6 +163,7 @@ See [docs/UPGRADING.md](docs/UPGRADING.md) for the behaviour changes to check be
 - **Agents and MCP:** The unwired in-memory external MCP registry stubs (`registerExternalMCP`, `listExternalMCP`); the external MCP gateway and `tiiny-bridge cli runner` (see Added) replace them.
 
 ### Fixed
+- **OpenWrt:** The init script runs the bridge with `GOGC=400` (was `50`) and keeps `GOMEMLIMIT=14MiB`: on the router every GC cycle re-read megabytes of the binary from compressed flash, which kept the single core in the kernel; the same 20-request load now costs 0.13 s of kernel time instead of 3.7 s (68 s on a long-running bridge).
 - **Models:** `GET /v1/models` (and `tiiny_list_models`) lists the installed chat models when no model is running, since the device lists only running ones; it answers an empty array instead of `null`.
 - **Router admin:** At start the bridge also sets a sane but drifted system clock from the Tiiny Date header when it is more than two minutes off. A router without a battery clock or working NTP restarted from the time of its last saved file and stayed up to hours behind.
 - **Local models:** A request for a device alias such as `default` starts the model the alias stands for, also for the pinned-model watchdog. A model the device does not know gets a quick `404 model_not_found` and no longer unloads every running model; a start that still fails answers `503 model_start_failed` instead of hanging. Requests on `/ollama/*` are not checked against the Tiiny model lists.

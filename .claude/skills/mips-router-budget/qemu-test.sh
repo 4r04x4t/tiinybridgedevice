@@ -50,7 +50,7 @@ if ! CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go test -c -o /tmp/br
     exit 1
 fi
 ls -l /tmp/bridge.test
-if GOMAXPROCS=1 GOMEMLIMIT=14MiB GOGC=50 qemu-mips /tmp/bridge.test \
+if GOMAXPROCS=1 GOMEMLIMIT=14MiB GOGC=400 qemu-mips /tmp/bridge.test \
     -test.count=1 -test.timeout="$TEST_TIMEOUT" -test.run "$RUN_REGEX" -test.skip "$SKIP_REGEX"; then
     echo "qemu-test: tests passed"
 else
