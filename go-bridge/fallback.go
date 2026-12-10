@@ -82,6 +82,9 @@ func (b *Bridge) newProxyAttemptRequest(src *http.Request, targetURL, hostHeader
 	if egress := src.Header.Get("X-EGRESS"); egress != "" {
 		req.Header.Set("X-EGRESS", egress)
 	}
-	b.applyTargetAuth(req, src, authKind)
+	// An hf.co/ request that cannot be signed for OpenWebUI is not sent.
+	if err := b.applyTargetAuth(req, src, authKind); err != nil {
+		return nil, err
+	}
 	return req, nil
 }

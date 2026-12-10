@@ -59,6 +59,12 @@ func (f *fakeHFDevice) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.serveStatus(w, f.startStatus, `{"code":0}`)
 	case "/ollama/v1/chat/completions":
 		f.serveChat(w, r, string(raw))
+	case "/v1/chat/completions":
+		// The native model has run out of memory: the fallback chain moves on.
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":{"message":"out of memory"}}`))
+	case "/api/v1/models/running":
+		_, _ = w.Write([]byte(`{"data":[{"id":"Qwen-native","status":"running"}]}`))
 	case "/v1/models", "/api/v1/models":
 		_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"Qwen-native","object":"model"}]}`))
 	default:
@@ -125,13 +131,13 @@ func (f *fakeHFDevice) seen(path string) []fakeHFRequest {
 	return out
 }
 
-// deviceTokenLeak names the first OpenWebUI request that carried the device
-// token; the device's own login and webapp start may carry it.
+// deviceTokenLeak names the first OpenWebUI request (sign-in or Ollama) that
+// carried the device token; the native device paths may carry it.
 func (f *fakeHFDevice) deviceTokenLeak() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, req := range f.requests {
-		if strings.HasPrefix(req.path, "/api/v1/account/") || req.path == "/api/v1/webapp/start" {
+		if !strings.HasPrefix(req.path, "/ollama/") && !strings.HasPrefix(req.path, "/api/v1/auths/") {
 			continue
 		}
 		if strings.Contains(req.auth, testDeviceToken) {
@@ -187,4 +193,19 @@ func assertErrorMentions(t *testing.T, rec *httptest.ResponseRecorder, words ...
 			t.Fatalf("reply does not mention %q: %s", word, rec.Body.String())
 		}
 	}
+}
+
+// pathsAfter lists the request paths made after the first request to path.
+func (f *fakeHFDevice) pathsAfter(path string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	found := false
+	for _, req := range f.requests {
+		if found {
+			out = append(out, req.path)
+		}
+		found = found || req.path == path
+	}
+	return out
 }

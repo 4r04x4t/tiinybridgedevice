@@ -396,12 +396,15 @@ func (b *Bridge) applyProxyModelFallback(
 	_ = pipeline.response.Body.Close()
 	pipeline.inferenceRequest["model"] = nextModel
 	pipeline.rawRequest, _ = json.Marshal(pipeline.inferenceRequest)
-	b.ensureModelRunning(r.Context(), nextModel)
 	pipeline.targetURL = pipeline.baseTargetURL
 	pipeline.hostHeader = pipeline.baseHostHeader
 	pipeline.authKind = "tiiny"
 	if target, host, auth := b.resolveInferenceTarget(nextModel, r.URL.Path); target != "" {
 		pipeline.targetURL, pipeline.hostHeader, pipeline.authKind = target, host, auth
+	}
+	if pipeline.authKind == "tiiny" {
+		// An hf.co/ model lives in OpenWebUI's Ollama, not the native runtime.
+		b.ensureModelRunning(r.Context(), nextModel)
 	}
 	request, err := b.newProxyAttemptRequest(r, pipeline.targetURL, pipeline.hostHeader,
 		pipeline.authKind, pipeline.rawRequest)
@@ -410,7 +413,9 @@ func (b *Bridge) applyProxyModelFallback(
 	}
 	if err != nil {
 		logDisconnect(r, start, "fallback_upstream_do", err)
-		writeOpenAIError(w, http.StatusBadGateway, "server_error", "fallback_upstream_error", err.Error())
+		if !writeHFSendError(w, openWebUITransportError(pipeline.authKind, err)) {
+			writeOpenAIError(w, http.StatusBadGateway, "server_error", "fallback_upstream_error", err.Error())
+		}
 		return false
 	}
 	pipeline.localModel = nextModel
