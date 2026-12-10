@@ -22,6 +22,57 @@ async function sendReply(chatId, text) {
   }
 }
 
+// Commands whose message carries a password or a token: Go tgSecretCommands,
+// plus /setup with the bridge token.
+const SECRET_COMMANDS = new Set(['/setup', '/login', '/dyndns', '/wifi_connect']);
+const SECRET_DELETED = 'Your message with the secret was deleted from this chat.';
+const SECRET_NOT_DELETED = 'Could not delete your message with the secret. Delete it from this chat yourself.';
+const ROTATE_TOKEN = 'If others can read this chat, rotate the bridge token.';
+
+// deleteSecretMessage deletes a message that carried a secret and returns a
+// note for the sender. Like Go tgSecretNote it never claims a deletion that
+// Telegram refused: a bot cannot delete in a group unless it is an admin there.
+async function deleteSecretMessage(message) {
+  if (!message.message_id) return SECRET_NOT_DELETED;
+  try {
+    const result = await api.deleteMessage({ chat_id: message.chat.id, message_id: message.message_id });
+    return result === false || result?.ok === false ? SECRET_NOT_DELETED : SECRET_DELETED;
+  } catch {
+    return SECRET_NOT_DELETED;
+  }
+}
+
+// refuseAdminCommand answers an admin command the sender may not run here. A
+// refused message with a secret would still show it to the chat, so the bot
+// tries to delete it and says whether that worked.
+async function refuseAdminCommand(message, text) {
+  let reply = ADMIN_ONLY_TEXT;
+  if (SECRET_COMMANDS.has(commandWord(text))) {
+    reply += `\n${await deleteSecretMessage(message)}`;
+  }
+  await sendReply(message.chat.id, reply);
+}
+
+async function handleSetup(message, text) {
+  const chatId = message.chat.id;
+  const fields = text.split(/\s+/);
+  if (fields.length !== 3) {
+    // A message with the wrong number of fields may still carry the token.
+    const note = fields.length > 1 ? `\n${await deleteSecretMessage(message)}` : '';
+    await sendReply(chatId, `Usage: /setup <https-url> <token>${note}`);
+    return;
+  }
+  let note = await deleteSecretMessage(message);
+  if (note === SECRET_NOT_DELETED) note += ` ${ROTATE_TOKEN}`;
+  try {
+    await setupBridge(fields[1], fields[2], chatId);
+  } catch (err) {
+    await sendReply(chatId, `Error: ${err.message}\n${note}`);
+    return;
+  }
+  await sendReply(chatId, `Bridge URL and token saved.\n${note}`);
+}
+
 export default async function (message, ctx) {
   const userId = message.from?.id;
   const role = await getUserRole(userId);
@@ -44,20 +95,11 @@ export default async function (message, ctx) {
     // Like the Go bot: admin commands (and /setup, which repoints the bot at
     // another bridge) only for admins, in their private chat with the bot.
     if (isAdminRequest(text) && !adminAllowed(role, userId, chatId)) {
-      await sendReply(chatId, ADMIN_ONLY_TEXT);
+      await refuseAdminCommand(message, text);
       return;
     }
     if (commandWord(text) === '/setup') {
-      const fields = text.split(/\s+/);
-      if (fields.length !== 3) {
-        await sendReply(chatId, 'Usage: /setup <https-url> <token>');
-        return;
-      }
-      if (message.message_id) {
-        try { await api.deleteMessage({ chat_id: chatId, message_id: message.message_id }); } catch {}
-      }
-      await setupBridge(fields[1], fields[2], chatId);
-      await sendReply(chatId, 'Bridge URL and token saved securely; setup message deleted.');
+      await handleSetup(message, text);
       return;
     }
     if (text === '/status') {
