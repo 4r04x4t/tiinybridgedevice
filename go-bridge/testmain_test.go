@@ -17,8 +17,9 @@ import (
 // TestMain keeps the whole test run away from the host's system files and
 // off the real network: state, credentials, the init script and the secrets
 // file all live in a temporary directory, even when the tests run as root on
-// a router or in a container, and every outbound connection of the test
-// binary must target a loopback address (see installNetworkGuard).
+// a router or in a container, every outbound connection of the test binary
+// must target a loopback address (see installNetworkGuard), and router
+// administration code cannot start host programs (see systemCommandLog).
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "tiiny-bridge-test-")
 	if err != nil {
@@ -30,6 +31,7 @@ func TestMain(m *testing.M) {
 	initScriptPath = filepath.Join(dir, "init.d", "tiiny-bridge")
 	secretsEnvPath = filepath.Join(dir, "etc", "secrets.env")
 	discoveryCandidates = configuredDiscoveryCandidates
+	installSystemCommandLog(testSystemCommands)
 	installNetworkGuard(testNetworkGuard)
 	code := m.Run()
 	_ = os.RemoveAll(dir)

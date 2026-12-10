@@ -18,6 +18,7 @@ func TestWireGuardAddPeerValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", binDir)
+	useStubPrograms(t, binDir)
 
 	bridge := newRouteTestBridge(t, Config{})
 	validKey := base64.StdEncoding.EncodeToString(make([]byte, 32))

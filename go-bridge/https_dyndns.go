@@ -17,7 +17,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -258,7 +257,7 @@ func (b *Bridge) handleRouterDynDNS(w http.ResponseWriter, r *http.Request) {
 	if persisted && req.Restart {
 		b.goSafe("dyndns-settings-restart", func() {
 			time.Sleep(500 * time.Millisecond)
-			_ = exec.Command("/etc/init.d/tiiny-bridge", "restart").Run()
+			_ = systemCommand("/etc/init.d/tiiny-bridge", "restart").Run()
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

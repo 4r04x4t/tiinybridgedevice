@@ -32,8 +32,17 @@ type routerVPNRequest struct {
 	Endpoint     string `json:"endpoint"`
 }
 
+// systemCommand and systemLookPath are the only way the router administration
+// code starts or looks for host programs. They are variables so that the test
+// binary can refuse and record every attempt (see testmain_test.go): a test
+// must never run a real system command.
+var (
+	systemCommand  = exec.Command
+	systemLookPath = exec.LookPath
+)
+
 func runCmdTrimmed(name string, args ...string) string {
-	out, err := exec.Command(name, args...).CombinedOutput()
+	out, err := systemCommand(name, args...).CombinedOutput()
 	if err != nil && len(out) == 0 {
 		return ""
 	}
@@ -41,7 +50,7 @@ func runCmdTrimmed(name string, args ...string) string {
 }
 
 func execCommandRestart() error {
-	return exec.Command("/etc/init.d/tiiny-bridge", "restart").Run()
+	return systemCommand("/etc/init.d/tiiny-bridge", "restart").Run()
 }
 
 func (b *Bridge) handleRouterInfo(w http.ResponseWriter, r *http.Request) {
@@ -50,9 +59,9 @@ func (b *Bridge) handleRouterInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	releaseBytes, _ := os.ReadFile("/etc/openwrt_release")
-	_, hasFirstboot := exec.LookPath("firstboot")
-	_, hasSysupgrade := exec.LookPath("sysupgrade")
-	_, hasMTD := exec.LookPath("mtd")
+	_, hasFirstboot := systemLookPath("firstboot")
+	_, hasSysupgrade := systemLookPath("sysupgrade")
+	_, hasMTD := systemLookPath("mtd")
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"uname":          runCmdTrimmed("uname", "-a"),
@@ -394,7 +403,7 @@ func (b *Bridge) handleRouterTelegram(w http.ResponseWriter, r *http.Request) {
 	if persisted && req.Restart {
 		b.goSafe("telegram-settings-restart", func() {
 			time.Sleep(500 * time.Millisecond)
-			_ = exec.Command("/etc/init.d/tiiny-bridge", "restart").Run()
+			_ = systemCommand("/etc/init.d/tiiny-bridge", "restart").Run()
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -411,8 +420,8 @@ func runUCISteps(steps ...[]string) error {
 		if len(args) == 0 {
 			continue
 		}
-		if out, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
-			_ = exec.Command("uci", "revert", "wireless").Run()
+		if out, err := systemCommand(args[0], args[1:]...).CombinedOutput(); err != nil {
+			_ = systemCommand("uci", "revert", "wireless").Run()
 			return fmt.Errorf("%s failed: %w (%s)", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 		}
 	}
@@ -420,8 +429,8 @@ func runUCISteps(steps ...[]string) error {
 }
 
 func (b *Bridge) handleRouterWifi(w http.ResponseWriter, r *http.Request) {
-	_, hasWifi := exec.LookPath("wifi")
-	_, hasUci := exec.LookPath("uci")
+	_, hasWifi := systemLookPath("wifi")
+	_, hasUci := systemLookPath("uci")
 	hasWpad := false
 	if _, err := os.Stat("/etc/init.d/wpad"); err == nil {
 		hasWpad = true
@@ -493,12 +502,12 @@ func (b *Bridge) handleRouterWifi(w http.ResponseWriter, r *http.Request) {
 }
 
 func genWGKeyPair() (priv, pub string, err error) {
-	pOut, err := exec.Command("wg", "genkey").Output()
+	pOut, err := systemCommand("wg", "genkey").Output()
 	if err != nil {
 		return "", "", err
 	}
 	priv = strings.TrimSpace(string(pOut))
-	cmd := exec.Command("wg", "pubkey")
+	cmd := systemCommand("wg", "pubkey")
 	cmd.Stdin = strings.NewReader(priv + "\n")
 	pubOut, err := cmd.Output()
 	if err != nil {
@@ -508,7 +517,7 @@ func genWGKeyPair() (priv, pub string, err error) {
 }
 
 func (b *Bridge) handleRouterVPN(w http.ResponseWriter, r *http.Request) {
-	_, hasWG := exec.LookPath("wg")
+	_, hasWG := systemLookPath("wg")
 	if r.Method == http.MethodGet {
 		wgAddr := runCmdTrimmed("ip", "-4", "addr", "show", "wg0")
 		wgShow := ""
@@ -564,23 +573,23 @@ func (b *Bridge) handleRouterVPN(w http.ResponseWriter, r *http.Request) {
 			_ = os.WriteFile("/etc/wireguard/router.key", []byte(priv+"\n"), 0600)
 			_ = os.WriteFile("/etc/wireguard/router.pub", []byte(pub+"\n"), 0644)
 		}
-		_ = exec.Command("uci", "set", "network.wg0=interface").Run()
-		_ = exec.Command("uci", "set", "network.wg0.proto=wireguard").Run()
-		_ = exec.Command("uci", "set", "network.wg0.private_key="+priv).Run()
-		_ = exec.Command("uci", "set", fmt.Sprintf("network.wg0.listen_port=%d", port)).Run()
-		_ = exec.Command("uci", "delete", "network.wg0.addresses").Run()
-		_ = exec.Command("uci", "add_list", "network.wg0.addresses="+addr).Run()
-		_ = exec.Command("uci", "commit", "network").Run()
-		_ = exec.Command("uci", "add_list", "firewall.@zone[0].network=wg0").Run()
-		_ = exec.Command("uci", "set", "firewall.allow_wg=rule").Run()
-		_ = exec.Command("uci", "set", "firewall.allow_wg.name=Allow-WireGuard").Run()
-		_ = exec.Command("uci", "set", "firewall.allow_wg.src=wan").Run()
-		_ = exec.Command("uci", "set", fmt.Sprintf("firewall.allow_wg.dest_port=%d", port)).Run()
-		_ = exec.Command("uci", "set", "firewall.allow_wg.proto=udp").Run()
-		_ = exec.Command("uci", "set", "firewall.allow_wg.target=ACCEPT").Run()
-		_ = exec.Command("uci", "commit", "firewall").Run()
-		_ = exec.Command("/etc/init.d/network", "reload").Run()
-		_ = exec.Command("/etc/init.d/firewall", "reload").Run()
+		_ = systemCommand("uci", "set", "network.wg0=interface").Run()
+		_ = systemCommand("uci", "set", "network.wg0.proto=wireguard").Run()
+		_ = systemCommand("uci", "set", "network.wg0.private_key="+priv).Run()
+		_ = systemCommand("uci", "set", fmt.Sprintf("network.wg0.listen_port=%d", port)).Run()
+		_ = systemCommand("uci", "delete", "network.wg0.addresses").Run()
+		_ = systemCommand("uci", "add_list", "network.wg0.addresses="+addr).Run()
+		_ = systemCommand("uci", "commit", "network").Run()
+		_ = systemCommand("uci", "add_list", "firewall.@zone[0].network=wg0").Run()
+		_ = systemCommand("uci", "set", "firewall.allow_wg=rule").Run()
+		_ = systemCommand("uci", "set", "firewall.allow_wg.name=Allow-WireGuard").Run()
+		_ = systemCommand("uci", "set", "firewall.allow_wg.src=wan").Run()
+		_ = systemCommand("uci", "set", fmt.Sprintf("firewall.allow_wg.dest_port=%d", port)).Run()
+		_ = systemCommand("uci", "set", "firewall.allow_wg.proto=udp").Run()
+		_ = systemCommand("uci", "set", "firewall.allow_wg.target=ACCEPT").Run()
+		_ = systemCommand("uci", "commit", "firewall").Run()
+		_ = systemCommand("/etc/init.d/network", "reload").Run()
+		_ = systemCommand("/etc/init.d/firewall", "reload").Run()
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "address": addr, "listen_port": port, "router_pubkey": pub})
 
 	case "add_peer":
@@ -606,16 +615,16 @@ func (b *Bridge) handleRouterVPN(w http.ResponseWriter, r *http.Request) {
 		if desc == "" {
 			desc = "remote-client"
 		}
-		_, uciErr := exec.LookPath("uci")
+		_, uciErr := systemLookPath("uci")
 		if uciErr == nil {
 			sec := runCmdTrimmed("uci", "add", "network", "wireguard_wg0")
 			if sec != "" {
-				_ = exec.Command("uci", "set", "network."+sec+".description="+desc).Run()
-				_ = exec.Command("uci", "set", "network."+sec+".public_key="+clientPub).Run()
-				_ = exec.Command("uci", "set", "network."+sec+".route_allowed_ips=1").Run()
-				_ = exec.Command("uci", "add_list", "network."+sec+".allowed_ips="+allowedIP).Run()
-				_ = exec.Command("uci", "commit", "network").Run()
-				_ = exec.Command("/etc/init.d/network", "reload").Run()
+				_ = systemCommand("uci", "set", "network."+sec+".description="+desc).Run()
+				_ = systemCommand("uci", "set", "network."+sec+".public_key="+clientPub).Run()
+				_ = systemCommand("uci", "set", "network."+sec+".route_allowed_ips=1").Run()
+				_ = systemCommand("uci", "add_list", "network."+sec+".allowed_ips="+allowedIP).Run()
+				_ = systemCommand("uci", "commit", "network").Run()
+				_ = systemCommand("/etc/init.d/network", "reload").Run()
 			}
 		}
 		routerPubBytes, _ := os.ReadFile("/etc/wireguard/router.pub")
@@ -786,7 +795,7 @@ func (b *Bridge) handleRouterSettings(w http.ResponseWriter, r *http.Request) {
 	if persisted && req.Restart {
 		b.goSafe("router-settings-restart", func() {
 			time.Sleep(500 * time.Millisecond)
-			_ = exec.Command("/etc/init.d/tiiny-bridge", "restart").Run()
+			_ = systemCommand("/etc/init.d/tiiny-bridge", "restart").Run()
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"persisted": persisted, "persist_note": note, "restarting": persisted && req.Restart})
@@ -861,7 +870,7 @@ func (b *Bridge) handleRouterSelfTest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	checks = append(checks, checkItem{Name: "npu_running_models", OK: npuOK, Detail: runningDetail})
-	_, hasWG := exec.LookPath("wg")
+	_, hasWG := systemLookPath("wg")
 	checks = append(checks, checkItem{Name: "wireguard_cli", OK: hasWG == nil, Detail: map[bool]string{true: "installed", false: "not installed"}[hasWG == nil]})
 	checks = append(checks, checkItem{Name: "router_memory", OK: true, Detail: runCmdTrimmed("free", "-m")})
 
@@ -882,7 +891,7 @@ func (b *Bridge) handleRouterFactoryReset(w http.ResponseWriter, r *http.Request
 		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(`{"error":"confirmation_required","message":"Send {\"confirm\":\"RESET\"} to perform factory reset"}`)))
 		return
 	}
-	if _, err := exec.LookPath("firstboot"); err != nil {
+	if _, err := systemLookPath("firstboot"); err != nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusNotImplemented)
 		_, _ = w.Write(normalizeErrorBytes(http.StatusNotImplemented, []byte(`{"error":"unsupported","message":"firstboot binary not found (not running on OpenWrt)"}`)))
@@ -895,7 +904,7 @@ func (b *Bridge) handleRouterFactoryReset(w http.ResponseWriter, r *http.Request
 	})
 	b.goSafe("factory-reset", func() {
 		time.Sleep(500 * time.Millisecond)
-		_ = exec.Command("sh", "-c", "firstboot -y && reboot").Run()
+		_ = systemCommand("sh", "-c", "firstboot -y && reboot").Run()
 	})
 }
 
@@ -974,7 +983,7 @@ func beginFirmwareUpload(w http.ResponseWriter, r *http.Request, tool string) bo
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "confirmation_required", "Set X-Confirm-Restore: yes header")
 		return false
 	}
-	if _, err := exec.LookPath(tool); err != nil {
+	if _, err := systemLookPath(tool); err != nil {
 		writeOpenAIError(w, http.StatusNotImplemented, "invalid_request_error", "unsupported", tool+" binary not found (not running on OpenWrt)")
 		return false
 	}
@@ -992,7 +1001,7 @@ func (b *Bridge) runFlashCommand(name, imagePath string, command ...string) {
 		defer flashInProgress.Store(false)
 		defer os.Remove(imagePath)
 		time.Sleep(500 * time.Millisecond)
-		if err := exec.Command(command[0], command[1:]...).Run(); err != nil {
+		if err := systemCommand(command[0], command[1:]...).Run(); err != nil {
 			logEvent("error", "firmware", name+" command failed; the image was removed", map[string]any{"err": err.Error()})
 		}
 	})
@@ -1395,7 +1404,7 @@ func (b *Bridge) handleRouterTime(w http.ResponseWriter, r *http.Request) {
 	}
 	synced := false
 	if time.Now().Year() < 2025 {
-		if err := exec.Command("date", "-s", fmt.Sprintf("@%d", req.Unix)).Run(); err == nil {
+		if err := systemCommand("date", "-s", fmt.Sprintf("@%d", req.Unix)).Run(); err == nil {
 			synced = true
 		}
 	}

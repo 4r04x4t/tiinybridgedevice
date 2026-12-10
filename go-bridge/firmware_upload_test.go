@@ -115,6 +115,7 @@ func TestSysupgradeUploadRefusesASecondFlashInProgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	useStubPrograms(t, bin)
 	previous := sysupgradeUploadPath
 	sysupgradeUploadPath = filepath.Join(t.TempDir(), "sysupgrade.bin")
 	t.Cleanup(func() { sysupgradeUploadPath = previous })
