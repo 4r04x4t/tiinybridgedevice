@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -110,6 +111,7 @@ func (b *Bridge) handleRouterWebhooks(w http.ResponseWriter, r *http.Request) {
 		webhooksMu.Lock()
 		out := make([]WebhookSub, 0, len(webhookStore))
 		for _, s := range webhookStore {
+			s.URL = redactURLUserInfo(s.URL)
 			out = append(out, s)
 		}
 		webhooksMu.Unlock()
@@ -153,6 +155,21 @@ func (b *Bridge) handleRouterWebhooks(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeMethodNotAllowed(w, "GET, POST, DELETE")
 	}
+}
+
+// redactURLUserInfo hides the user-info part of a webhook URL (a password or a
+// token used as user name) in replies; the store keeps the full URL for
+// delivery. A URL without user info is returned unchanged.
+func redactURLUserInfo(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "[unparsable url]"
+	}
+	if u.User == nil {
+		return raw
+	}
+	u.User = url.User("xxxxx")
+	return u.String()
 }
 
 func writeWebhookSaveError(w http.ResponseWriter, err error) {
