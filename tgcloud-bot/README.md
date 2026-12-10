@@ -9,14 +9,15 @@ This folder implements an optional **Telegram Serverless (`tgcloud`)** frontend 
 
 ## Setup & Deploy
 1. Add your numeric Telegram user ID(s) to `ALLOWED_USER_IDS` in [tgcloud/lib/bridge.js](tgcloud/lib/bridge.js), or insert them into `allowed_users` after migration. Access is default-deny.
-   The IDs in `ALLOWED_USER_IDS` are admins. A row in `allowed_users` is an admin only with `role` set to `admin`; with the default role `user` it may run only the user commands that the Go bot also allows every user (`/status`, `/models`, `/usage`, `/ask`, chat and the like). As in the Go bot, admin commands, `/setup`, the Logs and Benchmark buttons, confirmations and the Mini App approvals and model commands work only for admins, and commands only in their private chat with the bot.
+   The IDs in `ALLOWED_USER_IDS` are admins. A row in `allowed_users` is an admin only with `role` set to `admin` (`UPDATE allowed_users SET role = 'admin' WHERE user_id = <id>;`); with the default role `user` it may run only the user commands that the Go bot also allows every user (`/status`, `/models`, `/usage`, `/ask`, chat and the like). Admin commands, `/setup`, the Logs and Benchmark buttons and confirmations work only for an admin, and only in the admin's private chat with the bot; user commands work in any allowed chat. The Mini App approvals and model commands need an admin too.
+   Every request reaches the bridge with the admin bridge token, so the bridge cannot hold back agent admin rights for a user as it does for the Go bot. tgcloud therefore also keeps agent models (`tiiny-agent`, `tiiny-agent:<name>`) and `/research` to an admin in a private chat: a user is refused `/model tiiny-agent:...`, `/preset use` of a preset with an agent model, and an agent model in the Mini App `ask` and `settings` endpoints. Give at least one account admin rights before the first `/setup`.
 2. Deploy modules and create the SQLite tables:
    ```sh
    cd tgcloud-bot
    npx tgcloud push
    npx tgcloud migrate
    ```
-3. From an authorized Telegram account, run `/setup <https-url> <token>`. The bridge URL and bearer token are stored in `kv`; never commit or deploy them in source. Any command that runs before `/setup` fails with a clear setup instruction.
+3. From an admin account, in a private chat with the bot, run `/setup <https-url> <token>`. The bridge URL and bearer token are stored in `kv`; never commit or deploy them in source. Any command that runs before `/setup` fails with a clear setup instruction.
 
 Long inference requests are deduplicated by Telegram update ID and queued through the `bridge_reply` task. The task retries after 30 seconds, 2 minutes, 10 minutes, and 1 hour, keeps only pending/failed request state in SQLite, and uses the bridge's asynchronous `X-Tiiny-Telegram-Chat-ID` delivery so the serverless handler returns immediately.
 
