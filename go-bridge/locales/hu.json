@@ -9,6 +9,8 @@
   "telegram.async.read_error": "Olvasási hiba: {error}",
   "telegram.async.request_error": "Kéréshiba: {error}",
   "telegram.chat_model_set": "A csevegés modellje: {model}",
+  "telegram.chat_temperature_set": "Beszélgetés hőmérséklete: {value}. Az előzményes üzenetekre érvényes.",
+  "telegram.chat_thinking_set": "Beszélgetés gondolkodása: {value}. Az előzményes üzenetekre érvényes.",
   "telegram.command.ask": "Kérdés az aktív modellhez",
   "telegram.command.benchmark": "Modellek egymás utáni benchmarkja",
   "telegram.command.donate": "Projekt repó és támogatás",

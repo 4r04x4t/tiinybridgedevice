@@ -14,7 +14,7 @@ import (
 var tgUserCommands = map[string]bool{
 	"/start": true, "/menu": true, "/help": true, "/status": true, "/models": true, "/usage": true,
 	"/vault": true, "/img": true, "/tts": true, "/web": true, "/ask": true, "/research": true,
-	"/new": true, "/system": true, "/model": true, "/regenerate": true, "/whoami": true,
+	"/new": true, "/system": true, "/model": true, "/temperature": true, "/thinking": true, "/regenerate": true, "/whoami": true,
 	"/preset": true, "/presets": true, "/donate": true, "/about": true,
 }
 

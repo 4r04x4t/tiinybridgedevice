@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -31,11 +32,15 @@ type tgConvMessage struct {
 }
 
 type tgChatState struct {
-	Model        string
-	SystemPrompt string
-	History      []tgConvMessage
-	LastPrompt   string
-	UpdatedAt    time.Time
+	Model          string
+	SystemPrompt   string
+	History        []tgConvMessage
+	LastPrompt     string
+	UpdatedAt      time.Time
+	Temperature    float64
+	Thinking       bool
+	TemperatureSet bool
+	ThinkingSet    bool
 }
 
 type pendingConfirm struct {
@@ -256,6 +261,8 @@ func (b *Bridge) tgChatWithMemory(ctx context.Context, chatID int64, prompt stri
 	model := st.Model
 	sys := st.SystemPrompt
 	hist := append([]tgConvMessage(nil), st.History...)
+	temperature, temperatureSet := st.Temperature, st.TemperatureSet
+	thinking, thinkingSet := st.Thinking, st.ThinkingSet
 	tgConvMu.Unlock()
 
 	if model == "" {
@@ -272,11 +279,18 @@ func (b *Bridge) tgChatWithMemory(ctx context.Context, chatID int64, prompt stri
 	msgs = append(msgs, hist...)
 	msgs = append(msgs, tgConvMessage{Role: "user", Content: prompt})
 
-	rec := b.tgChatCompletion(ctx, map[string]any{
+	payload := map[string]any{
 		"model":    model,
 		"messages": msgs,
 		"stream":   false,
-	})
+	}
+	if temperatureSet {
+		payload["temperature"] = temperature
+	}
+	if thinkingSet {
+		payload["enable_thinking"] = thinking
+	}
+	rec := b.tgChatCompletion(ctx, payload)
 	if rec.Code >= 400 {
 		return tgChatErrorText(ctx, model, rec)
 	}
@@ -316,7 +330,8 @@ func (b *Bridge) handleTGExtendedCommand(ctx context.Context, tgClient *http.Cli
 		return "", false
 	}
 	switch kind {
-	case tgExtendedNew, tgExtendedSystem, tgExtendedModel, tgExtendedRegenerate, tgExtendedWhoAmI:
+	case tgExtendedNew, tgExtendedSystem, tgExtendedModel, tgExtendedRegenerate, tgExtendedWhoAmI,
+		tgExtendedTemperature, tgExtendedThinking:
 		return b.handleTGConversationCommand(ctx, chatID, kind, argument), true
 	case tgExtendedAgent:
 		return b.handleTGAgentCommand(ctx, argument), true
@@ -347,6 +362,8 @@ const (
 	tgExtendedPresetList
 	tgExtendedPresetUse
 	tgExtendedHFSearch
+	tgExtendedTemperature
+	tgExtendedThinking
 )
 
 var tgExtendedCommandMatchers = []struct {
@@ -357,6 +374,8 @@ var tgExtendedCommandMatchers = []struct {
 	{exact: "/new", kind: tgExtendedNew},
 	{prefix: "/system ", kind: tgExtendedSystem},
 	{prefix: "/model ", kind: tgExtendedModel},
+	{prefix: "/temperature ", kind: tgExtendedTemperature},
+	{prefix: "/thinking ", kind: tgExtendedThinking},
 	{prefix: "/agent ", kind: tgExtendedAgent},
 	{exact: "/regenerate", kind: tgExtendedRegenerate},
 	{exact: "/whoami", kind: tgExtendedWhoAmI},
@@ -409,6 +428,10 @@ func (b *Bridge) handleTGConversationCommand(ctx context.Context, chatID int64, 
 		state.Model = argument
 		tgConvMu.Unlock()
 		return trCtx(ctx, "telegram.chat_model_set", "model", argument)
+	case tgExtendedTemperature:
+		return tgSetChatTemperature(ctx, state, argument)
+	case tgExtendedThinking:
+		return tgSetChatThinking(ctx, state, argument)
 	case tgExtendedRegenerate:
 		tgConvMu.Lock()
 		last := state.LastPrompt
@@ -422,6 +445,33 @@ func (b *Bridge) handleTGConversationCommand(ctx context.Context, chatID int64, 
 		return b.tgChatWithMemory(ctx, chatID, last)
 	}
 	return ""
+}
+
+func tgSetChatTemperature(ctx context.Context, state *tgChatState, argument string) string {
+	value := strings.ToLower(strings.TrimSpace(argument))
+	var temperature float64
+	if value != "default" {
+		var err error
+		temperature, err = strconv.ParseFloat(value, 64)
+		if err != nil || math.IsNaN(temperature) || temperature < 0 || temperature > 2 {
+			return tgUsageFor(ctx, "/temperature")
+		}
+	}
+	tgConvMu.Lock()
+	state.Temperature, state.TemperatureSet = temperature, value != "default"
+	tgConvMu.Unlock()
+	return trCtx(ctx, "telegram.chat_temperature_set", "value", value)
+}
+
+func tgSetChatThinking(ctx context.Context, state *tgChatState, argument string) string {
+	value := strings.ToLower(strings.TrimSpace(argument))
+	if value != "on" && value != "off" && value != "default" {
+		return tgUsageFor(ctx, "/thinking")
+	}
+	tgConvMu.Lock()
+	state.Thinking, state.ThinkingSet = value == "on", value != "default"
+	tgConvMu.Unlock()
+	return trCtx(ctx, "telegram.chat_thinking_set", "value", value)
 }
 
 func (b *Bridge) handleTGAgentCommand(ctx context.Context, argument string) string {

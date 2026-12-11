@@ -33,7 +33,7 @@ var (
 var tgControlCommands = map[string]bool{
 	"/interrupt": true, "/unload": true, "/unload_all": true, "/status": true, "/health": true,
 	"/running": true, "/models": true, "/usage": true, "/menu": true, "/help": true, "/start": true,
-	"/whoami": true, "/new": true, "/about": true, "/donate": true, "/logs": true, "/errors": true, "/hf_jobs": true,
+	"/whoami": true, "/new": true, "/temperature": true, "/thinking": true, "/about": true, "/donate": true, "/logs": true, "/errors": true, "/hf_jobs": true,
 }
 
 // tgUpdateJob is one update from an allowed sender, ready to run.

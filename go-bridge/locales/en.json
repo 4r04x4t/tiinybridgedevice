@@ -9,6 +9,8 @@
   "telegram.async.read_error": "Read error: {error}",
   "telegram.async.request_error": "Request error: {error}",
   "telegram.chat_model_set": "Chat model set to: {model}",
+  "telegram.chat_temperature_set": "Conversation temperature: {value}. Applies to messages with history.",
+  "telegram.chat_thinking_set": "Conversation thinking: {value}. Applies to messages with history.",
   "telegram.command.ask": "Ask active model",
   "telegram.command.benchmark": "Sequential model benchmark",
   "telegram.command.donate": "Project repo & support",

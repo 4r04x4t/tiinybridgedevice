@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Telegram bot:** Conversation temperature and thinking mode can be configured per chat.
 - **Telegram bot:** Admins can search Hugging Face models with `/hf_search`.
 - **Telegram bot:** Admins can inspect Hugging Face model memory and load or unload Ollama models.
 - **Telegram bot:** The command menu now includes all available commands permitted to the sender; WireGuard setup requires confirmation.
