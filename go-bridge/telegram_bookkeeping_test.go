@@ -50,6 +50,7 @@ func TestTelegramBareCommandAnswersWithItsUsage(t *testing.T) {
 		"/vault":     "Usage: /vault <question>",
 		"/model":     "Usage: /model <id>",
 		"/load":      "Usage: /load <id>",
+		"/hf_search": "Usage: /hf_search <query>",
 		"/hf_del":    "Usage: /hf_del <id>",
 		"/ask@a_bot": "Usage: /ask <question>",
 	}
@@ -104,7 +105,7 @@ func TestTelegramHelpListsEveryHandledCommand(t *testing.T) {
 	handled := strings.Fields(`/about /agent /benchmark /donate /errors /help /menu /model /new /preset /presets
 		/regenerate /report /research /system /testmodel /usage /whoami /start
 		/status /health /selftest /logs /router /npu /sysstatus /sysinfo /devices /use_device /models /running /load
-		/unload /unload_all /interrupt /autostart /route /hf_models /hf_pull /hf_del /hf_ask /client_config /ask /web
+		/unload /unload_all /interrupt /autostart /route /hf_search /hf_models /hf_pull /hf_del /hf_ask /client_config /ask /web
 		/img /tts /embed /login /vault /vault_files /apps /webapp_start /webapp_stop /power /tiiny_reboot
 		/tiiny_shutdown /wifi_status /wifi_scan /wifi_connect /router_wifi /vpn /wg_setup /wg_peer /dyndns /settings
 		/set /restart`)
@@ -189,12 +190,12 @@ func TestTelegramRegistersAdminCommandsOnlyForAdminChats(t *testing.T) {
 	}{
 		{"with an admin list", "7", []string{
 			"default: menu status models ask research donate",
-			"chat 7: menu status models ask research benchmark logs donate",
+			"chat 7: menu status models hf_search ask research benchmark logs donate",
 		}},
 		{"without an admin list every allowed user is an admin", "", []string{
 			"default: menu status models ask research donate",
-			"chat 7: menu status models ask research benchmark logs donate",
-			"chat 8: menu status models ask research benchmark logs donate",
+			"chat 7: menu status models hf_search ask research benchmark logs donate",
+			"chat 8: menu status models hf_search ask research benchmark logs donate",
 		}},
 	}
 	for _, tc := range cases {

@@ -39,7 +39,7 @@ var tgHelpSections = []struct {
 	{"telegram.help.devices", []string{"/devices", "/use_device <ip>"}},
 	{"telegram.help.models", []string{"/models", "/running", "/load <id>", "/unload <id>", "/unload_all", "/interrupt", "/autostart [id|off]", "/testmodel <id>", "/benchmark <suite> <model1,model2>"}},
 	{"telegram.help.routing", []string{"/route [client [local|cloud|auto] [duration]]"}},
-	{"telegram.help.hf", []string{"/hf_models", "/hf_pull <hf.co/...>", "/hf_del <id>", "/hf_ask <model> <prompt>"}},
+	{"telegram.help.hf", []string{"/hf_search <query>", "/hf_models", "/hf_pull <hf.co/...>", "/hf_del <id>", "/hf_ask <model> <prompt>"}},
 	{"telegram.help.config", []string{"/client_config <codex|claude|opencode> [model]"}},
 	{"telegram.help.media", []string{"/ask <p>", "/web <q>", "/research <topic>", "/img <p>", "/tts <text>", "/agent <name> <task>", "/embed <text>"}},
 	{"telegram.help.vault", []string{"/login <pw>", "/vault <q>", "/vault_files"}},

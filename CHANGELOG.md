@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Telegram bot:** Admins can search Hugging Face models with `/hf_search`.
+
 ### Fixed
 - **Telegram bot:** Model listing and automatic chat model selection now use installed chat models when none are running.
 - **Telegram bot:** `/models` and the Models button list all installed device models, including non-chat models and models that are not running.

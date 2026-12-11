@@ -79,7 +79,7 @@ func TestTelegramCommandAPISenderAdminFalseRefusesAdminCommands(t *testing.T) {
 	tgServeLocalOverride = func(*Bridge, http.ResponseWriter, *http.Request) { calls++ }
 	t.Cleanup(func() { tgServeLocalOverride = nil })
 
-	for _, text := range []string{"/logs", "/Restart@my_bot", "/load", "/hf_del some-model"} {
+	for _, text := range []string{"/logs", "/Restart@my_bot", "/load", "/hf_del some-model", "/hf_search model"} {
 		rec := postTelegramCommand(bridge, `{"chat_id":8,"text":"`+text+`","sender_admin":false}`)
 		assertOpenAIErrorReply(t, rec, http.StatusForbidden, "admin_only")
 	}

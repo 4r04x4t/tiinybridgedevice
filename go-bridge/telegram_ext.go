@@ -321,7 +321,7 @@ func (b *Bridge) handleTGExtendedCommand(ctx context.Context, tgClient *http.Cli
 	case tgExtendedAgent:
 		return b.handleTGAgentCommand(ctx, argument), true
 	case tgExtendedErrors, tgExtendedLogs, tgExtendedReport, tgExtendedBenchmark,
-		tgExtendedTestModel, tgExtendedResearch, tgExtendedPresetList:
+		tgExtendedTestModel, tgExtendedResearch, tgExtendedPresetList, tgExtendedHFSearch:
 		return b.handleTGLocalCommand(ctx, kind, argument), true
 	case tgExtendedPresetUse:
 		return handleTGPresetUseCommand(ctx, chatID, argument), true
@@ -346,6 +346,7 @@ const (
 	tgExtendedResearch
 	tgExtendedPresetList
 	tgExtendedPresetUse
+	tgExtendedHFSearch
 )
 
 var tgExtendedCommandMatchers = []struct {
@@ -365,6 +366,7 @@ var tgExtendedCommandMatchers = []struct {
 	{prefix: "/benchmark ", kind: tgExtendedBenchmark},
 	{prefix: "/testmodel ", kind: tgExtendedTestModel},
 	{prefix: "/research ", kind: tgExtendedResearch},
+	{prefix: "/hf_search ", kind: tgExtendedHFSearch},
 	{exact: "/preset list", kind: tgExtendedPresetList},
 	{exact: "/presets", kind: tgExtendedPresetList},
 	{prefix: "/preset use ", kind: tgExtendedPresetUse},
@@ -473,8 +475,48 @@ func (b *Bridge) handleTGLocalCommand(ctx context.Context, kind tgExtendedComman
 		return b.tgLocalJSONAs(ctx, "telegram", http.MethodPost, "/router/research", map[string]any{"query": argument})
 	case tgExtendedPresetList:
 		return b.tgLocalJSON(ctx, http.MethodGet, "/router/presets", nil)
+	case tgExtendedHFSearch:
+		query := url.Values{"q": {argument}}
+		return tgFormatHFSearch(ctx, b.tgLocalJSON(ctx, http.MethodGet, "/router/hf/search?"+query.Encode(), nil))
 	}
 	return ""
+}
+
+func tgFormatHFSearch(ctx context.Context, raw string) string {
+	var result struct {
+		Models *[]struct {
+			ID          string `json:"id"`
+			PipelineTag string `json:"pipeline_tag"`
+		} `json:"models"`
+		Error json.RawMessage `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(raw), &result); err != nil {
+		return trCtx(ctx, "telegram.error", "error", err.Error())
+	}
+	if len(result.Error) > 0 && string(result.Error) != "null" {
+		return raw
+	}
+	if result.Models == nil {
+		return trCtx(ctx, "telegram.hf_search_invalid")
+	}
+	if len(*result.Models) == 0 {
+		return trCtx(ctx, "telegram.hf_search_empty")
+	}
+	lines := []string{trCtx(ctx, "telegram.hf_search_results")}
+	for _, model := range *result.Models {
+		if model.ID == "" {
+			continue
+		}
+		line := "- " + model.ID
+		if model.PipelineTag != "" {
+			line += " (" + model.PipelineTag + ")"
+		}
+		lines = append(lines, line)
+	}
+	if len(lines) == 1 {
+		return trCtx(ctx, "telegram.hf_search_invalid")
+	}
+	return strings.Join(lines, "\n")
 }
 
 func handleTGPresetUseCommand(ctx context.Context, chatID int64, name string) string {

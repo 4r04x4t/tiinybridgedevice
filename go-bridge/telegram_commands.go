@@ -43,6 +43,7 @@ var tgCommandUsage = map[string]string{
 	"/unload":        "/unload <id>",
 	"/use_device":    "/use_device <ip>",
 	"/hf_pull":       "/hf_pull <hf.co/owner/repo>",
+	"/hf_search":     "/hf_search <query>",
 	"/hf_del":        "/hf_del <id>",
 	"/hf_ask":        "/hf_ask <hf.co/model> <prompt>",
 	"/client_config": "/client_config <codex|claude|opencode> [model]",
@@ -69,7 +70,7 @@ const (
 
 // tgMenuCommands are the commands shown in Telegram's command menu, in order.
 // Those that are not user-level are shown in admin chats only.
-var tgMenuCommands = []string{"menu", "status", "models", "ask", "research", "benchmark", "logs", "donate"}
+var tgMenuCommands = []string{"menu", "status", "models", "hf_search", "ask", "research", "benchmark", "logs", "donate"}
 
 // tgMenuCommandList builds the command menu. It is not addressed to one
 // sender, so it uses the bridge default language.
