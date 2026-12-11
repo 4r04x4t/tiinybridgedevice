@@ -715,6 +715,12 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 		return b.tgTiinyGet(ctx, "/api/v1/sys/status", ""), true
 	case text == "/hf_models":
 		return b.tgLocalJSON(ctx, http.MethodGet, "/router/hf/ollama/models", nil), true
+	case strings.HasPrefix(text, "/download "):
+		model := strings.TrimSpace(strings.TrimPrefix(text, "/download "))
+		if len(model) > 256 || !validHFRepoID(model) {
+			return tgUsageFor(ctx, "/download"), true
+		}
+		return b.tgControlModel(ctx, model, "download"), true
 	case text == "/hf_ps":
 		return b.tgLocalJSON(ctx, http.MethodGet, "/router/hf/ollama/ps", nil), true
 	case text == "/hf_mem":

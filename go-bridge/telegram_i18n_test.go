@@ -47,7 +47,7 @@ General: /start /menu /help /whoami /about /donate
 Chat: /new /system <prompt> /model <id> /temperature <0..2|default> /thinking <on|off|default> /regenerate /presets /preset use <name>
 Status & Diagnostics: /status /health /selftest /logs [filter] /errors /disconnects /clear_logs /report /usage /router /npu /sysstatus /sysinfo
 Devices: /devices /use_device <ip>
-Models: /models /running /load <id> /unload <id> /unload_all /interrupt /autostart [id|off] /testmodel <id> /benchmark <suite> <model1,model2>
+Models: /models /running /load <id> /download <owner/repo> /unload <id> /unload_all /interrupt /autostart [id|off] /testmodel <id> /benchmark <suite> <model1,model2>
 Routing: /route [client [local|cloud|auto] [duration]]
 Hugging Face: /hf_search <query> /hf_files <owner/repo> /hf_inspect <owner/repo> [toolkit=id] [model=id] /hf_import <owner/repo> [toolkit=id] [model=id] /hf_jobs /hf_toolkits /hf_models /hf_ps /hf_mem /hf_load <id> [keep_alive] /hf_unload <id> /hf_unload_all /hf_pull <hf.co/...> /hf_del <id> /hf_ask <model> <prompt>
 Config: /client_config <codex|claude|opencode> [model]

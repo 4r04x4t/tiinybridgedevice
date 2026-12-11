@@ -43,6 +43,7 @@ var tgCommandUsage = map[string]string{
 	"/benchmark":     "/benchmark <smoke|multilingual|coding|reasoning> <model1,model2>",
 	"/testmodel":     "/testmodel <id>",
 	"/load":          "/load <id>",
+	"/download":      "/download <owner/repo>",
 	"/unload":        "/unload <id>",
 	"/use_device":    "/use_device <ip>",
 	"/hf_pull":       "/hf_pull <hf.co/owner/repo>",
