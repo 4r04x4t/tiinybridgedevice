@@ -108,7 +108,7 @@ func TestTelegramHelpListsEveryHandledCommand(t *testing.T) {
 	handled := strings.Fields(`/about /agent /benchmark /donate /errors /help /menu /model /new /preset /presets
 		/regenerate /report /research /system /testmodel /usage /whoami /start
 		/status /health /selftest /logs /router /npu /sysstatus /sysinfo /devices /use_device /models /running /load
-		/unload /unload_all /interrupt /autostart /route /hf_search /hf_models /hf_ps /hf_mem /hf_load /hf_unload /hf_unload_all /hf_pull /hf_del /hf_ask /client_config /ask /web
+		/unload /unload_all /interrupt /autostart /route /hf_search /hf_files /hf_import /hf_inspect /hf_jobs /hf_toolkits /hf_models /hf_ps /hf_mem /hf_load /hf_unload /hf_unload_all /hf_pull /hf_del /hf_ask /client_config /ask /web
 		/img /tts /embed /login /vault /vault_files /apps /webapp_start /webapp_stop /power /tiiny_reboot
 		/tiiny_shutdown /wifi_status /wifi_scan /wifi_connect /router_wifi /vpn /wg_setup /wg_peer /dyndns /settings
 		/set /restart`)

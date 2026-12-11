@@ -44,6 +44,7 @@ func TestTelegramAdminCommandsNeedAnAdmin(t *testing.T) {
 		"/router_wifi on", "/use_device 192.168.1.2", "/agent web hello", "/benchmark smoke a,b",
 		"/hf_pull hf.co/a/b", "/hf_load hf.co/a/b", "/hf_unload hf.co/a/b", "/hf_unload_all",
 		"/hf_ps", "/hf_mem", "/wifi_connect ssid|pw", "/command_added_later",
+		"/hf_import owner/model", "/hf_inspect owner/model", "/hf_files owner/model", "/hf_jobs", "/hf_toolkits",
 	}
 	for _, command := range commands {
 		t.Run(command, func(t *testing.T) {

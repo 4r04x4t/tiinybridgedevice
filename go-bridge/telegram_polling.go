@@ -87,7 +87,7 @@ func (b *Bridge) tgUpdateJob(u tgUpdate) (tgUpdateJob, bool) {
 	return tgUpdateJob{
 		name: "telegram-message", chatID: message.Chat.ID, from: message.From,
 		control: tgControlCommands[command] && !forwarded,
-		longHF:  command == "/hf_load" && !forwarded,
+		longHF:  (command == "/hf_load" || command == "/hf_import" || command == "/hf_inspect") && !forwarded,
 		run:     func(ctx context.Context, tgClient *http.Client) { b.handleTGMessage(ctx, tgClient, message) },
 	}, true
 }

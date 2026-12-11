@@ -336,6 +336,14 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 		m := strings.TrimSpace(strings.TrimPrefix(text, "/hf_pull "))
 		b.tgPullHFOllamaAsync(ctx, tgClient, chatID, m)
 
+	case strings.HasPrefix(text, "/hf_import "):
+		if _, ok := tgHFImportPayload(text); !ok {
+			b.tgSendMessage(ctx, tgClient, chatID, tgUsageFor(ctx, "/hf_import"))
+			return
+		}
+		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.hf_import_started"))
+		b.tgReply(ctx, tgClient, chatID, b.tgNativeHFImport(ctx, text))
+
 	case strings.HasPrefix(text, "/web "):
 		query := strings.TrimSpace(strings.TrimPrefix(text, "/web "))
 		b.tgReply(ctx, tgClient, chatID, b.tgWebChat(ctx, query))
@@ -707,6 +715,14 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 		return b.tgLocalJSON(ctx, http.MethodGet, "/router/hf/ollama/ps", nil), true
 	case text == "/hf_mem":
 		return b.tgLocalJSON(ctx, http.MethodGet, "/router/hf/memory", nil), true
+	case text == "/hf_jobs":
+		return b.tgLocalJSON(ctx, http.MethodGet, "/router/hf/import/jobs", nil), true
+	case text == "/hf_toolkits":
+		return b.tgLocalJSON(ctx, http.MethodGet, "/router/hf/import/toolkits", nil), true
+	case strings.HasPrefix(text, "/hf_files "):
+		return b.tgHFFiles(ctx, strings.TrimSpace(strings.TrimPrefix(text, "/hf_files "))), true
+	case strings.HasPrefix(text, "/hf_import ") || strings.HasPrefix(text, "/hf_inspect "):
+		return b.tgNativeHFImport(ctx, text), true
 	case strings.HasPrefix(text, "/hf_load "):
 		return b.tgLoadHFModel(ctx, strings.Fields(strings.TrimPrefix(text, "/hf_load "))), true
 	case strings.HasPrefix(text, "/hf_unload "):
