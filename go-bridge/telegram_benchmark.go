@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"net/http"
 	"strings"
 )
 
@@ -59,4 +60,31 @@ func tgBenchmarkResults(ctx context.Context, id string) string {
 	modelTestMu.Unlock()
 	raw, _ := json.Marshal(map[string]any{"run": runInfo, "total_results": total, "results": results})
 	return string(raw)
+}
+
+func tgValidBenchmarkID(id string) bool {
+	if !strings.HasPrefix(id, "mtest_") || len(id) != len("mtest_")+24 {
+		return false
+	}
+	for _, c := range id[len("mtest_"):] {
+		if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func (b *Bridge) tgBenchmarkAction(ctx context.Context, text string) string {
+	command := tgCommandWord(text)
+	id := strings.TrimSpace(strings.TrimPrefix(text, command))
+	if !tgValidBenchmarkID(id) {
+		return tgUsageFor(ctx, command)
+	}
+	path := "/router/modeltest/" + id
+	method := http.MethodDelete
+	if command == "/benchmark_rerun" {
+		path += "/rerun"
+		method = http.MethodPost
+	}
+	return b.tgLocalJSON(ctx, method, path, nil)
 }

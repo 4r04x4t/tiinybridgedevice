@@ -699,6 +699,8 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 		return tgBenchmarkRuns(), true
 	case strings.HasPrefix(text, "/benchmark_results "):
 		return tgBenchmarkResults(ctx, strings.TrimSpace(strings.TrimPrefix(text, "/benchmark_results "))), true
+	case strings.HasPrefix(text, "/benchmark_rerun ") || strings.HasPrefix(text, "/benchmark_cancel "):
+		return b.tgBenchmarkAction(ctx, text), true
 	case text == "/logs":
 		lines := globalLogBuf.Snapshot()
 		if len(lines) > 15 {

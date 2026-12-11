@@ -42,6 +42,8 @@ var tgCommandUsage = map[string]string{
 	"/agent":             "/agent <name> <task>",
 	"/benchmark":         "/benchmark <smoke|multilingual|coding|reasoning> <model1,model2>",
 	"/benchmark_results": "/benchmark_results <run_id>",
+	"/benchmark_rerun":   "/benchmark_rerun <run_id>",
+	"/benchmark_cancel":  "/benchmark_cancel <run_id>",
 	"/testmodel":         "/testmodel <id>",
 	"/load":              "/load <id>",
 	"/download":          "/download <owner/repo>",

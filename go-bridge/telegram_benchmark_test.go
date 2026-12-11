@@ -65,3 +65,60 @@ func TestTelegramBenchmarkResultsCommand(t *testing.T) {
 		t.Fatalf("sent=%q calls=%q", sent, calls)
 	}
 }
+
+func TestTelegramBenchmarkActionsRequireConfirmation(t *testing.T) {
+	const id = "mtest_0123456789abcdef01234567"
+	cases := []struct {
+		command string
+		method  string
+		path    string
+	}{
+		{"/benchmark_rerun " + id, "POST", "/router/modeltest/" + id + "/rerun"},
+		{"/benchmark_cancel " + id, "DELETE", "/router/modeltest/" + id},
+	}
+	for _, tc := range cases {
+		t.Run(tc.method, func(t *testing.T) {
+			clearTelegramConfirms(t)
+			bridge, fake, client := newTGCommandBridge(t)
+			bridge.handleTGMessage(context.Background(), client, &tgMessage{
+				MessageID: 1, From: &tgUser{ID: tgTestChat}, Chat: tgChat{ID: tgTestChat}, Text: tc.command,
+			})
+			_, calls := fake.Take()
+			if len(calls) != 0 {
+				t.Fatalf("action ran before confirmation: %q", calls)
+			}
+			var token string
+			tgConfirmMu.Lock()
+			for key := range tgConfirmStore {
+				token = key
+			}
+			tgConfirmMu.Unlock()
+			if token == "" {
+				t.Fatal("no confirmation was requested")
+			}
+			bridge.handleTGCallbackQuery(context.Background(), client, &tgCallbackQuery{
+				ID: "cb", From: &tgUser{ID: tgTestChat}, Message: &tgMessage{MessageID: 2, Chat: tgChat{ID: tgTestChat}}, Data: "cfm:" + token,
+			})
+			sent, calls := fake.Take()
+			assertCalls(t, calls, []string{bridgeCall(tc.method, tc.path)})
+			if len(sent) == 0 || !strings.Contains(sent[len(sent)-1], served(tc.method, tc.path)) {
+				t.Fatalf("action result was not reported: %q", sent)
+			}
+		})
+	}
+}
+
+func TestTelegramBenchmarkActionsRejectInvalidIDs(t *testing.T) {
+	bridge, fake, _ := newTGCommandBridge(t)
+	for _, id := range []string{"", "mtest_1", "../x", "mtest_0123456789abcdef0123456/", "mtest_0123456789abcdef0123456z"} {
+		for _, command := range []string{"/benchmark_rerun ", "/benchmark_cancel "} {
+			if reply := bridge.tgBenchmarkAction(context.Background(), command+id); !strings.Contains(reply, "Usage:") {
+				t.Errorf("%s%q: reply=%q", command, id, reply)
+			}
+		}
+	}
+	_, calls := fake.Take()
+	if len(calls) != 0 {
+		t.Fatalf("invalid IDs reached bridge: %q", calls)
+	}
+}
