@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -26,6 +27,7 @@ func TestModelListOffersInstalledChatModelsWhenNoneRuns(t *testing.T) {
 		default:
 			http.NotFound(w, r)
 		}
+
 	}))
 	defer device.Close()
 	bridge := newRouteTestBridge(t, Config{OpenAIUpstream: device.URL + "/v1", DeviceIP: strings.TrimPrefix(device.URL, "http://")})
@@ -46,5 +48,28 @@ func TestModelListOffersInstalledChatModelsWhenNoneRuns(t *testing.T) {
 	}
 	if ids["baidu/ERNIE-Image-Turbo-1"] || ids["Qwen/Qwen3-Embedding-8b"] {
 		t.Fatalf("non-chat models listed: %s", rec.Body.String())
+	}
+}
+
+func TestTelegramOffersInstalledModelsWhenNoneRuns(t *testing.T) {
+	device := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = w.Write([]byte(`{"object":"list","data":[]}`))
+		case "/api/v1/models":
+			_, _ = w.Write([]byte(`{"data":[{"id":"test-chat","type":"Text Generation"},{"id":"test-image","type":"Text-to-Image"}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer device.Close()
+	bridge := newRouteTestBridge(t, Config{OpenAIUpstream: device.URL + "/v1", DeviceIP: strings.TrimPrefix(device.URL, "http://")})
+
+	list := bridge.tgFetchModels(context.Background())
+	if !strings.Contains(list, "test-chat") || strings.Contains(list, "test-image") {
+		t.Fatalf("Telegram model list = %q", list)
+	}
+	if got := bridge.tgPickModel(context.Background()); got != "test-chat" {
+		t.Fatalf("Telegram default model = %q, want test-chat", got)
 	}
 }

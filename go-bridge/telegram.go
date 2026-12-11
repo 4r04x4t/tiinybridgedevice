@@ -467,30 +467,52 @@ func (b *Bridge) tgFetchStatus(ctx context.Context) string {
 }
 
 func (b *Bridge) tgFetchModels(ctx context.Context) string {
+	ids, failure := b.tgModelIDs(ctx)
+	if failure != "" {
+		return failure
+	}
+	if len(ids) == 0 {
+		return trCtx(ctx, "telegram.no_models")
+	}
+	for i := range ids {
+		ids[i] = "- " + ids[i]
+	}
+	return trCtx(ctx, "telegram.models_title") + "\n" + strings.Join(ids, "\n")
+}
+
+func (b *Bridge) tgModelIDs(ctx context.Context) ([]string, string) {
 	code, raw, err := b.tgCallTiiny(ctx, http.MethodGet, "/v1/models", b.openaiURL.Host, nil)
 	if err != nil {
-		return trCtx(ctx, "telegram.models_error", "error", err.Error())
+		return nil, trCtx(ctx, "telegram.models_error", "error", err.Error())
 	}
 	if code >= 400 {
-		return fmt.Sprintf("HTTP %d: %s", code, string(raw))
+		return nil, fmt.Sprintf("HTTP %d: %s", code, string(raw))
 	}
 	norm, err := normalizeModelsBytes(raw)
 	if err != nil {
-		return string(raw)
+		return nil, string(raw)
 	}
 	var parsed struct {
 		Data []struct {
 			ID string `json:"id"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(norm, &parsed); err != nil || len(parsed.Data) == 0 {
-		return trCtx(ctx, "telegram.no_models")
+	if err := json.Unmarshal(norm, &parsed); err != nil {
+		return nil, trCtx(ctx, "telegram.no_models")
 	}
 	var ids []string
 	for _, m := range parsed.Data {
-		ids = append(ids, "- "+m.ID)
+		ids = append(ids, m.ID)
 	}
-	return trCtx(ctx, "telegram.models_title") + "\n" + strings.Join(ids, "\n")
+	if len(ids) == 0 {
+		req := newInternalRequest(http.MethodGet, "/api/v1/models", nil).WithContext(ctx)
+		for _, model := range b.installedChatModels(req) {
+			if id, ok := model["id"].(string); ok {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids, ""
 }
 
 func (b *Bridge) tgControlModel(ctx context.Context, modelID, action string) string {
@@ -531,21 +553,9 @@ func (b *Bridge) tgPickModel(ctx context.Context) string {
 	if b.cfg.TGModel != "" {
 		return b.cfg.TGModel
 	}
-	_, raw, err := b.tgCallTiiny(ctx, http.MethodGet, "/v1/models", b.openaiURL.Host, nil)
-	if err != nil {
-		return ""
-	}
-	norm, err := normalizeModelsBytes(raw)
-	if err != nil {
-		return ""
-	}
-	var parsed struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(norm, &parsed); err == nil && len(parsed.Data) > 0 {
-		return parsed.Data[0].ID
+	ids, _ := b.tgModelIDs(ctx)
+	if len(ids) > 0 {
+		return ids[0]
 	}
 	return ""
 }
