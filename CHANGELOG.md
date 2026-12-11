@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Telegram bot:** Admins can view disconnect logs and clear buffered logs after confirmation.
 - **Telegram bot:** Conversation temperature and thinking mode can be configured per chat.
 - **Telegram bot:** Admins can search Hugging Face models with `/hf_search`.
 - **Telegram bot:** Admins can inspect Hugging Face model memory and load or unload Ollama models.

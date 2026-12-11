@@ -40,7 +40,7 @@ func TestTelegramAdminCommandsNeedAnAdmin(t *testing.T) {
 	const adminOnly = "only for bot admins"
 	commands := []string{
 		"/unload_all", "/tiiny_reboot", "/hf_del some-model", "/load some-model", "/unload some-model",
-		"/route codex auto", "/interrupt", "/logs error", "/errors", "/report", "/wg_setup",
+		"/route codex auto", "/interrupt", "/logs error", "/errors", "/disconnects", "/clear_logs", "/report", "/wg_setup",
 		"/router_wifi on", "/use_device 192.168.1.2", "/agent web hello", "/benchmark smoke a,b",
 		"/hf_pull hf.co/a/b", "/hf_load hf.co/a/b", "/hf_unload hf.co/a/b", "/hf_unload_all",
 		"/hf_ps", "/hf_mem", "/wifi_connect ssid|pw", "/command_added_later",

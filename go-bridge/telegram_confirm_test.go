@@ -48,6 +48,7 @@ func TestTelegramDestructiveCommandsAlwaysAskFirst(t *testing.T) {
 		canonical string
 	}{
 		{"/unload_all", "/unload_all"},
+		{"/clear_logs", "/clear_logs"},
 		{"/router_wifi off", "/router_wifi off"},
 		{"/router_wifi  off", "/router_wifi off"},
 		{"/router_wifi\toff", "/router_wifi off"},

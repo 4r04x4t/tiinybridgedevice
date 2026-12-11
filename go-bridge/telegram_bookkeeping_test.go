@@ -105,7 +105,7 @@ func telegramHelpFor(t *testing.T, user int64) string {
 
 func TestTelegramHelpListsEveryHandledCommand(t *testing.T) {
 	listed := telegramHelpCommands(telegramHelpFor(t, 7))
-	handled := strings.Fields(`/about /agent /benchmark /donate /errors /help /menu /model /new /preset /presets
+	handled := strings.Fields(`/about /agent /benchmark /donate /errors /disconnects /clear_logs /help /menu /model /new /preset /presets
 		/regenerate /report /research /system /temperature /thinking /testmodel /usage /whoami /start
 		/status /health /selftest /logs /router /npu /sysstatus /sysinfo /devices /use_device /models /running /load
 		/unload /unload_all /interrupt /autostart /route /hf_search /hf_files /hf_import /hf_inspect /hf_jobs /hf_toolkits /hf_models /hf_ps /hf_mem /hf_load /hf_unload /hf_unload_all /hf_pull /hf_del /hf_ask /client_config /ask /web

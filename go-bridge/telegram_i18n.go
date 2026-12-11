@@ -35,7 +35,7 @@ var tgHelpSections = []struct {
 }{
 	{"telegram.help.general", []string{"/start", "/menu", "/help", "/whoami", "/about", "/donate"}},
 	{"telegram.help.chat", []string{"/new", "/system <prompt>", "/model <id>", "/temperature <0..2|default>", "/thinking <on|off|default>", "/regenerate", "/presets", "/preset use <name>"}},
-	{"telegram.help.status", []string{"/status", "/health", "/selftest", "/logs [filter]", "/errors", "/report", "/usage", "/router", "/npu", "/sysstatus", "/sysinfo"}},
+	{"telegram.help.status", []string{"/status", "/health", "/selftest", "/logs [filter]", "/errors", "/disconnects", "/clear_logs", "/report", "/usage", "/router", "/npu", "/sysstatus", "/sysinfo"}},
 	{"telegram.help.devices", []string{"/devices", "/use_device <ip>"}},
 	{"telegram.help.models", []string{"/models", "/running", "/load <id>", "/unload <id>", "/unload_all", "/interrupt", "/autostart [id|off]", "/testmodel <id>", "/benchmark <suite> <model1,model2>"}},
 	{"telegram.help.routing", []string{"/route [client [local|cloud|auto] [duration]]"}},

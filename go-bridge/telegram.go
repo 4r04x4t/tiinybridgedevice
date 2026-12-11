@@ -697,6 +697,10 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 			lines = lines[len(lines)-15:]
 		}
 		return strings.Join(lines, "\n"), true
+	case text == "/disconnects":
+		return b.tgLocalJSON(ctx, http.MethodGet, "/router/logs?filter=disconnect&format=text&limit=30", nil), true
+	case text == "/clear_logs":
+		return b.tgLocalJSON(ctx, http.MethodDelete, "/router/logs", nil), true
 	case text == "/router":
 		return b.tgLocalJSON(ctx, http.MethodGet, "/router/info", nil), true
 	case text == "/devices":

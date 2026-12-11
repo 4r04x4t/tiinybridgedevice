@@ -45,7 +45,7 @@ func telegramCaptureClient(t *testing.T) (*http.Client, func() []string) {
 const englishTelegramHelp = `Tiiny Bridge Bot Commands:
 General: /start /menu /help /whoami /about /donate
 Chat: /new /system <prompt> /model <id> /temperature <0..2|default> /thinking <on|off|default> /regenerate /presets /preset use <name>
-Status & Diagnostics: /status /health /selftest /logs [filter] /errors /report /usage /router /npu /sysstatus /sysinfo
+Status & Diagnostics: /status /health /selftest /logs [filter] /errors /disconnects /clear_logs /report /usage /router /npu /sysstatus /sysinfo
 Devices: /devices /use_device <ip>
 Models: /models /running /load <id> /unload <id> /unload_all /interrupt /autostart [id|off] /testmodel <id> /benchmark <suite> <model1,model2>
 Routing: /route [client [local|cloud|auto] [duration]]

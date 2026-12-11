@@ -273,6 +273,7 @@ func tgAdminCommandCases() []tgReplyCase {
 		{command: "/health", reply: "usb=false (" + tgTestDevice + ") wifi=false token=false npu_busy=false idle_unload=0m offline=false dyndns="},
 		bridgeGet("/selftest", "/router/selftest"),
 		{command: "/logs", replyHas: []string{"telegram matrix log line"}},
+		bridgeGet("/disconnects", "/router/logs?filter=disconnect&format=text&limit=30"),
 		bridgeGet("/router", "/router/info"),
 		deviceGet("/npu", "/api/v1/npu/status"),
 		deviceGet("/sysstatus", "/api/v1/sys/status"),
