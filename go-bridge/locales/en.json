@@ -15,6 +15,8 @@
   "telegram.command.logs": "Show recent bridge logs",
   "telegram.command.menu": "Interactive quick menu",
   "telegram.command.models": "List installed models",
+  "telegram.command.model": "Choose the chat model",
+  "telegram.command.load": "Start an installed model",
   "telegram.command.hf_search": "Search Hugging Face models",
   "telegram.command.hf_ps": "List loaded Hugging Face models",
   "telegram.command.hf_mem": "Show model memory use",

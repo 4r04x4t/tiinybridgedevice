@@ -68,7 +68,8 @@ func TestTelegramBareCommandAnswersWithItsUsage(t *testing.T) {
 }
 
 func TestTelegramEveryRegisteredCommandWorksWhenTapped(t *testing.T) {
-	for _, name := range tgMenuCommands {
+	for _, entry := range tgMenuCommandList(true) {
+		name := entry["command"]
 		t.Run(name, func(t *testing.T) {
 			bridge, capture := newTelegramBookkeepingBridge(t)
 			sendTelegramText(bridge, capture, 7, 7, "/"+name)
@@ -188,17 +189,10 @@ func TestTelegramRegistersAdminCommandsOnlyForAdminChats(t *testing.T) {
 	cases := []struct {
 		name   string
 		admins string
-		want   []string
+		chats  []string
 	}{
-		{"with an admin list", "7", []string{
-			"default: menu status models ask research donate",
-			"chat 7: menu status models hf_search hf_ps hf_mem hf_load hf_unload hf_unload_all ask research benchmark logs donate",
-		}},
-		{"without an admin list every allowed user is an admin", "", []string{
-			"default: menu status models ask research donate",
-			"chat 7: menu status models hf_search hf_ps hf_mem hf_load hf_unload hf_unload_all ask research benchmark logs donate",
-			"chat 8: menu status models hf_search hf_ps hf_mem hf_load hf_unload hf_unload_all ask research benchmark logs donate",
-		}},
+		{"with an admin list", "7", []string{"chat 7"}},
+		{"without an admin list every allowed user is an admin", "", []string{"chat 7", "chat 8"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -209,10 +203,46 @@ func TestTelegramRegistersAdminCommandsOnlyForAdminChats(t *testing.T) {
 
 			got := append([]string(nil), registry.calls...)
 			sort.Strings(got[1:])
-			if strings.Join(got, "\n") != strings.Join(tc.want, "\n") {
-				t.Fatalf("registered command lists:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(tc.want, "\n"))
+			if len(got) != 1+len(tc.chats) || !strings.HasPrefix(got[0], "default: ") {
+				t.Fatalf("registered command scopes: %q", got)
+			}
+			if !strings.Contains(" "+got[0]+" ", " model ") || strings.Contains(" "+got[0]+" ", " load ") {
+				t.Fatalf("default command list has the wrong roles: %s", got[0])
+			}
+			for i, chat := range tc.chats {
+				if !strings.HasPrefix(got[i+1], chat+": ") || !strings.Contains(" "+got[i+1]+" ", " load ") {
+					t.Fatalf("missing admin commands for %s: %q", chat, got)
+				}
 			}
 		})
+	}
+}
+
+func TestTelegramMenuOffersEveryAuthorizedHelpCommand(t *testing.T) {
+	for _, admin := range []bool{false, true} {
+		seen := map[string]bool{}
+		commands := tgMenuCommandList(admin)
+		if len(commands) > 100 {
+			t.Fatalf("admin=%v: %d commands exceed Telegram's limit", admin, len(commands))
+		}
+		for _, command := range commands {
+			name, description := command["command"], command["description"]
+			if seen[name] || name == "" || description == "" || len([]rune(description)) > 256 {
+				t.Fatalf("admin=%v: invalid or duplicate command %q: %q", admin, name, description)
+			}
+			if !admin && !tgUserCommands["/"+name] {
+				t.Errorf("admin command /%s appears in the default menu", name)
+			}
+			seen[name] = true
+		}
+		for _, section := range tgHelpSections {
+			for _, syntax := range section.commands {
+				word := tgCommandWord(syntax)
+				if (admin || tgUserCommands[word]) && !seen[strings.TrimPrefix(word, "/")] {
+					t.Errorf("admin=%v: menu omits %s", admin, word)
+				}
+			}
+		}
 	}
 }
 

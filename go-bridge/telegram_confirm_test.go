@@ -55,6 +55,7 @@ func TestTelegramDestructiveCommandsAlwaysAskFirst(t *testing.T) {
 		{"/tiiny_shutdown", "/tiiny_shutdown"},
 		{"/hf_del some-model", "/hf_del some-model"},
 		{"/hf_del   some-model", "/hf_del some-model"},
+		{"/wg_setup", "/wg_setup"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.text, func(t *testing.T) {
@@ -111,5 +112,34 @@ func TestTelegramConfirmationBelongsToTheRequester(t *testing.T) {
 	press(7)
 	if got := bridge.routes.Get("codex").Mode; got != routeModeAuto {
 		t.Fatalf("the requester could not confirm: route = %q", got)
+	}
+}
+
+func TestTelegramWireGuardSetupRunsOnlyAfterConfirmation(t *testing.T) {
+	clearTelegramConfirms(t)
+	bridge, fake, client := newTGCommandBridge(t)
+	bridge.handleTGMessage(context.Background(), client, &tgMessage{
+		MessageID: 1, From: &tgUser{ID: tgTestChat}, Chat: tgChat{ID: tgTestChat}, Text: "/wg_setup",
+	})
+	_, calls := fake.Take()
+	if len(calls) != 0 {
+		t.Fatalf("setup ran before confirmation: %q", calls)
+	}
+	var token string
+	tgConfirmMu.Lock()
+	for id := range tgConfirmStore {
+		token = id
+	}
+	tgConfirmMu.Unlock()
+	if token == "" {
+		t.Fatal("no confirmation requested")
+	}
+	bridge.handleTGCallbackQuery(context.Background(), client, &tgCallbackQuery{
+		ID: "cb", From: &tgUser{ID: tgTestChat}, Message: &tgMessage{Chat: tgChat{ID: tgTestChat}}, Data: "cfm:" + token,
+	})
+	sent, calls := fake.Take()
+	assertCalls(t, calls, []string{`bridge POST /router/vpn {"action":"setup_server","address":"10.66.66.1/24","listen_port":51820}`})
+	if len(sent) == 0 || !strings.Contains(sent[len(sent)-1], `"served"`) {
+		t.Fatalf("setup result not sent: %q", sent)
 	}
 }

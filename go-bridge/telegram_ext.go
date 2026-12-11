@@ -742,6 +742,7 @@ var (
 	tgConfirmCommands = map[string]bool{
 		"/unload_all":      true,
 		"/hf_unload_all":   true,
+		"/wg_setup":        true,
 		"/tiiny_reboot":    true,
 		"/tiiny_shutdown":  true,
 		"/power off":       true,

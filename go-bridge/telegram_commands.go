@@ -70,9 +70,8 @@ const (
 	tgCommandSetupBudget   = 30 * time.Second
 )
 
-// tgMenuCommands are the commands shown in Telegram's command menu, in order.
-// Those that are not user-level are shown in admin chats only.
-var tgMenuCommands = []string{"menu", "status", "models", "hf_search", "hf_ps", "hf_mem", "hf_load", "hf_unload", "hf_unload_all", "ask", "research", "benchmark", "logs", "donate"}
+// tgMenuCommands appear first; the other documented commands follow by section.
+var tgMenuCommands = []string{"menu", "status", "models", "model", "load", "hf_search", "hf_ps", "hf_mem", "hf_load", "hf_unload", "hf_unload_all", "ask", "research", "benchmark", "logs", "donate"}
 
 // tgMenuCommandList builds the command menu. It is not addressed to one
 // sender, so it uses the bridge default language.
@@ -84,7 +83,25 @@ func tgMenuCommandList(admin bool) []map[string]string {
 			commands = append(commands, map[string]string{"command": name, "description": tr(lang, "telegram.command."+name)})
 		}
 	}
+	for _, section := range tgHelpSections {
+		for _, syntax := range section.commands {
+			word := tgCommandWord(syntax)
+			if !admin && !tgUserCommands[word] {
+				continue
+			}
+			commands = tgAppendMenuCommand(commands, strings.TrimPrefix(word, "/"), tr(lang, section.key)+": "+syntax)
+		}
+	}
 	return commands
+}
+
+func tgAppendMenuCommand(commands []map[string]string, name, description string) []map[string]string {
+	for _, command := range commands {
+		if command["command"] == name {
+			return commands
+		}
+	}
+	return append(commands, map[string]string{"command": name, "description": description})
 }
 
 // tgAdminChats returns the private chats of the admins in ascending order (a
@@ -111,9 +128,14 @@ func (b *Bridge) tgSetMyCommands(ctx context.Context, tgClient *http.Client) {
 	ctx, cancel := context.WithTimeout(ctx, tgCommandSetupBudget)
 	defer cancel()
 	b.tgCallLogged(ctx, tgClient, "setMyCommands", map[string]any{"commands": tgMenuCommandList(false)})
-	for _, chatID := range b.tgAdminChats() {
+	chats := b.tgAdminChats()
+	if len(chats) == 0 {
+		return
+	}
+	adminCommands := tgMenuCommandList(true)
+	for _, chatID := range chats {
 		b.tgCallLogged(ctx, tgClient, "setMyCommands", map[string]any{
-			"commands": tgMenuCommandList(true),
+			"commands": adminCommands,
 			"scope":    map[string]any{"type": "chat", "chat_id": chatID},
 		})
 	}

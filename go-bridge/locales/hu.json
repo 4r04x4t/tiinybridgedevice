@@ -15,6 +15,8 @@
   "telegram.command.logs": "Friss bridge-naplók",
   "telegram.command.menu": "Interaktív gyorsmenü",
   "telegram.command.models": "Telepített modellek listája",
+  "telegram.command.model": "Beszélgetési modell kiválasztása",
+  "telegram.command.load": "Telepített modell indítása",
   "telegram.command.hf_search": "Hugging Face modellek keresése",
   "telegram.command.hf_ps": "Betöltött Hugging Face modellek",
   "telegram.command.hf_mem": "Modellek memóriahasználata",

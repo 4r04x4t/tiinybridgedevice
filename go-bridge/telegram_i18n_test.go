@@ -335,7 +335,7 @@ func TestCatalogKeysMatchGoSources(t *testing.T) {
 		}
 	}
 	dynamic := map[string][]string{
-		"telegram.command.":      {"menu", "status", "models", "hf_search", "hf_ps", "hf_mem", "hf_load", "hf_unload", "hf_unload_all", "ask", "research", "benchmark", "logs", "donate"},
+		"telegram.command.":      {"menu", "status", "models", "model", "load", "hf_search", "hf_ps", "hf_mem", "hf_load", "hf_unload", "hf_unload_all", "ask", "research", "benchmark", "logs", "donate"},
 		"telegram.menu.":         {"status", "models", "running", "logs", "benchmark", "donate"},
 		"telegram.state.":        {"busy", "ready", "up", "unknown", "free"},
 		"telegram.forward.kind.": {"text", "photo", "voice", "audio", "document"},
