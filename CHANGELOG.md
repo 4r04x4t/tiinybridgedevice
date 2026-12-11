@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Telegram bot:** Translate text into Hungarian or English with the current chat model and settings without changing chat history.
 - **Telegram bot:** Admins can rerun or cancel benchmark runs after confirmation.
 - **Telegram bot:** Admins can list benchmark runs and inspect their recent results.
 - **Telegram bot:** Admins can delete installed native models by ID after confirmation.

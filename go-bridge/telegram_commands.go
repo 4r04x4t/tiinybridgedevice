@@ -37,6 +37,7 @@ var tgCommandUsage = map[string]string{
 	"/model":             "/model <id>",
 	"/temperature":       "/temperature <0..2|default>",
 	"/thinking":          "/thinking <on|off|default>",
+	"/translate":         "/translate <hu|en> <text>",
 	"/preset":            "/preset list | /preset use <name>",
 	"/preset use":        "/preset use <name>",
 	"/agent":             "/agent <name> <task>",

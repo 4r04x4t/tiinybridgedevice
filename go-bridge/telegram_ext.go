@@ -256,11 +256,18 @@ func (b *Bridge) tgExecuteConfirmed(ctx context.Context, tgClient *http.Client, 
 }
 
 func (b *Bridge) tgChatWithMemory(ctx context.Context, chatID int64, prompt string) string {
+	return b.tgConversationCompletion(ctx, chatID, prompt, true)
+}
+
+func (b *Bridge) tgConversationCompletion(ctx context.Context, chatID int64, prompt string, withHistory bool) string {
 	st := getOrCreateTGChatState(chatID)
 	tgConvMu.Lock()
 	model := st.Model
 	sys := st.SystemPrompt
-	hist := append([]tgConvMessage(nil), st.History...)
+	var hist []tgConvMessage
+	if withHistory {
+		hist = append(hist, st.History...)
+	}
 	temperature, temperatureSet := st.Temperature, st.TemperatureSet
 	thinking, thinkingSet := st.Thinking, st.ThinkingSet
 	tgConvMu.Unlock()
@@ -306,6 +313,9 @@ func (b *Bridge) tgChatWithMemory(ctx context.Context, chatID int64, prompt stri
 	}
 	ans := strings.TrimSpace(resp.Choices[0].Message.Content)
 
+	if !withHistory {
+		return ans
+	}
 	tgConvMu.Lock()
 	st.LastPrompt = prompt
 	st.History = append(st.History, tgConvMessage{Role: "user", Content: prompt}, tgConvMessage{Role: "assistant", Content: ans})
@@ -340,6 +350,8 @@ func (b *Bridge) handleTGExtendedCommand(ctx context.Context, tgClient *http.Cli
 		return b.handleTGLocalCommand(ctx, kind, argument), true
 	case tgExtendedPresetUse:
 		return handleTGPresetUseCommand(ctx, chatID, argument), true
+	case tgExtendedTranslate:
+		return b.tgTranslate(ctx, chatID, argument), true
 	}
 	return "", false
 }
@@ -364,6 +376,7 @@ const (
 	tgExtendedHFSearch
 	tgExtendedTemperature
 	tgExtendedThinking
+	tgExtendedTranslate
 )
 
 var tgExtendedCommandMatchers = []struct {
@@ -376,6 +389,7 @@ var tgExtendedCommandMatchers = []struct {
 	{prefix: "/model ", kind: tgExtendedModel},
 	{prefix: "/temperature ", kind: tgExtendedTemperature},
 	{prefix: "/thinking ", kind: tgExtendedThinking},
+	{prefix: "/translate ", kind: tgExtendedTranslate},
 	{prefix: "/agent ", kind: tgExtendedAgent},
 	{exact: "/regenerate", kind: tgExtendedRegenerate},
 	{exact: "/whoami", kind: tgExtendedWhoAmI},

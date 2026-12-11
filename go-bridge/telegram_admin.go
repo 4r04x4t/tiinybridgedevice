@@ -13,7 +13,7 @@ import (
 // until it is listed here on purpose.
 var tgUserCommands = map[string]bool{
 	"/start": true, "/menu": true, "/help": true, "/status": true, "/models": true, "/usage": true,
-	"/vault": true, "/img": true, "/tts": true, "/web": true, "/ask": true, "/research": true,
+	"/vault": true, "/img": true, "/tts": true, "/web": true, "/ask": true, "/research": true, "/translate": true,
 	"/new": true, "/system": true, "/model": true, "/temperature": true, "/thinking": true, "/regenerate": true, "/whoami": true,
 	"/preset": true, "/presets": true, "/donate": true, "/about": true,
 }

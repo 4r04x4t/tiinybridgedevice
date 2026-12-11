@@ -51,7 +51,7 @@ Models: /models /running /load <id> /download <owner/repo> /model_delete <id> /u
 Routing: /route [client [local|cloud|auto] [duration]]
 Hugging Face: /hf_search <query> /hf_files <owner/repo> /hf_inspect <owner/repo> [toolkit=id] [model=id] /hf_import <owner/repo> [toolkit=id] [model=id] /hf_jobs /hf_toolkits /hf_models /hf_ps /hf_mem /hf_load <id> [keep_alive] /hf_unload <id> /hf_unload_all /hf_pull <hf.co/...> /hf_del <id> /hf_ask <model> <prompt>
 Config: /client_config <codex|claude|opencode> [model]
-AI & Media: /ask <p> /web <q> /research <topic> /img <p> /tts <text> /agent <name> <task> /embed <text> (or send Photo=OCR, Voice=ASR)
+AI & Media: /ask <p> /translate <hu|en> <text> /web <q> /research <topic> /img <p> /tts <text> /agent <name> <task> /embed <text> (or send Photo=OCR, Voice=ASR)
 Vault & Auth: /login <pw> /vault <q> /vault_files /vault_delete <source_id>
 Apps & Power: /apps /webapp_start <name> /webapp_stop <name> /power [on|off] /tiiny_reboot /tiiny_shutdown
 Network & VPN: /wifi_status /wifi_scan /wifi_connect <ssid>|<pw> /router_wifi <on|off>
