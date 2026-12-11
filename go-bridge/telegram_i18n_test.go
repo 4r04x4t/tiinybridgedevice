@@ -49,7 +49,7 @@ Status & Diagnostics: /status /health /selftest /logs [filter] /errors /report /
 Devices: /devices /use_device <ip>
 Models: /models /running /load <id> /unload <id> /unload_all /interrupt /autostart [id|off] /testmodel <id> /benchmark <suite> <model1,model2>
 Routing: /route [client [local|cloud|auto] [duration]]
-HF-GGUF: /hf_search <query> /hf_models /hf_pull <hf.co/...> /hf_del <id> /hf_ask <model> <prompt>
+HF-GGUF: /hf_search <query> /hf_models /hf_ps /hf_mem /hf_load <id> [keep_alive] /hf_unload <id> /hf_unload_all /hf_pull <hf.co/...> /hf_del <id> /hf_ask <model> <prompt>
 Config: /client_config <codex|claude|opencode> [model]
 AI & Media: /ask <p> /web <q> /research <topic> /img <p> /tts <text> /agent <name> <task> /embed <text> (or send Photo=OCR, Voice=ASR)
 Vault & Auth: /login <pw> /vault <q> /vault_files
@@ -335,7 +335,7 @@ func TestCatalogKeysMatchGoSources(t *testing.T) {
 		}
 	}
 	dynamic := map[string][]string{
-		"telegram.command.":      {"menu", "status", "models", "hf_search", "ask", "research", "benchmark", "logs", "donate"},
+		"telegram.command.":      {"menu", "status", "models", "hf_search", "hf_ps", "hf_mem", "hf_load", "hf_unload", "hf_unload_all", "ask", "research", "benchmark", "logs", "donate"},
 		"telegram.menu.":         {"status", "models", "running", "logs", "benchmark", "donate"},
 		"telegram.state.":        {"busy", "ready", "up", "unknown", "free"},
 		"telegram.forward.kind.": {"text", "photo", "voice", "audio", "document"},

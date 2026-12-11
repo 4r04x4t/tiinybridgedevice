@@ -703,6 +703,17 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 		return b.tgTiinyGet(ctx, "/api/v1/sys/status", ""), true
 	case text == "/hf_models":
 		return b.tgLocalJSON(ctx, http.MethodGet, "/router/hf/ollama/models", nil), true
+	case text == "/hf_ps":
+		return b.tgLocalJSON(ctx, http.MethodGet, "/router/hf/ollama/ps", nil), true
+	case text == "/hf_mem":
+		return b.tgLocalJSON(ctx, http.MethodGet, "/router/hf/memory", nil), true
+	case strings.HasPrefix(text, "/hf_load "):
+		return b.tgLoadHFModel(ctx, strings.Fields(strings.TrimPrefix(text, "/hf_load "))), true
+	case strings.HasPrefix(text, "/hf_unload "):
+		model := strings.TrimSpace(strings.TrimPrefix(text, "/hf_unload "))
+		return b.tgLocalJSON(ctx, http.MethodPost, "/router/hf/ollama/unload", map[string]any{"model": model}), true
+	case text == "/hf_unload_all":
+		return b.tgLocalJSON(ctx, http.MethodPost, "/router/hf/ollama/unload", map[string]any{"all": true}), true
 	case strings.HasPrefix(text, "/hf_del "):
 		m := strings.TrimSpace(strings.TrimPrefix(text, "/hf_del "))
 		return b.tgLocalJSON(ctx, http.MethodDelete, "/router/hf/ollama/delete", map[string]string{"model": m}), true
@@ -860,6 +871,17 @@ func (b *Bridge) tgApplySetting(ctx context.Context, text string) string {
 	}
 	persisted, err := persistInitEnvVars(map[string]string{envKey: v})
 	return trCtx(ctx, "telegram.setting_saved", "key", k, "value", v, "persisted", strconv.FormatBool(persisted), "error", tgErrText(err))
+}
+
+func (b *Bridge) tgLoadHFModel(ctx context.Context, args []string) string {
+	if len(args) < 1 || len(args) > 2 {
+		return tgUsageFor(ctx, "/hf_load")
+	}
+	payload := map[string]any{"model": args[0]}
+	if len(args) == 2 {
+		payload["keep_alive"] = args[1]
+	}
+	return b.tgLocalJSON(ctx, http.MethodPost, "/router/hf/ollama/load", payload)
 }
 
 func (b *Bridge) tgRestartSelf() error {

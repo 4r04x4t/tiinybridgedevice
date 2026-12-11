@@ -44,6 +44,7 @@ type tgUpdateJob struct {
 	callbackID string
 	// control: a command or a button press that runs no inference.
 	control bool
+	longHF  bool
 	run     func(ctx context.Context, tgClient *http.Client)
 }
 
@@ -81,9 +82,12 @@ func (b *Bridge) tgUpdateJob(u tgUpdate) (tgUpdateJob, bool) {
 		b.tgLogBlocked("message", tgUserID(message.From))
 		return tgUpdateJob{}, false
 	}
+	forwarded := isForwardedTGMessage(message)
+	command := tgCommandWord(message.Text)
 	return tgUpdateJob{
 		name: "telegram-message", chatID: message.Chat.ID, from: message.From,
-		control: tgControlCommands[tgCommandWord(message.Text)] && !isForwardedTGMessage(message),
+		control: tgControlCommands[command] && !forwarded,
+		longHF:  command == "/hf_load" && !forwarded,
 		run:     func(ctx context.Context, tgClient *http.Client) { b.handleTGMessage(ctx, tgClient, message) },
 	}, true
 }
@@ -112,6 +116,13 @@ func (b *Bridge) tgUpdateTimeout() time.Duration {
 func (b *Bridge) tgHandlerTimeout(job tgUpdateJob) time.Duration {
 	if job.control {
 		return min(tgControlTimeout, b.tgUpdateTimeout())
+	}
+	if job.longHF {
+		hfTimeout := b.hfTimeout()
+		if hfTimeout > time.Duration(1<<63-1)-tgReplyBudget {
+			return time.Duration(1<<63 - 1)
+		}
+		return max(b.tgUpdateTimeout(), hfTimeout+tgReplyBudget)
 	}
 	return b.tgUpdateTimeout()
 }

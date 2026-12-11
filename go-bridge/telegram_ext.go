@@ -741,13 +741,14 @@ func tgSenderID(ctx context.Context) int64 {
 var (
 	tgConfirmCommands = map[string]bool{
 		"/unload_all":      true,
+		"/hf_unload_all":   true,
 		"/tiiny_reboot":    true,
 		"/tiiny_shutdown":  true,
 		"/power off":       true,
 		"/restart":         true,
 		"/router_wifi off": true,
 	}
-	tgConfirmPrefixes = []string{"/hf_del "}
+	tgConfirmPrefixes = []string{"/hf_del ", "/hf_unload "}
 )
 
 // tgConfirmationFor returns the canonical command and whether it needs a
