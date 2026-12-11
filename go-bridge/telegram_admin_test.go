@@ -41,7 +41,7 @@ func TestTelegramAdminCommandsNeedAnAdmin(t *testing.T) {
 	commands := []string{
 		"/unload_all", "/tiiny_reboot", "/hf_del some-model", "/load some-model", "/unload some-model", "/download owner/model", "/model_delete owner/model",
 		"/route codex auto", "/interrupt", "/logs error", "/errors", "/disconnects", "/clear_logs", "/report", "/wg_setup", "/vault_delete abc",
-		"/router_wifi on", "/use_device 192.168.1.2", "/agent web hello", "/benchmark smoke a,b",
+		"/router_wifi on", "/use_device 192.168.1.2", "/agent web hello", "/benchmark smoke a,b", "/benchmark_runs", "/benchmark_results mtest_1",
 		"/hf_pull hf.co/a/b", "/hf_load hf.co/a/b", "/hf_unload hf.co/a/b", "/hf_unload_all",
 		"/hf_ps", "/hf_mem", "/wifi_connect ssid|pw", "/command_added_later",
 		"/hf_import owner/model", "/hf_inspect owner/model", "/hf_files owner/model", "/hf_jobs", "/hf_toolkits",

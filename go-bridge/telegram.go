@@ -695,6 +695,10 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 			usbOK, devIP, wifiOK, b.auth.Get() != "", busy, b.cfg.IdleUnloadMinutes, b.cfg.OfflineMode, b.dynDNSSettings().domain), true
 	case text == "/selftest":
 		return b.tgLocalJSON(ctx, http.MethodGet, "/router/selftest", nil), true
+	case text == "/benchmark_runs":
+		return tgBenchmarkRuns(), true
+	case strings.HasPrefix(text, "/benchmark_results "):
+		return tgBenchmarkResults(ctx, strings.TrimSpace(strings.TrimPrefix(text, "/benchmark_results "))), true
 	case text == "/logs":
 		lines := globalLogBuf.Snapshot()
 		if len(lines) > 15 {

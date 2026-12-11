@@ -3,6 +3,7 @@
   "telegram.alert.component_degraded": "Komponens hibás: {name} ({detail})",
   "telegram.alert.component_recovered": "Komponens helyreállt: {name} ({detail})",
   "telegram.busy": "A bot most más kérésekkel van elfoglalva. Próbáld újra egy kis idő múlva.",
+  "telegram.benchmark_not_found": "A benchmark futása nem található.",
   "telegram.async.device_error": "Tiiny hiba: {error}",
   "telegram.async.empty_response": "(Üres modellválasz)",
   "telegram.async.internal_error": "Belső hiba: {error}",

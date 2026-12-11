@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Telegram bot:** Admins can list benchmark runs and inspect their recent results.
 - **Telegram bot:** Admins can delete installed native models by ID after confirmation.
 - **Telegram bot:** Admins can request native model-store downloads by repository ID after confirmation.
 - **Telegram bot:** Admins can delete a Vault source by ID after confirmation.
