@@ -109,7 +109,7 @@ func TestTelegramHelpListsEveryHandledCommand(t *testing.T) {
 		/regenerate /report /research /system /temperature /thinking /testmodel /usage /whoami /start
 		/status /health /selftest /logs /router /npu /sysstatus /sysinfo /devices /use_device /models /running /load
 		/unload /unload_all /interrupt /autostart /route /hf_search /hf_files /hf_import /hf_inspect /hf_jobs /hf_toolkits /hf_models /hf_ps /hf_mem /hf_load /hf_unload /hf_unload_all /hf_pull /hf_del /hf_ask /client_config /ask /web
-		/img /tts /embed /login /vault /vault_files /apps /webapp_start /webapp_stop /power /tiiny_reboot
+		/img /tts /embed /login /vault /vault_files /vault_delete /apps /webapp_start /webapp_stop /power /tiiny_reboot
 		/tiiny_shutdown /wifi_status /wifi_scan /wifi_connect /router_wifi /vpn /wg_setup /wg_peer /dyndns /settings
 		/set /restart`)
 	for _, command := range handled {

@@ -31,6 +31,7 @@ var tgCommandUsage = map[string]string{
 	"/img":           "/img <prompt>",
 	"/tts":           "/tts <text>",
 	"/vault":         "/vault <question>",
+	"/vault_delete":  "/vault_delete <source_id>",
 	"/embed":         "/embed <text>",
 	"/system":        "/system <prompt>",
 	"/model":         "/model <id>",

@@ -798,6 +798,8 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 		return fmt.Sprintf("Login OK, token_captured=%v persisted=%v", b.auth.Get() != "", ok), true
 	case text == "/vault_files":
 		return b.tgTiinyGet(ctx, "/kb/sources/files", "kb.tiiny.local"), true
+	case strings.HasPrefix(text, "/vault_delete "):
+		return b.tgVaultDelete(ctx, strings.TrimSpace(strings.TrimPrefix(text, "/vault_delete "))), true
 	case strings.HasPrefix(text, "/embed "):
 		inp := strings.TrimSpace(strings.TrimPrefix(text, "/embed "))
 		embModel := b.pickInstalledModelByType(ctx, "embedding")

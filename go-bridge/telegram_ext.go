@@ -800,7 +800,7 @@ var (
 		"/restart":         true,
 		"/router_wifi off": true,
 	}
-	tgConfirmPrefixes = []string{"/hf_del ", "/hf_unload "}
+	tgConfirmPrefixes = []string{"/hf_del ", "/hf_unload ", "/vault_delete "}
 )
 
 // tgConfirmationFor returns the canonical command and whether it needs a
