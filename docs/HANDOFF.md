@@ -12,7 +12,7 @@ Start reading here: README.md → AGENTS.md (binding rules and the repository ma
 
 From AGENTS.md, IMPLEMENTATION-PROMPT.md and the owner's instructions in the sessions:
 
-- **No Python anywhere**: code, scripts, CI, proposals, your own edit helpers. Use Go (stdlib), POSIX shell/bash, or JavaScript only in `tgcloud-bot/` (and node for throwaway edit helpers outside the repo).
+- **Interpreter policy**: follow AGENTS.md invariant 11 everywhere, including edit helpers. Use Go (stdlib), POSIX shell/bash, or JavaScript only in `tgcloud-bot/` (and node for throwaway edit helpers outside the repo).
 - **No secrets** (tokens, passwords, Wi-Fi keys, private keys, the OpenWebUI factory credential) in code, tests, docs, logs, commit messages or chat. Never guess credentials or sign in to someone else's account with made-up values.
 - **Commits**: Conventional Commits, one concern each, identity `4r04x4t <4r04x4t@users.noreply.github.com>`, **no `Co-authored-by` or other trailer lines**, only after `scripts/verify.sh` printed `VERIFY OK` with exit status 0. Stage files by name; never commit the untracked `HANDOFF-PROMPT*.md` files in the repo root (they are old agent prompts).
 - **Push / release only when the owner asks** (they did for 0.3.0 and 0.3.1). Never force-push or rewrite history.
@@ -60,7 +60,7 @@ From AGENTS.md, IMPLEMENTATION-PROMPT.md and the owner's instructions in the ses
 - `~/.local/bin/tiiny-bridge` (rebuild with `scripts/install-pc.sh` or `go build` in `go-bridge/`).
 - Token in `~/.config/tiiny-bridge/token` (0600); every `--cli` command and `mcp-sync` read it.
 - Claude Code: user-scope MCP server `tiiny` (currently `http://tiiny-bridge.local:11435/mcp`), kept current by a SessionStart hook (`tiiny-bridge cli mcp-sync --install-hook`).
-- Claude Code project memory for this repo lives in `~/.claude/projects/-home-ot4-Documents-tiinylocalbridge/memory/` (no-Python, no-trailers, router-live-check, owner-usage-priorities).
+- Claude Code project memory for this repo lives in `~/.claude/projects/-home-ot4-Documents-tiinylocalbridge/memory/` (interpreter policy, no trailers, router live check, owner usage priorities).
 - Session notes from 2026-12-10 (findings, plans, integration reports): `~/.config/Claude/side-session-notes/local_9009fbfa-d9e4-4838-a950-5d050011e58d/` (agent-rules.md is the rule sheet given to fix agents).
 
 ## 8. Open work
@@ -110,7 +110,15 @@ curl -s -o /dev/null -w '%{http_code}\n' "$R/stats"                       # 401 
 curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $T" "$R/stats"   # 200
 tiiny-bridge --cli --url "$R" about                                       # version
 ```
-WebUI: open `$R/` in a browser → Settings button → paste the token.
+### Open the bridge WebUI
+
+- From the home network, open **http://192.168.8.191:11435/**. This is the router's WAN address observed on 2026-12-11; it is assigned by the home router and may change. If it does, find `tiiny-bridge` in the home router's connected devices and use its current IP with port `11435`. A DHCP reservation can keep the address stable.
+- From a PC directly connected to a router LAN port, open **http://192.168.1.1:11435/**. The router has no DHCP server, so the PC needs a static address in `192.168.1.0/24`, distinct from `192.168.1.1`.
+- **http://tiiny-bridge.local:11435/** is an alternative only where the name resolves. A bridge running on the PC itself uses **http://127.0.0.1:11435/**.
+
+In the page header, select **Settings**, enter the bridge admin token in **Bridge token**, and select **Save Token**. On the owner's PC the token is in `~/.config/tiiny-bridge/token`; open that file locally and copy its contents without sharing them in chat or logs. This is the bridge token, not the Telegram bot token. The browser stores it locally; use a trusted browser and device.
+
+The URLs above use HTTP: the token and traffic are not encrypted on the network. Use them only on a trusted network, not over the public internet. If the page does not load, check the router's current address and port; if protected panels return 401, check the saved bridge token.
 
 ### Use a model
 - Any OpenAI client: base URL `$R/v1`, API key = the token (Codex reads `TIINY_API_KEY`, see docs/pc-setup.md).
@@ -181,7 +189,7 @@ You continue the tiiny-bridge project in this repository (Go 1.22 stdlib gateway
 
 Read first, in this order, and follow them: docs/HANDOFF.md (state, rules, open work), AGENTS.md (binding rules and repository map), docs/field-notes.md (what live use taught), CHANGELOG.md [0.3.1] and [0.3.0], and the skills in .claude/skills/ (verify-gate, commit-change, go-bridge-tests, mips-router-budget, webui-change, add-setting, add-route, add-telegram-command, add-mcp-tool, integrate-branches, tiiny-token-saver).
 
-Hard rules: no Python anywhere (not even helper scripts); no secrets in code, tests, docs, logs, commits or chat (read the router token only into shell variables, never print it); commits with Conventional Commit messages, identity 4r04x4t, no Co-authored-by or other trailer lines, only after the gate printed VERIFY OK (sh .claude/skills/verify-gate/gate.sh <log>); do not edit AGENTS.md, EXTENSION-PROPOSAL*.md, IMPLEMENTATION-PROMPT.md or CLAUDE.md; do not commit the untracked HANDOFF-PROMPT*.md files; push, tag and release only when I ask; flash the router only when I ask, and after every flash do the live check in docs/HANDOFF.md section 5 (CPU %sys, stime, refaults; never GOGC < 200 or GOMEMLIMIT < 14MiB on the router). Act yourself when you have the access instead of giving me long step lists; keep replies short; tell me plainly what failed.
+Hard rules: follow AGENTS.md invariant 11 everywhere, including helper scripts; no secrets in code, tests, docs, logs, commits or chat (read the router token only into shell variables, never print it); commits with Conventional Commit messages, identity 4r04x4t, no Co-authored-by or other trailer lines, only after the gate printed VERIFY OK (sh .claude/skills/verify-gate/gate.sh <log>); do not edit AGENTS.md, EXTENSION-PROPOSAL*.md, IMPLEMENTATION-PROMPT.md or CLAUDE.md; do not commit the untracked HANDOFF-PROMPT*.md files; push, tag and release only when I ask; flash the router only when I ask, and after every flash do the live check in docs/HANDOFF.md section 5 (CPU %sys, stime, refaults; never GOGC < 200 or GOMEMLIMIT < 14MiB on the router). Act yourself when you have the access instead of giving me long step lists; keep replies short; tell me plainly what failed.
 
 Access: the router is root@192.168.1.1 over SSH from its LAN side; the bridge is http://192.168.1.1:11435 (or tiiny-bridge.local, or its WAN address once I move it); the bridge token is in ~/.config/tiiny-bridge/token (0600); the CLI is ~/.local/bin/tiiny-bridge (`tiiny-bridge --cli --url <bridge> ...`); Claude Code has the `tiiny` MCP server (user scope) kept current by mcp-sync.
 
