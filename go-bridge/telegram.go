@@ -435,6 +435,10 @@ func (b *Bridge) tgDeviceReplySize(ctx context.Context, path, hostHeader string,
 func (b *Bridge) tgDeviceResponse(ctx context.Context, method, path, rawQuery, hostHeader string, body []byte) (*http.Response, error) {
 	base := b.tgOpenAIBase()
 	targetURL := joinUpstreamURL(base, path, rawQuery)
+	return b.tgDeviceResponseURL(ctx, method, targetURL, hostHeader, body)
+}
+
+func (b *Bridge) tgDeviceResponseURL(ctx context.Context, method, targetURL, hostHeader string, body []byte) (*http.Response, error) {
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
@@ -446,7 +450,7 @@ func (b *Bridge) tgDeviceResponse(ctx context.Context, method, path, rawQuery, h
 	if hostHeader != "" {
 		req.Host = hostHeader
 	} else {
-		req.Host = base.Host
+		req.Host = req.URL.Host
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -721,6 +725,8 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 			return tgUsageFor(ctx, "/download"), true
 		}
 		return b.tgControlModel(ctx, model, "download"), true
+	case strings.HasPrefix(text, "/model_delete "):
+		return b.tgDeleteNativeModel(ctx, strings.TrimSpace(strings.TrimPrefix(text, "/model_delete "))), true
 	case text == "/hf_ps":
 		return b.tgLocalJSON(ctx, http.MethodGet, "/router/hf/ollama/ps", nil), true
 	case text == "/hf_mem":

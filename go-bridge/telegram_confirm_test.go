@@ -51,6 +51,7 @@ func TestTelegramDestructiveCommandsAlwaysAskFirst(t *testing.T) {
 		{"/clear_logs", "/clear_logs"},
 		{"/vault_delete source-1", "/vault_delete source-1"},
 		{"/download owner/model", "/download owner/model"},
+		{"/model_delete owner/model", "/model_delete owner/model"},
 		{"/router_wifi off", "/router_wifi off"},
 		{"/router_wifi  off", "/router_wifi off"},
 		{"/router_wifi\toff", "/router_wifi off"},

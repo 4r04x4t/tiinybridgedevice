@@ -44,6 +44,7 @@ var tgCommandUsage = map[string]string{
 	"/testmodel":     "/testmodel <id>",
 	"/load":          "/load <id>",
 	"/download":      "/download <owner/repo>",
+	"/model_delete":  "/model_delete <id>",
 	"/unload":        "/unload <id>",
 	"/use_device":    "/use_device <ip>",
 	"/hf_pull":       "/hf_pull <hf.co/owner/repo>",
