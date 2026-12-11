@@ -467,7 +467,7 @@ func (b *Bridge) tgFetchStatus(ctx context.Context) string {
 }
 
 func (b *Bridge) tgFetchModels(ctx context.Context) string {
-	ids, failure := b.tgModelIDs(ctx)
+	ids, failure := b.tgInstalledModelIDs(ctx)
 	if failure != "" {
 		return failure
 	}
@@ -478,6 +478,54 @@ func (b *Bridge) tgFetchModels(ctx context.Context) string {
 		ids[i] = "- " + ids[i]
 	}
 	return trCtx(ctx, "telegram.models_title") + "\n" + strings.Join(ids, "\n")
+}
+
+func (b *Bridge) tgInstalledModelIDs(ctx context.Context) ([]string, string) {
+	base := b.activeDeviceURL()
+	if base == nil {
+		return b.tgModelIDs(ctx)
+	}
+	code, raw, err := b.tgCallTiinyLimit(ctx, http.MethodGet, "/api/v1/models", "", base.Host, nil, 512*1024)
+	if err != nil {
+		return nil, trCtx(ctx, "telegram.models_error", "error", err.Error())
+	}
+	if code >= http.StatusBadRequest {
+		return nil, fmt.Sprintf("HTTP %d: %s", code, string(raw))
+	}
+	ids, ok := decodeTelegramModelIDs(raw)
+	if !ok {
+		return nil, trCtx(ctx, "telegram.models_error", "error", "invalid model list")
+	}
+	return ids, ""
+}
+
+func decodeTelegramModelIDs(raw []byte) ([]string, bool) {
+	type model struct {
+		ID       string `json:"id"`
+		Model    string `json:"model"`
+		ModelID  string `json:"model_id"`
+		FullName string `json:"fullname"`
+		Name     string `json:"name"`
+	}
+	var wrapped struct {
+		Data *[]model `json:"data"`
+	}
+	var entries []model
+	if json.Unmarshal(raw, &wrapped) == nil && wrapped.Data != nil {
+		entries = *wrapped.Data
+	} else if json.Unmarshal(raw, &entries) != nil || entries == nil {
+		return nil, false
+	}
+	var ids []string
+	for _, entry := range entries {
+		for _, id := range []string{entry.ID, entry.Model, entry.ModelID, entry.FullName, entry.Name} {
+			if strings.TrimSpace(id) != "" {
+				ids = append(ids, id)
+				break
+			}
+		}
+	}
+	return ids, true
 }
 
 func (b *Bridge) tgModelIDs(ctx context.Context) ([]string, string) {

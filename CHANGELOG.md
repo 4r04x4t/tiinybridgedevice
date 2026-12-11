@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Telegram bot:** Model listing and automatic chat model selection now use installed chat models when none are running.
+- **Telegram bot:** `/models` and the Models button list all installed device models, including non-chat models and models that are not running.
 
 ## [0.3.1] - 2026-12-10
 

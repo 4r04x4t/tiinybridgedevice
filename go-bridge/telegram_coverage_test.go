@@ -70,6 +70,8 @@ func (f *tgCommandFake) record(req *http.Request, body string) string {
 	switch req.URL.Path {
 	case "/v1/models":
 		return `{"object":"list","data":[{"id":"model-a","object":"model"}]}`
+	case "/api/v1/models":
+		return `{"data":[{"id":"model-a","type":"Text Generation"}]}`
 	case "/api/v1/models/running":
 		return tgRunningModels
 	case "/v1/chat/completions":
@@ -371,7 +373,7 @@ func tgMessageCases() []tgMessageCase {
 		{text: "/help", send: plain, textHas: []string{"Tiiny Bridge Bot Commands", "/status", "/models"}},
 		{text: "/status", send: plain, textHas: []string{"reachable (HTTP 200)", "NPU status: " + served("GET", "/api/v1/npu/status")},
 			calls: []string{modelList, deviceCall("GET", tgTestDevice, "/api/v1/npu/status")}},
-		{text: "/models", send: plain, textHas: []string{"- model-a"}, calls: []string{modelList}},
+		{text: "/models", send: plain, textHas: []string{"- model-a"}, calls: []string{deviceCall("GET", tgTestDevice, "/api/v1/models")}},
 		{text: "/usage", send: plain, textHas: []string{"Token usage:", "- requests: 0", "- total_tokens: 0"}},
 		{text: "/route", send: plain, textHas: []string{"Route: local"}},
 		// Destructive commands only ask for confirmation; nothing may reach

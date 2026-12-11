@@ -66,10 +66,57 @@ func TestTelegramOffersInstalledModelsWhenNoneRuns(t *testing.T) {
 	bridge := newRouteTestBridge(t, Config{OpenAIUpstream: device.URL + "/v1", DeviceIP: strings.TrimPrefix(device.URL, "http://")})
 
 	list := bridge.tgFetchModels(context.Background())
-	if !strings.Contains(list, "test-chat") || strings.Contains(list, "test-image") {
+	if !strings.Contains(list, "test-chat") || !strings.Contains(list, "test-image") {
 		t.Fatalf("Telegram model list = %q", list)
 	}
 	if got := bridge.tgPickModel(context.Background()); got != "test-chat" {
 		t.Fatalf("Telegram default model = %q, want test-chat", got)
+	}
+}
+
+func TestTelegramListsInstalledModelsWhenOneRuns(t *testing.T) {
+	device := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = w.Write([]byte(`{"data":[{"id":"running-chat"}]}`))
+		case "/api/v1/models":
+			_, _ = w.Write([]byte(`{"data":[{"id":"running-chat","type":"Text Generation"},{"id":"stopped-chat","type":"Text Generation"},{"id":"image-model","type":"Text-to-Image"}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer device.Close()
+	bridge := newRouteTestBridge(t, Config{OpenAIUpstream: device.URL + "/v1", DeviceIP: strings.TrimPrefix(device.URL, "http://")})
+
+	list := bridge.tgFetchModels(context.Background())
+	for _, id := range []string{"running-chat", "stopped-chat", "image-model"} {
+		if !strings.Contains(list, id) {
+			t.Errorf("Telegram model list does not include %s: %q", id, list)
+		}
+	}
+	if got := bridge.tgPickModel(context.Background()); got != "running-chat" {
+		t.Fatalf("Telegram default model = %q, want running-chat", got)
+	}
+}
+
+func TestTelegramReportsInstalledModelListFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, want string
+		status           int
+	}{
+		{"upstream failure", "unavailable", "HTTP 503", http.StatusServiceUnavailable},
+		{"invalid list", `{}`, "invalid model list", http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			device := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer device.Close()
+			bridge := newRouteTestBridge(t, Config{OpenAIUpstream: device.URL + "/v1", DeviceIP: strings.TrimPrefix(device.URL, "http://")})
+			if got := bridge.tgFetchModels(context.Background()); !strings.Contains(got, tc.want) {
+				t.Fatalf("Telegram model list = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
