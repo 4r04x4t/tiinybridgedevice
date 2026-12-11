@@ -28,6 +28,7 @@ Per-client `local`, `cloud`, and `auto` modes are controlled through `POST /rout
 - **[docs/hf-models-openwebui.md](docs/hf-models-openwebui.md)** — HuggingFace (`hf.co/`) models through the Tiiny's OpenWebUI: account setup, pull, use (incl. MCP), errors
 - **[docs/field-notes.md](docs/field-notes.md)** — What live use on the router and the Tiiny showed: router speed, device-only bugs, offline HF pulls, hf.co vs NPU models, MCP, release checks
 - **[docs/with-and-without-bridge.md](docs/with-and-without-bridge.md)** — What the Tiiny offers on its own, what tiiny-bridge adds, what it costs, and which setup to choose
+- **[docs/HANDOFF.md](docs/HANDOFF.md)** — Continuing the project elsewhere: state, rules, how-to recipes, open work and a ready-to-paste prompt
 - **[go-bridge/wr1043nd-v1-openwrt-22.03.5.md](go-bridge/wr1043nd-v1-openwrt-22.03.5.md)** — TP-Link TL-WR1043ND v1 (OpenWrt 22.03.5 `ath79/generic`) stripped setup
 - **[docs/other-hardware.md](docs/other-hardware.md)** — Running the bridge on other hardware: x86-64 (Linux or OpenWrt), Raspberry Pi, other OpenWrt routers
 - **[go-bridge/build-openwrt-wr1043nd-v1.sh](go-bridge/build-openwrt-wr1043nd-v1.sh)** — Automated OpenWrt 22.03.5 ImageBuilder script for TL-WR1043ND v1
