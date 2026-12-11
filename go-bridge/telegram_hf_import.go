@@ -44,7 +44,7 @@ func (b *Bridge) tgNativeHFImport(ctx context.Context, text string) string {
 	if command == "/hf_inspect" {
 		path += "/inspect"
 	}
-	reply := b.tgLocalJSON(ctx, http.MethodPost, path, payload)
+	reply := tgFormatHFStatus(ctx, b.tgLocalJSON(ctx, http.MethodPost, path, payload))
 	note := trCtx(ctx, "telegram.hf_response_note")
 	if command == "/hf_import" {
 		note += " " + trCtx(ctx, "telegram.hf_import_jobs_hint")

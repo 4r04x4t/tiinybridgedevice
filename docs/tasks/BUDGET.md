@@ -160,6 +160,7 @@ Nothing below is allocated or read while `TIINY_EXT_MCP` is `off` (the default).
 | Media | photo 2 MiB; audio 8 MiB; speech 8 MiB; generated image 8 MiB; all streamed | `TestTelegramPhotoOverTheLimitIsRefused`, `TestTelegramAudioOverTheLimitIsRefused`, `TestTelegramSpeechOverTheLimitIsRefused` |
 | Forwarded content | text document 128 KiB; text handed to the model 32 KiB | `TestForwardedTextDocumentIsCapped`, `TestLimitForwardTextCutsBytesOnARuneBoundary` |
 | Device reply kept for a chat answer | 256 KiB; reply of a local command 8 KiB | `TestTelegramDeviceRepliesAreBounded`, `TestTelegramLocalReplyIsBoundedAndNeverPanics` |
+| Native import status shown in Telegram | At most 20 entries, keeping the first; source is the 8 KiB local reply, nesting depth at most 8 | `TestTelegramHFImportStatusIsBounded`, `TestTelegramHFImportStatusOmitsPrivateFields` |
 | Conversation state | 20 chats | — |
 | Confirmation, forward, and dashboard stores | 32, 32, and 32 entries; dashboard state file 16 KiB | `TestTelegramCallbacksForwardsAndDashboard`, `TestTelegramDashboardStateFileIsBounded` |
 

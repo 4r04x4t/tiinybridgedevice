@@ -26,7 +26,7 @@ func TestTelegramNativeHFImportCommands(t *testing.T) {
 			bridge, fake, _ := newTGCommandBridge(t)
 			reply, handled := bridge.handleTGAdminCommand(context.Background(), tc.command)
 			_, calls := fake.Take()
-			if !handled || !strings.Contains(reply, `"served"`) {
+			if !handled || reply == "" {
 				t.Fatalf("handled=%v reply=%q", handled, reply)
 			}
 			assertCalls(t, calls, []string{tc.call})
@@ -78,6 +78,10 @@ func TestTelegramNativeHFImportHasLongDeadline(t *testing.T) {
 			t.Fatalf("%s: allowed=%v timeout=%s", command, ok, bridge.tgHandlerTimeout(job))
 		}
 	}
+	status, ok := bridge.tgUpdateJob(tgTextUpdate(7, "/hf_jobs"))
+	if !ok || !status.control {
+		t.Fatal("import status must retain a control slot while imports run")
+	}
 }
 
 func TestTelegramNativeHFImportNotifiesBeforeRequest(t *testing.T) {
@@ -107,7 +111,7 @@ func TestTelegramNativeHFImportRelaysDeviceEvents(t *testing.T) {
 			t.Errorf("unexpected import path or payload: %s %+v", r.URL.Path, payload)
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = w.Write([]byte("event: progress\ndata: started\n\n"))
+		_, _ = w.Write([]byte("event: progress\ndata: {\"status\":\"started\"}\n\n"))
 	}))
 	t.Cleanup(device.Close)
 	bridge := newRouteTestBridge(t, Config{
@@ -115,7 +119,34 @@ func TestTelegramNativeHFImportRelaysDeviceEvents(t *testing.T) {
 	})
 	capture := &telegramCapture{}
 	sendTelegramText(bridge, capture, 7, 7, "/hf_import owner/model toolkit=tool")
-	if got := capture.texts(); !strings.Contains(got, "event: progress") || !strings.Contains(got, "/hf_jobs") {
+	if got := capture.texts(); !strings.Contains(got, "status=started") || !strings.Contains(got, "/hf_jobs") {
 		t.Fatalf("unexpected import event reply: %s", got)
+	}
+}
+
+func TestTelegramHFImportStatusOmitsPrivateFields(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		{`{"jobs":[{"model_id":"owner/model","status":"running","hf_token":"placeholder-credential"}]}`, "model_id=owner/model"},
+		{"data: {\"status\":\"running\",\"password\":\"placeholder-credential\"}\n\n", "status=running"},
+		{`{"error":{"code":"import_failed","message":"placeholder-credential"}}`, "import_failed"},
+		{`{"jobs":[{"token":"placeholder-credential"}]}`, "unavailable"},
+		{`{"jobs":[]}`, "No entries."},
+	}
+	for _, tc := range cases {
+		got := tgFormatHFStatus(context.Background(), tc.raw)
+		if !strings.Contains(got, tc.want) || strings.Contains(got, "placeholder-credential") {
+			t.Errorf("unsafe or unexpected reply: %q", got)
+		}
+	}
+}
+
+func TestTelegramHFImportStatusIsBounded(t *testing.T) {
+	raw := `{"jobs":[` + strings.Repeat(`{"status":"running"},`, tgMaxHFStatusEntries) + `{"status":"running"}]}`
+	got := tgFormatHFStatus(context.Background(), raw)
+	if count := strings.Count(got, "status=running"); count != tgMaxHFStatusEntries {
+		t.Fatalf("got %d entries, want %d", count, tgMaxHFStatusEntries)
 	}
 }

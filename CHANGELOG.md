@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Telegram bot:** Admins can inspect and start public native Hugging Face imports and check import jobs, toolkits and repository files.
 
 ### Fixed
+- **Telegram bot:** Native import status replies omit unrecognized fields that could contain credentials.
 - **Telegram bot:** Model listing and automatic chat model selection now use installed chat models when none are running.
 - **Telegram bot:** `/models` and the Models button list all installed device models, including non-chat models and models that are not running.
 

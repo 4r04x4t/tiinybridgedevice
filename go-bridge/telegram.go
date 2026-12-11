@@ -716,9 +716,9 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 	case text == "/hf_mem":
 		return b.tgLocalJSON(ctx, http.MethodGet, "/router/hf/memory", nil), true
 	case text == "/hf_jobs":
-		return b.tgLocalJSON(ctx, http.MethodGet, "/router/hf/import/jobs", nil), true
+		return tgFormatHFStatus(ctx, b.tgLocalJSON(ctx, http.MethodGet, "/router/hf/import/jobs", nil)), true
 	case text == "/hf_toolkits":
-		return b.tgLocalJSON(ctx, http.MethodGet, "/router/hf/import/toolkits", nil), true
+		return tgFormatHFStatus(ctx, b.tgLocalJSON(ctx, http.MethodGet, "/router/hf/import/toolkits", nil)), true
 	case strings.HasPrefix(text, "/hf_files "):
 		return b.tgHFFiles(ctx, strings.TrimSpace(strings.TrimPrefix(text, "/hf_files "))), true
 	case strings.HasPrefix(text, "/hf_import ") || strings.HasPrefix(text, "/hf_inspect "):
