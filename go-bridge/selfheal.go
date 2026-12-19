@@ -4,12 +4,28 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 )
 
 var panicCount atomic.Int64
 var bridgePrivateStateDir = "/etc/tiiny-bridge/state"
+
+// applyStateDirEnv points the private state directory at TIINY_STATE_DIR when
+// set. A user service on a Linux PC cannot write /etc, so the local installer
+// keeps state under the user's home.
+func applyStateDirEnv() {
+	dir := strings.TrimSpace(os.Getenv("TIINY_STATE_DIR"))
+	if dir == "" {
+		return
+	}
+	bridgePrivateStateDir = dir
+	openWebUICredDir = dir
+	agentJobsDir = filepath.Join(dir, "jobs")
+}
+
+func init() { applyStateDirEnv() }
 
 func recordBridgePanic(name string, recovered any, stack []byte) {
 	panicCount.Add(1)

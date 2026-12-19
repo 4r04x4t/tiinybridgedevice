@@ -10,3 +10,5 @@ go-bridge/tiiny-bridge-*
 go-bridge/dist/
 go-bridge/openwrt-build/
 
+
+dist/

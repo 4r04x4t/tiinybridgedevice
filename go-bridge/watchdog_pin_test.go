@@ -15,6 +15,7 @@ import (
 type pinDevice struct {
 	mu        sync.Mutex
 	startOK   bool
+	started   bool
 	running   int
 	starts    int
 	unloadAll int
@@ -26,6 +27,10 @@ func (d *pinDevice) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/api/v1/models/running":
 		d.running++
+		if d.started {
+			_, _ = w.Write([]byte(`{"data":[{"id":"pinned-model","status":"running"}]}`))
+			return
+		}
 		_, _ = w.Write([]byte(`{"data":[]}`))
 	case strings.HasSuffix(r.URL.Path, "/start"):
 		d.starts++
@@ -33,6 +38,7 @@ func (d *pinDevice) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
+		d.started = true
 		_, _ = w.Write([]byte(`{}`))
 	case r.URL.Path == "/api/v1/models/unload_all":
 		d.unloadAll++
@@ -50,9 +56,9 @@ func (d *pinDevice) counts() (running, starts, unloadAll int) {
 
 func newPinBridge(t *testing.T, forceReload bool) (*Bridge, *pinDevice) {
 	t.Helper()
-	previousPause := modelSwapPause
-	modelSwapPause = time.Millisecond
-	t.Cleanup(func() { modelSwapPause = previousPause })
+	previousPause, previousPoll := modelSwapPause, modelPollInterval
+	modelSwapPause, modelPollInterval = time.Millisecond, time.Millisecond
+	t.Cleanup(func() { modelSwapPause, modelPollInterval = previousPause, previousPoll })
 	device := &pinDevice{}
 	server := httptest.NewServer(device)
 	t.Cleanup(server.Close)

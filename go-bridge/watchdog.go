@@ -387,10 +387,13 @@ var (
 // (not installed, device out of memory, device rebooting) used to be started
 // again on every tick forever, with an unload_all each time.
 type pinRetryState struct {
-	target        string // model the counters belong to
-	failures      int    // consecutive failed recoveries
-	forcedReloads int    // consecutive unload_all attempts without a recovery
-	nextAttempt   time.Time
+	target          string // model the counters belong to
+	failures        int    // consecutive failed recoveries
+	forcedReloads   int    // consecutive unload_all attempts without a recovery
+	nextAttempt     time.Time
+	quickRecoveries int       // consecutive fast recoveries (< pinQuickWindow)
+	lastSuccess     time.Time // timestamp of the last recovery success
+	lastDiagLog     time.Time // rate-limit diagnostic log of /running payload
 }
 
 // Variables so tests can shorten them.
@@ -402,7 +405,13 @@ var (
 	// pinSwapMinTime is the time a swap (unload_all, pause, start) needs. A
 	// caller with less time left (a health repair) never starts one: its
 	// deadline could fall between the unload and the start.
-	pinSwapMinTime = 30 * time.Second
+	pinSwapMinTime        = 30 * time.Second
+	pinQuickWindow        = 2 * time.Minute
+	pinMaxQuickRecoveries = 3
+	pinQuickBackoff       = 10 * time.Minute
+	pinDiagLogInterval    = time.Hour
+	pinStartVerifyMax     = 90 * time.Second
+	pinVerifyMinTime      = 10 * time.Second
 )
 
 // pinRetryDelay is the wait after the given number of consecutive failures:
@@ -472,7 +481,7 @@ func (b *Bridge) checkAndPinModel(ctx context.Context) {
 	}
 	attempt, force := b.pinStartPlan(pinned, time.Now())
 	if attempt {
-		b.recoverPinnedModel(ctx, base, pinned, nowStr, force)
+		b.recoverPinnedModel(ctx, base, pinned, nowStr, force, raw)
 	}
 }
 
@@ -481,7 +490,7 @@ func (b *Bridge) checkAndPinModel(ctx context.Context) {
 // name the device's lists were read without finding is never started and
 // never leads to unload_all. When a list cannot be read the start is still
 // tried, as before.
-func (b *Bridge) recoverPinnedModel(ctx context.Context, base *url.URL, pinned, nowStr string, force bool) {
+func (b *Bridge) recoverPinnedModel(ctx context.Context, base *url.URL, pinned, nowStr string, force bool, runningRaw []byte) {
 	lookup := b.lookupDeviceModel(ctx, base, pinned)
 	if lookup.target == "" && lookup.readable {
 		b.recordPinNotInstalled(pinned, nowStr)
@@ -497,7 +506,16 @@ func (b *Bridge) recoverPinnedModel(ctx context.Context, base *url.URL, pinned, 
 		}
 	}
 	sCode, sRaw, forced, sErr := b.startPinnedModel(ctx, base, startID, force)
-	b.recordPinResult(pinned, nowStr, forced, sCode, sRaw, sErr)
+	if sErr == nil && sCode < http.StatusBadRequest && hasTimeForVerify(ctx) {
+		if up, lastRaw := b.waitPinnedModelUp(ctx, base, startID); !up {
+			snippet := strings.TrimSpace(string(lastRaw))
+			if len(snippet) > 200 {
+				snippet = snippet[:200]
+			}
+			sErr = fmt.Errorf("device accepted start but model did not stay loaded (likely insufficient Tiiny RAM); last /running=%s", snippet)
+		}
+	}
+	b.recordPinResult(pinned, nowStr, forced, sCode, sRaw, sErr, runningRaw)
 }
 
 func (b *Bridge) markPinnedModelRunning(pinned, nowStr string) {
@@ -544,19 +562,30 @@ func (b *Bridge) startPinnedModel(ctx context.Context, base *url.URL, target str
 	return code, raw, true, err
 }
 
-func (b *Bridge) recordPinResult(target, nowStr string, forced bool, sCode int, sRaw []byte, sErr error) {
+func (b *Bridge) recordPinResult(target, nowStr string, forced bool, sCode int, sRaw []byte, sErr error, runningRaw []byte) {
 	b.state.mu.Lock()
 	defer b.state.mu.Unlock()
 	stats, retry := &b.state.watchdog, &b.state.pinRetry
 	stats.PinnedModel = target
 	stats.LastCheck = nowStr
 	if sErr == nil && sCode < 400 {
-		*retry = pinRetryState{target: target}
+		now := time.Now()
+		quick := 1
+		if !retry.lastSuccess.IsZero() && now.Sub(retry.lastSuccess) <= pinQuickWindow {
+			quick = retry.quickRecoveries + 1
+		}
+		*retry = pinRetryState{
+			target:          target,
+			quickRecoveries: quick,
+			lastSuccess:     now,
+			lastDiagLog:     retry.lastDiagLog,
+		}
 		stats.IsLoaded = true
 		stats.Recoveries++
 		stats.LastRecovery = nowStr
 		stats.LastError = ""
 		log.Printf("[watchdog] recovered pinned model %q (total recoveries=%d)", target, stats.Recoveries)
+		applyQuickRecoveryBackoff(retry, stats, target, now, runningRaw)
 		return
 	}
 	retry.failures++
@@ -570,6 +599,23 @@ func (b *Bridge) recordPinResult(target, nowStr string, forced bool, sCode int, 
 	log.Printf("[watchdog] recovery FAILED for %q (%d in a row, next try in %s): %s", target, retry.failures, wait, stats.LastError)
 	if forced && retry.forcedReloads == pinMaxForcedReloads {
 		log.Printf("[watchdog] %d forced reloads did not help; no more unload_all until %q starts again", pinMaxForcedReloads, target)
+	}
+}
+
+func applyQuickRecoveryBackoff(retry *pinRetryState, stats *WatchdogStats, target string, now time.Time, runningRaw []byte) {
+	if retry.quickRecoveries < pinMaxQuickRecoveries {
+		return
+	}
+	retry.nextAttempt = now.Add(pinQuickBackoff)
+	stats.LastError = "running check disagrees with device start result; backing off"
+	if retry.lastDiagLog.IsZero() || now.Sub(retry.lastDiagLog) >= pinDiagLogInterval {
+		retry.lastDiagLog = now
+		snippet := strings.TrimSpace(string(runningRaw))
+		if len(snippet) > 300 {
+			snippet = snippet[:300]
+		}
+		log.Printf("[watchdog] %s for %q (%d quick recoveries; next try in %s); last /running=%s",
+			stats.LastError, target, retry.quickRecoveries, pinQuickBackoff, snippet)
 	}
 }
 
@@ -591,14 +637,46 @@ func (b *Bridge) setWatchdogStatus(loaded bool, checkTime, errMsg string) {
 	b.state.watchdog.LastError = errMsg
 }
 
+var runningStatuses = map[string]bool{
+	"running": true,
+	"loaded":  true,
+	"ready":   true,
+	"active":  true,
+	"started": true,
+	"serving": true,
+}
+
+func modelBaseName(id string) string {
+	if idx := strings.LastIndex(id, "/"); idx >= 0 {
+		return id[idx+1:]
+	}
+	return id
+}
+
+func modelIDMatches(candidate, target string) bool {
+	if candidate == "" || target == "" {
+		return false
+	}
+	if strings.EqualFold(candidate, target) {
+		return true
+	}
+	if strings.Contains(candidate, "/") == strings.Contains(target, "/") {
+		return false
+	}
+	return strings.EqualFold(modelBaseName(candidate), modelBaseName(target))
+}
+
 func isModelRunning(raw []byte, target string) bool {
-	s := string(raw)
-	if !strings.Contains(s, target) {
+	base := strings.ToLower(modelBaseName(target))
+	if base == "" {
+		return false
+	}
+	if !strings.Contains(strings.ToLower(string(raw)), base) {
 		return false
 	}
 	var parsed any
 	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return strings.Contains(s, target)
+		return true
 	}
 	return containsModelID(parsed, target)
 }
@@ -606,7 +684,7 @@ func isModelRunning(raw []byte, target string) bool {
 func containsModelID(v any, target string) bool {
 	switch x := v.(type) {
 	case string:
-		return x == target
+		return modelIDMatches(x, target)
 	case []any:
 		for _, item := range x {
 			if containsModelID(item, target) {
@@ -614,7 +692,7 @@ func containsModelID(v any, target string) bool {
 			}
 		}
 	case map[string]any:
-		if st, ok := x["status"].(string); ok && st != "" && st != "running" {
+		if st, ok := x["status"].(string); ok && st != "" && !runningStatuses[strings.ToLower(st)] {
 			return false
 		}
 		// Never treat "pending" arrays/objects as already running.
@@ -630,7 +708,7 @@ func containsModelID(v any, target string) bool {
 			return false
 		}
 		for _, key := range []string{"id", "model", "model_id", "fullname", "name"} {
-			if val, ok := x[key].(string); ok && val == target {
+			if val, ok := x[key].(string); ok && modelIDMatches(val, target) {
 				return true
 			}
 		}
@@ -684,7 +762,7 @@ func (b *Bridge) pickInstalledModelByType(ctx context.Context, typeKeywords ...s
 		if id == "" {
 			continue
 		}
-		if st, _ := item["status"].(string); st == "running" {
+		if st, _ := item["status"].(string); runningStatuses[strings.ToLower(st)] {
 			return id
 		}
 		if fallback == "" {
@@ -708,8 +786,78 @@ func isSafeDeviceModelName(model string) bool {
 	return true
 }
 
+// waitPinnedModelUp polls /api/v1/models/running after a 2xx start until the
+// model reaches running, drops out after being pending, or pinStartVerifyMax elapses.
+func (b *Bridge) waitPinnedModelUp(ctx context.Context, base *url.URL, model string) (bool, []byte) {
+	deadline := time.Now().Add(pinStartVerifyMax)
+	sawPending := false
+	var lastRaw []byte
+	for time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return false, lastRaw
+		case <-time.After(modelPollInterval):
+		}
+		code, raw, err := b.callDevice(ctx, base, http.MethodGet, "/api/v1/models/running", base.Host, nil)
+		if err != nil || code >= http.StatusBadRequest {
+			continue
+		}
+		lastRaw = raw
+		if isModelRunning(raw, model) {
+			return true, raw
+		}
+		if modelIsPending(raw, model) {
+			sawPending = true
+			continue
+		}
+		if sawPending {
+			return false, raw
+		}
+	}
+	return false, lastRaw
+}
+
+func modelIsPending(raw []byte, model string) bool {
+	var parsed map[string]any
+	if json.Unmarshal(raw, &parsed) != nil {
+		return false
+	}
+	if top, ok := parsed["pending"].([]any); ok && pendingArrayHasModel(top, model) {
+		return true
+	}
+	if inst, ok := parsed["instances"].(map[string]any); ok {
+		if pend, ok := inst["pending"].([]any); ok && pendingArrayHasModel(pend, model) {
+			return true
+		}
+	}
+	return false
+}
+
+func pendingArrayHasModel(items []any, target string) bool {
+	for _, item := range items {
+		switch x := item.(type) {
+		case string:
+			if modelIDMatches(x, target) {
+				return true
+			}
+		case map[string]any:
+			for _, key := range []string{"model_id", "fullname", "id", "name"} {
+				if val, ok := x[key].(string); ok && modelIDMatches(val, target) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // hasTimeForSwap reports whether ctx leaves at least pinSwapMinTime.
 func hasTimeForSwap(ctx context.Context) bool {
 	deadline, ok := ctx.Deadline()
 	return !ok || time.Until(deadline) >= pinSwapMinTime
+}
+
+func hasTimeForVerify(ctx context.Context) bool {
+	deadline, ok := ctx.Deadline()
+	return !ok || time.Until(deadline) >= pinVerifyMinTime
 }

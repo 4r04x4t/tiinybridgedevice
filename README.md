@@ -19,6 +19,7 @@ Per-client `local`, `cloud`, and `auto` modes are controlled through `POST /rout
 - **[docs/TRANSLATING.md](docs/TRANSLATING.md)** — How to add an interface language
 - **[docs/tasks/BUDGET.md](docs/tasks/BUDGET.md)** — Reproducible MIPS/RSS/stream/goroutine budget
 - **[go-bridge/dumb-ap-router-setup.md](go-bridge/dumb-ap-router-setup.md)** — Secondary no-DHCP OpenWrt router setup
+- **[docs/local-only.md](docs/local-only.md)** — One-computer Linux build and manager (`tiiny-bridge-local`, no router)
 - **[go-bridge/direct-pc-lan-and-domains.md](go-bridge/direct-pc-lan-and-domains.md)** — Direct PC-to-Router offline LAN & local domain setup
 - **[go-bridge/lan-passthrough.md](go-bridge/lan-passthrough.md)** — L2 switch, L3 USB forwarding & L7 `--lan-passthrough` guide
 - **[go-bridge/router-restore.md](go-bridge/router-restore.md)** — Router restore & rollback guide (factory reset, stock OpenWrt, TP-Link stock)

@@ -15,7 +15,22 @@
 A Linux PC uses tiiny-bridge in one of two ways:
 
 - **Mode A, client of the router (the usual case).** The bridge runs on the router, the Tiiny is on the router's USB. The PC has the `tiiny-bridge` binary only as a client: the `--cli` commands, the MCP entry for Claude Code and other MCP clients, the optional local-mode hook, and environment settings for Codex, Claude Code and other OpenAI or Anthropic clients.
-- **Mode B, bridge on the PC.** The Tiiny is plugged into the PC's USB and the bridge itself runs on the PC, on `127.0.0.1:11435`. Everything from mode A then works against `127.0.0.1`.
+- **Mode B, bridge on the PC.** The Tiiny is plugged into the PC's USB and the bridge itself runs on the PC, on `127.0.0.1:11435`. Everything from mode A then works against `127.0.0.1`. For a simple one-computer Linux install with no router, use [tiiny-bridge-local](local-only.md): `scripts/install-local.sh`.
+
+## One-computer Linux install (`tiiny-bridge-local`)
+
+For one Linux PC with the Tiiny on its USB and no router or second computer:
+
+```sh
+scripts/install-local.sh --device-ip 172.27.3.45 --start
+scripts/install-local.sh --dry-run             # print the steps first
+tiiny-bridge-local status
+tiiny-bridge-local web                         # http://127.0.0.1:11435/
+```
+
+It builds and installs `tiiny-bridge-local` in `~/.local/libexec`, the `tiiny-bridge-local` manager in `~/.local/bin`, settings in `~/.config/tiiny-bridge/local.env`, state under `~/.local/state/tiiny-bridge` (via `TIINY_STATE_DIR`), and a systemd user unit. The bridge listens on loopback only and needs no bridge token. Build a binary directly with `scripts/build-local.sh` (`dist/tiiny-bridge-local`).
+
+The full guide is [docs/local-only.md](local-only.md). The offline installer test is `scripts/test-install-local.sh` (stub `go` and `systemctl`, so it builds nothing and touches no service); `scripts/verify.sh` runs it.
 
 ## Install with the script
 

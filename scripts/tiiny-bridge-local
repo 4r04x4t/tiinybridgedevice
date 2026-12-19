@@ -1,0 +1,124 @@
+#!/bin/sh
+# tiiny-bridge-local: run and manage tiiny-bridge on this Linux computer only.
+# Installed by scripts/install-local.sh. The bridge listens on loopback and
+# stores its state under the user's home; no router or second computer is used.
+set -eu
+
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/tiiny-bridge/local.env"
+BIN="${TIINY_BRIDGE_LOCAL_BIN:-$HOME/.local/libexec/tiiny-bridge-local}"
+UNIT="tiiny-bridge-local.service"
+
+usage() {
+    cat <<'EOF'
+Usage: tiiny-bridge-local [command] [bridge flags...]
+
+  (no command) | run   run the bridge in the foreground on 127.0.0.1
+  start | stop | restart
+                       control the systemd user service
+  status               show service state, WebUI URL and /health
+  logs                 follow the service log (journalctl --user)
+  web | url            open or print the local WebUI address
+  config               edit ~/.config/tiiny-bridge/local.env
+  version              print the bridge version
+  help                 show this help
+
+Other flags and arguments (for example --mock-model) go to the bridge.
+Settings: ~/.config/tiiny-bridge/local.env
+EOF
+}
+
+load_env() {
+    [ -f "$CONF" ] || return 0
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in '' | '#'*) continue ;; esac
+        key="${line%%=*}"
+        val="${line#*=}"
+        case "$key" in '' | *[!A-Za-z0-9_]*) continue ;; esac
+        case "$key" in [A-Za-z_]*) ;; *) continue ;; esac
+        export "$key=$val"
+    done < "$CONF"
+}
+
+conf_get() {
+    [ -f "$CONF" ] && sed -n "s/^$1=//p" "$CONF" | tail -n 1
+}
+
+webui_url() {
+    listen="$(conf_get BRIDGE_LISTEN)"
+    [ -n "$listen" ] || listen="127.0.0.1:11435"
+    case "$listen" in
+        0.0.0.0:*) echo "http://127.0.0.1:${listen#*:}" ;;
+        :*) echo "http://127.0.0.1:${listen#:}" ;;
+        *) echo "http://$listen" ;;
+    esac
+}
+
+have_systemd() {
+    command -v systemctl > /dev/null 2>&1 && systemctl --user show-environment > /dev/null 2>&1
+}
+
+need_bin() {
+    [ -x "$BIN" ] || { echo "tiiny-bridge-local: binary not found at $BIN; run scripts/install-local.sh" >&2; exit 1; }
+}
+
+# True when the user unit is active and answers /health on the configured port.
+service_on_url() {
+    have_systemd || return 1
+    systemctl --user is-active --quiet "$UNIT" > /dev/null 2>&1 || return 1
+    "$BIN" --cli --url "$(webui_url)" health > /dev/null 2>&1
+}
+
+bare=0
+[ $# -eq 0 ] && bare=1
+cmd="${1:-run}"
+[ $# -gt 0 ] && shift || true
+
+case "$cmd" in
+    run)
+        need_bin; load_env
+        # A bare start would only fail with "address already in use".
+        if [ "$bare" = 1 ] && service_on_url; then
+            url="$(webui_url)"
+            echo "tiiny-bridge-local is already running as a service on $url/"
+            echo "Open it with: tiiny-bridge-local web"
+            echo "To run in the foreground, stop the service first: tiiny-bridge-local stop"
+            exit 0
+        fi
+        exec "$BIN" "$@"
+        ;;
+    start | stop | restart)
+        have_systemd || { echo "tiiny-bridge-local: systemd --user is not available; run 'tiiny-bridge-local' in the foreground" >&2; exit 1; }
+        systemctl --user "$cmd" "$UNIT"
+        ;;
+    status)
+        url="$(webui_url)"
+        echo "WebUI: $url/"
+        if have_systemd; then systemctl --user status --no-pager "$UNIT" || true; fi
+        need_bin
+        "$BIN" --cli --url "$url" health || true
+        ;;
+    logs)
+        have_systemd || { echo "tiiny-bridge-local: systemd --user is not available" >&2; exit 1; }
+        journalctl --user -u "$UNIT" -n "${LINES:-100}" -f
+        ;;
+    web | url)
+        url="$(webui_url)"
+        echo "$url/"
+        if [ "$cmd" = web ] && command -v xdg-open > /dev/null 2>&1; then xdg-open "$url/" > /dev/null 2>&1 & fi
+        ;;
+    config)
+        mkdir -p "$(dirname "$CONF")"
+        [ -f "$CONF" ] || : > "$CONF"
+        chmod 600 "$CONF"
+        exec "${EDITOR:-vi}" "$CONF"
+        ;;
+    version)
+        need_bin; exec "$BIN" --version
+        ;;
+    help | -h | --help)
+        usage
+        ;;
+    *)
+        need_bin; load_env; exec "$BIN" "$cmd" "$@"
+        ;;
+esac

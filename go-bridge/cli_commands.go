@@ -67,12 +67,13 @@ func cliModelCommands() map[string]cliCommand {
 		"hf-del": cliRequiredCommand("hf-del <hf.co/owner/repo:tag>", 1, func(do cliRequestFunc, args []string) (cliResult, int) {
 			return cliRequestResult(do, http.MethodDelete, "/router/hf/ollama/delete", map[string]any{"model": args[0]})
 		}),
-		"hf-ps":     cliStaticCommand(http.MethodGet, "/router/hf/ollama/ps", nil),
-		"hf-mem":    cliStaticCommand(http.MethodGet, "/router/hf/memory", nil),
-		"hf-load":   cliRequiredCommand("hf-load <hf.co/owner/repo:tag> [keep_alive]", 1, runCLIHFLoad),
-		"hf-unload": cliRequiredCommand("hf-unload <hf.co/owner/repo:tag | --all>", 1, runCLIHFUnload),
-		"ask":       cliRequiredCommand("ask <model> <prompt...>", 2, runCLIAsk),
-		"agent":     cliRequiredCommand("agent <name> <task...>", 2, runCLIAgent),
+		"hf-ps":         cliStaticCommand(http.MethodGet, "/router/hf/ollama/ps", nil),
+		"hf-mem":        cliStaticCommand(http.MethodGet, "/router/hf/memory", nil),
+		"mem-stop-apps": {usage: "mem-stop-apps [--confirm] [--include-openwebui] [app...]", run: runCLIMemStopApps},
+		"hf-load":       cliRequiredCommand("hf-load <hf.co/owner/repo:tag> [keep_alive]", 1, runCLIHFLoad),
+		"hf-unload":     cliRequiredCommand("hf-unload <hf.co/owner/repo:tag | --all>", 1, runCLIHFUnload),
+		"ask":           cliRequiredCommand("ask <model> <prompt...>", 2, runCLIAsk),
+		"agent":         cliRequiredCommand("agent <name> <task...>", 2, runCLIAgent),
 	}
 }
 
@@ -364,4 +365,24 @@ func runCLIHFUnload(do cliRequestFunc, args []string) (cliResult, int) {
 		return cliRequestResult(do, http.MethodPost, "/router/hf/ollama/unload", map[string]any{"all": true})
 	}
 	return cliRequestResult(do, http.MethodPost, "/router/hf/ollama/unload", map[string]any{"model": args[0]})
+}
+
+func runCLIMemStopApps(do cliRequestFunc, args []string) (cliResult, int) {
+	var confirm, includeOWUI bool
+	var apps []string
+	for _, a := range args {
+		switch a {
+		case "--confirm":
+			confirm = true
+		case "--include-openwebui":
+			includeOWUI = true
+		default:
+			apps = append(apps, a)
+		}
+	}
+	return cliRequestResult(do, http.MethodPost, "/router/memory/stop-webapps", map[string]any{
+		"apps":              apps,
+		"include_openwebui": includeOWUI,
+		"confirm":           confirm,
+	})
 }

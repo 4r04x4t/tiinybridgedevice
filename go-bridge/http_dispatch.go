@@ -287,6 +287,7 @@ const (
 	routeRoute
 	routeEphemeralToken
 	routeOpenWebUIAccount
+	routeMemoryStopWebApps
 	routeTime
 	routeHFSearch
 	routeHFFiles
@@ -315,38 +316,39 @@ const (
 )
 
 var bridgeCoreRoutes = map[string]bridgeRouteKind{
-	"/router/presets":           routePresets,
-	"/router/webhooks":          routeWebhooks,
-	"/router/pipelines":         routePipelines,
-	"/router/info":              routeInfo,
-	"/router/autostart":         routeAutostart,
-	"/router/devices":           routeDevices,
-	"/router/devices/select":    routeDeviceSelect,
-	"/router/telegram":          routeTelegram,
-	"/router/telegram/command":  routeTelegramCommand,
-	"/router/wifi":              routeWifi,
-	"/router/transport":         routeTransport,
-	"/router/logs":              routeLogs,
-	"/router/logs/level":        routeLogsLevel,
-	"/router/logs/stream":       routeLogsStream,
-	"/router/logs/report":       routeLogsReport,
-	"/router/audit":             routeAudit,
-	"/router/vpn":               routeVPN,
-	"/router/selftest":          routeSelfTest,
-	"/router/dyndns":            routeDynDNS,
-	"/router/token":             routeToken,
-	"/router/config/export":     routeConfigExport,
-	"/router/config/import":     routeConfigImport,
-	"/router/settings":          routeSettings,
-	"/router/client-config":     routeClientConfig,
-	"/router/route/aliases":     routeAliases,
-	"/router/route":             routeRoute,
-	"/router/tokens/ephemeral":  routeEphemeralToken,
-	"/router/openwebui-account": routeOpenWebUIAccount,
-	"/router/time":              routeTime,
-	"/router/factory-reset":     routeFactoryReset,
-	"/router/upload-sysupgrade": routeUploadSysupgrade,
-	"/router/upload-tplink":     routeUploadTPLink,
+	"/router/presets":             routePresets,
+	"/router/webhooks":            routeWebhooks,
+	"/router/pipelines":           routePipelines,
+	"/router/info":                routeInfo,
+	"/router/autostart":           routeAutostart,
+	"/router/devices":             routeDevices,
+	"/router/devices/select":      routeDeviceSelect,
+	"/router/telegram":            routeTelegram,
+	"/router/telegram/command":    routeTelegramCommand,
+	"/router/wifi":                routeWifi,
+	"/router/transport":           routeTransport,
+	"/router/logs":                routeLogs,
+	"/router/logs/level":          routeLogsLevel,
+	"/router/logs/stream":         routeLogsStream,
+	"/router/logs/report":         routeLogsReport,
+	"/router/audit":               routeAudit,
+	"/router/vpn":                 routeVPN,
+	"/router/selftest":            routeSelfTest,
+	"/router/dyndns":              routeDynDNS,
+	"/router/token":               routeToken,
+	"/router/config/export":       routeConfigExport,
+	"/router/config/import":       routeConfigImport,
+	"/router/settings":            routeSettings,
+	"/router/client-config":       routeClientConfig,
+	"/router/route/aliases":       routeAliases,
+	"/router/route":               routeRoute,
+	"/router/tokens/ephemeral":    routeEphemeralToken,
+	"/router/openwebui-account":   routeOpenWebUIAccount,
+	"/router/memory/stop-webapps": routeMemoryStopWebApps,
+	"/router/time":                routeTime,
+	"/router/factory-reset":       routeFactoryReset,
+	"/router/upload-sysupgrade":   routeUploadSysupgrade,
+	"/router/upload-tplink":       routeUploadTPLink,
 }
 
 var bridgeHFRoutes = map[string]bridgeRouteKind{
@@ -463,6 +465,8 @@ func (b *Bridge) handleCoreBridgeControlRoute(kind bridgeRouteKind, w http.Respo
 		b.handleRouterEphemeralToken(w, r)
 	case routeOpenWebUIAccount:
 		b.handleRouterOpenWebUIAccount(w, r)
+	case routeMemoryStopWebApps:
+		b.handleRouterMemoryStopWebApps(w, r)
 	case routeTime:
 		b.handleRouterTime(w, r)
 	}

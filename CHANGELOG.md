@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Memory:** `POST /router/memory/stop-webapps` (preview without `confirm`), CLI `mem-stop-apps`, and WebUI Stop web apps… stop selected Tiiny web apps to free RAM after an explicit warning; OpenWebUI is protected unless explicitly included.
 - **Telegram bot:** Translate text into Hungarian or English with the current chat model and settings without changing chat history.
 - **Telegram bot:** Admins can rerun or cancel benchmark runs after confirmation.
 - **Telegram bot:** Admins can list benchmark runs and inspect their recent results.
@@ -20,8 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Telegram bot:** Admins can inspect Hugging Face model memory and load or unload Ollama models.
 - **Telegram bot:** The command menu now includes all available commands permitted to the sender; WireGuard setup requires confirmation.
 - **Telegram bot:** Admins can inspect and start public native Hugging Face imports and check import jobs, toolkits and repository files.
+- **Local-only Linux build:** `tiiny-bridge-local` plus `scripts/build-local.sh` and `scripts/install-local.sh` for one computer without a router; loopback WebUI, per-user settings and state, and a `tiiny-bridge-local` command with `run`/`start`/`stop`/`status`/`logs`/`web`/`config`; `TIINY_STATE_DIR` moves the private state directory under the user's home. A bare `tiiny-bridge-local` checks whether the user service already answers on the configured port and prints a short hint instead of a bind error.
+- **WebUI:** Device-backed status calls time out after 8 s instead of freezing the panels on "Loading..."; failed panels keep the last known values and show "Device unavailable" when the Tiiny answers 502/503/504 or stalls.
 
 ### Fixed
+- Pinned-model watchdog now confirms the model actually reaches running after the device accepts a start (a load the device drops counts as a failed recovery with backoff instead of a success), no longer restarts an already-running model every 30 s when listed without the owner prefix or with a loaded/ready status, and backs off with a diagnostic on repeated instant recoveries.
 - **Telegram bot:** Native import status replies omit unrecognized fields that could contain credentials.
 - **Telegram bot:** Model listing and automatic chat model selection now use installed chat models when none are running.
 - **Telegram bot:** `/models` and the Models button list all installed device models, including non-chat models and models that are not running.
