@@ -70,3 +70,46 @@ func TestTelegramCommandResearchKeepsTheCallersLocalEgressHeader(t *testing.T) {
 		t.Fatalf("the job's model call went to the cloud: %+v", job)
 	}
 }
+
+// /web through the command API searches the web like the bot does, but not for
+// a request that sent X-EGRESS: local and not on an --offline bridge: the
+// query would leave the LAN. Nothing is asked then, and the reply says why.
+func TestTelegramCommandWebSearchRespectsLocalEgress(t *testing.T) {
+	cases := []struct {
+		name, egress string
+		offline      bool
+		wantSearch   int64
+		wantReply    string
+	}{
+		{"search allowed", "", false, 1, "report text"},
+		{"X-EGRESS: local", "local", false, 0, "X-EGRESS: local"},
+		{"offline mode", "", true, 0, "offline mode"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bridge, fakes := newResearchEgressBridge(t, Config{TGModel: "model-a", OfflineMode: tc.offline})
+			req := telegramWebCommandRequest(tc.egress)
+			rec := httptest.NewRecorder()
+			bridge.ServeHTTP(rec, req)
+
+			if hits := fakes.search.Load(); hits != tc.wantSearch || fakes.local.Load() != tc.wantSearch {
+				t.Fatalf("web search hits = %d, model calls = %d, want %d each; reply: %s",
+					hits, fakes.local.Load(), tc.wantSearch, rec.Body.String())
+			}
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), tc.wantReply) {
+				t.Fatalf("status = %d, reply = %s, want %q", rec.Code, rec.Body.String(), tc.wantReply)
+			}
+		})
+	}
+}
+
+// telegramWebCommandRequest is a /web command as an HTTP caller sends it, with
+// its X-EGRESS header when there is one.
+func telegramWebCommandRequest(egress string) *http.Request {
+	req := lanTestRequest(http.MethodPost, "/router/telegram/command", strings.NewReader(`{"chat_id":7,"text":"/web private topic"}`))
+	req.Header.Set("Authorization", "Bearer "+researchEgressToken)
+	if egress != "" {
+		req.Header.Set("X-EGRESS", egress)
+	}
+	return req
+}

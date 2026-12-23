@@ -618,7 +618,23 @@ func (b *Bridge) tgInterruptAll(ctx context.Context) string {
 	return fmt.Sprintf("interrupt_all -> HTTP %d\n%s", code, strings.TrimSpace(string(raw)))
 }
 
+// tgWebSearchBlocked says why /web may not search the web, or returns "": the
+// query must not leave an --offline bridge, nor a command API request that
+// itself sent X-EGRESS: local.
+func (b *Bridge) tgWebSearchBlocked(ctx context.Context) string {
+	if b.cfg.OfflineMode {
+		return toolReasonOffline
+	}
+	if explicitLocal, _ := ctx.Value(tgCallerEgressKey{}).(bool); explicitLocal {
+		return researchReasonLocalHeader
+	}
+	return ""
+}
+
 func (b *Bridge) tgWebChat(ctx context.Context, query string) string {
+	if reason := b.tgWebSearchBlocked(ctx); reason != "" {
+		return trCtx(ctx, "telegram.web_search_error", "error", reason)
+	}
 	results, err := webSearchDDG(ctx, query)
 	if err != nil {
 		return trCtx(ctx, "telegram.web_search_error", "error", err.Error())
