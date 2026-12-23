@@ -117,6 +117,24 @@ func TestAnthropicToolResultKeepsTheTextOfADocument(t *testing.T) {
 	}
 }
 
+// The API has no document inside a document. Unfolding them anyway would copy
+// the innermost text once per level: a body under the router's 1 MiB cap
+// could then cost gigabytes of allocations.
+func TestAnthropicDocumentsInsideADocumentAreNotUnfolded(t *testing.T) {
+	const levels = 1000
+	nested := strings.Repeat(`{"type":"document","title":"t","source":{"type":"content","content":[`, levels) +
+		`{"type":"text","text":"inner"}` + strings.Repeat(`]}}`, levels)
+	for name, blocks := range map[string]string{
+		"in a message":     `[` + nested + `]`,
+		"in a tool result": `[{"type":"tool_result","tool_use_id":"toolu_1","content":[` + nested + `]}]`,
+	} {
+		messages := convertAnthropicBlocks("user", anthropicTestBlocks(t, blocks))
+		if content, _ := messages[0]["content"].(string); content != "t\n[document content omitted]" {
+			t.Errorf("%s: content = %.80q (%d bytes), want the title and a note", name, content, len(content))
+		}
+	}
+}
+
 // Reasoning blocks and server tool traces of an earlier cloud turn are not
 // content for the local model; they get no note either.
 func TestAnthropicThinkingBlocksAreLeftOut(t *testing.T) {

@@ -632,7 +632,9 @@ func anthropicDocumentText(blk map[string]any) string {
 	}
 	text, _ := content.(string)
 	if blocks, isList := content.([]any); isList {
-		text = anthropicToolResultText(blocks)
+		// The API has no document inside a document: unfolding one would copy the
+		// innermost text once per level.
+		text = anthropicBlocksText(blocks, anthropicOmittedBlockNote)
 	}
 	if text == "" {
 		text = anthropicOmittedBlockNote(blk)
@@ -679,6 +681,12 @@ func anthropicToolResultText(content any) string {
 		raw, _ := json.Marshal(content)
 		return string(raw)
 	}
+	return anthropicBlocksText(blocks, anthropicDocumentText)
+}
+
+// anthropicBlocksText joins the text of blocks. documentText turns a document
+// or search result among them into text.
+func anthropicBlocksText(blocks []any, documentText func(map[string]any) string) string {
 	parts := make([]string, 0, len(blocks))
 	for _, raw := range blocks {
 		block, _ := raw.(map[string]any)
@@ -687,7 +695,7 @@ func anthropicToolResultText(content any) string {
 		case text != "":
 			parts = append(parts, text)
 		case block["type"] == "document", block["type"] == "search_result":
-			parts = append(parts, anthropicDocumentText(block))
+			parts = append(parts, documentText(block))
 		case block["type"] != "text":
 			parts = append(parts, anthropicOmittedBlockNote(block))
 		}
