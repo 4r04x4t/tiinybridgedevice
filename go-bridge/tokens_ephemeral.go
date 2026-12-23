@@ -5,6 +5,8 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -18,7 +20,12 @@ type ephemeralTokenEntry struct {
 	Cloud     bool
 }
 
-const maxEphemeralTokens = 256
+const (
+	maxEphemeralTokens = 256
+	maxEphemeralTTL    = 24 * time.Hour
+
+	defaultEphemeralTTL = time.Hour
+)
 
 var (
 	ephemeralMu     sync.Mutex
@@ -27,11 +34,9 @@ var (
 
 func issueEphemeralToken(name string, ttl time.Duration, cloud bool) (string, time.Time, error) {
 	if ttl <= 0 {
-		ttl = time.Hour
+		ttl = defaultEphemeralTTL
 	}
-	if ttl > 24*time.Hour {
-		ttl = 24 * time.Hour
-	}
+	ttl = min(ttl, maxEphemeralTTL)
 	if strings.TrimSpace(name) == "" {
 		name = "ephemeral"
 	}
@@ -143,6 +148,21 @@ func loadUpstreamCloudKey(envName string) string {
 	return ""
 }
 
+// parseEphemeralTTL reads the ttl of a token request: empty means the default,
+// and a longer lifetime than allowed is cut to the maximum. A value it cannot
+// read is an error, because the default may be longer than what was asked for.
+func parseEphemeralTTL(value string) (time.Duration, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return defaultEphemeralTTL, nil
+	}
+	ttl, err := time.ParseDuration(value)
+	if err != nil || ttl <= 0 {
+		return 0, errors.New(`ttl must be a positive duration such as "30m" or "24h" (24h at most)`)
+	}
+	return min(ttl, maxEphemeralTTL), nil
+}
+
 func (b *Bridge) handleRouterEphemeralToken(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "POST required"})
@@ -154,12 +174,15 @@ func (b *Bridge) handleRouterEphemeralToken(w http.ResponseWriter, r *http.Reque
 		Cloud  bool   `json:"cloud"`
 		Format string `json:"format"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
-	ttl := time.Hour
-	if strings.TrimSpace(req.TTL) != "" {
-		if parsed, err := time.ParseDuration(strings.TrimSpace(req.TTL)); err == nil && parsed > 0 {
-			ttl = parsed
-		}
+	// An empty body asks for a token with the defaults.
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_json", "invalid JSON body: "+err.Error())
+		return
+	}
+	ttl, err := parseEphemeralTTL(req.TTL)
+	if err != nil {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_ttl", err.Error())
+		return
 	}
 	tok, exp, err := issueEphemeralToken(req.Name, ttl, req.Cloud)
 	if err != nil {
