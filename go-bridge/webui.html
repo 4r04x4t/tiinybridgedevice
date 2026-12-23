@@ -1983,7 +1983,10 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       refreshHFOllamaModels();
     }
     async function loadHFOllamaModels() {
+      const before = byId('hfOllamaOut').textContent;
       const res = await refreshHFOllamaModels();
+      // An action started meanwhile owns the output box.
+      if (byId('hfOllamaOut').textContent !== before) return;
       // Runs on page load too, where a missing fallback runtime is no failed action.
       if (res.ok) showHFOllama(res); else setPre('hfOllamaOut', res.data);
     }

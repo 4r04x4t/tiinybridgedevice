@@ -43,6 +43,12 @@ func TestWebUIFallbackResultsOutliveTheListRefresh(t *testing.T) {
 	if strings.Contains(webuiFunction(t, page, "refreshHFOllamaModels"), "hfOllamaOut") {
 		t.Error("refreshHFOllamaModels writes into the output box")
 	}
+	// The list of the page load can answer after an action the user started meanwhile.
+	load := webuiFunction(t, page, "loadHFOllamaModels")
+	guard := strings.Index(load, "if (byId('hfOllamaOut').textContent !== before) return;")
+	if listed := strings.Index(load, "await refreshHFOllamaModels()"); listed < 0 || guard < listed || guard > strings.Index(load, "showHFOllama(res)") {
+		t.Errorf("a late model list replaces the result of a newer action:\n%s", load)
+	}
 	show := webuiFunction(t, page, "showHFOllama")
 	for _, marker := range []string{"setPre('hfOllamaOut', ", "reportPanel('hfOllamaOut', res);"} {
 		if !strings.Contains(show, marker) {
