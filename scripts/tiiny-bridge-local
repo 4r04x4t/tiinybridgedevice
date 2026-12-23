@@ -27,12 +27,24 @@ Settings: ~/.config/tiiny-bridge/local.env
 EOF
 }
 
+# Undo the quoting of a local.env value as systemd does: the bridge writes a
+# value in double quotes when it needs escapes (go-bridge/local_env.go).
+env_value() {
+    case "$1" in
+        \"*\")
+            quoted="${1#?}"
+            printf '%s\n' "${quoted%?}" | sed 's/\\\([\\"$`]\)/\1/g'
+            ;;
+        *) printf '%s\n' "$1" ;;
+    esac
+}
+
 load_env() {
     [ -f "$CONF" ] || return 0
     while IFS= read -r line || [ -n "$line" ]; do
         case "$line" in '' | '#'*) continue ;; esac
         key="${line%%=*}"
-        val="${line#*=}"
+        val="$(env_value "${line#*=}")"
         case "$key" in '' | *[!A-Za-z0-9_]*) continue ;; esac
         case "$key" in [A-Za-z_]*) ;; *) continue ;; esac
         export "$key=$val"
@@ -40,7 +52,8 @@ load_env() {
 }
 
 conf_get() {
-    [ -f "$CONF" ] && sed -n "s/^$1=//p" "$CONF" | tail -n 1
+    [ -f "$CONF" ] || return 0
+    env_value "$(sed -n "s/^$1=//p" "$CONF" | tail -n 1)"
 }
 
 webui_url() {

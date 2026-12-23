@@ -43,6 +43,10 @@ to `~/.config/tiiny-bridge/local.env` (mode 0600). The router files
 `/etc/init.d/tiiny-bridge` and `/etc/tiiny-bridge/secrets.env` are not used, and
 a requested restart runs `systemctl --user restart tiiny-bridge-local.service`.
 
+`local.env` holds one `KEY=value` per line, taken literally. Put a value that
+starts with a quote or holds a backslash in double quotes, with a backslash
+before each `\`, `"`, `$` and backtick in it; the bridge does the same.
+
 ## Use
 
 ```sh

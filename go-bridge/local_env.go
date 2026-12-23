@@ -49,9 +49,20 @@ func isEnvKey(k string) bool {
 	return true
 }
 
+// localEnvValue encodes v for local.env, which scripts/tiiny-bridge-local and
+// systemd (EnvironmentFile=) read. Without quotes systemd takes a backslash
+// for an escape and a quote at the start for one that may close lines later;
+// any other value is the same to both and stays plain.
+func localEnvValue(v string) string {
+	v = strings.TrimSpace(v)
+	if strings.Contains(v, `\`) || strings.HasPrefix(v, `"`) || strings.HasPrefix(v, "'") {
+		return quoteEnvValue(v)
+	}
+	return v
+}
+
 // rewriteLocalEnvFile updates KEY=value lines in local.env and keeps every
-// other line, including comments and blank lines. Values are written without
-// quotes because the wrapper reads the file with plain shell assignments.
+// other line, including comments and blank lines.
 func rewriteLocalEnvFile(updates map[string]string, remove []string) error {
 	settingsFileMu.Lock()
 	defer settingsFileMu.Unlock()
@@ -79,7 +90,7 @@ func rewriteLocalEnvFile(updates map[string]string, remove []string) error {
 			}
 			if v, set := updates[key]; set {
 				if !seen[key] {
-					out = append(out, key+"="+sanitizeShellValue(v))
+					out = append(out, key+"="+localEnvValue(v))
 					seen[key] = true
 				}
 				continue
@@ -95,7 +106,7 @@ func rewriteLocalEnvFile(updates map[string]string, remove []string) error {
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		out = append(out, k+"="+sanitizeShellValue(updates[k]))
+		out = append(out, k+"="+localEnvValue(updates[k]))
 	}
 	return writeFileAtomic(localEnvPath, []byte(strings.Join(out, "\n")+"\n"), 0600)
 }
