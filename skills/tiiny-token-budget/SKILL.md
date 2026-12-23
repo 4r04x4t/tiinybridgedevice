@@ -45,7 +45,7 @@ elsewhere pass the CLI flags:
 ```
 What they do (`go-bridge/tokens.go`):
 - **`--max-output-tokens`**: Caps `max_tokens` (chat) and `max_output_tokens` (responses) on every request, and injects the cap if the client omitted it.
-- **`--max-context-chars`**: Preserves `system` and `developer` messages at the front, then trims the oldest user/assistant/tool turns until the serialized `messages` payload fits under the character budget. Increments `trimmed_requests`.
+- **`--max-context-chars`**: Preserves `system` and `developer` messages at the front, then trims the oldest user/assistant/tool turns until the serialized `messages` payload fits under the character budget; an inline picture counts as at most 4000 characters. Increments `trimmed_requests`.
 
 ### 3. Monitoring Live Consumption
 - **HTTP:** `curl -s -H "Authorization: Bearer <token>" http://<bridge-host>:11435/stats | jq .` (any bridge, client or kiosk token; `/stats` answers `401` without one once a token is configured)

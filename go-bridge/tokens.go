@@ -513,14 +513,53 @@ func leadingInstructionCount(msgs []any) int {
 	return len(msgs)
 }
 
-// messageChars is the JSON size of one message; one that does not encode
-// counts as 0.
+// messageChars is the JSON size of one message, with each inline picture
+// counted as at most inlineImageChars; one that does not encode counts as 0.
 func messageChars(m any) int {
 	b, err := json.Marshal(m)
 	if err != nil {
 		return 0
 	}
-	return len(b)
+	return len(b) - inlineImageExcess(m)
+}
+
+// inlineImageChars is what an inline picture counts for in the context budget
+// (about 1000 tokens). Its base64 form is not text the model reads, so its
+// length says nothing about the room it takes in the context window.
+const inlineImageChars = 4000
+
+// inlineImageExcess is how many characters the pictures of a chat message are
+// over that allowance: data URLs in "image_url" parts, and the base64 strings
+// of the Ollama API's "images" list.
+func inlineImageExcess(message any) int {
+	fields, _ := message.(map[string]any)
+	excess := 0
+	switch parts := fields["content"].(type) {
+	case []any: // decoded from the request
+		for _, raw := range parts {
+			part, _ := raw.(map[string]any)
+			excess += partImageExcess(part)
+		}
+	case []map[string]any: // built by the Anthropic adapter
+		for _, part := range parts {
+			excess += partImageExcess(part)
+		}
+	}
+	images, _ := fields["images"].([]any)
+	for _, raw := range images {
+		data, _ := raw.(string)
+		excess += max(len(data)-inlineImageChars, 0)
+	}
+	return excess
+}
+
+func partImageExcess(part map[string]any) int {
+	image, _ := part["image_url"].(map[string]any)
+	url, _ := image["url"].(string)
+	if !strings.HasPrefix(url, "data:") {
+		return 0
+	}
+	return max(len(url)-inlineImageChars, 0)
 }
 
 func estimateMessagesChars(msgs []any) int {

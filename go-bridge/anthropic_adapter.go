@@ -709,16 +709,26 @@ func (b *Bridge) applyAnthropicContextGuard(oai map[string]any) (int, error) {
 	if maxCtxChars <= 0 {
 		maxCtxChars = 128000
 	}
-	raw, _ := json.Marshal(oai["messages"])
-	if len(raw) <= maxCtxChars {
-		return estimateTokenCount(string(raw)), nil
-	}
 	msgs, _ := oai["messages"].([]map[string]any)
-	if compacted, size, ok := compactAnthropicMessages(msgs, maxCtxChars); ok {
-		oai["messages"] = compacted
-		return size, nil
+	size := anthropicPromptChars(msgs)
+	if size <= maxCtxChars {
+		return max(size/4, 1), nil
 	}
-	return estimateTokenCount(string(raw)), fmt.Errorf("prompt exceeds local model context window (%d chars); please run /compact", maxCtxChars)
+	if compacted, tokens, ok := compactAnthropicMessages(msgs, maxCtxChars); ok {
+		oai["messages"] = compacted
+		return tokens, nil
+	}
+	return max(size/4, 1), fmt.Errorf("prompt exceeds local model context window (%d chars); please run /compact", maxCtxChars)
+}
+
+// anthropicPromptChars is the size of the message list as JSON, measured with
+// messageChars so that pictures do not count as prompt text.
+func anthropicPromptChars(msgs []map[string]any) int {
+	total := 1 // the brackets, less the comma the last message does not have
+	for _, msg := range msgs {
+		total += messageChars(msg) + 1
+	}
+	return total
 }
 
 // compactAnthropicMessages keeps the system prompt and the most recent
@@ -748,8 +758,8 @@ func compactAnthropicMessages(msgs []map[string]any, maxChars int) ([]map[string
 			continue
 		}
 		compacted := append(append([]map[string]any{}, msgs[:first]...), msgs[from:]...)
-		if raw, _ := json.Marshal(compacted); len(raw) <= maxChars {
-			return compacted, estimateTokenCount(string(raw)), true
+		if size := anthropicPromptChars(compacted); size <= maxChars {
+			return compacted, max(size/4, 1), true
 		}
 	}
 	return nil, 0, false
