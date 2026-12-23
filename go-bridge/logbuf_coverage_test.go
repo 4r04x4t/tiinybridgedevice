@@ -104,11 +104,26 @@ func TestLogAndAuditHandlersUseBoundedState(t *testing.T) {
 	}
 }
 
+// writeSignalRecorder tells on wrote that the handler wrote something.
+type writeSignalRecorder struct {
+	*httptest.ResponseRecorder
+	wrote chan struct{}
+}
+
+func (r *writeSignalRecorder) Write(p []byte) (int, error) {
+	n, err := r.ResponseRecorder.Write(p)
+	select {
+	case r.wrote <- struct{}{}:
+	default:
+	}
+	return n, err
+}
+
 func TestLogStreamEmitsRecordAndStopsOnCancellation(t *testing.T) {
 	globalLogBuf.Clear()
 	ctx, cancel := context.WithCancel(context.Background())
 	req := lanTestRequest(http.MethodGet, "/router/logs/stream?level=warn", nil).WithContext(ctx)
-	rec := httptest.NewRecorder()
+	rec := &writeSignalRecorder{ResponseRecorder: httptest.NewRecorder(), wrote: make(chan struct{}, 1)}
 	bridge := newRouteTestBridge(t, Config{})
 	done := make(chan struct{})
 	go func() {
@@ -130,6 +145,13 @@ func TestLogStreamEmitsRecordAndStopsOnCancellation(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	_, _ = globalLogBuf.Write([]byte("warn client=codex stream failure\n"))
+	// Cancelling at once would race with the record: a stream that sees both
+	// may stop first.
+	select {
+	case <-rec.wrote:
+	case <-time.After(3 * time.Second):
+		t.Fatal("log stream did not write the record")
+	}
 	cancel()
 	select {
 	case <-done:
