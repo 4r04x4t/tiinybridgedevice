@@ -159,6 +159,34 @@ func TestLocalEgressHeaderHoldsForInProcessModelCalls(t *testing.T) {
 	}
 }
 
+// The caller's own local route mode, the default for every client, must hold
+// as well: the WebUI names itself "webui", but these calls run as "admin".
+func TestLocalRouteModeHoldsForInProcessModelCalls(t *testing.T) {
+	for path, body := range map[string]string{
+		"/router/pipelines": `{"steps":[{"kind":"llm","prompt":"private"}]}`,
+		"/router/modeltest": `{"models":["model-a"],"prompts":[{"name":"p","prompt":"private","expect":"text"}]}`,
+	} {
+		t.Run(path, func(t *testing.T) {
+			bridge, fakes := newResearchEgressBridge(t, Config{})
+			setTestRouteMode(t, bridge, clientNameAdmin, routeModeCloud)
+			req := lanTestRequest(http.MethodPost, path, strings.NewReader(body))
+			req.Header.Set("Authorization", "Bearer "+researchEgressToken)
+			req.Header.Set("X-Tiiny-Client", "webui")
+			rec := httptest.NewRecorder()
+			bridge.ServeHTTP(rec, req)
+			waitFor(t, "a model call", func() bool { return fakes.local.Load()+fakes.cloud.Load() > 0 })
+			if fakes.cloud.Load() != 0 {
+				t.Fatalf("a caller in local route mode reached the cloud: %d %s", rec.Code, rec.Body.String())
+			}
+			waitFor(t, "the model test to end", func() bool {
+				modelTestMu.Lock()
+				defer modelTestMu.Unlock()
+				return !modelTestActive
+			})
+		})
+	}
+}
+
 // Route mode cloud keeps a streamed body out of memory, so it may be larger
 // than the configured cap. A pinned request is held in memory: the cap holds.
 func TestLocalEgressRequestKeepsTheConfiguredBodyCap(t *testing.T) {
