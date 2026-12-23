@@ -960,7 +960,7 @@ func (b *Bridge) handleAnthropicMessages(w http.ResponseWriter, r *http.Request,
 
 	if stream, _ := oai["stream"].(bool); stream {
 		w.Header().Set("X-Tiiny-Served-By", "local:"+model)
-		b.streamOpenAIToAnthropicSSE(w, resp.Body, model, inTokens)
+		b.streamOpenAIToAnthropicSSE(w, resp.Body, detectClientName(r), model, inTokens)
 		return
 	}
 	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
@@ -968,7 +968,7 @@ func (b *Bridge) handleAnthropicMessages(w http.ResponseWriter, r *http.Request,
 		writeAnthropicError(w, http.StatusBadGateway, "api_error", err.Error(), 0)
 		return
 	}
-	b.tokens.RecordUsageFromBytes(rawResp)
+	b.tokens.RecordClientUsageFromBytes(detectClientName(r), rawResp)
 	w.Header().Set("X-Tiiny-Served-By", "local:"+model)
 	writeJSON(w, http.StatusOK, openAIRespToAnthropic(rawResp, model, inTokens))
 }
@@ -1151,7 +1151,7 @@ func (s *anthropicStreamWriter) fail(message string) {
 	s.emit("error", map[string]any{"error": map[string]any{"type": "api_error", "message": message}})
 }
 
-func (b *Bridge) streamOpenAIToAnthropicSSE(w http.ResponseWriter, body io.Reader, model string, inTokens int) {
+func (b *Bridge) streamOpenAIToAnthropicSSE(w http.ResponseWriter, body io.Reader, client, model string, inTokens int) {
 	stream := newAnthropicStreamWriter(w, model, inTokens)
 	streamErr := stream.consume(body)
 
@@ -1159,7 +1159,7 @@ func (b *Bridge) streamOpenAIToAnthropicSSE(w http.ResponseWriter, body io.Reade
 	if outTok < 1 {
 		outTok = 1
 	}
-	b.tokens.RecordUsageFromBytes([]byte(fmt.Sprintf(`{"usage":{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d}}`, inTokens, outTok, inTokens+outTok)))
+	b.tokens.RecordClientUsageFromBytes(client, []byte(fmt.Sprintf(`{"usage":{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d}}`, inTokens, outTok, inTokens+outTok)))
 	if streamErr != nil {
 		log.Printf("[anthropic] local stream ended early: %v", streamErr)
 		stream.fail(streamErr.Error())

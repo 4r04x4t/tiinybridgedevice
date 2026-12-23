@@ -116,9 +116,10 @@ func (b *Bridge) handleAsyncTelegramInference(w http.ResponseWriter, r *http.Req
 	}
 
 	jobID := randID("job")
+	client := detectClientName(r) // its quota pays for the job
 	b.goSafe("telegram-async-"+jobID, func() {
 		defer release()
-		b.runDetachedTelegramJob(jobID, chatID, reqMap)
+		b.runDetachedTelegramJob(jobID, client, chatID, reqMap)
 	}, GoSafeOptions{OnPanic: func(recovered any) {
 		b.tgSendMessage(context.Background(), b.httpClient, chatID, fmt.Sprintf("[%s] %s", jobID, trCtx(context.Background(), "telegram.async.internal_error", "error", fmt.Sprint(recovered))))
 	}})
@@ -145,7 +146,7 @@ func (b *Bridge) tgAsyncReply(ctx context.Context, client *http.Client, chatID i
 // runDetachedTelegramJob runs one detached job. Its deadline is the one of a
 // Telegram handler (twice the upstream timeout), so an answer that comes
 // close to the upstream timeout can still be read and delivered.
-func (b *Bridge) runDetachedTelegramJob(jobID string, chatID int64, chatReq map[string]any) {
+func (b *Bridge) runDetachedTelegramJob(jobID, client string, chatID int64, chatReq map[string]any) {
 	ctx, cancel := context.WithTimeout(context.Background(), b.tgUpdateTimeout())
 	defer cancel()
 
@@ -160,7 +161,7 @@ func (b *Bridge) runDetachedTelegramJob(jobID string, chatID int64, chatReq map[
 		return
 	}
 
-	b.tokens.RecordUsageFromBytes(raw)
+	b.tokens.RecordClientUsageFromBytes(client, raw)
 	reply := extractChatContent(raw)
 	if reply == "" {
 		reply = trCtx(ctx, "telegram.async.empty_response")

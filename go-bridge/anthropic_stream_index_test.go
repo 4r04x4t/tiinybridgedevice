@@ -24,7 +24,7 @@ func runAnthropicStream(t *testing.T, upstream io.Reader) []anthropicTestEvent {
 	t.Helper()
 	bridge := newRouteTestBridge(t, Config{})
 	rec := httptest.NewRecorder()
-	bridge.streamOpenAIToAnthropicSSE(rec, upstream, "local", 10)
+	bridge.streamOpenAIToAnthropicSSE(rec, upstream, "", "local", 10)
 	return parseAnthropicEvents(t, rec.Body.String())
 }
 

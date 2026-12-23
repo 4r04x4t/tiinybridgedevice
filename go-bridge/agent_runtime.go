@@ -991,7 +991,8 @@ func (b *Bridge) callAgentModel(ctx context.Context, run *agentLoopState, reqMap
 	if resp.StatusCode >= 400 {
 		return agentModelReply{}, agentModelHTTPError(run, resp.StatusCode, rawResp)
 	}
-	b.tokens.RecordUsageFromBytes(rawResp)
+	client, _ := ctx.Value(requestClientNameKey{}).(string) // "" for a scheduled run or a durable job
+	b.tokens.RecordClientUsageFromBytes(client, rawResp)
 	return parseAgentModelReply(rawResp)
 }
 
