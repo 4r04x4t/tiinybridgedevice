@@ -535,10 +535,13 @@ func (e *openWebUIAuthError) Error() string {
 
 func (e *openWebUIAuthError) Unwrap() error { return e.err }
 
+// openWebUIRequest sends one request to the OpenWebUI backend and renews an
+// expired session once. A sign-in failure comes back classified, so that no
+// caller can take OpenWebUI's own 401 for the reply to the request.
 func (b *Bridge) openWebUIRequest(r *http.Request, method, path string, body []byte) (*http.Response, error) {
 	base := b.activeDeviceURL()
 	if base == nil {
-		return nil, &upstreamStatusError{status: http.StatusServiceUnavailable, message: "Control plane requires --device-ip or --wifi-ip"}
+		return nil, classifyOpenWebUIError(&upstreamStatusError{status: http.StatusServiceUnavailable, message: "Control plane requires --device-ip or --wifi-ip"})
 	}
 	base = b.openWebUIBase(base)
 	resp, err := b.openWebUIAttempt(r, base, method, path, body)
@@ -552,7 +555,7 @@ func (b *Bridge) openWebUIRequest(r *http.Request, method, path string, body []b
 func (b *Bridge) openWebUIAttempt(r *http.Request, base *url.URL, method, path string, body []byte) (*http.Response, error) {
 	token, err := b.openWebUIToken(r.Context(), base)
 	if err != nil {
-		return nil, err
+		return nil, classifyOpenWebUIError(err)
 	}
 	var reader io.Reader
 	if body != nil {
@@ -599,16 +602,7 @@ func (b *Bridge) handleOllamaAPIError(w http.ResponseWriter, r *http.Request, me
 }
 
 func writeOpenWebUIError(w http.ResponseWriter, err error) {
-	status := http.StatusBadGateway
-	message := err.Error()
-	var statusErr *upstreamStatusError
-	if errors.As(err, &statusErr) {
-		status = statusErr.status
-		message = statusErr.message
-	}
-	writeJSON(w, status, map[string]any{"error": map[string]any{
-		"message": message, "type": "server_error", "code": "openwebui_unreachable",
-	}})
+	writeHFStateError(w, openWebUITransportError("openwebui", err))
 }
 
 func normalizeOllamaHFModel(payload ollamaModelRequest) (string, error) {

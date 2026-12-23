@@ -62,8 +62,11 @@ func isDialError(err error) bool {
 
 // classifyOpenWebUIError wraps a failed OpenWebUI sign-in: a backend that
 // does not answer (or has no address) is unavailable, anything else is a
-// sign-in failure.
+// sign-in failure. An error that is already classified stays as it is.
 func classifyOpenWebUIError(err error) error {
+	if _, classified := openWebUISendProblem(err); classified {
+		return err
+	}
 	var statusErr *upstreamStatusError
 	if isDialError(err) || (errors.As(err, &statusErr) && statusErr.status == http.StatusServiceUnavailable) {
 		return &openWebUIUnavailableError{err: err}
@@ -161,9 +164,12 @@ func (b *Bridge) writeHFUpstreamError(w http.ResponseWriter, resp *http.Response
 
 // openWebUITransportError marks a send to the OpenWebUI backend that found
 // nothing listening as unavailable and one that timed out as a model still
-// loading; other errors are returned unchanged.
+// loading; other errors, also one classified before, are returned unchanged.
 func openWebUITransportError(authKind string, err error) error {
 	if authKind != "openwebui" || err == nil {
+		return err
+	}
+	if _, classified := openWebUISendProblem(err); classified {
 		return err
 	}
 	if isDialError(err) {
