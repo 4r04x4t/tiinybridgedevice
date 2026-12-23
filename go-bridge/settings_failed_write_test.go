@@ -3,8 +3,10 @@
 package main
 
 import (
+	"errors"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -24,6 +26,27 @@ func writeSavedSecrets(t *testing.T, mode os.FileMode) {
 	if err := os.WriteFile(secretsEnvPath, []byte(savedSecrets), mode); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// inOwnProcess runs the calling test again in a process of its own and reports
+// whether this is that process. The limit of withFullDisk holds for every file
+// of a process, also for the log of opened files that "go test" checks.
+func inOwnProcess(t *testing.T) bool {
+	t.Helper()
+	const marker = "TIINY_TEST_OWN_PROCESS"
+	if os.Getenv(marker) == t.Name() {
+		return true
+	}
+	run := exec.Command(os.Args[0], "-test.count=1", "-test.run=^"+t.Name()+"$")
+	run.Env = append(os.Environ(), marker+"="+t.Name())
+	out, err := run.CombinedOutput()
+	if errors.Is(err, syscall.ENOEXEC) {
+		t.Skipf("an emulated test binary cannot start itself: %v", err)
+	}
+	if err != nil {
+		t.Errorf("%v\n%s", err, out)
+	}
+	return false
 }
 
 // withFullDisk runs save while no file of this process may grow past limit
@@ -46,6 +69,9 @@ func withFullDisk(t *testing.T, limit uint64, save func()) {
 // A save that fails must leave what was there. Without BRIDGE_AUTH_TOKEN the
 // init script refuses a LAN address, and a cut off init script starts nothing.
 func TestFailedSettingsSaveKeepsTheOldFiles(t *testing.T) {
+	if !inOwnProcess(t) {
+		return
+	}
 	for _, tc := range []struct {
 		name, body string
 		limit      uint64
