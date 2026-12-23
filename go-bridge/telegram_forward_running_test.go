@@ -69,9 +69,8 @@ func TestTelegramForwardActionRunsOncePerItem(t *testing.T) {
 	waitFor(t, "the answers to the repeated presses", func() bool {
 		return strings.Count(fake.sent(), "answerCallbackQuery: This forwarded item is already being processed") == 2
 	})
-	if running := len(tgUpdateSlots); running != 1 {
-		t.Fatalf("%d handlers are held by one forwarded item, want 1", running)
-	}
+	// A handler answers first and gives its slot back a moment later.
+	waitFor(t, "the repeated presses to give their slots back", func() bool { return len(tgUpdateSlots) == 1 })
 	close(release)
 	waitTelegramHandlersIdle(t)
 
