@@ -103,16 +103,24 @@ export function normalizeCommand(text) {
 }
 
 // Commands that must be confirmed before they run: the same lists as Go
-// tgConfirmCommands and tgConfirmPrefixes.
+// tgConfirmCommands and tgConfirmPrefixes. The bridge runs a forwarded command
+// without asking, so a command missing here runs at once
+// (tests/go-command-lists.test.mjs compares the lists).
 const CONFIRM_COMMANDS = new Set([
   '/unload_all',
+  '/hf_unload_all',
+  '/clear_logs',
+  '/wg_setup',
   '/tiiny_reboot',
   '/tiiny_shutdown',
   '/power off',
   '/restart',
   '/router_wifi off',
 ]);
-const CONFIRM_PREFIXES = ['/hf_del '];
+const CONFIRM_PREFIXES = [
+  '/hf_del ', '/hf_unload ', '/vault_delete ', '/download ', '/model_delete ',
+  '/benchmark_rerun ', '/benchmark_cancel ',
+];
 
 // confirmationCommand returns the canonical command with single spaces, the
 // form that is checked, stored for the approval and forwarded once approved.
@@ -142,8 +150,8 @@ export function userRole(userId, adminIDs, databaseRows) {
 // restricted until it is listed here on purpose.
 const USER_COMMANDS = new Set([
   '/start', '/menu', '/help', '/status', '/models', '/usage',
-  '/vault', '/img', '/tts', '/web', '/ask', '/research',
-  '/new', '/system', '/model', '/regenerate', '/whoami',
+  '/vault', '/img', '/tts', '/web', '/ask', '/research', '/translate',
+  '/new', '/system', '/model', '/temperature', '/thinking', '/regenerate', '/whoami',
   '/preset', '/presets', '/donate', '/about',
 ]);
 
