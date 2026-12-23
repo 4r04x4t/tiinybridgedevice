@@ -21,6 +21,8 @@ What was learned by running tiiny-bridge on the real TP-Link TL-WR1043ND v1 agai
 
 **Lesson.** Every router release needs a live check of `%sys`, the bridge's `stime` and `workingset_refault_file` under a small load (docs/tasks/LIVE-CHECKS.md). Binary size is a performance budget on this router, not only a flash budget.
 
+**Follow-up, 2026-12-23.** The router was fast after a restart and stalled again after about 20 minutes, even with nobody using it. With `GOGC=400` Go did not collect once, the bridge grew from 2 MB to 9 MB, and its own code was evicted again. The bridge now releases garbage by itself (docs/tasks/BUDGET.md, "Slow growth until the router stalls"). The live check after a restart was too short to see it: watch an idle router for at least 40 minutes.
+
 ## 2. Bugs only the real device showed
 
 - **Alias autoload unloaded every model.** A request for the alias `default` tried to start a model literally named `default`, got 404 and then ran `unload_all` on the Tiiny. Aliases are now resolved, an unknown model answers `404 model_not_found` at once, and an unknown name never unloads anything.

@@ -34,6 +34,7 @@ Measured on 2026-12-10 on the development host for the TL-WR1043ND v1 (MIPS 32-b
 | `-gcflags=-l` (no inlining in the main package only), stripped / in SquashFS | 9,240,759 / 2,311,458 bytes (−87,188 bytes of SquashFS) |
 | Stripped MIPS binary at `770ea96` (fix/router-load base) | 10,354,871 bytes |
 | Same, with the --cli client, the local-mode hook and the local PC tools left out by build tags (`!mips && !mipsle`) | 10,223,799 bytes (−131,072) |
+| Stripped MIPS binary of 2026-12-23 with `-gcflags=-l -tags nethttpomithttp2` (no HTTP/2 code) | 9,437,367 bytes |
 | Same, plus `-gcflags=-l` for the main package (now the default in the gate, CI and the firmware build) | 9,765,047 bytes (−458,752; −589,824 in all) |
 | For comparison only: `-gcflags=all=-l` (not used: it also turns off inlining in the runtime and the standard library) | 9,044,151 bytes |
 | UPX 5.2.0 `--best --lzma`, file / anonymous RAM filled at every start | 2,196,316 bytes / 9,824,012 bytes (RW segment `MemSiz`); does not fit |
@@ -66,7 +67,7 @@ MIPS binary:
 podman run --rm --no-hosts \
   -v "$PWD:/src:Z" -w /src/go-bridge docker.io/library/golang:1.22-alpine \
   sh -c 'CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat \
-    go build -ldflags="-s -w" -o /tmp/tiiny-bridge-mips . &&
+    go build -gcflags=-l -tags nethttpomithttp2 -ldflags="-s -w" -o /tmp/tiiny-bridge-mips . &&
     stat -c "mips_bytes=%s" /tmp/tiiny-bridge-mips'
 ```
 
@@ -134,7 +135,7 @@ Each bound is a constant in the code; the last column names the test that exerci
 | Local sessions | 20 sessions; each 24 messages or 128 KiB; one tool result 32 KiB; one prompt 64 KiB | `TestLocalSessionTrimKeepsTheTaskAndWholeToolGroups`, `TestLocalSessionRejectsAnOversizedPrompt` |
 | Local MCP tool input | file 256 KiB, directory 512 KiB, inline text 64 KiB | `TestLocalToolInlineInputsAreBounded` |
 
-Jobs that wait for an approval are not counted by the limit for finished jobs; no separate bound for them exists in the code.
+Jobs that wait for an approval are not counted by the limit for finished jobs: at most 20 wait, none longer than 24 hours (`TestWaitingJobsAreCappedToTheNewest`, `TestWaitingJobExpiresAfterADay`, `TestTickExpiresAJobThatWaitedAcrossARestart`).
 
 ### External MCP servers (`TIINY_EXT_MCP`)
 
@@ -156,7 +157,7 @@ Nothing below is allocated or read while `TIINY_EXT_MCP` is `off` (the default).
 |---|---:|---|
 | Update handlers | 4 at once, plus 2 "busy" answers; polling and webhook share the limit | `TestTelegramPollingAnswersBusyInsteadOfQueueing`, `TestTelegramWebhookSharesTheHandlerCap` |
 | One `getUpdates` reply | 10 updates, 1 MiB | `TestTelegramPollingAsksForSmallBatches` |
-| Detached jobs (`X-Tiiny-Telegram-Chat-ID`) | 2 at once; request body 512 KiB; reply 512 KiB | `TestAsyncTelegramJobsAreCapped`, `TestAsyncTelegramJobBodyIsBounded` |
+| Detached jobs (`X-Tiiny-Telegram-Chat-ID`) | 2 at once, one of them in the inference slot; request body 512 KiB; reply 1 MiB, read by the job that holds the slot | `TestAsyncTelegramJobsAreCapped`, `TestAsyncTelegramJobBodyIsBounded`, `TestTelegramAsyncHoldsTheInferenceSlot` |
 | Media | photo 2 MiB; audio 8 MiB; speech 8 MiB; generated image 8 MiB; all streamed | `TestTelegramPhotoOverTheLimitIsRefused`, `TestTelegramAudioOverTheLimitIsRefused`, `TestTelegramSpeechOverTheLimitIsRefused` |
 | Forwarded content | text document 128 KiB; text handed to the model 32 KiB | `TestForwardedTextDocumentIsCapped`, `TestLimitForwardTextCutsBytesOnARuneBoundary` |
 | Device reply kept for a chat answer | 256 KiB; reply of a local command 8 KiB | `TestTelegramDeviceRepliesAreBounded`, `TestTelegramLocalReplyIsBoundedAndNeverPanics` |
@@ -189,6 +190,36 @@ Rules: do not set `GOGC` below 200 or `GOMEMLIMIT` below 14 MiB on this router. 
 
 The 386 and qemu-mips experiments of the same day ran against fake devices with little live heap and measured GC CPU; they could not show the cost of page refaults on a real 400 MHz core with 24.9 MB of RAM.
 
+
+### Slow growth until the router stalls (live, 2026-12-23)
+
+The 20-request check above ran on a freshly started bridge and could not show this. Measured on the TL-WR1043ND v1 with the build of 2026-12-19 (9,961,655 bytes), `GOGC=400`, `GOMEMLIMIT=14MiB`, Telegram on without internet, the Tiiny answering `502`, and nobody using the bridge:
+
+| Uptime | RssAnon | RssFile | MemAvailable | file refaults since boot |
+|---|---|---|---|---|
+| 1 min | 1,988 kB | 5,768 kB | 11.6 MB | 2,193 |
+| 11 min | 5,884 kB | 5,688 kB | 6.8 MB | 23,861 |
+| 21 min | 8,780 kB | 2,968 kB | 3.8 MB | 24,874 |
+| 33 min (stalled) | 9,072 kB | 632 kB | 3.1 MB | 283,490 |
+
+From about 21 minutes on `/health` did not answer within 25 s, and the bridge used 527 s of kernel time in 12 minutes. It did not recover until it was restarted. (The refaults between minutes 8 and 9 came from three SSH sessions opened for the measurement.)
+
+Cause: with `GOGC=400` the heap minimum is 16 MB, so the first collection waits until the heap nears `GOMEMLIMIT`, and the runtime's two-minute forced collection only runs after a first one (`gcTriggerTime` in `runtime/mgc.go` checks `lastgc != 0`). Garbage grew by about 300 kB a minute with no collection at all.
+
+Fix: when a memory limit is set, the bridge hands memory back itself (`go-bridge/heap_release.go`): `debug.FreeOSMemory` runs when a request gives up the inference slot (or a token count ends) with 4 MiB or more held, and every 15 s if the heap grew by 1 MiB since the last collection. `GOGC` and `GOMEMLIMIT` stay as they are. In a memory-limited container, three chats of 878 KB made the next 20 light requests read 0.5 to 1.9 GB of the binary back from disk; releasing after each request brought that down to almost nothing.
+
+Live result with the fix (2026-12-23, binary 9,437,367 bytes, same router and settings, the Tiiny still answering `502`):
+
+| Measure, idle bridge | Before | After |
+|---|---|---|
+| RssAnon | 2.0 MB rising to 9 MB | 2.7 to 2.9 MB from minute 8 to minute 50 |
+| MemAvailable | 11.6 MB falling to 3 MB | 10.6 to 10.8 MB, flat |
+| Bridge `stime` | 527 s in 12 minutes while stalled | 3.2 s in 42 minutes |
+| File refaults | 258,616 in 12 minutes while stalled | 486 in 42 minutes |
+
+Under load: four chats of 850 kB in a row left RssAnon at 5.3 MB, back at 2.7 MB after 30 s. Twenty light requests (10 `/health`, 10 `/stats` in parallel) took 4.5 s after 50 idle minutes, and 0.2 to 2.5 s when repeated. Not measured: chats that a model answers, because the Tiiny's model service was down.
+
+Rule: a live check of a router release must also watch an idle bridge for at least 40 minutes and record RssAnon, RssFile, MemAvailable and `workingset_refault_file`. RssAnon must level off.
 
 ### Live result after the router-load fixes (2026-12-10)
 
