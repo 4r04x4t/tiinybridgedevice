@@ -71,11 +71,12 @@ func TestTelegramCommandAPIRunsTheBotCommands(t *testing.T) {
 	}
 }
 
-// /ask and plain text are for the model, and a route change still needs the
-// confirmation that only the bot can ask for.
+// /ask and plain text are for the model, also when a line break follows the
+// command word, as in a question pasted below it. A route change still needs
+// the confirmation that only the bot can ask for.
 func TestTelegramCommandAPIChatAndRouteChange(t *testing.T) {
 	bridge, _, _ := newTGCommandBridge(t)
-	for _, text := range []string{"/ask what is up", "plain message"} {
+	for _, text := range []string{"/ask what is up", "/ask\nwhat is up", "plain message"} {
 		if reply := runTelegramCommandAPI(t, bridge, text); reply != "model answer" {
 			t.Errorf("%q: reply = %q, want the model's answer", text, reply)
 		}

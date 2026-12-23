@@ -38,8 +38,9 @@ func (b *Bridge) tgTextCommand(ctx context.Context, text string) (string, bool) 
 	case "/interrupt":
 		return b.tgInterruptAll(ctx), true
 	}
-	word, argument, _ := strings.Cut(text, " ")
-	argument = strings.TrimSpace(argument)
+	// Any white space ends the command word: a question may start on a new line.
+	word := tgCommandWord(text)
+	argument := strings.TrimSpace(strings.TrimPrefix(text, word))
 	if argument == "" {
 		return "", false
 	}
