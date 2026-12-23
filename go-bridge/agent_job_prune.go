@@ -70,6 +70,14 @@ func expireWaitingAgentJobs(now time.Time) []*AgentJob {
 	return expired
 }
 
+// endOverdueAgentJobs expires the waiting jobs that are due and reports them.
+// The first call also loads the jobs an earlier process left on flash: one that
+// waits for approval must be listed and must expire after a restart too.
+func (b *Bridge) endOverdueAgentJobs(now time.Time) {
+	b.agentJobsAdopt.Do(adoptAgentJobFiles)
+	b.noteExpiredAgentJobs(expireWaitingAgentJobs(now))
+}
+
 // expire ends a job that still waits for approval. The check and the change
 // happen under the job's lock, so an approval that arrives at the same moment
 // either wins or finds the job expired; it never does both. It reports

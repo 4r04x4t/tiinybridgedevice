@@ -101,3 +101,43 @@ func TestExpiredJobsAreEvictedLikeFinishedJobs(t *testing.T) {
 		}
 	}
 }
+
+// writeWaitingTriggeredJob leaves on flash what an earlier bridge process
+// saved for a scheduled job that waits for approval since the given time.
+func writeWaitingTriggeredJob(t *testing.T, id string, since time.Time) {
+	t.Helper()
+	raw := fmt.Sprintf(`{"id":%q,"agent":"ops","task":"old","status":"waiting_approval","trigger":"schedule:hourly","updated_at":%q}`, id, since.UTC().Format(time.RFC3339Nano))
+	if err := os.WriteFile(agentJobFile(id), []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A job can still be approved after a restart, but only by somebody who
+// learns its random id, so the first job list after the restart shows it.
+func TestWaitingJobIsListedAfterARestart(t *testing.T) {
+	useIsolatedAgentJobs(t)
+	writeWaitingTriggeredJob(t, "job_before_restart", time.Now().Add(-time.Hour))
+	bridge, _ := newScriptedAgentBridge(t, Config{BridgeToken: "admin-token"})
+	rec := authTestRequest(bridge, http.MethodGet, "/router/agents/jobs", "", "admin-token", lanTestRemoteAddr)
+	if !strings.Contains(rec.Body.String(), "job_before_restart") || !strings.Contains(rec.Body.String(), "waiting_approval") {
+		t.Fatalf("the waiting job of the earlier process is not listed: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// The scheduler tick ends a wait of more than a day and tells the admins once,
+// also when the wait began before the restart.
+func TestTickExpiresAJobThatWaitedAcrossARestart(t *testing.T) {
+	useIsolatedAgentJobs(t)
+	now := schedAt(8, 20, 0)
+	writeWaitingTriggeredJob(t, "job_before_restart", now.Add(-waitingAgentJobTTL-time.Hour))
+	bridge, _ := newScriptedAgentBridge(t, Config{BridgeToken: "admin-token", AgentScheduler: true})
+	alerts := captureBridgeAlerts(bridge)
+	bridge.agentSchedulerTick(now)
+	bridge.agentSchedulerTick(now.Add(time.Minute))
+	if raw, err := os.ReadFile(agentJobFile("job_before_restart")); err != nil || !strings.Contains(string(raw), `"status": "expired"`) {
+		t.Fatalf("the job still waits after a scheduler tick: %v %s", err, raw)
+	}
+	if texts := alerts.all(); len(texts) != 1 || !strings.Contains(texts[0], "job_before_restart") {
+		t.Fatalf("result messages = %q, want one that names the job", texts)
+	}
+}

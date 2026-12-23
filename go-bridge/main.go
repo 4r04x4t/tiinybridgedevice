@@ -130,6 +130,7 @@ type Bridge struct {
 	routes           *ClientRouteStore
 	authFailures     *AuthFailureLimiter
 	agents           *AgentStore
+	agentJobsAdopt   sync.Once // loads the job files of an earlier process
 	httpClient       *http.Client
 	hfHTTPClient     *http.Client // httpClient with the longer hf.co/ header timeout
 	makeRoomMu       sync.Mutex   // one hf.co/ make-room round at a time

@@ -330,7 +330,7 @@ func (j *AgentJob) recordStepIfRunning(step AgentStep) {
 func (b *Bridge) handleRouterAgentJobs(w http.ResponseWriter, r *http.Request, rest string) {
 	sub := strings.Trim(strings.TrimPrefix(rest, "jobs"), "/")
 	if sub == "" {
-		b.noteExpiredAgentJobs(expireWaitingAgentJobs(time.Now()))
+		b.endOverdueAgentJobs(time.Now())
 		switch r.Method {
 		case http.MethodGet:
 			agentJobsMu.RLock()
@@ -353,7 +353,7 @@ func (b *Bridge) handleRouterAgentJobs(w http.ResponseWriter, r *http.Request, r
 		writeOpenAIError(w, http.StatusNotFound, "invalid_request_error", "job_not_found", "job not found")
 		return
 	}
-	b.noteExpiredAgentJobs(expireWaitingAgentJobs(time.Now())) // an approval must not revive a job that waited too long
+	b.endOverdueAgentJobs(time.Now()) // an approval must not revive a job that waited too long
 	if len(parts) == 2 && r.Method == http.MethodPost {
 		switch parts[1] {
 		case "approve", "resume":

@@ -119,7 +119,7 @@ func (b *Bridge) agentSchedulerTick(now time.Time) *AgentJob {
 	}
 	// A waiting scheduled run blocks its trigger, so the tick expires the
 	// waiting jobs on time instead of when somebody next opens the job list.
-	b.noteExpiredAgentJobs(expireWaitingAgentJobs(now))
+	b.endOverdueAgentJobs(now)
 	for _, minute := range s.dueMinutes(now) {
 		b.enqueueDueSchedules(minute.In(loc), now)
 	}
