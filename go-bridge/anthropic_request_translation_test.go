@@ -66,6 +66,68 @@ func TestAnthropicToolResultImageBecomesPlaceholder(t *testing.T) {
 	}
 }
 
+// Content the model cannot be given must not vanish: the user would get a
+// confident answer about something the model never saw. Text is passed on as
+// text, a picture by URL as its URL, anything else as a note.
+func TestAnthropicUserContentIsNeverDroppedSilently(t *testing.T) {
+	const word = "The code word is plum."
+	const picture = "https://pictures.example/receipt.png"
+	cases := []struct {
+		name, block string
+		want        []string
+	}{
+		{"picture by URL", `{"type":"image","source":{"type":"url","url":"` + picture + `"}}`, []string{`"image_url":{"url":"` + picture + `"}`}},
+		{"picture by file id", `{"type":"image","source":{"type":"file","file_id":"file_1"}}`, []string{"image", "omitted"}},
+		{"text document", `{"type":"document","title":"notes.txt","context":"from the wiki","source":{"type":"text","media_type":"text/plain","data":"` + word + `"}}`, []string{"notes.txt", "from the wiki", word}},
+		{"document of text blocks", `{"type":"document","source":{"type":"content","content":[{"type":"text","text":"` + word + `"}]}}`, []string{word}},
+		{"document of one string", `{"type":"document","source":{"type":"content","content":"` + word + `"}}`, []string{word}},
+		{"PDF document", `{"type":"document","title":"bill.pdf","source":{"type":"base64","media_type":"application/pdf","data":"JVBERi0xLjQK"}}`, []string{"bill.pdf", "application/pdf", "omitted"}},
+		{"document by URL", `{"type":"document","source":{"type":"url","url":"https://files.example/bill.pdf"}}`, []string{"document", "omitted"}},
+		{"search result", `{"type":"search_result","source":"https://wiki.example/plum","title":"Plums","content":[{"type":"text","text":"` + word + `"}]}`, []string{"Plums", word}},
+		{"uploaded file", `{"type":"container_upload","file_id":"file_1"}`, []string{"container_upload", "omitted"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			messages := convertAnthropicBlocks("user", anthropicTestBlocks(t, `[`+tc.block+`]`))
+			if got := messageRoles(messages); got != "user" {
+				t.Fatalf("a turn with only this block became roles %q", got)
+			}
+			raw, _ := json.Marshal(messages)
+			for _, want := range tc.want {
+				if !strings.Contains(string(raw), want) {
+					t.Errorf("the model gets no %q: %s", want, raw)
+				}
+			}
+			if strings.Contains(string(raw), "JVBERi0xLjQK") {
+				t.Errorf("base64 data was passed on as text: %s", raw)
+			}
+		})
+	}
+}
+
+// A tool that reads a file may answer with a document block; its text is what
+// the model asked for.
+func TestAnthropicToolResultKeepsTheTextOfADocument(t *testing.T) {
+	messages := convertAnthropicBlocks("user", anthropicTestBlocks(t, `[{"type":"tool_result","tool_use_id":"toolu_1","content":[
+		{"type":"document","title":"notes.txt","source":{"type":"text","media_type":"text/plain","data":"The code word is plum."}},
+		{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"JVBERi0xLjQK"}}]}]`))
+	content, _ := messages[0]["content"].(string)
+	if !strings.Contains(content, "The code word is plum.") || !strings.Contains(content, "[document omitted: application/pdf]") {
+		t.Fatalf("tool message = %q", content)
+	}
+}
+
+// Reasoning blocks and server tool traces of an earlier cloud turn are not
+// content for the local model; they get no note either.
+func TestAnthropicThinkingBlocksAreLeftOut(t *testing.T) {
+	messages := convertAnthropicBlocks("assistant", anthropicTestBlocks(t, `[
+		{"type":"thinking","thinking":"hidden","signature":"s"},{"type":"redacted_thinking","data":"x"},
+		{"type":"server_tool_use","id":"srvtoolu_1","name":"web_search","input":{}},{"type":"text","text":"answer"}]`))
+	if len(messages) != 1 || messages[0]["content"] != "answer" {
+		t.Fatalf("messages = %#v", messages)
+	}
+}
+
 func compactionTestMessage(role, content string) map[string]any {
 	return map[string]any{"role": role, "content": content}
 }

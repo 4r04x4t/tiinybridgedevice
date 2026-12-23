@@ -546,10 +546,13 @@ func (t *anthropicTurn) add(blk map[string]any) {
 	switch blk["type"] {
 	case "text":
 		txt, _ := blk["text"].(string)
-		t.textParts = append(t.textParts, txt)
-		t.contentParts = append(t.contentParts, map[string]any{"type": "text", "text": txt})
+		t.addText(txt)
 	case "image":
 		t.addImage(blk)
+	case "document", "search_result":
+		t.addText(anthropicDocumentText(blk))
+	case "container_upload":
+		t.addText(anthropicOmittedBlockNote(blk))
 	case "tool_use":
 		id, _ := blk["id"].(string)
 		name, _ := blk["name"].(string)
@@ -569,18 +572,65 @@ func (t *anthropicTurn) add(blk map[string]any) {
 	}
 }
 
+func (t *anthropicTurn) addText(text string) {
+	t.textParts = append(t.textParts, text)
+	t.contentParts = append(t.contentParts, map[string]any{"type": "text", "text": text})
+}
+
 func (t *anthropicTurn) addImage(blk map[string]any) {
-	src, _ := blk["source"].(map[string]any)
-	mt, _ := src["media_type"].(string)
-	data, _ := src["data"].(string)
-	if mt == "" || data == "" {
+	url := anthropicImageURL(blk)
+	if url == "" {
+		t.addText(anthropicOmittedBlockNote(blk))
 		return
 	}
 	t.hasImage = true
 	t.contentParts = append(t.contentParts, map[string]any{
 		"type":      "image_url",
-		"image_url": map[string]any{"url": "data:" + mt + ";base64," + data},
+		"image_url": map[string]any{"url": url},
 	})
+}
+
+// anthropicImageURL is the chat form of an image block's source: its own URL
+// or a data URL. It is "" for a source only the cloud can read (a file id).
+func anthropicImageURL(blk map[string]any) string {
+	src, _ := blk["source"].(map[string]any)
+	if src["type"] == "url" {
+		url, _ := src["url"].(string)
+		return url
+	}
+	mt, _ := src["media_type"].(string)
+	data, _ := src["data"].(string)
+	if mt == "" || data == "" {
+		return ""
+	}
+	return "data:" + mt + ";base64," + data
+}
+
+// anthropicDocumentText is the text of a document or search_result block,
+// after its title and context. A document without readable text (a PDF, a
+// URL, a file id) gets a note instead, so that the model knows it is missing.
+func anthropicDocumentText(blk map[string]any) string {
+	content := blk["content"] // of a search_result
+	if source, ok := blk["source"].(map[string]any); ok {
+		content = source["content"]
+		if source["type"] == "text" {
+			content = source["data"]
+		}
+	}
+	text, _ := content.(string)
+	if blocks, isList := content.([]any); isList {
+		text = anthropicToolResultText(blocks)
+	}
+	if text == "" {
+		text = anthropicOmittedBlockNote(blk)
+	}
+	var parts []string
+	for _, key := range []string{"title", "context"} {
+		if value, _ := blk[key].(string); value != "" {
+			parts = append(parts, value)
+		}
+	}
+	return strings.Join(append(parts, text), "\n")
 }
 
 // messages returns the turn in the order strict chat templates require: the
@@ -604,8 +654,9 @@ func (t *anthropicTurn) messages(role string) []map[string]any {
 }
 
 // anthropicToolResultText flattens a tool_result's content to the plain text
-// an OpenAI "tool" message carries. Images and other binary blocks cannot be
-// sent there; they become a short placeholder instead of their base64 data.
+// an OpenAI "tool" message carries, with the text of documents. Images and
+// other binary blocks cannot be sent there; they become a short placeholder
+// instead of their base64 data.
 func anthropicToolResultText(content any) string {
 	blocks, isList := content.([]any)
 	if !isList {
@@ -622,6 +673,8 @@ func anthropicToolResultText(content any) string {
 		switch {
 		case text != "":
 			parts = append(parts, text)
+		case block["type"] == "document", block["type"] == "search_result":
+			parts = append(parts, anthropicDocumentText(block))
 		case block["type"] != "text":
 			parts = append(parts, anthropicOmittedBlockNote(block))
 		}
