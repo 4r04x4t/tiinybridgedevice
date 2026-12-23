@@ -423,7 +423,7 @@ func (b *Bridge) handleRouterDynDNS(w http.ResponseWriter, r *http.Request) {
 	if persisted && req.Restart {
 		b.goSafe("dyndns-settings-restart", func() {
 			time.Sleep(500 * time.Millisecond)
-			_ = systemCommand("/etc/init.d/tiiny-bridge", "restart").Run()
+			_ = execCommandRestart()
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

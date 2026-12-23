@@ -112,6 +112,9 @@ func runCmdTrimmed(name string, args ...string) string {
 }
 
 func execCommandRestart() error {
+	if localEnvPath != "" {
+		return systemCommand("systemctl", "--user", "restart", "tiiny-bridge-local.service").Run()
+	}
 	return systemCommand("/etc/init.d/tiiny-bridge", "restart").Run()
 }
 
@@ -179,11 +182,17 @@ var (
 )
 
 func persistSecretsEnvFile(updates map[string]string) error {
+	if localEnvPath != "" {
+		return rewriteLocalEnvFile(updates, nil)
+	}
 	return rewriteSecretsEnvFile(updates, nil)
 }
 
 // removeSecretsEnvKeys deletes keys from the secrets file and keeps the rest.
 func removeSecretsEnvKeys(keys ...string) error {
+	if localEnvPath != "" {
+		return rewriteLocalEnvFile(nil, keys)
+	}
 	return rewriteSecretsEnvFile(nil, keys)
 }
 
@@ -218,6 +227,12 @@ func rewriteSecretsEnvFile(updates map[string]string, remove []string) error {
 // false with an error when a setting could not be stored, so callers never
 // tell the user "saved" for a value that will be gone after the restart.
 func persistInitEnvVars(updates map[string]string) (bool, error) {
+	if localEnvPath != "" {
+		if err := rewriteLocalEnvFile(updates, nil); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
 	secretUpdates := map[string]string{}
 	initUpdates := map[string]string{}
 	for k, v := range updates {
@@ -477,7 +492,7 @@ func (b *Bridge) handleRouterTelegram(w http.ResponseWriter, r *http.Request) {
 	if persisted && req.Restart {
 		b.goSafe("telegram-settings-restart", func() {
 			time.Sleep(500 * time.Millisecond)
-			_ = systemCommand("/etc/init.d/tiiny-bridge", "restart").Run()
+			_ = execCommandRestart()
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -1229,7 +1244,7 @@ func (b *Bridge) handleRouterSettings(w http.ResponseWriter, r *http.Request) {
 	if persisted && req.Restart {
 		b.goSafe("router-settings-restart", func() {
 			time.Sleep(500 * time.Millisecond)
-			_, _ = routerExec(initScriptPath, "restart")
+			_ = execCommandRestart()
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"persisted": persisted, "persist_note": note, "restarting": persisted && req.Restart})
