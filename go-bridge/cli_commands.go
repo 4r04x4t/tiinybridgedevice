@@ -333,11 +333,11 @@ func runCLICodexSetup(do cliRequestFunc, args []string) (cliResult, int) {
 	}
 	// -1 means "not a usage error": the caller then prints the message or the
 	// error. Any other value makes it print the usage text and nothing else.
-	created, err := mergeCodexConfigFile(configPath, string(result.raw))
+	created, kept, err := mergeCodexConfigFile(configPath, string(result.raw))
 	if errors.Is(err, errCodexConfigUpToDate) {
 		return cliResult{
 			code: http.StatusOK,
-			raw:  []byte(fmt.Sprintf("Codex config %s already has [profiles.tiiny]: nothing changed (remove that table to merge again)\n", configPath)),
+			raw:  []byte(fmt.Sprintf("Codex config %s already has [profiles.tiiny]: nothing changed (to merge again, remove that table and every other tiiny table you want renewed)\n", configPath)),
 		}, -1
 	}
 	if err != nil {
@@ -346,10 +346,11 @@ func runCLICodexSetup(do cliRequestFunc, args []string) (cliResult, int) {
 	if created {
 		return cliResult{code: http.StatusOK, raw: []byte(fmt.Sprintf("Wrote new Codex %s config %s\n", mode, configPath))}, -1
 	}
-	return cliResult{
-		code: http.StatusOK,
-		raw:  []byte(fmt.Sprintf("Merged Codex %s config into %s (backup: %s.bak)\n", mode, configPath, configPath)),
-	}, -1
+	message := fmt.Sprintf("Merged Codex %s config into %s (backup: %s.bak)\n", mode, configPath, configPath)
+	if len(kept) > 0 {
+		message += fmt.Sprintf("Kept as they were, because the config already had them: %s. Check that a url or base_url there points to this bridge.\n", strings.Join(kept, ", "))
+	}
+	return cliResult{code: http.StatusOK, raw: []byte(message)}, -1
 }
 
 func runCLIHFLoad(do cliRequestFunc, args []string) (cliResult, int) {

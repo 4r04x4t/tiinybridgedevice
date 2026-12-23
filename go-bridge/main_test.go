@@ -3038,7 +3038,7 @@ func TestCodexSwitchProfilesAndSetup(t *testing.T) {
 	if err := os.WriteFile(cfgPath, []byte("model = \"gpt-5.2-codex\"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mergeCodexConfigFile(cfgPath, out); err != nil {
+	if _, _, err := mergeCodexConfigFile(cfgPath, out); err != nil {
 		t.Fatalf("mergeCodexConfigFile failed: %v", err)
 	}
 	bak, err := os.ReadFile(cfgPath + ".bak")

@@ -176,26 +176,29 @@ func runCLISpecialCommand(baseURL, token, command string, args []string) (int, b
 var errCodexConfigUpToDate = errors.New("codex config already has the tiiny profile")
 
 // mergeCodexConfigFile writes the snippet into the config at path. created
-// reports that the file did not exist before, so no backup was written.
-func mergeCodexConfigFile(path, snippet string) (created bool, err error) {
+// reports that the file did not exist before, so no backup was written. kept
+// lists the headers of the snippet's tables that the file already had: those
+// stay as they are.
+func mergeCodexConfigFile(path, snippet string) (created bool, kept []string, err error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return false, err
+		return false, nil, err
 	}
 	existing, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return true, os.WriteFile(path, []byte(snippet), 0600)
+		return true, nil, os.WriteFile(path, []byte(snippet), 0600)
 	}
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	if strings.Contains(string(existing), "[profiles.tiiny]") {
-		return false, errCodexConfigUpToDate
+		return false, nil, errCodexConfigUpToDate
 	}
 	// The backup comes first: without it the config is not touched.
 	if err := os.WriteFile(path+".bak", existing, 0600); err != nil {
-		return false, fmt.Errorf("write backup %s.bak: %w", path, err)
+		return false, nil, fmt.Errorf("write backup %s.bak: %w", path, err)
 	}
-	return false, os.WriteFile(path, []byte(mergeCodexConfig(string(existing), snippet)), 0600)
+	snippet, kept = withoutDefinedTables(snippet, string(existing))
+	return false, kept, os.WriteFile(path, []byte(mergeCodexConfig(string(existing), snippet)), 0600)
 }
 
 // mergeCodexConfig adds the generated snippet to an existing config.toml.
