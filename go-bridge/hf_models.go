@@ -74,7 +74,7 @@ func openWebUIListError(err error) error {
 func (b *Bridge) writeHFModelLookup(w http.ResponseWriter, r *http.Request, modelID string) {
 	names, err := b.ollamaModelNames(r)
 	if err != nil {
-		if !writeHFSendError(w, err) {
+		if !b.writeHFSendFailure(w, err) {
 			writeOpenAIError(w, http.StatusBadGateway, "server_error", "upstream_error", err.Error())
 		}
 		return

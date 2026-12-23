@@ -951,6 +951,10 @@ func (b *Bridge) handleAnthropicMessages(w http.ResponseWriter, r *http.Request,
 	if authKind == "openwebui" {
 		b.dropRejectedOpenWebUIToken(resp) // the next request signs in again
 	}
+	if detail := b.closedDiskDetail(resp.StatusCode); detail != "" {
+		writeAnthropicError(w, http.StatusServiceUnavailable, "api_error", detail, 0)
+		return
+	}
 	if resp.StatusCode == 529 || resp.StatusCode >= 400 {
 		writeAnthropicUpstreamError(w, resp, model, authKind)
 		return

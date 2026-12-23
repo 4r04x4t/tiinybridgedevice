@@ -192,6 +192,15 @@ func (p hfProblem) writeAnthropic(w http.ResponseWriter) {
 	writeAnthropicError(w, p.status, errType, p.message, 0)
 }
 
+// writeHFSendFailure is writeHFSendError, but it names the closed data disk when
+// that is why the OpenWebUI backend cannot be reached or signed in to.
+func (b *Bridge) writeHFSendFailure(w http.ResponseWriter, err error) bool {
+	if _, ok := openWebUISendProblem(err); ok && b.writeLockedDiskError(w) {
+		return true
+	}
+	return writeHFSendError(w, err)
+}
+
 // writeHFSendErrorAnthropic is writeHFSendError for the Anthropic protocol.
 func writeHFSendErrorAnthropic(w http.ResponseWriter, err error) bool {
 	problem, ok := openWebUISendProblem(err)

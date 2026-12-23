@@ -62,7 +62,7 @@ Authentication classes (decided in `go-bridge/main.go` and `go-bridge/http_dispa
 | `/.well-known/agent.json`, `/a2a/tasks` | client | no | Agent card and agent tasks |
 | `/api/v1/*` | client; `/api/v1/sys/*` and `unload_all`: admin | `GET` on `/api/v1/models`, `/api/v1/models/running`, `/api/v1/npu/status`, `/api/v1/sys/status`, `/api/v1/sys/storage`, `/api/v1/sys/storage/{llm,agent}`, `/api/v1/sys/performance`, `/api/v1/sys/ac_power/` | Device control plane on the active device IP: models (`download`, `start`, `stop`, `interrupt_all`), NPU status, tasks, web apps |
 | `/api/v1/models/import*` | client | no | Native HuggingFace importer on `api.tiiny` |
-| `POST /manage/auth/login` | client | no | Logs the bridge in to the device and captures the device token |
+| `POST /manage/auth/login` | client | no | Logs the bridge in to the device, captures the device token and unlocks the data disk; the reply has `data_state` |
 | `/manage/auth/*` | client; `sys/*` paths: admin | no | `auth.api.tiiny.local` (`/api/v1/...`): activation, registration, account management |
 | `/manage/wifi/*` | client; `sys/*` paths: admin | no | `wifi.api.tiiny` (`/api/v1/...`): Tiiny Wi-Fi status, scan, connect |
 | `/manage/vault/*` | client | `GET` on `kb/sources/files`, `kb/query` | `kb.tiiny.local`: Vault files, semantic search, profile |

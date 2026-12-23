@@ -253,6 +253,9 @@ func (b *Bridge) handleRerank(w http.ResponseWriter, r *http.Request) {
 	}
 	inputs := append([]string{req.Query}, req.Documents...)
 	vecs, code, err := b.fetchEmbeddings(r.Context(), model, inputs)
+	if err != nil && code == http.StatusBadGateway && b.writeLockedDiskError(w) {
+		return
+	}
 	if err != nil || len(vecs) < 2 {
 		msg := "embedding error"
 		if err != nil {

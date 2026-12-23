@@ -1883,6 +1883,9 @@ func (b *Bridge) handleSingleModelLookup(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	code, raw, err := b.callDevice(r.Context(), base, http.MethodGet, "/api/v1/models", base.Host, nil)
+	if err == nil && code == http.StatusBadGateway && b.writeLockedDiskError(w) {
+		return
+	}
 	if err != nil || code >= 400 {
 		writeJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"message": "Failed to query Tiiny models", "type": "server_error", "code": "upstream_error"}})
 		return

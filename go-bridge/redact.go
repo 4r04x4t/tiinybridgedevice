@@ -48,7 +48,7 @@ const minScrubbedSecretLen = 8
 func (b *Bridge) scrubOwnSecrets(text string) string {
 	secrets := []string{
 		b.cfg.TGToken, b.cfg.TGWebhookSecret, b.dynDNSSettings().token, b.cfg.BridgeToken, b.cfg.KioskToken,
-		b.cfg.TiinyAPIKey, b.cfg.TiinyPassword, b.cfg.OpenWebUIPassword, b.cfg.OpenWebUIBootstrapPassword,
+		b.cfg.TiinyAPIKey, b.cfg.TiinyPassword, b.savedDevicePassword(), b.cfg.OpenWebUIPassword, b.cfg.OpenWebUIBootstrapPassword,
 		b.cfg.CloudOpenAIAPIKey, b.cfg.CloudAnthropicAPIKey,
 	}
 	for _, secret := range secrets {

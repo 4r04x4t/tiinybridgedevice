@@ -580,10 +580,18 @@ func (b *Bridge) tgPickModel(ctx context.Context) string {
 	return ""
 }
 
+// tgNoModelText names a closed data disk when that is why no model is found.
+func (b *Bridge) tgNoModelText(ctx context.Context, text string) string {
+	if b.closedDiskDetail(http.StatusBadGateway) != "" {
+		return trCtx(ctx, "telegram.data_locked")
+	}
+	return text
+}
+
 func (b *Bridge) tgChat(ctx context.Context, prompt string) string {
 	model := b.tgPickModel(ctx)
 	if model == "" {
-		return trCtx(ctx, "telegram.no_active_model")
+		return b.tgNoModelText(ctx, trCtx(ctx, "telegram.no_active_model"))
 	}
 	rec := b.tgChatCompletion(ctx, map[string]any{
 		"model":    model,
@@ -785,10 +793,19 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 	case strings.HasPrefix(text, "/login "):
 		pw := strings.TrimSpace(strings.TrimPrefix(text, "/login "))
 		c, raw, err := b.loginWithPassword(ctx, pw)
+		if errors.Is(err, errLoginRefused) {
+			raw = nil // the reply may hold device keys
+		}
 		if err != nil || c >= 400 {
 			return trCtx(ctx, "telegram.login_failed", "code", strconv.Itoa(c), "error", tgErrText(err), "detail", strings.TrimSpace(string(raw))), true
 		}
 		ok, _ := persistInitEnvVars(map[string]string{"TIINY_PASSWORD": pw, "TIINY_API_KEY": b.auth.Get()})
+		if ok {
+			b.rememberDevicePassword(pw)
+		}
+		if b.openDataDiskAfterLogin(ctx, raw) == dataLocked {
+			return trCtx(ctx, "telegram.login_data_locked"), true
+		}
 		return fmt.Sprintf("Login OK, token_captured=%v persisted=%v", b.auth.Get() != "", ok), true
 	case text == "/vault_files":
 		return b.tgTiinyGet(ctx, "/kb/sources/files", "kb.tiiny.local"), true

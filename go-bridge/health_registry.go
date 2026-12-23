@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"runtime/debug"
@@ -22,6 +23,10 @@ const memoryLowWaterKB = 3072
 // healthClock is the registry's clock; a variable so tests can make it jump
 // the way a clock sync does.
 var healthClock = time.Now
+
+// errHealthUnknown is returned by a probe that cannot tell: the component is
+// shown as not healthy, but no incident is opened or closed and no repair runs.
+var errHealthUnknown = errors.New("state unknown")
 
 type componentHealth struct {
 	Name          string `json:"name"`
@@ -87,11 +92,20 @@ func (h *HealthRegistry) definitions() []componentDefinition {
 				if err != nil {
 					return err
 				}
+				if !refreshed && h.bridge.savedPasswordWasRefused() {
+					return errPasswordRefused
+				}
 				if !refreshed && h.bridge.auth.Get() == "" {
 					return fmt.Errorf("TIINY_PASSWORD is not configured or refresh is cooling down")
 				}
 				return nil
 			},
+		},
+		{
+			// Before the pinned model: no model starts while the disk is locked.
+			name:   "tiiny_data",
+			probe:  h.bridge.probeDataDisk,
+			repair: h.bridge.reopenDataDisk,
 		},
 		{
 			name: "pinned_model",
@@ -226,6 +240,10 @@ func (h *HealthRegistry) checkComponent(parent context.Context, component compon
 		state.LastResult = "ok"
 	}
 	h.pruneRepairs(state, now)
+	if errors.Is(err, errHealthUnknown) {
+		h.mu.Unlock()
+		return
+	}
 	// Open and close the incident as one test-and-set, so each incident
 	// sends exactly one degraded and one recovered alert.
 	wasOpen := state.incidentOpen

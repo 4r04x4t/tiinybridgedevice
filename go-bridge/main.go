@@ -137,6 +137,8 @@ type Bridge struct {
 	makeRoomMu       sync.Mutex   // one hf.co/ make-room round at a time
 	authRefreshMu    sync.Mutex
 	lastAuthRefresh  time.Time
+	authHoldUntil    time.Time // guarded by authRefreshMu, like lastAuthRefresh
+	passwords        devicePasswords
 	healthRegistry   *HealthRegistry
 	circuits         *CircuitBreakers
 	localSessions    *LocalSessionStore
@@ -899,7 +901,7 @@ func (b *Bridge) callDeviceQueryLimited(ctx context.Context, base *url.URL, meth
 		}
 		if resp.StatusCode == http.StatusUnauthorized &&
 			!authRefreshed &&
-			path != "/api/v1/account/auth" {
+			hostHeader != tiinyAuthHost { // its callers sign in themselves, with a limit
 			refreshed, refreshErr := b.refreshTiinyAuth(ctx, staleToken)
 			if refreshErr != nil {
 				_ = resp.Body.Close()
@@ -1263,6 +1265,9 @@ func (b *Bridge) handleResponsesViaChat(w http.ResponseWriter, r *http.Request, 
 	if b.writeHFUpstreamError(w, resp, call.authKind, call.model()) {
 		return
 	}
+	if resp.StatusCode == http.StatusBadGateway && b.writeLockedDiskError(w) {
+		return
+	}
 	if resp.StatusCode >= 400 {
 		rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, maxProxyErrorResponseBytes))
 		writeProxyNormalizedError(w, resp.StatusCode, string(rawErr))
@@ -1593,10 +1598,11 @@ func main() {
 			b.syncClockFromDeviceMode(botCtx, true)
 		}
 		if cfg.TiinyPassword != "" && b.auth.Get() == "" {
-			if code, _, lErr := b.loginWithPassword(botCtx, cfg.TiinyPassword); lErr == nil && code < 400 && b.auth.Get() != "" {
+			// The health check may have signed in already; this shares its limits.
+			if _, lErr := b.refreshTiinyAuth(botCtx, ""); b.auth.Get() != "" {
 				log.Println("[auth] auto-login succeeded; Tiiny token captured in memory")
 			} else {
-				log.Printf("[auth] auto-login failed (http=%d err=%v)", code, lErr)
+				log.Printf("[auth] auto-login failed (password refused=%v err=%v)", b.savedPasswordWasRefused(), lErr)
 			}
 		}
 	}, GoSafeOptions{Restart: true})

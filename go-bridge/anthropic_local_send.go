@@ -15,6 +15,10 @@ func (b *Bridge) sendAnthropicLocalChat(w http.ResponseWriter, r *http.Request, 
 	if authKind == "openwebui" {
 		resp, err := b.sendOpenWebUIChat(r.Context(), targetURL, targetHost, body)
 		if err != nil {
+			if detail := b.closedDiskDetail(http.StatusBadGateway); detail != "" {
+				writeAnthropicError(w, http.StatusServiceUnavailable, "api_error", detail, 0)
+				return nil, false
+			}
 			if !writeHFSendErrorAnthropic(w, err) {
 				writeAnthropicError(w, http.StatusBadGateway, "api_error", err.Error(), 2)
 			}

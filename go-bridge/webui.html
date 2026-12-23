@@ -1723,7 +1723,9 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     async function loginTiiny() {
       const persist = byId('authPersist').checked;
       const res = await api('/manage/auth/login', post({password:byId('tiinyPass').value, persist}));
-      setPre('authOut', res.data); refreshAll();
+      setPre('authOut', res.data);
+      if (reportPanel('authOut', res) && res.data.data_state === 'locked') setPanelStatus('authOut', t('webui.status.data_locked', null, 'Password accepted, but the data disk of the Tiiny stays locked, so models cannot start. Contact Tiiny support and do not reset the device.'));
+      refreshAll();
     }
     // OpenWebUI account for hf.co models. The password is never read back.
     function showOwui(res) {

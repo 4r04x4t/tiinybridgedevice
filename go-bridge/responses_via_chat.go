@@ -174,7 +174,9 @@ func (b *Bridge) allowResponsesChatTarget(w http.ResponseWriter, r *http.Request
 		allowed, circuitName = b.circuits.Allow(call.targetURL)
 	}
 	if !allowed {
-		writeOpenAIError(w, http.StatusServiceUnavailable, "server_error", "circuit_open", "upstream circuit is open: "+circuitName)
+		if !b.writeLockedDiskError(w) {
+			writeOpenAIError(w, http.StatusServiceUnavailable, "server_error", "circuit_open", "upstream circuit is open: "+circuitName)
+		}
 		return false
 	}
 	return true
@@ -204,7 +206,7 @@ func (b *Bridge) doResponsesChatAttempt(w http.ResponseWriter, r *http.Request, 
 		upReq.Header.Set("X-EGRESS", egress)
 	}
 	if err := b.applyTargetAuth(upReq, r, call.authKind); err != nil {
-		if !writeHFSendError(w, err) {
+		if !b.writeHFSendFailure(w, err) {
 			writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
 		}
 		return nil, false
@@ -215,7 +217,7 @@ func (b *Bridge) doResponsesChatAttempt(w http.ResponseWriter, r *http.Request, 
 		// A client that left says nothing about the upstream's health.
 		b.circuits.RecordError(r.Context(), call.targetURL, err)
 		logDisconnect(r, start, "upstream_do", err)
-		if !writeHFSendError(w, openWebUITransportError(call.authKind, err)) {
+		if !b.writeHFSendFailure(w, openWebUITransportError(call.authKind, err)) {
 			writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
 		}
 		return nil, false

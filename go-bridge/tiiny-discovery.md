@@ -45,6 +45,18 @@ This report records only endpoints and payloads observed through `tiiny-bridge` 
 /api/v1/webapp/stop
 ```
 
+### Sign-in service and the locked data disk
+
+The sign-in service (`Host: auth.api.tiiny.local`) runs even when every other host name answers `502`. Seen on a real device on 2026-12-23 after a power loss:
+
+- `POST /api/v1/account/auth` with the password answers `status: ok`, an `auth_key` and `data_state`. A wrong password is `403` with `password_wrong`.
+- `GET /v1/data/state` reports `data_state` (`locked`, `unlocking`, `unlocked`), `requires_unlock`, `boot_state` and the disk format (LUKS2).
+- `POST /api/v1/account/unlock_with_auth_key` with the `auth_key` is the step the TiinyOS app sends after the password. The bridge sends it too (`go-bridge/device_unlock.go`).
+- `POST /api/v1/connect` knows the caller only by the `auth_key` in the body. Without it the answer is `not_auth`, whatever the `Authorization` header says.
+- While the disk is locked, models, web apps and files answer `502`, and `/device.json` on port 39218 has `backend.port: 0`.
+
+On that device the unlock request answered `ok` and the disk stayed `locked`; the cause is not known. The successful path is tested against a fake device only.
+
 Important OpenAPI schemas include `AppIndex` (`app`, `categories`, `carousel`), `WebAppStartRequest` (`app_container_name`), `WebAppStatus` (`app_container_name`, `status`, optional `container_id` and `port`), `WebAppStopRequest` (`app_container_name`), `StorageInfo` (`total_bytes`, `used_bytes`, `remaining_bytes`, `details`), and `LLMStorageDetail` (`id`, `model`, `source`, `size_bytes`).
 
 The OpenAI-compatible runtime is not fully represented by `/openapi.json`; observed runtime paths include `/v1/models`, `/v1/chat/completions`, `/v1/images/generations`, `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/videos`, and `GET /v1/videos/{job_id}`. Virtual `Host:` dispatch remains `api.tiiny` for model import, `auth.api.tiiny.local` for authentication, `kb.tiiny.local` for Vault, and `connector.api.tiiny` for connectors.

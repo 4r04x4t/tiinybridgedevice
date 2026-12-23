@@ -258,7 +258,7 @@ func (b *Bridge) tgConversationCompletion(ctx context.Context, chatID int64, pro
 		model = b.tgPickModel(ctx)
 	}
 	if model == "" {
-		return trCtx(ctx, "telegram.no_active_model_chat", "command", "/model <id>")
+		return b.tgNoModelText(ctx, trCtx(ctx, "telegram.no_active_model_chat", "command", "/model <id>"))
 	}
 
 	var msgs []tgConvMessage

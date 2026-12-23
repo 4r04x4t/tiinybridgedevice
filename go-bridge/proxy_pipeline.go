@@ -216,7 +216,7 @@ func (b *Bridge) runProxyAttempts(
 		request, releaseBody, err := b.newProxyPipelineRequest(r, pipeline)
 		if err != nil {
 			b.circuits.Release(pipeline.targetURL)
-			if !writeHFSendError(w, err) {
+			if !b.writeHFSendFailure(w, err) {
 				writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
 			}
 			return false
@@ -227,7 +227,7 @@ func (b *Bridge) runProxyAttempts(
 		if err != nil {
 			b.circuits.RecordError(r.Context(), pipeline.targetURL, err)
 			logDisconnect(r, start, "upstream_do", err)
-			if !writeHFSendError(w, openWebUITransportError(pipeline.authKind, err)) {
+			if !b.writeHFSendFailure(w, openWebUITransportError(pipeline.authKind, err)) {
 				writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
 			}
 			return false
@@ -289,6 +289,9 @@ func (b *Bridge) ensureProxyCircuit(w http.ResponseWriter, r *http.Request, pipe
 	}
 	if allowed {
 		return true
+	}
+	if b.writeLockedDiskError(w) {
+		return false
 	}
 	writeOpenAIError(w, http.StatusServiceUnavailable, "server_error", "circuit_open",
 		"upstream circuit is open: "+circuitName)
@@ -419,7 +422,7 @@ func (b *Bridge) applyProxyModelFallback(
 	}
 	if err != nil {
 		logDisconnect(r, start, "fallback_upstream_do", err)
-		if !writeHFSendError(w, openWebUITransportError(pipeline.authKind, err)) {
+		if !b.writeHFSendFailure(w, openWebUITransportError(pipeline.authKind, err)) {
 			writeOpenAIError(w, http.StatusBadGateway, "server_error", "fallback_upstream_error", err.Error())
 		}
 		return false
@@ -485,6 +488,9 @@ func (b *Bridge) writeProxyErrorResponse(
 	}
 	raw, _ := io.ReadAll(io.LimitReader(response.Body, maxProxyErrorResponseBytes))
 	b.tokens.RecordUpstreamError()
+	if response.StatusCode == http.StatusBadGateway && b.writeLockedDiskError(w) {
+		return true
+	}
 	if b.cfg.Debug {
 		log.Printf("%s %s -> %d (%s)", r.Method, r.URL.Path, response.StatusCode,
 			time.Since(start).Round(time.Millisecond))

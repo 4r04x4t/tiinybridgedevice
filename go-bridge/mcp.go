@@ -429,7 +429,7 @@ func (b *Bridge) executeMCPTool(ctx context.Context, name string, args map[strin
 		b.executeMCPHFUnload,
 		b.executeMCPMemory,
 	}
-	result := handlers[kind](ctx, args)
+	result := b.nameClosedDiskInTool(handlers[kind](ctx, args))
 	auditMCPTool(name, args, result)
 	return result
 }

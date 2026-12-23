@@ -561,6 +561,8 @@ func (b *Bridge) dispatchBridgeProtocolRoute(w http.ResponseWriter, r *http.Requ
 		b.proxyDevice(w, r, tiinyAPIHost, r.URL.Path, start)
 	case r.URL.Path == "/manage/auth/login":
 		b.handleAuthLogin(w, r)
+	case r.URL.Path == "/manage/auth/connect":
+		b.handleAuthConnect(w, r, start)
 	case strings.HasPrefix(r.URL.Path, "/manage/auth/"):
 		b.proxyDevice(w, r, "auth.api.tiiny.local", "/api/v1/"+strings.TrimPrefix(r.URL.Path, "/manage/auth/"), start)
 	case strings.HasPrefix(r.URL.Path, "/manage/"):

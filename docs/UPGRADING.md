@@ -49,6 +49,10 @@ The header that names the client a request is routed and counted as is honoured 
 
 - **Do this:** give each tool its own entry in `BRIDGE_CLIENT_TOKENS` instead of sending the header.
 
+### The Tiiny login reply has no device keys
+
+`POST /manage/auth/login` no longer returns `auth_key` and `attestation`. **Do this:** a script that read the key from this reply uses `GET /router/token` with the admin token instead.
+
 ### `/v1/batch` runs as the caller
 The items of a batch are executed with the token that submitted the batch, not with the admin token. The caller's quota, its `cloud` scope and its usage accounting apply to every item.
 

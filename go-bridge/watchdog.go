@@ -35,6 +35,9 @@ type TransportState struct {
 	npuBusy          bool
 	lastInferenceAt  time.Time
 	devices          []DiscoveredDevice
+	dataState        string    // last state of the data disk the device reported
+	dataStateStale   bool      // the device has not answered since
+	dataUnlockingAt  time.Time // when the disk was first seen unlocking
 	// Device events for the agent event triggers (deviceEventLocked).
 	deviceSeen      bool
 	deviceDown      bool
@@ -481,7 +484,11 @@ func (b *Bridge) checkAndPinModel(ctx context.Context) {
 	}
 	code, raw, err := b.callDevice(ctx, base, http.MethodGet, "/api/v1/models/running", base.Host, nil)
 	if err != nil || code >= 400 {
-		b.setWatchdogStatus(false, nowStr, fmt.Sprintf("running check failed: http=%d err=%v", code, err))
+		problem := fmt.Sprintf("running check failed: http=%d err=%v", code, err)
+		if detail := b.closedDiskDetail(code); err == nil && detail != "" {
+			problem = detail
+		}
+		b.setWatchdogStatus(false, nowStr, problem)
 		return
 	}
 	if isModelRunning(raw, running) || b.unconfirmedStartRuns(pinned, raw) {

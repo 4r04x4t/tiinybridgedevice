@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -498,6 +499,9 @@ func (b *Bridge) runBridgeChatForLocalMCP(ctx context.Context, model, system, pr
 	code, raw, err := b.mcpModelChat(ctx, model, body)
 	if err != nil {
 		return "", err
+	}
+	if detail := b.closedDiskDetail(code); detail != "" {
+		return "", errors.New(detail)
 	}
 	if code >= 400 {
 		return "", fmt.Errorf("HTTP %d: %s", code, string(raw))
