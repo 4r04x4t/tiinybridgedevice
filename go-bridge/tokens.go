@@ -571,7 +571,11 @@ func estimateMessagesChars(msgs []any) int {
 }
 
 // rewriteModelInMap rewrites reqMap["model"] using modelMap (e.g. "a=b,*=c") or defaultModel.
+// A nil map (the JSON body "null") is left for the device to refuse.
 func rewriteModelInMap(reqMap map[string]any, modelMap, defaultModel string) bool {
+	if reqMap == nil {
+		return false
+	}
 	cur, _ := reqMap["model"].(string)
 	if cur == "" && defaultModel != "" {
 		reqMap["model"] = defaultModel
