@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -23,8 +24,9 @@ const defaultHFKeepAlive = "30m"
 // maxOllamaStateReplyBytes bounds a reply of /api/ps or /api/generate.
 const maxOllamaStateReplyBytes = 256 << 10
 
-// hfKeepAlivePattern accepts what Ollama does: a Go duration such as "30m",
-// "1h30m" or "-1" (forever), or a number of seconds.
+// hfKeepAlivePattern accepts a Go duration such as "30m" or "1h30m", "-1"
+// (until unloaded) or a number of seconds; ollamaKeepAlive rewrites the last
+// two for Ollama.
 var hfKeepAlivePattern = regexp.MustCompile(`^(-1|\d+(\.\d+)?(ns|us|ms|s|m|h)?((\d+(\.\d+)?)(ns|us|ms|s|m|h))*)$`)
 
 // hfMemoryPattern finds Ollama's "requires more system memory (X) than is
@@ -59,10 +61,7 @@ func (b *Bridge) handleRouterHFOllamaLoad(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	keepAlive := payload.KeepAlive
-	if keepAlive == nil {
-		keepAlive = defaultHFKeepAlive
-	}
+	keepAlive := ollamaKeepAlive(payload.KeepAlive)
 	ctx, cancel := context.WithTimeout(r.Context(), b.hfTimeout())
 	defer cancel()
 	raw, ok := b.ollamaGenerateState(ctx, w, payload.Model, keepAlive)
@@ -188,6 +187,27 @@ func validHFKeepAlive(value any) bool {
 		return hfKeepAlivePattern.MatchString(strings.TrimSpace(v))
 	}
 	return false
+}
+
+// ollamaKeepAlive is a valid keep_alive in the form Ollama reads. Ollama
+// parses a string as a Go duration, which needs a unit, so it refuses "-1" and
+// "30": they become the number -1 and "30s".
+func ollamaKeepAlive(value any) any {
+	if value == nil {
+		return defaultHFKeepAlive
+	}
+	text, isText := value.(string)
+	if !isText {
+		return value
+	}
+	text = strings.TrimSpace(text)
+	if text == "-1" {
+		return -1
+	}
+	if _, err := strconv.ParseFloat(text, 64); err == nil {
+		return text + "s"
+	}
+	return text
 }
 
 // hfMemoryProblem is the clear error for a model that does not fit in the

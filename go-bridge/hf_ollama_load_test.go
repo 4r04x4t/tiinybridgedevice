@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // ollamaStateFake answers Ollama's /api/ps and /api/generate behind the
@@ -141,6 +142,42 @@ func TestHFOllamaLoadKeepsTheModelLoaded(t *testing.T) {
 		sent := fake.lastGenerate(t)
 		if sent["model"] != hfTestModel || sent["prompt"] != "" || sent["keep_alive"] != tc.keepAlive || sent["stream"] != false {
 			t.Fatalf("generate body = %v", sent)
+		}
+	}
+}
+
+// Ollama parses a keep_alive string as a Go duration, which needs a unit: it
+// refuses "-1" and "30". The MCP schema, the CLI and Telegram can only send
+// strings, so the bridge turns them into what Ollama reads.
+func TestHFOllamaLoadSendsAKeepAliveOllamaReads(t *testing.T) {
+	cases := []struct {
+		keepAlive string // as in the request's JSON
+		want      any
+	}{
+		{`"-1"`, float64(-1)},
+		{`" -1 "`, float64(-1)},
+		{`-1`, float64(-1)},
+		{`"30"`, "30s"},
+		{`"1.5"`, "1.5s"},
+		{`30`, float64(30)},
+		{`"1h30m"`, "1h30m"},
+		{`null`, "30m"},
+	}
+	for _, tc := range cases {
+		fake := &ollamaStateFake{}
+		bridge := newOllamaStateBridge(t, fake)
+		rec := serveLAN(bridge, http.MethodPost, "/router/hf/ollama/load", `{"model":"`+hfTestModel+`","keep_alive":`+tc.keepAlive+`}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("keep_alive %s: status %d: %s", tc.keepAlive, rec.Code, rec.Body.String())
+		}
+		sent := fake.lastGenerate(t)["keep_alive"]
+		if sent != tc.want {
+			t.Errorf("keep_alive %s was sent as %#v, want %#v", tc.keepAlive, sent, tc.want)
+		}
+		if text, isText := sent.(string); isText {
+			if _, err := time.ParseDuration(text); err != nil {
+				t.Errorf("keep_alive %s: Ollama refuses it: %v", tc.keepAlive, err)
+			}
 		}
 	}
 }
