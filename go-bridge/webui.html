@@ -1969,18 +1969,33 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       payload.stream = true;
       return payload;
     }
+    // The answer to an action of the GGUF fallback, with its failure in the status line.
+    function showHFOllama(res) {
+      setPre('hfOllamaOut', res.data?.message?.content || res.data);
+      reportPanel('hfOllamaOut', res);
+    }
     async function pullHFOllama() {
       setPre('hfOllamaOut', 'Installing through the GGUF fallback runtime...');
       const res = await api('/router/hf/ollama/pull', post(hfOllamaPayload()));
-      setPre('hfOllamaOut', res.data);
-      await loadHFOllamaModels();
+      // Without the byte counters, the error at the end of a 200 stream is in sight.
+      if (typeof res.data === 'string') res.data = res.data.split('\n').filter(line => !line.includes('"completed":')).join('\n');
+      showHFOllama(res);
+      refreshHFOllamaModels();
     }
     async function loadHFOllamaModels() {
+      const res = await refreshHFOllamaModels();
+      // Runs on page load too, where a missing fallback runtime is no failed action.
+      if (res.ok) showHFOllama(res); else setPre('hfOllamaOut', res.data);
+    }
+    // Updates only the list: the output box keeps the result of the last action.
+    async function refreshHFOllamaModels() {
       const res = await api('/router/hf/ollama/models');
-      setPre('hfOllamaOut', res.data);
+      if (res.ok) renderHFOllamaModels(res.data?.models || []);
+      return res;
+    }
+    function renderHFOllamaModels(models) {
       const box = byId('hfOllamaModels');
       box.innerHTML = '';
-      const models = res.data?.models || [];
       models.forEach(model => {
         const div = el('div', 'item');
         const size = model.size ? ` · ${(model.size / 1024 / 1024 / 1024).toFixed(2)} GB` : '';
@@ -2011,30 +2026,28 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     });
     async function testHFOllama(model) {
       setPre('hfOllamaOut', `Testing ${model}...`);
-      const res = await api('/router/hf/ollama/chat', post({ model, messages:[{role:'user', content:'Reply with just: OK'}], stream:false }));
-      setPre('hfOllamaOut', res.data?.message?.content || res.data);
+      showHFOllama(await api('/router/hf/ollama/chat', post({ model, messages:[{role:'user', content:'Reply with just: OK'}], stream:false })));
     }
     function deleteHFOllama(model) {
       confirmDestructive('ollamaDelete', { model }, async () => {
         setPre('hfOllamaOut', `Deleting ${model}...`);
-        const res = await api('/router/hf/ollama/delete', post({ model }));
-        setPre('hfOllamaOut', res.data);
-        await loadHFOllamaModels();
+        showHFOllama(await api('/router/hf/ollama/delete', post({ model })));
+        refreshHFOllamaModels();
       });
     }
     async function hfState(path, body) {
       setPre('hfOllamaOut', '...');
-      setPre('hfOllamaOut', (await api('/router/hf/' + path, body && post(body))).data);
+      showHFOllama(await api('/router/hf/' + path, body && post(body)));
     }
     const showHFMemory = () => hfState('memory');
     function freeHFMemory() { confirmDestructive('hfFree', null, () => hfState('ollama/unload', { all: true })); }
     const fetchWebAppsStopPreview = () => api('/router/memory/stop-webapps');
     async function stopWebAppsMemory() {
       const r = await fetchWebAppsStopPreview();
-      if (!r.ok) { setPre('hfOllamaOut', r.data); return; }
+      if (!r.ok) { showHFOllama(r); return; }
       const d = r.data || {}, box = el('div');
       const items = [...(d.would_stop || []).map(a => [a, 1, 0]), ...(d.protected || []).map(a => [a, 0, 1])];
-      if (!items.length) { setPre('hfOllamaOut', d); return; }
+      if (!items.length) { showHFOllama(r); return; }
       const cs = items.map(([n, chk, ow]) => {
         const l = el('label', 'check'), c = document.createElement('input');
         c.type = 'checkbox'; c.checked = !!chk; c.value = n;
@@ -2046,7 +2059,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
         const apps = cs.filter(x => x.c.checked).map(x => x.c.value);
         if (!apps.length) { setPre('hfOllamaOut', t('webui.status.no_app_selected', null, 'No web app was selected; nothing was stopped.')); return; }
         setPre('hfOllamaOut', '...');
-        setPre('hfOllamaOut', (await api('/router/memory/stop-webapps', post({ apps, include_openwebui: cs.some(x => x.c.checked && x.ow), confirm: true }))).data);
+        showHFOllama(await api('/router/memory/stop-webapps', post({ apps, include_openwebui: cs.some(x => x.c.checked && x.ow), confirm: true })));
       }, box);
     }
     async function askHFOllama() {
@@ -2054,8 +2067,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       const prompt = byId('hfOllamaPrompt').value.trim();
       if (!model || !prompt) { setPre('hfOllamaOut', 'Select a model and enter a prompt.'); return; }
       setPre('hfOllamaOut', 'Waiting for fallback model response...');
-      const res = await api('/router/hf/ollama/chat', post({ model, messages:[{role:'user', content:prompt}], stream:false }));
-      setPre('hfOllamaOut', res.data?.message?.content || res.data);
+      showHFOllama(await api('/router/hf/ollama/chat', post({ model, messages:[{role:'user', content:prompt}], stream:false })));
     }
     async function listHFFiles(repo) {
       setPre('hfOut', `Fetching files for ${repo}...`);

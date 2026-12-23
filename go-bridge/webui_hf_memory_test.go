@@ -26,6 +26,35 @@ func TestWebUIHasTheHFMemoryControls(t *testing.T) {
 	}
 }
 
+// The list refresh after an install or a delete must leave the result of that
+// action on the page: a failure is reported nowhere else.
+func TestWebUIFallbackResultsOutliveTheListRefresh(t *testing.T) {
+	page := servedWebUI(t)
+	for _, name := range []string{"pullHFOllama", "deleteHFOllama"} {
+		body := webuiFunction(t, page, name)
+		if strings.Contains(body, "loadHFOllamaModels()") {
+			t.Errorf("%s replaces its result with the model list", name)
+		}
+		shown := strings.Index(body, "showHFOllama(")
+		if refreshed := strings.Index(body, "refreshHFOllamaModels();"); shown < 0 || refreshed < shown {
+			t.Errorf("%s does not show its result and then refresh the list:\n%s", name, body)
+		}
+	}
+	if strings.Contains(webuiFunction(t, page, "refreshHFOllamaModels"), "hfOllamaOut") {
+		t.Error("refreshHFOllamaModels writes into the output box")
+	}
+	show := webuiFunction(t, page, "showHFOllama")
+	for _, marker := range []string{"setPre('hfOllamaOut', ", "reportPanel('hfOllamaOut', res);"} {
+		if !strings.Contains(show, marker) {
+			t.Errorf("showHFOllama lacks %q", marker)
+		}
+	}
+	// A pull can fail in the last line of a 200 stream, below thousands of byte counters.
+	if !strings.Contains(webuiFunction(t, page, "pullHFOllama"), "filter(line => !line.includes('\"completed\":'))") {
+		t.Error("pullHFOllama buries the end of the stream under its byte counters")
+	}
+}
+
 // Text before the doctype is shown above the header and puts browsers into
 // quirks mode.
 func TestWebUIStartsWithItsDoctype(t *testing.T) {
