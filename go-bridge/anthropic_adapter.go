@@ -918,6 +918,7 @@ func (b *Bridge) handleAnthropicMessages(w http.ResponseWriter, r *http.Request,
 	}
 
 	oai := anthropicToOpenAIRequest(reqMap, model)
+	applyTokenGuardrails(oai, b.cfg.MaxOutputTokens, 0) // the context size is up to applyAnthropicContextGuard
 	inTokens, err := b.applyAnthropicContextGuard(oai)
 	if err != nil {
 		writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", err.Error(), 0)
