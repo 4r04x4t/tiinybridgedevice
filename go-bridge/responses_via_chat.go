@@ -445,10 +445,18 @@ func chatReplyTruncated(chatResp map[string]any) bool {
 }
 
 // markResponseIncomplete gives a response cut at the token limit the status
-// and the reason that the Responses API defines for it.
+// and the reason that the Responses API defines for it. The limit cut the last
+// output item, so that item is incomplete too.
 func markResponseIncomplete(response map[string]any) {
 	response["status"] = "incomplete"
 	response["incomplete_details"] = map[string]any{"reason": "max_output_tokens"}
+	output, _ := response["output"].([]any)
+	if len(output) == 0 {
+		return
+	}
+	if item, ok := output[len(output)-1].(map[string]any); ok {
+		item["status"] = "incomplete"
+	}
 }
 
 // responsesOutputToolCalls converts the tool calls of a complete chat message
@@ -499,7 +507,7 @@ func responsesStreamUsage(usage map[string]any) map[string]any {
 // --- streaming: chat-completions chunks -> Responses events -------------------
 
 // responsesStreamItem is an output item being streamed. close emits its
-// closing events and returns the completed item for the response's output.
+// closing events and returns the finished item for the response's output.
 type responsesStreamItem interface {
 	close(s *responsesStream) map[string]any
 }
@@ -743,6 +751,16 @@ func (s *responsesStream) handleTextDelta(textDelta string) {
 	s.writeEvent(event, payload)
 }
 
+// closingStatus is the status an item ends with. The token limit cuts the last
+// item: a client may run a tool call as soon as its item is done, so half of
+// its arguments must not look like a complete call.
+func (s *responsesStream) closingStatus(outIdx int) string {
+	if s.truncated && outIdx == len(s.items)-1 {
+		return "incomplete"
+	}
+	return "completed"
+}
+
 func (s *responsesStream) openMessage() {
 	msg := &responsesStreamMessage{outIdx: len(s.items), itemID: randID("msg")}
 	s.message = msg
@@ -773,7 +791,7 @@ func (msg *responsesStreamMessage) close(s *responsesStream) map[string]any {
 		"content_index": 0,
 		"part":          responsesOutputText(text),
 	})
-	item := responsesOutputMessage(msg.itemID, "completed", []any{responsesOutputText(text)})
+	item := responsesOutputMessage(msg.itemID, s.closingStatus(msg.outIdx), []any{responsesOutputText(text)})
 	s.send("response.output_item.done", map[string]any{"output_index": msg.outIdx, "item": item})
 	return item
 }
@@ -822,7 +840,7 @@ func (st *responsesStreamToolCall) close(s *responsesStream) map[string]any {
 		"output_index": st.outIdx,
 		"arguments":    arguments,
 	})
-	item := responsesOutputFunctionCall(st.itemID, st.callID, st.name, arguments, "completed")
+	item := responsesOutputFunctionCall(st.itemID, st.callID, st.name, arguments, s.closingStatus(st.outIdx))
 	s.send("response.output_item.done", map[string]any{"output_index": st.outIdx, "item": item})
 	return item
 }

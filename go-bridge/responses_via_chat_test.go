@@ -1482,6 +1482,16 @@ func rvcIncomplete(model, usage string, items ...string) string {
 		"incomplete_details":{"reason":"max_output_tokens"},"model":%q,"output":[%s],"usage":%s}}`, model, strings.Join(items, ","), usage)
 }
 
+// rvcCut gives the item that the token limit cut, in its closing events or in
+// the output list, the status "incomplete".
+func rvcCut(payloads ...string) []string {
+	cut := make([]string, 0, len(payloads))
+	for _, payload := range payloads {
+		cut = append(cut, strings.Replace(payload, `"status":"completed"`, `"status":"incomplete"`, 1))
+	}
+	return cut
+}
+
 func rvcMessageItem(text string) string {
 	return fmt.Sprintf(`{"id":"msg_GEN1","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":%q,"annotations":[]}]}`, text)
 }
@@ -1779,12 +1789,13 @@ func TestResponsesViaChatReplyCutAtTheTokenLimitIsIncomplete(t *testing.T) {
 		usageJSON = `{"input_tokens":3,"output_tokens":4,"total_tokens":7}`
 	)
 	usage := rvcUsage{requests: 1, prompt: 3, completion: 4, total: 7}
+	cutMessage := rvcCut(rvcMessageItem("Once upon a"))[0]
 	events := rvcJoin(
 		rvcOpening("test-model"),
 		rvcMessageOpen(0),
 		[]string{rvcTextDelta(0, "Once upon a")},
-		rvcMessageClose(0, "Once upon a"),
-		[]string{rvcIncomplete("test-model", usageJSON, rvcMessageItem("Once upon a"))},
+		rvcCut(rvcMessageClose(0, "Once upon a")...),
+		[]string{rvcIncomplete("test-model", usageJSON, cutMessage)},
 	)
 	jsonAsStream := rvcStreamCase("JSON reply to a streaming request", "", usage, events)
 	jsonAsStream.replies = []rvcReply{{body: chatReply}}
@@ -1796,7 +1807,7 @@ func TestResponsesViaChatReplyCutAtTheTokenLimitIsIncomplete(t *testing.T) {
 			upstream: rvcWantUpstream{bodies: []string{`{"model":"test-model","messages":[{"role":"user","content":"Hello"}],"max_tokens":4,"stream":false}`}},
 			want: rvcWant{status: http.StatusOK, header: rvcJSONHeader, json: `{"id":"resp_GEN1","object":"response","created_at":0,
 				"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"model":"test-model",
-				"output":[` + rvcMessageItem("Once upon a") + `],"output_text":"Once upon a","usage":` + usageJSON + `}`},
+				"output":[` + cutMessage + `],"output_text":"Once upon a","usage":` + usageJSON + `}`},
 			usage: usage,
 		},
 		rvcStreamCase("streaming", rvcSSEBody(
@@ -1805,6 +1816,55 @@ func TestResponsesViaChatReplyCutAtTheTokenLimitIsIncomplete(t *testing.T) {
 			`data: {"choices":[{"delta":{},"finish_reason":"length"}]}`,
 			``,
 			`data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":4,"total_tokens":7}}`,
+			``,
+			`data: [DONE]`,
+		), usage, events),
+		jsonAsStream,
+	})
+}
+
+// The token limit cuts the last output item. Its status must say so: a client
+// that runs a tool call as soon as the item is done must not take half of its
+// arguments for a complete call. The items before it are complete.
+func TestResponsesViaChatItemCutAtTheTokenLimitIsIncomplete(t *testing.T) {
+	const (
+		text      = "Looking it up."
+		usageJSON = `{"input_tokens":3,"output_tokens":4,"total_tokens":7}`
+		usageChat = `"usage":{"prompt_tokens":3,"completion_tokens":4,"total_tokens":7}`
+		chatReply = `{"choices":[{"message":{"role":"assistant","content":"Looking it up.","tool_calls":[
+			{"id":"call_abc","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Par"}}]},
+			"finish_reason":"length"}],` + usageChat + `}`
+	)
+	usage := rvcUsage{requests: 1, prompt: 3, completion: 4, total: 7}
+	call := rvcCall{"fc_GEN1", "call_abc", "get_weather", `{"city":"Par`}
+	cutCall := call.json("incomplete", call.args)
+	events := rvcJoin(
+		rvcOpening("test-model"),
+		rvcMessageOpen(0),
+		[]string{rvcTextDelta(0, text), call.open(1), call.delta(1, call.args)},
+		rvcMessageClose(0, text),
+		rvcCut(call.close(1)...),
+		[]string{rvcIncomplete("test-model", usageJSON, rvcMessageItem(text), cutCall)},
+	)
+	jsonAsStream := rvcStreamCase("JSON reply to a streaming request", "", usage, events)
+	jsonAsStream.replies = []rvcReply{{body: chatReply}}
+	runRVCCases(t, []rvcCase{
+		{
+			name:     "non-streaming",
+			body:     `{"model":"test-model","input":"Hello"}`,
+			replies:  []rvcReply{{body: chatReply}},
+			upstream: rvcChatFor("test-model"),
+			want: rvcWant{status: http.StatusOK, header: rvcJSONHeader, json: `{"id":"resp_GEN1","object":"response","created_at":0,
+				"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"model":"test-model",
+				"output":[` + rvcMessageItem(text) + "," + cutCall + `],"output_text":"Looking it up.","usage":` + usageJSON + `}`},
+			usage: usage,
+		},
+		rvcStreamCase("streaming", rvcSSEBody(
+			`data: {"choices":[{"delta":{"content":"Looking it up."}}]}`,
+			``,
+			`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_abc","function":{"name":"get_weather","arguments":"{\"city\":\"Par"}}]}}]}`,
+			``,
+			`data: {"choices":[{"delta":{},"finish_reason":"length"}],`+usageChat+`}`,
 			``,
 			`data: [DONE]`,
 		), usage, events),
