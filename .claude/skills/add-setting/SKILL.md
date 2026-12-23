@@ -30,9 +30,9 @@ was written on; grep first.
   - string, empty default: `flag.StringVar(&cfg.TGAdminUsers, "tg-admin-users", os.Getenv("TELEGRAM_ADMIN_USERS"), "...")` (:1387)
   - string with default: `envOr("KEY", "def")` (helper at :1263), e.g. `--listen` (:1330)
   - bool: `os.Getenv("KEY") == "true"`, e.g. `--web-tools` (:1362)
-  - int: there is no env helper. `--max-context-chars` (:1364) has **no** env
-    fallback; the init script passes it as a flag. `TIINY_IDLE_UNLOAD_MINUTES` is
-    parsed with `fmt.Sscanf` into the flag default (:1380-1384).
+  - int: `envIntOr("KEY", 0)` (go-bridge/hf_timeout.go), e.g. `--max-context-chars`
+    in `registerGuardrailFlags` (go-bridge/guardrail_change.go). The init script passes
+    that one as a flag, which wins; local mode and systemd set only the environment.
   - env only, no flag: `os.Getenv("KEY")` at the point of use, e.g.
     `TIINY_CLOUD_DAILY_TOKEN_BUDGET` (go-bridge/tokens.go:295), `TIINY_MCP_ROOT`
     (go-bridge/mcp_local_tools.go:159). No `Config` field; docs row has `—` as the

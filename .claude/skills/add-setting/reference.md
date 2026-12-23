@@ -8,10 +8,10 @@ Line numbers are from the commit this skill was written on. Re-check with
 | Layer | Place | What is there |
 |---|---|---|
 | Config field | go-bridge/main.go:64 | `MaxContextChars int` |
-| Flag | go-bridge/main.go:1364 | `flag.IntVar(&cfg.MaxContextChars, "max-context-chars", 0, ...)`, no env fallback |
+| Flag + env | go-bridge/guardrail_change.go (`registerGuardrailFlags`) | `fs.IntVar(&cfg.MaxContextChars, "max-context-chars", envIntOr("TIINY_MAX_CONTEXT_CHARS", 0), ...)` |
 | Init default | go-bridge/tiiny-bridge.openwrt:29 | `TIINY_MAX_CONTEXT_CHARS="48000"` |
 | Init forward | go-bridge/tiiny-bridge.openwrt:67 | `--max-context-chars "${TIINY_MAX_CONTEXT_CHARS:-0}"` in `procd_set_param command` |
-| systemd | go-bridge/tiiny-bridge.service:13-15 | not passed; with systemd it stays `0` unless `ExecStart` is edited |
+| systemd | go-bridge/tiiny-bridge.service:13-15 | set it in `/etc/tiiny-bridge.env`; local mode reads it from `local.env` |
 | Save request | go-bridge/router_admin.go:908 | `MaxContextChars *int` in `routerSettingsRequest` |
 | Save table | go-bridge/router_admin.go:931 | int row in `applyRouterSettings` -> `TIINY_MAX_CONTEXT_CHARS` |
 | GET reply | go-bridge/router_admin.go:982 | `"max_context_chars"` in `writeRouterSettings` |
@@ -21,10 +21,10 @@ Line numbers are from the commit this skill was written on. Re-check with
 | Locale | go-bridge/locales/en.json:381, hu.json:379 | `webui.label.set_max_ctx` |
 | Init test | go-bridge/settings_persist_test.go:14, :36 | in `persistedInitKeys` and in `viaFlag` |
 | Settings test | go-bridge/router_settings_wifi_test.go:42, :62 | fixture line `TIINY_MAX_CONTEXT_CHARS="9000"`, `MaxContextChars: 9000` |
-| Docs | docs/CONFIGURATION.md:42 | `--max-context-chars` row, environment `—` |
+| Docs | docs/CONFIGURATION.md:42 | `--max-context-chars` / `TIINY_MAX_CONTEXT_CHARS` row |
 
-Why the init test has `viaFlag`: the key is a shell variable that becomes a flag,
-not an env var, so the test looks for `--max-context-chars` instead of
+Why the init test has `viaFlag`: the init script turns the key into a flag instead
+of forwarding it as an env var, so the test looks for `--max-context-chars` instead of
 `env "KEY=$KEY"` (settings_persist_test.go:41-46).
 
 Saving works without an env forward because `applyInitScriptUpdates`
