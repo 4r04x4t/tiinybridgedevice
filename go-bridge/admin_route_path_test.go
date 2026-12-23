@@ -107,7 +107,10 @@ func deviceSystemRoutes(port string) []string {
 	} {
 		routes = append(routes, spelling, "/webapp/"+port+spelling)
 	}
-	return append(routes, "/webapp/"+port+"/api/v1/x/../sys/status", "/webapp/"+port+"/api/v1/sys")
+	// The last one leaves the tree again only for a server that resolves dot
+	// segments; one that reads the path as written still finds it.
+	return append(routes, "/webapp/"+port+"/api/v1/x/../sys/status", "/webapp/"+port+"/api/v1/sys",
+		"/webapp/"+port+deviceSystemProbe+"/../../../x")
 }
 
 // The admin decision follows the path the device receives: no route and no

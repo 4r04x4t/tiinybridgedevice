@@ -568,7 +568,8 @@ const deviceUpgradePort = 5555
 // or its firmware upgrade service. Several client routes forward the rest of
 // their path to the device, so the tree counts wherever it starts, and in
 // every spelling a server on the device may resolve to it: with empty or dot
-// segments, backslashes or upper-case letters.
+// segments, backslashes or upper-case letters. Dot segments behind the tree do
+// not lead out of it, because a server may also take the path as written.
 func isDeviceSystemPath(p string) bool {
 	for _, prefix := range deviceRewritePrefixes {
 		if strings.HasPrefix(p, prefix) {
@@ -576,8 +577,10 @@ func isDeviceSystemPath(p string) bool {
 			break
 		}
 	}
-	canonical := path.Clean("/" + strings.ReplaceAll(strings.ToLower(p), `\`, "/"))
-	return strings.Contains(canonical+"/", deviceSystemTree) || webAppPort(p) == deviceUpgradePort
+	written := strings.ReplaceAll(strings.ToLower(p), `\`, "/") + "/"
+	return strings.Contains(written, deviceSystemTree) ||
+		strings.Contains(path.Clean("/"+written)+"/", deviceSystemTree) ||
+		webAppPort(p) == deviceUpgradePort
 }
 
 // controlPlanePrefixes are the path trees guarded by prefix checks.
