@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -298,4 +299,19 @@ func newBufferedUpstreamRequest(r *http.Request, method, target string, data []b
 	request.ContentLength = int64(len(data))
 	request.GetBody = body.getBody
 	return request, shared.release, nil
+}
+
+// readRequestBody reads a request body like io.ReadAll, but into one buffer of
+// the declared size (Content-Length, or a value below 1 when unknown). Growing
+// a buffer step by step allocates almost five times the body, which the router
+// pays for with evicted code pages. A declared size over the largest body cap
+// is not believed.
+func readRequestBody(body io.Reader, declared int64) ([]byte, error) {
+	if declared < 1 || declared > defaultMaxBodyBytes {
+		return io.ReadAll(body)
+	}
+	// ReadFrom wants MinRead free bytes for the read that finds the end.
+	buffer := bytes.NewBuffer(make([]byte, 0, int(declared)+bytes.MinRead))
+	_, err := buffer.ReadFrom(body)
+	return buffer.Bytes(), err
 }

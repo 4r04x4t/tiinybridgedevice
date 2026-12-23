@@ -21,7 +21,7 @@ var proxyReplyReadHook = func(*proxyPipeline) {}
 
 // readProxyRequestBody reads a client body into the pipeline. It is a variable
 // so that tests can count the reads.
-var readProxyRequestBody = io.ReadAll
+var readProxyRequestBody = readRequestBody
 
 type proxyPipeline struct {
 	targetURL        string
@@ -766,7 +766,7 @@ func (pipeline *proxyPipeline) readBody(w http.ResponseWriter, r *http.Request) 
 	if pipeline.bodyRead {
 		return true
 	}
-	raw, err := readProxyRequestBody(r.Body)
+	raw, err := readProxyRequestBody(r.Body, r.ContentLength)
 	if err != nil {
 		writeBodyReadError(w, err)
 		return false

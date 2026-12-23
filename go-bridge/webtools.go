@@ -179,7 +179,7 @@ func (b *Bridge) handleChatWithWebTools(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	defer release()
-	rawReq, err := io.ReadAll(r.Body)
+	rawReq, err := readRequestBody(r.Body, r.ContentLength)
 	if err != nil {
 		writeBodyReadError(w, err)
 		return

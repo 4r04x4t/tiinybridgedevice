@@ -34,9 +34,9 @@ func countProxyBodyReads(t *testing.T) *int {
 	t.Helper()
 	count := 0
 	previous := readProxyRequestBody
-	readProxyRequestBody = func(body io.Reader) ([]byte, error) {
+	readProxyRequestBody = func(body io.Reader, declared int64) ([]byte, error) {
 		count++
-		return previous(body)
+		return previous(body, declared)
 	}
 	t.Cleanup(func() { readProxyRequestBody = previous })
 	return &count

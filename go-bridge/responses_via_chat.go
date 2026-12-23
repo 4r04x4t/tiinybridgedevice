@@ -50,7 +50,7 @@ func (call *responsesChatCall) markServed(w http.ResponseWriter) {
 // readResponsesRequest reads and decodes the request; a body with more than
 // maxValues JSON values gets 413 and is not decoded.
 func readResponsesRequest(w http.ResponseWriter, r *http.Request, maxValues int) (map[string]any, bool) {
-	rawReq, err := io.ReadAll(r.Body)
+	rawReq, err := readRequestBody(r.Body, r.ContentLength)
 	if err != nil {
 		writeBodyReadError(w, err)
 		return nil, false
