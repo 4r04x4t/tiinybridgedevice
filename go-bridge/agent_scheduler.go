@@ -360,14 +360,15 @@ func (s *agentScheduler) expirePendingLocked(now time.Time) {
 // approval or ended. For a scheduled or event job it updates the record and
 // lets the next waiting run start.
 func (b *Bridge) noteScheduledJobState(j *AgentJob) {
-	j.mu.Lock()
-	trigger, id, status, agent := j.Trigger, j.ID, j.Status, j.Agent
-	j.mu.Unlock()
+	trigger, id, agent := j.Trigger, j.ID, j.Agent // fixed when the job is created
 	if trigger == "" || b.agents == nil {
 		return
 	}
 	s := &b.agents.sched
 	s.mu.Lock()
+	// Read under the scheduler lock: a status read before it could be recorded
+	// after a newer one, such as the pause for an approval after the expiry.
+	status := agentJobState(j)
 	previous := s.setOutcomeLocked(0, id, status)
 	s.mu.Unlock()
 	// Several paths can report the same end (the job's own goroutine, a
