@@ -104,8 +104,17 @@ func setCLIRequestIdentity(req *http.Request, token string) {
 	}
 }
 
+// cliRequestTimeout bounds a whole request. A pull or a load runs for minutes
+// to hours: giving up would close the connection, and the bridge would then
+// cancel it too. The bridge bounds the wait itself (--hf-timeout).
+func cliRequestTimeout(path string) time.Duration {
+	if isLongRunningAdminRoute(path) {
+		return 0
+	}
+	return 120 * time.Second
+}
+
 func newCLIRequestFunc(baseURL, token string) cliRequestFunc {
-	client := &http.Client{Timeout: 120 * time.Second}
 	return func(method, path string, body any) (int, []byte, error) {
 		var reader io.Reader
 		if body != nil {
@@ -120,14 +129,35 @@ func newCLIRequestFunc(baseURL, token string) cliRequestFunc {
 			req.Header.Set("Content-Type", "application/json")
 		}
 		setCLIRequestIdentity(req, token)
-		resp, err := client.Do(req)
+		resp, err := (&http.Client{Timeout: cliRequestTimeout(path)}).Do(req)
 		if err != nil {
 			return 0, nil, err
 		}
 		defer resp.Body.Close()
+		if path == "/router/hf/ollama/pull" && resp.StatusCode < http.StatusBadRequest {
+			return readCLIPullProgress(resp.Body)
+		}
 		raw, err := readCLIResponseBody(resp.Body)
 		return resp.StatusCode, raw, err
 	}
+}
+
+// readCLIPullProgress follows a streamed pull, shows each new status on
+// stderr and returns the last line. The HTTP status was sent before the
+// download started, so a pull that failed later is returned as 502.
+func readCLIPullProgress(body io.Reader) (int, []byte, error) {
+	progress := hfPullProgress{onStatus: func(status string) { fmt.Fprintln(os.Stderr, status) }}
+	_, err := io.Copy(&progress, body)
+	progress.endLine()
+	switch {
+	case progress.failed:
+		return http.StatusBadGateway, progress.last, nil
+	case err != nil:
+		return 0, nil, err
+	case !progress.succeeded():
+		return 0, nil, errors.New("the pull ended before the download was complete")
+	}
+	return http.StatusOK, progress.last, nil
 }
 
 // readCLIResponseBody reads a whole reply of at most cliMaxResponseBytes.

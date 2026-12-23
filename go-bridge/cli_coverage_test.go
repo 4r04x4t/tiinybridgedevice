@@ -41,6 +41,8 @@ func (c *cliRequestRecorder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/router/logs/stream":
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = w.Write([]byte("data: stream-line\n\n"))
+	case r.URL.Path == "/router/hf/ollama/pull":
+		_, _ = w.Write([]byte(`{"status":"success"}`))
 	case r.URL.Path == "/router/route" && r.Method == http.MethodPost:
 		var body map[string]any
 		_ = json.Unmarshal(raw, &body)
@@ -81,7 +83,7 @@ func cliCommandCases(configPath, modelPath string) []cliCommandCase {
 		{name: "unload all", args: []string{"unload-all"}, want: []string{"POST /api/v1/models/unload_all {}"}},
 		{name: "hf models", args: []string{"hf-models"}, want: []string{"GET /router/hf/ollama/models"}},
 		{name: "hf pull", args: []string{"hf-pull", "hf.co/org/model:Q4"},
-			want: []string{`POST /router/hf/ollama/pull {"model":"hf.co/org/model:Q4","stream":false}`}},
+			want: []string{`POST /router/hf/ollama/pull {"model":"hf.co/org/model:Q4","stream":true}`}},
 		{name: "hf delete", args: []string{"hf-del", "hf.co/org/model:Q4"},
 			want: []string{`DELETE /router/hf/ollama/delete {"model":"hf.co/org/model:Q4"}`}},
 		{name: "ask", args: []string{"ask", "model-a", "hello", "world"},

@@ -184,8 +184,10 @@ func runCLILogsCommand(do cliRequestFunc, baseURL, token string, args []string) 
 
 // runCLIHFPull pulls one model. --skip-preflight sends "skip_preflight":
 // true, which the bridge needs to pull a file whose size it cannot verify.
+// It streams: a single reply comes only after the whole download, which the
+// header timeout of the bridge would cut off.
 func runCLIHFPull(do cliRequestFunc, args []string) (cliResult, int) {
-	body := map[string]any{"stream": false}
+	body := map[string]any{"stream": true}
 	for _, arg := range args {
 		switch {
 		case arg == "--skip-preflight":

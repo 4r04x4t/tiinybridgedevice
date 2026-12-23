@@ -18,6 +18,7 @@ type hfPullProgress struct {
 	note, last []byte
 	status     string
 	failed     bool
+	onStatus   func(status string) // optional: called for each new status
 }
 
 func (p *hfPullProgress) Write(chunk []byte) (int, error) {
@@ -46,6 +47,9 @@ func (p *hfPullProgress) endLine() {
 		Preflight string          `json:"preflight"`
 	}
 	_ = json.Unmarshal(line, &event) // a line that is not JSON has no status
+	if p.onStatus != nil && event.Status != "" && event.Status != p.status {
+		p.onStatus(event.Status)
+	}
 	if event.Preflight != "" {
 		p.note = append(p.note[:0], line...)
 		return
