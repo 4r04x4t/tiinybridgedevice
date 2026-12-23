@@ -296,7 +296,7 @@ const initScriptInsertMarker = "SECRETS_FILE="
 // applyInitScriptUpdates rewrites KEY="value" lines in the init script. A key
 // without such a line is added before the secrets marker, provided the script
 // forwards that variable to the service; keys the script never forwards are
-// returned so the caller can report them.
+// returned so the caller can report them, unless the value is the default.
 func applyInitScriptUpdates(script string, updates map[string]string) (string, []string) {
 	lines := strings.Split(script, "\n")
 	pending := make(map[string]string, len(updates))
@@ -312,9 +312,10 @@ func applyInitScriptUpdates(script string, updates map[string]string) (string, [
 	}
 	var added, missing []string
 	for key, definition := range pending {
-		if strings.Contains(script, "\"$"+key+"\"") {
+		switch {
+		case strings.Contains(script, "\"$"+key+"\""):
 			added = append(added, definition)
-		} else {
+		case !isUnsetDefault(key, updates[key]):
 			missing = append(missing, key)
 		}
 	}
@@ -333,6 +334,14 @@ func applyInitScriptUpdates(script string, updates map[string]string) (string, [
 		lines = append(lines[:at], append(added, lines[at:]...)...)
 	}
 	return strings.Join(lines, "\n"), missing
+}
+
+// isUnsetDefault reports whether value is what the service uses for key when
+// the init script does not forward it, so a restart loses nothing. The WebUI
+// sends the make-room choice with every save, and the init script of 0.3.0,
+// which sysupgrade keeps, does not know it.
+func isUnsetDefault(key, value string) bool {
+	return key == "TIINY_HF_MAKE_ROOM" && value == hfMakeRoomOllama
 }
 
 func initScriptInsertIndex(lines []string) int {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -106,5 +107,29 @@ func TestPersistInitEnvVarsAddsMissingKeysAndReportsUnknownOnes(t *testing.T) {
 	got, _ = os.ReadFile(initScriptPath)
 	if !strings.Contains(string(got), "BRIDGE_OFFLINE=\"false\"\n") {
 		t.Errorf("the applicable setting was not saved alongside the unknown one")
+	}
+}
+
+// The WebUI sends the make-room choice with every save, and sysupgrade keeps
+// the init script of 0.3.0, which does not forward it. The untouched default
+// comes back after a restart anyway, so it must not fail the whole save (and
+// skip its restart). Any other choice is lost and has to be reported.
+func TestRouterSettingsMakeRoomWithAnOlderInitScript(t *testing.T) {
+	for _, tc := range []struct {
+		choice, want string
+	}{
+		{"ollama", `"persisted":true`},
+		{"off", "init script does not forward TIINY_HF_MAKE_ROOM"},
+	} {
+		bridge := newSettingsBridge(t)
+		rec := serveHandler(bridge.handleRouterSettings, http.MethodPost, "/router/settings",
+			`{"max_output_tokens":256,"hf_make_room":"`+tc.choice+`"}`)
+		if !strings.Contains(rec.Body.String(), tc.want) {
+			t.Errorf("saving with make-room %q = %s, want %s", tc.choice, rec.Body.String(), tc.want)
+		}
+		script, _ := os.ReadFile(initScriptPath)
+		if !strings.Contains(string(script), "\nTIINY_MAX_OUTPUT_TOKENS=\"256\"\n") {
+			t.Errorf("make-room %q: the other setting was not saved:\n%s", tc.choice, script)
+		}
 	}
 }

@@ -158,7 +158,7 @@ The serverless bot no longer reads the bridge address and token from placeholder
 
 - hf.co requests wait up to `TIINY_HF_TIMEOUT` (900 s) for the first byte instead of 240 s.
 - With `TIINY_HF_MAKE_ROOM` unset (`ollama`), a refused hf.co request now unloads other loaded hf.co models automatically. **Do this:** set it to `off` to keep the old behaviour; `all` also stops NPU models (the pinned one too; its watchdog reloads it) and other web apps.
-- **Do this:** replace `/etc/init.d/tiiny-bridge` with the shipped one to set and save these two settings; with an older init script the defaults apply and saving `hf_make_room` reports "not saved".
+- **Do this:** replace `/etc/init.d/tiiny-bridge` with the shipped one to set and save these two settings; with an older init script the defaults apply and saving `hf_make_room` as `off` or `all` reports "not saved" (in the WebUI for the whole form: the other fields are stored, but Save and restart does not restart).
 
 ## OpenWebUI account
 
