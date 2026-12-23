@@ -249,7 +249,8 @@ func waitResponsesChatRetry(r *http.Request, resp *http.Response) bool {
 // readResponsesChatReply reads a complete chat reply. It has to be held in
 // memory to be translated, so it is limited like the replies the chat path
 // inspects; a larger one can be neither translated nor passed through and is
-// refused. It returns false when an error reply has been written.
+// refused, as is one that carries an error instead of an answer. It returns
+// false when an error reply has been written.
 func readResponsesChatReply(w http.ResponseWriter, body io.Reader) (map[string]any, []byte, bool) {
 	rawResp, err := io.ReadAll(io.LimitReader(body, maxProxyJSONResponseBytes+1))
 	if err != nil {
@@ -266,7 +267,21 @@ func readResponsesChatReply(w http.ResponseWriter, body io.Reader) (map[string]a
 		writeProxyNormalizedError(w, http.StatusBadGateway, err.Error())
 		return nil, nil, false
 	}
+	if message := chatReplyErrorMessage(chatResp); message != "" {
+		writeOpenAIError(w, http.StatusBadGateway, "server_error", "upstream_error", "upstream error: "+message)
+		return nil, nil, false
+	}
 	return chatResp, rawResp, true
+}
+
+// chatReplyErrorMessage returns the error message of a complete reply that
+// has an error and no choices, else "".
+func chatReplyErrorMessage(chatResp map[string]any) string {
+	if choices, _ := chatResp["choices"].([]any); len(choices) > 0 || chatResp["error"] == nil {
+		return ""
+	}
+	raw, _ := json.Marshal(chatResp["error"])
+	return openAIStreamErrorMessage(raw)
 }
 
 func (b *Bridge) writeResponsesJSONReply(w http.ResponseWriter, r *http.Request, resp *http.Response, call *responsesChatCall, start time.Time) {
@@ -344,8 +359,8 @@ func (b *Bridge) streamResponsesJSONReply(w http.ResponseWriter, r *http.Request
 }
 
 // pumpResponsesStream feeds upstream SSE lines to the stream until [DONE] or
-// the end of the body. When the upstream was cut short it returns the message
-// for the client and the cause for the disconnect log.
+// the end of the body. When the upstream failed or was cut short it returns
+// the message for the client and the cause for the disconnect log.
 func (b *Bridge) pumpResponsesStream(r *http.Request, stream *responsesStream, body io.Reader) (failure string, cause error) {
 	clientName := detectClientName(r)
 	scanner := bufio.NewScanner(body)
@@ -354,6 +369,9 @@ func (b *Bridge) pumpResponsesStream(r *http.Request, stream *responsesStream, b
 		line := bytes.TrimSpace(scanner.Bytes()) // valid until the next Scan
 		b.tokens.RecordStreamLineUsage(clientName, line)
 		if !stream.handleLine(line) {
+			if stream.failure != "" {
+				return stream.failure, errors.New(stream.failure)
+			}
 			return "", nil
 		}
 	}
@@ -484,6 +502,7 @@ type responsesStream struct {
 	items     []responsesStreamItem            // by output_index
 	usage     map[string]any
 	finished  bool   // the upstream sent a finish reason or [DONE]
+	failure   string // the error the upstream reported inside the stream
 	out       []byte // reused event buffer
 }
 
@@ -573,6 +592,7 @@ func (s *responsesStream) sendOpening() {
 // the expected JSON type, so an odd upstream shape is ignored field by field
 // as with a generic map, without decoding the whole chunk into one.
 type chatStreamChunk struct {
+	Error   json.RawMessage    `json:"error"`
 	Usage   json.RawMessage    `json:"usage"`
 	Choices []chatStreamChoice `json:"choices"`
 }
@@ -620,9 +640,10 @@ func decodeChatStreamChunk(data []byte) (chatStreamChunk, bool) {
 	return chunk, true
 }
 
-// handleLine consumes one upstream SSE line. It returns false at [DONE];
-// lines that are not a usable data chunk are skipped. A finish reason or
-// [DONE] marks the reply as complete.
+// handleLine consumes one upstream SSE line. It returns false at [DONE] and at
+// an error chunk, whose message it keeps in failure; lines that are not a
+// usable data chunk are skipped. A finish reason or [DONE] marks the reply as
+// complete.
 func (s *responsesStream) handleLine(line []byte) bool {
 	if !bytes.HasPrefix(line, []byte("data:")) {
 		return true
@@ -635,6 +656,10 @@ func (s *responsesStream) handleLine(line []byte) bool {
 	chunk, ok := decodeChatStreamChunk(data)
 	if !ok {
 		return true
+	}
+	if message := openAIStreamErrorMessage(chunk.Error); message != "" {
+		s.failure = "upstream error: " + message
+		return false
 	}
 	if len(chunk.Usage) > 0 && chunk.Usage[0] == '{' {
 		var usage map[string]any // once per stream
@@ -791,8 +816,9 @@ func (s *responsesStream) handleChatMessage(msg map[string]any) {
 	s.handleDelta(delta)
 }
 
-// sendFailed ends a stream whose upstream was cut short. Open items are not
-// closed: the client must not take the partial output for a complete reply.
+// sendFailed ends a stream whose upstream failed or was cut short. Open items
+// are not closed: the client must not take the partial output for a complete
+// reply.
 func (s *responsesStream) sendFailed(message string) {
 	response := s.response("failed", []any{})
 	response["error"] = map[string]any{"code": "upstream_stream_error", "message": message}

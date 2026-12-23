@@ -1053,6 +1053,23 @@ func rvcErrorCases() []rvcCase {
 			want: rvcErrorWant(http.StatusBadGateway,
 				`{"error":{"code":"http_502","message":"invalid character '`+rvcEscapedLT+`' looking for beginning of value","type":"server_error"}}`),
 		},
+		{
+			// An error inside a 200 reply is not an empty answer.
+			name:     "upstream 200 that carries an error",
+			body:     hello,
+			replies:  []rvcReply{{body: `{"error":{"message":"NPU out of memory","type":"server_error","code":500}}`}},
+			upstream: sent,
+			want: rvcErrorWant(http.StatusBadGateway,
+				`{"error":{"code":"upstream_error","message":"upstream error: NPU out of memory","type":"server_error"}}`+"\n"),
+		},
+		{
+			name:     "upstream 200 that carries an error for a streaming request",
+			body:     `{"model":"test-model","input":"Hello","stream":true}`,
+			replies:  []rvcReply{{body: `{"error":"engine crashed"}`}},
+			upstream: rvcWantUpstream{bodies: []string{rvcStreamChat}},
+			want: rvcErrorWant(http.StatusBadGateway,
+				`{"error":{"code":"upstream_error","message":"upstream error: engine crashed","type":"server_error"}}`+"\n"),
+		},
 	}
 }
 
@@ -1742,6 +1759,35 @@ func TestResponsesViaChatTruncatedStreamFails(t *testing.T) {
 	)...)})
 	if disconnects != 1 {
 		t.Errorf("unexpected_eof disconnects recorded = %d, want 1", disconnects)
+	}
+}
+
+// A model server that fails after the 200 headers reports it as an error
+// chunk, usually followed by [DONE]. The client gets that error, never a
+// completed reply, and the failure is logged.
+func TestResponsesViaChatUpstreamErrorChunkFailsTheStream(t *testing.T) {
+	errorChunk := []string{`data: {"error":{"message":"NPU out of memory","type":"server_error","code":500}}`, ``, `data: [DONE]`}
+	failed := rvcFailed("test-model", "upstream error: NPU out of memory")
+	cases := []struct {
+		name     string
+		upstream []string
+		events   []string
+	}{
+		{"before any text", errorChunk, rvcJoin(rvcOpening("test-model"), []string{failed})},
+		{
+			"after some text",
+			rvcJoin([]string{`data: {"choices":[{"delta":{"content":"Half an ans"}}]}`, ``}, errorChunk),
+			rvcJoin(rvcOpening("test-model"), rvcMessageOpen(0), []string{rvcTextDelta(0, "Half an ans"), failed}),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec, up, disconnects := rvcServeStream(t, rvcSSEBody(tc.upstream...), "io_error")
+			assertRVCResponse(t, rec, up, rvcWant{status: http.StatusOK, header: rvcSSEWantHeader, events: rvcEvents(tc.events...)})
+			if disconnects != 1 {
+				t.Errorf("io_error disconnects recorded = %d, want 1", disconnects)
+			}
+		})
 	}
 }
 
