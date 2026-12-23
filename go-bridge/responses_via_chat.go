@@ -895,7 +895,7 @@ func appendResponsesInputObject(messages []any, item map[string]any) []any {
 		return append(messages, map[string]any{
 			"role":         "tool",
 			"tool_call_id": item["call_id"],
-			"content":      item["output"],
+			"content":      responsesToolOutput(item["output"]),
 		})
 	case itemType == "function_call":
 		return appendResponsesFunctionCall(messages, item)
@@ -904,6 +904,25 @@ func appendResponsesInputObject(messages []any, item map[string]any) []any {
 	}
 	// Reasoning, item references and hosted tool calls have no chat equivalent.
 	return messages
+}
+
+// responsesToolOutput returns a tool output as the plain text a chat "tool"
+// message carries. In a list of parts an image or a file becomes a short note,
+// as in the Anthropic adapter; any other output, normally a string, is kept.
+func responsesToolOutput(output any) any {
+	parts, ok := output.([]any)
+	if !ok {
+		return output
+	}
+	texts := make([]string, 0, len(parts))
+	for _, part := range parts {
+		text, isText := responsesChatContentPart(part)["text"].(string)
+		if !isText {
+			text = anthropicOmittedBlockNote(mapFromAny(part))
+		}
+		texts = append(texts, text)
+	}
+	return strings.Join(texts, "\n")
 }
 
 func responsesMessageItem(item map[string]any) map[string]any {

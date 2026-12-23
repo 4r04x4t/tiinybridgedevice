@@ -532,6 +532,36 @@ func rvcInputCases() []rvcCase {
 			usage: rvcUsageHi,
 		},
 		{
+			// A chat "tool" message carries plain text only: output parts are
+			// joined like message parts, and a note replaces an image or a file.
+			name: "function call output given as content parts",
+			body: `{"model":"test-model","input":[
+				{"role":"user","content":"List the files"},
+				{"type":"function_call","call_id":"call_a","name":"list_files","arguments":"{}"},
+				{"type":"function_call","call_id":"call_b","name":"screenshot","arguments":"{}"},
+				{"type":"function_call","call_id":"call_c","name":"touch","arguments":"{}"},
+				{"type":"function_call_output","call_id":"call_a","output":[
+					{"type":"input_text","text":"a.go"},
+					{"type":"input_text","text":"b.go"}]},
+				{"type":"function_call_output","call_id":"call_b","output":[
+					{"type":"input_text","text":"taken"},
+					{"type":"input_image","image_url":"data:image/png;base64,AAAA"},
+					{"type":"input_file","filename":"log.txt","file_data":"AAAA"}]},
+				{"type":"function_call_output","call_id":"call_c","output":[{"type":"input_text","text":""}]}]}`,
+			replies: []rvcReply{{body: rvcReplyHi}},
+			upstream: rvcWantUpstream{bodies: []string{`{"model":"test-model","stream":false,"messages":[
+				{"role":"user","content":"List the files"},
+				{"role":"assistant","content":null,"tool_calls":[
+					{"id":"call_a","type":"function","function":{"name":"list_files","arguments":"{}"}},
+					{"id":"call_b","type":"function","function":{"name":"screenshot","arguments":"{}"}},
+					{"id":"call_c","type":"function","function":{"name":"touch","arguments":"{}"}}]},
+				{"role":"tool","tool_call_id":"call_a","content":"a.go\nb.go"},
+				{"role":"tool","tool_call_id":"call_b","content":"taken\n[input_image content omitted]\n[input_file content omitted]"},
+				{"role":"tool","tool_call_id":"call_c","content":""}]}`}},
+			want:  rvcWantHi("local:test-model"),
+			usage: rvcUsageHi,
+		},
+		{
 			// Consecutive function_call items share one assistant turn, joining
 			// the assistant text right before them. Arguments always go out as a
 			// string. Items with no chat equivalent (reasoning) are skipped.
