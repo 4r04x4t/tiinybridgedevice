@@ -25,8 +25,13 @@ func runAnthropicStream(t *testing.T, upstream io.Reader) []anthropicTestEvent {
 	bridge := newRouteTestBridge(t, Config{})
 	rec := httptest.NewRecorder()
 	bridge.streamOpenAIToAnthropicSSE(rec, upstream, "local", 10)
+	return parseAnthropicEvents(t, rec.Body.String())
+}
+
+func parseAnthropicEvents(t *testing.T, body string) []anthropicTestEvent {
+	t.Helper()
 	var events []anthropicTestEvent
-	for _, frame := range strings.Split(rec.Body.String(), "\n\n") {
+	for _, frame := range strings.Split(body, "\n\n") {
 		name, data, ok := strings.Cut(strings.TrimSpace(frame), "\ndata: ")
 		if !ok {
 			continue

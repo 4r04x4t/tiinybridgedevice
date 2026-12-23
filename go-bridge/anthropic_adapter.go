@@ -1104,7 +1104,9 @@ func (s *anthropicStreamWriter) emit(event string, payload map[string]any) {
 	writeSSEEvent(s.w, s.flusher, event, payload)
 }
 
-func (b *Bridge) streamOpenAIToAnthropicSSE(w http.ResponseWriter, body io.Reader, model string, inTokens int) {
+// newAnthropicStreamWriter starts an event stream: the SSE headers, then
+// message_start and a ping.
+func newAnthropicStreamWriter(w http.ResponseWriter, model string, inTokens int) *anthropicStreamWriter {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
@@ -1125,6 +1127,31 @@ func (b *Bridge) streamOpenAIToAnthropicSSE(w http.ResponseWriter, body io.Reade
 		},
 	})
 	stream.emit("ping", map[string]any{})
+	return stream
+}
+
+// messageDelta is the event that ends a complete reply, for finish.
+func (s *anthropicStreamWriter) messageDelta(outTokens int) map[string]any {
+	return map[string]any{
+		"delta": map[string]any{"stop_reason": s.stopReason, "stop_sequence": nil},
+		"usage": map[string]any{"output_tokens": outTokens},
+	}
+}
+
+func (s *anthropicStreamWriter) finish(messageDelta map[string]any) {
+	s.closeBlocks()
+	s.emit("message_delta", messageDelta)
+	s.emit("message_stop", map[string]any{})
+}
+
+// fail ends a failed or truncated reply. It must not end like a finished one:
+// the client gets an error event and no message_stop.
+func (s *anthropicStreamWriter) fail(message string) {
+	s.emit("error", map[string]any{"error": map[string]any{"type": "api_error", "message": message}})
+}
+
+func (b *Bridge) streamOpenAIToAnthropicSSE(w http.ResponseWriter, body io.Reader, model string, inTokens int) {
+	stream := newAnthropicStreamWriter(w, model, inTokens)
 	streamErr := stream.consume(body)
 
 	outTok := stream.outChars / 4
@@ -1133,18 +1160,11 @@ func (b *Bridge) streamOpenAIToAnthropicSSE(w http.ResponseWriter, body io.Reade
 	}
 	b.tokens.RecordUsageFromBytes([]byte(fmt.Sprintf(`{"usage":{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d}}`, inTokens, outTok, inTokens+outTok)))
 	if streamErr != nil {
-		// A failed or truncated reply must not end like a finished one: the
-		// client gets an error event and no message_stop.
 		log.Printf("[anthropic] local stream ended early: %v", streamErr)
-		stream.emit("error", map[string]any{"error": map[string]any{"type": "api_error", "message": streamErr.Error()}})
+		stream.fail(streamErr.Error())
 		return
 	}
-	stream.closeBlocks()
-	stream.emit("message_delta", map[string]any{
-		"delta": map[string]any{"stop_reason": stream.stopReason, "stop_sequence": nil},
-		"usage": map[string]any{"output_tokens": outTok},
-	})
-	stream.emit("message_stop", map[string]any{})
+	stream.finish(stream.messageDelta(outTok))
 }
 
 // consume translates the upstream stream until it ends. It returns an error
@@ -1429,14 +1449,14 @@ func (b *Bridge) handleAnthropicAgentChat(w http.ResponseWriter, r *http.Request
 		return
 	}
 	request.input.RequestID = w.Header().Get("X-Tiiny-Request-Id")
-	trace, _ := b.runAgent(r.Context(), agentName, request.input, nil)
-	if trace.Status == "failed" {
-		writeAnthropicError(w, http.StatusBadGateway, "api_error", "agent run failed: "+trace.Error, 0)
+	if request.stream {
+		b.streamAnthropicAgentChat(w, r, agentName, request.input)
 		return
 	}
-	stopReason := "end_turn"
-	if trace.Status == "incomplete" {
-		stopReason = "max_tokens"
+	trace, _ := b.runAgent(r.Context(), agentName, request.input, nil)
+	if trace.Status == "failed" {
+		writeAnthropicAgentError(w, trace)
+		return
 	}
 	writeJSON(w, http.StatusOK, addToolsUnavailable(map[string]any{
 		"id":          trace.ID,
@@ -1444,19 +1464,56 @@ func (b *Bridge) handleAnthropicAgentChat(w http.ResponseWriter, r *http.Request
 		"role":        "assistant",
 		"model":       "tiiny-agent:" + agentName,
 		"content":     []map[string]any{{"type": "text", "text": trace.Result}},
-		"stop_reason": stopReason,
+		"stop_reason": mapStopReason(agentFinishReason(trace)),
 		"usage":       map[string]any{"input_tokens": 1, "output_tokens": trace.TotalTokens},
 	}, trace))
 }
 
+func writeAnthropicAgentError(w http.ResponseWriter, trace *AgentRunTrace) {
+	writeAnthropicError(w, http.StatusBadGateway, "api_error", "agent run failed: "+trace.Error, 0)
+}
+
+// streamAnthropicAgentChat answers a streaming agent request. The stream
+// starts with the first step, so a run that fails before it produced anything
+// still gets a real HTTP error status (as in streamAgentChat). Every step
+// sends a ping, and the answer follows as one text block.
+func (b *Bridge) streamAnthropicAgentChat(w http.ResponseWriter, r *http.Request, agentName string, input agentRunInput) {
+	var stream *anthropicStreamWriter
+	start := func() {
+		if stream == nil {
+			stream = newAnthropicStreamWriter(w, "tiiny-agent:"+agentName, 1)
+		}
+	}
+	trace, _ := b.runAgent(r.Context(), agentName, input, func(st AgentStep) {
+		if st.Kind == "notice" { // comes before the first model call
+			return
+		}
+		start()
+		stream.emit("ping", map[string]any{})
+	})
+	if trace.Status == "failed" {
+		if stream == nil {
+			writeAnthropicAgentError(w, trace)
+			return
+		}
+		stream.fail("agent run failed: " + trace.Error)
+		return
+	}
+	start()
+	stream.stopReason = mapStopReason(agentFinishReason(trace))
+	stream.writeText(trace.Result)
+	stream.finish(addToolsUnavailable(stream.messageDelta(trace.TotalTokens), trace))
+}
+
 // anthropicAgentChatBody turns an Anthropic request into the chat form the
-// agent chat parser reads: the top-level system prompt becomes a message.
+// agent chat parser reads.
 func anthropicAgentChatBody(reqMap map[string]any) map[string]any {
 	messages, _ := reqMap["messages"].([]any)
-	if system, _ := reqMap["system"].(string); strings.TrimSpace(system) != "" {
-		messages = append([]any{map[string]any{"role": "system", "content": system}}, messages...)
+	return map[string]any{
+		"messages":   convertAnthropicMessagesToOpenAI(reqMap["system"], messages),
+		"max_tokens": reqMap["max_tokens"],
+		"stream":     reqMap["stream"],
 	}
-	return map[string]any{"messages": messages, "max_tokens": reqMap["max_tokens"]}
 }
 
 // cloudBuffersRequestBody reports whether cloudRequestBody reads the body
