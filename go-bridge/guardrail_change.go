@@ -2,8 +2,19 @@ package main
 
 import (
 	"context"
+	"flag"
 	"reflect"
 )
+
+// registerGuardrailFlags adds --max-output-tokens and --max-context-chars.
+// The router's init script passes both as flags; tiiny-bridge-local and a
+// systemd unit have only the environment that settings are saved to.
+func registerGuardrailFlags(fs *flag.FlagSet, cfg *Config) {
+	fs.IntVar(&cfg.MaxOutputTokens, "max-output-tokens", envIntOr("TIINY_MAX_OUTPUT_TOKENS", 0),
+		"Optional cap on max_tokens / max_output_tokens (0 = unlimited)")
+	fs.IntVar(&cfg.MaxContextChars, "max-context-chars", envIntOr("TIINY_MAX_CONTEXT_CHARS", 0),
+		"Optional max prompt/messages char budget before trimming oldest turns (0 = disabled)")
+}
 
 // absentField marks a request field that is not present.
 type absentField struct{}
