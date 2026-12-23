@@ -170,6 +170,24 @@ test_device_ip() {
     expect_count "device-ip rerun: still one device IP line" "^TIINY_DEVICE_IP=" "$ENV" 1
 }
 
+test_port_on_rerun() {
+    run_install port --port 12000
+    # Without --port a rerun keeps the port and must not report the default one.
+    run_install port
+    expect_grep "port rerun: port kept" "BRIDGE_LISTEN=127.0.0.1:12000" "$ENV"
+    expect_grep "port rerun: summary shows the kept port" "WebUI: http://127.0.0.1:12000/" "$TMP/port/out"
+    run_install port --port 13000
+    [ "$rc" = 0 ] && pass "new port: exit 0" || fail "new port: exit $rc"
+    expect_grep "new port: saved" "BRIDGE_LISTEN=127.0.0.1:13000" "$ENV"
+    expect_count "new port: still one listen line" "^BRIDGE_LISTEN=" "$ENV" 1
+    expect_grep "new port: summary" "WebUI: http://127.0.0.1:13000/" "$TMP/port/out"
+    expect_grep "new port: running service needs a restart" "tiiny-bridge-local restart" "$TMP/port/out"
+    # The address is where to open the WebUI, not the wildcard listen address.
+    sed -i 's/^BRIDGE_LISTEN=.*/BRIDGE_LISTEN=0.0.0.0:13000/' "$ENV"
+    run_install port
+    expect_grep "wildcard listen: summary opens on this computer" "WebUI: http://127.0.0.1:13000/" "$TMP/port/out"
+}
+
 test_uninstall() {
     run_install u
     run_install u --uninstall
@@ -192,6 +210,7 @@ test_help
 test_dry_run
 test_install
 test_device_ip
+test_port_on_rerun
 test_uninstall
 
 if [ "$FAILS" -gt 0 ]; then

@@ -25,6 +25,7 @@ UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 UNIT="$UNIT_DIR/tiiny-bridge-local.service"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/tiiny-bridge"
 PORT=11435
+PORT_SET=0
 DEVICE_IP=""
 START=0
 UNINSTALL=0
@@ -43,7 +44,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --prefix) need_arg "$@"; PREFIX="$2"; shift ;;
         --device-ip) need_arg "$@"; DEVICE_IP="$2"; shift ;;
-        --port) need_arg "$@"; PORT="$2"; shift ;;
+        --port) need_arg "$@"; PORT="$2"; PORT_SET=1; shift ;;
         --start) START=1 ;;
         --uninstall) UNINSTALL=1 ;;
         --purge) PURGE=1 ;;
@@ -131,6 +132,13 @@ WantedBy=default.target
 EOF
 }
 
+# A service that is already running keeps the old binary, port and settings;
+# "enable --now" does not restart it.
+restart_hint() {
+    systemctl --user is-active --quiet tiiny-bridge-local.service || return 0
+    say "The service is running with the old version and settings; apply the new ones with: tiiny-bridge-local restart"
+}
+
 install_all() {
     [ -f "$ROOT/scripts/build-local.sh" ] || die "build-local.sh is missing"
     say "Building tiiny-bridge-local for Linux"
@@ -153,6 +161,7 @@ install_all() {
     if [ -f "$CONF" ]; then
         chmod 600 "$CONF"
         say "Settings kept: $CONF"
+        [ "$PORT_SET" = 0 ] || set_conf BRIDGE_LISTEN "127.0.0.1:$PORT"
         if [ -n "$DEVICE_IP" ]; then
             set_conf TIINY_DEVICE_IP "$DEVICE_IP"
             set_conf TIINY_OPENAI_UPSTREAM "http://$DEVICE_IP/v1"
@@ -165,6 +174,7 @@ install_all() {
     say "Installed: $PREFIX/tiiny-bridge-local"
     if have_systemd; then
         systemctl --user daemon-reload
+        restart_hint
         if [ "$START" = 1 ]; then
             systemctl --user enable --now tiiny-bridge-local.service
             say "Service enabled and started"
@@ -201,7 +211,8 @@ summary() {
     echo "  tiiny-bridge-local logs"
     echo "  tiiny-bridge-local config    # edit settings"
     echo "  tiiny-bridge-local uninstall # through scripts/install-local.sh --uninstall"
-    echo "WebUI: http://127.0.0.1:$PORT/ (loopback only)"
+    # The address in the settings, which a rerun without --port keeps.
+    echo "WebUI: $(sh "$ROOT/scripts/tiiny-bridge-local" url) (on this computer)"
 }
 
 if [ "$UNINSTALL" = 1 ]; then
