@@ -53,6 +53,8 @@ func isEnvKey(k string) bool {
 // other line, including comments and blank lines. Values are written without
 // quotes because the wrapper reads the file with plain shell assignments.
 func rewriteLocalEnvFile(updates map[string]string, remove []string) error {
+	settingsFileMu.Lock()
+	defer settingsFileMu.Unlock()
 	removeSet := make(map[string]bool, len(remove))
 	for _, k := range remove {
 		removeSet[k] = true

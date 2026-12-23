@@ -181,6 +181,11 @@ var (
 	secretsEnvPath = "/etc/tiiny-bridge/secrets.env"
 )
 
+// settingsFileMu is held while a settings file is read, changed and written:
+// two saves at once (WebUI and Telegram) would else undo each other's change.
+// It is a leaf lock.
+var settingsFileMu sync.Mutex
+
 func persistSecretsEnvFile(updates map[string]string) error {
 	if localEnvPath != "" {
 		return rewriteLocalEnvFile(updates, nil)
@@ -197,15 +202,20 @@ func removeSecretsEnvKeys(keys ...string) error {
 }
 
 func rewriteSecretsEnvFile(updates map[string]string, remove []string) error {
+	settingsFileMu.Lock()
+	defer settingsFileMu.Unlock()
 	if err := os.MkdirAll(filepath.Dir(secretsEnvPath), 0700); err != nil {
 		return err
 	}
+	raw, err := os.ReadFile(secretsEnvPath)
+	if err != nil && !os.IsNotExist(err) {
+		// Taken for an empty file, it would be replaced by the updates alone.
+		return err
+	}
 	existing := map[string]string{}
-	if raw, err := os.ReadFile(secretsEnvPath); err == nil {
-		for _, ln := range strings.Split(string(raw), "\n") {
-			if kv := strings.SplitN(strings.TrimSpace(ln), "=", 2); len(kv) == 2 && kv[0] != "" {
-				existing[kv[0]] = kv[1]
-			}
+	for _, ln := range strings.Split(string(raw), "\n") {
+		if kv := strings.SplitN(strings.TrimSpace(ln), "=", 2); len(kv) == 2 && kv[0] != "" {
+			existing[kv[0]] = kv[1]
 		}
 	}
 	for k, v := range updates {
@@ -219,7 +229,7 @@ func rewriteSecretsEnvFile(updates map[string]string, remove []string) error {
 		lines = append(lines, k+"="+v)
 	}
 	sort.Strings(lines)
-	return os.WriteFile(secretsEnvPath, []byte(strings.Join(lines, "\n")+"\n"), 0600)
+	return replaceFileAtomic(secretsEnvPath, []byte(strings.Join(lines, "\n")+"\n"), 0600)
 }
 
 // persistInitEnvVars saves settings so they survive a restart: secrets go to
@@ -250,18 +260,27 @@ func persistInitEnvVars(updates map[string]string) (bool, error) {
 	if len(initUpdates) == 0 {
 		return len(secretUpdates) > 0, nil
 	}
-	raw, err := os.ReadFile(initScriptPath)
+	missing, err := rewriteInitScript(initUpdates)
 	if err != nil {
-		return false, err
-	}
-	updated, missing := applyInitScriptUpdates(string(raw), initUpdates)
-	if err := os.WriteFile(initScriptPath, []byte(updated), 0755); err != nil {
 		return false, err
 	}
 	if len(missing) > 0 {
 		return false, fmt.Errorf("init script does not forward %s; update %s", strings.Join(missing, ", "), initScriptPath)
 	}
 	return true, nil
+}
+
+// rewriteInitScript saves updates in the init script and returns the keys it
+// could not store there.
+func rewriteInitScript(updates map[string]string) ([]string, error) {
+	settingsFileMu.Lock()
+	defer settingsFileMu.Unlock()
+	raw, err := os.ReadFile(initScriptPath)
+	if err != nil {
+		return nil, err
+	}
+	updated, missing := applyInitScriptUpdates(string(raw), updates)
+	return missing, replaceFileAtomic(initScriptPath, []byte(updated), 0755)
 }
 
 // initScriptInsertMarker is the line before which new settings are added.

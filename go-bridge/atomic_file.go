@@ -37,3 +37,12 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	}
 	return nil
 }
+
+// replaceFileAtomic is writeFileAtomic for a file the owner may have made:
+// an existing file keeps its mode, a new one gets mode.
+func replaceFileAtomic(path string, data []byte, mode os.FileMode) error {
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
+	return writeFileAtomic(path, data, mode)
+}
