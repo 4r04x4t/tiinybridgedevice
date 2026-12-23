@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -222,34 +221,52 @@ func (b *Bridge) fireWebhookEvent(event string, payload map[string]any) {
 	}
 }
 
+// Limits of one POST /v1/batch.
+const (
+	maxBatchBodyBytes = 512 * 1024
+	maxBatchItems     = 50
+)
+
+// parseBatchItems splits a JSONL batch into its items, one JSON object per
+// non-empty line. A batch that cannot run as sent is refused: a dropped item
+// would look like a finished one and shift the index of the later results.
+// The items stay raw text, which takes far less memory than decoded maps.
+func parseBatchItems(raw []byte) ([]json.RawMessage, error) {
+	var items []json.RawMessage
+	for number := 1; len(raw) > 0; number++ {
+		line, rest, _ := bytes.Cut(raw, []byte("\n"))
+		raw = rest
+		if line = bytes.TrimSpace(line); len(line) == 0 {
+			continue
+		}
+		if line[0] != '{' || !json.Valid(line) {
+			return nil, fmt.Errorf("line %d is not a JSON object", number)
+		}
+		if len(items) == maxBatchItems {
+			return nil, fmt.Errorf("a batch may hold at most %d items", maxBatchItems)
+		}
+		items = append(items, json.RawMessage(line))
+	}
+	if len(items) == 0 {
+		return nil, errors.New("empty batch body")
+	}
+	return items, nil
+}
+
 func (b *Bridge) handleBatchAPI(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/v1/batch" {
 		if r.Method != http.MethodPost {
 			writeMethodNotAllowed(w, "POST")
 			return
 		}
-		raw, err := io.ReadAll(io.LimitReader(r.Body, 512*1024))
-		if err != nil || len(bytes.TrimSpace(raw)) == 0 {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": "empty batch body", "type": "invalid_request_error", "code": "invalid_batch"}})
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBatchBodyBytes))
+		if err != nil {
+			writeBodyReadError(w, err)
 			return
 		}
-		var items []map[string]any
-		sc := bufio.NewScanner(bytes.NewReader(raw))
-		for sc.Scan() {
-			line := bytes.TrimSpace(sc.Bytes())
-			if len(line) == 0 {
-				continue
-			}
-			var item map[string]any
-			if json.Unmarshal(line, &item) == nil {
-				items = append(items, item)
-			}
-			if len(items) >= 50 {
-				break
-			}
-		}
-		if len(items) == 0 {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": "no valid JSONL items", "type": "invalid_request_error", "code": "invalid_batch"}})
+		items, err := parseBatchItems(raw)
+		if err != nil {
+			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_batch", err.Error())
 			return
 		}
 		job := &BatchJob{
@@ -275,8 +292,7 @@ func (b *Bridge) handleBatchAPI(w http.ResponseWriter, r *http.Request) {
 		caller := callerIdentityHeaders(r)
 		b.goSafe("batch-"+job.ID, func() {
 			for i, item := range items {
-				reqBody, _ := json.Marshal(item)
-				req := newInternalRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(reqBody))
+				req := newInternalRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(item))
 				req.Header = caller.Clone() // serving a request may change its headers
 				req.Header.Set("Content-Type", "application/json")
 				rec := httptest.NewRecorder()
