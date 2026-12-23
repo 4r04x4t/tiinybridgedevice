@@ -1178,7 +1178,12 @@ func peekMultipartModel(r *http.Request) string {
 	return strings.TrimSpace(val)
 }
 
+// persistentTLSCertPaths says where --tls-auto keeps its certificate and key.
+// A user service cannot write /etc; its TIINY_STATE_DIR is private, /tmp is not.
 func persistentTLSCertPaths() (string, string) {
+	if stateDir := strings.TrimSpace(os.Getenv("TIINY_STATE_DIR")); stateDir != "" {
+		return filepath.Join(stateDir, "cert.pem"), filepath.Join(stateDir, "key.pem")
+	}
 	const dir = "/etc/tiiny-bridge"
 	if err := os.MkdirAll(dir, 0700); err == nil {
 		return dir + "/cert.pem", dir + "/key.pem"

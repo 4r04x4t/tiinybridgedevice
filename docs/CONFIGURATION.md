@@ -8,7 +8,7 @@ The WebUI does not save every setting: the kiosk token (`BRIDGE_KIOSK_TOKEN`) an
 |---|---|---:|---|
 | `--listen` | `BRIDGE_LISTEN` | `127.0.0.1:11435` | HTTP listen address. A non-loopback address requires `BRIDGE_AUTH_TOKEN`; otherwise the bridge refuses to start. |
 | none | `TIINY_INSECURE_NO_AUTH` | unset | Set to `true` to allow a non-loopback listen address without a bridge token. For isolated test networks only. |
-| none | `TIINY_STATE_DIR` | `/etc/tiiny-bridge/state` | Private state directory (mode 0700). The `tiiny-bridge-local` Linux installer sets it under `~/.local/state/tiiny-bridge`, so a user service needs no root access. |
+| none | `TIINY_STATE_DIR` | `/etc/tiiny-bridge/state` | Private state directory (mode 0700). When set, the `--tls-auto` certificate and key are kept there too, else in `/etc/tiiny-bridge`. The `tiiny-bridge-local` Linux installer sets it under `~/.local/state/tiiny-bridge`, so a user service needs no root access. |
 | `--local-domain` | `BRIDGE_LOCAL_DOMAIN` | `tiiny-bridge.local` | Local domain reported by the bridge. |
 | `--lang` | `TIINY_LANG` | `en` | Default language for WebUI and Telegram texts; an unknown value falls back to `en`. See [TRANSLATING.md](TRANSLATING.md). |
 | `--offline` | `BRIDGE_OFFLINE` | `false` | Disable outbound Telegram polling and web tools. |

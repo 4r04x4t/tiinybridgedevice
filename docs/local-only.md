@@ -33,8 +33,9 @@ What it installs:
   directory and the Tiiny address
 - `~/.config/systemd/user/tiiny-bridge-local.service` — user service
 
-State is kept under `~/.local/state/tiiny-bridge` through `TIINY_STATE_DIR`, so
-the bridge does not need root or `/etc/tiiny-bridge`. If `--device-ip` is given,
+State, with the certificate and key of the HTTPS setting, is kept under
+`~/.local/state/tiiny-bridge` through `TIINY_STATE_DIR`, so the bridge does not
+need root or `/etc/tiiny-bridge`. If `--device-ip` is given,
 the installer sets `TIINY_DEVICE_IP` and `TIINY_OPENAI_UPSTREAM=http://<ip>/v1`.
 
 When the bridge runs as `tiiny-bridge-local`, settings saved from the WebUI,
