@@ -46,6 +46,11 @@ func TestPlanWebAppStop(t *testing.T) {
 			wantStop:    []string{"wa-autogpt-postgres"},
 			wantSkipped: []string{"wa-missing"},
 		},
+		{
+			name:        "explicit empty list stops nothing",
+			requested:   []string{},
+			includeOWUI: false,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -121,4 +126,30 @@ func TestRouterMemoryStopWebApps(t *testing.T) {
 		t.Fatalf("no token status = %d, want 401", rec.Code)
 	}
 	assertOpenAIErrorBody(t, rec.Body.Bytes(), "")
+}
+
+// The WebUI sends the ticked apps, so an empty list means "none". Only a caller
+// that leaves the list out (or sends null, like the CLI) asks for every app.
+func TestRouterMemoryStopWebAppsTellsAnEmptyListFromAMissingOne(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want []string
+	}{
+		{`{"apps":[],"include_openwebui":false,"confirm":true}`, nil},
+		{`{"apps":[],"include_openwebui":true,"confirm":true}`, nil},
+		{`{"apps":null,"confirm":true}`, []string{"wa-autogpt-postgres"}},
+	} {
+		srv, stopped := newWebAppsFakeDevice(t)
+		bridge := newRouteTestBridge(t, Config{
+			DeviceIP:    strings.TrimPrefix(srv.URL, "http://"),
+			BridgeToken: "test-admin-token",
+		})
+		rec := authTestRequest(bridge, http.MethodPost, "/router/memory/stop-webapps", tc.body, "test-admin-token", lanTestRemoteAddr)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d, want 200: %s", tc.body, rec.Code, rec.Body.String())
+		}
+		if !reflect.DeepEqual(*stopped, tc.want) {
+			t.Errorf("%s stopped %v, want %v", tc.body, *stopped, tc.want)
+		}
+	}
 }

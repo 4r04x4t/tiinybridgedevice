@@ -16,6 +16,9 @@ type stopWebAppsRequest struct {
 	Confirm          bool     `json:"confirm"`
 }
 
+// planWebAppStop sorts the running web apps into those to stop and those left
+// alone. A nil request (no list given) means every app except OpenWebUI; an
+// empty list is a caller that selected nothing, so nothing is stopped.
 func planWebAppStop(running, requested []string, includeOpenWebUI bool) (stop, protected, skipped []string) {
 	runningSet := make(map[string]bool, len(running))
 	for _, name := range running {
@@ -23,7 +26,7 @@ func planWebAppStop(running, requested []string, includeOpenWebUI bool) (stop, p
 	}
 	seen := make(map[string]bool)
 	candidates := requested
-	if len(candidates) == 0 {
+	if candidates == nil {
 		candidates = running
 	}
 	for _, raw := range candidates {
