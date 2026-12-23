@@ -44,6 +44,7 @@ GO_IMAGE="${GO_IMAGE:-docker.io/library/golang:1.22-alpine}"
 # Size of the firmware partition of tplink_tl-wr1043nd-v1 (0x7d0000); the
 # sysupgrade image and the writable overlay share it.
 FIRMWARE_PARTITION_SIZE="${FIRMWARE_PARTITION_SIZE:-8192000}"
+MAX_BRIDGE_BYTES="${MAX_BRIDGE_BYTES:-10400000}"
 ERASE_BLOCK_SIZE=65536 # flash erase block: the overlay uses whole blocks
 MIN_OVERLAY_SIZE=524288 # below this the overlay is warned about
 
@@ -105,7 +106,7 @@ PACKAGES="$(echo "${PACKAGES}" | xargs)"
 # below runs the same command. -gcflags=-l turns off inlining in the main
 # package only (not all=-l): about 450 KB less code to page in from SquashFS
 # on the router, see docs/tasks/BUDGET.md.
-GO_MIPS_BUILD='CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -gcflags=-l -ldflags="-s -w"'
+GO_MIPS_BUILD='CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -gcflags=-l -tags nethttpomithttp2 -ldflags="-s -w"'
 
 # container_engine prints podman or docker, whichever is installed first.
 container_engine() {
@@ -129,7 +130,11 @@ build_bridge_binary() {
   if [[ "${GO_BUILD}" == "host" ]]; then
     command -v go >/dev/null 2>&1 || { echo "Error: GO_BUILD=host, but go is not on PATH." >&2; exit 1; }
     echo "==> Go toolchain (host): $(go version)"
-    (cd "${SCRIPT_DIR}" && CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -gcflags=-l -ldflags="-s -w" -o "${out_dir}/tiiny-bridge" .)
+    case "$(go version)" in
+      *" go1.22."*|*" go1.22 "*) ;;
+      *) echo "Error: GO_BUILD=host needs Go 1.22; a newer Go links a much larger binary (docs/tasks/BUDGET.md)." >&2; exit 1 ;;
+    esac
+    (cd "${SCRIPT_DIR}" && CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -gcflags=-l -tags nethttpomithttp2 -ldflags="-s -w" -o "${out_dir}/tiiny-bridge" .)
     return
   fi
   engine="$(container_engine)" || exit 1
@@ -137,6 +142,18 @@ build_bridge_binary() {
   opts=(--rm -v "${SCRIPT_DIR}:/src:Z" -v "${out_dir}:/out:Z" -w /src)
   if [[ "${engine}" == "podman" ]]; then opts+=(--no-hosts); fi
   "${engine}" run "${opts[@]}" "${GO_IMAGE}" sh -c "go version && ${GO_MIPS_BUILD} -o /out/tiiny-bridge ."
+}
+
+# check_binary_size fails when the stripped binary $1 is larger than
+# MAX_BRIDGE_BYTES: its code pages must fit the page cache of the router.
+check_binary_size() {
+  local size
+  size=$(($(wc -c < "$1")))
+  if (( size > MAX_BRIDGE_BYTES )); then
+    echo "Error: the bridge binary is ${size} bytes, over MAX_BRIDGE_BYTES (${MAX_BRIDGE_BYTES}). Wrong Go version or missing -gcflags=-l?" >&2
+    return 1
+  fi
+  echo "==> Bridge binary: ${size} of at most ${MAX_BRIDGE_BYTES} bytes"
 }
 
 # check_image_size fails when the sysupgrade image $1 does not fit the
@@ -222,6 +239,7 @@ echo "==> Work directory: ${WORK_DIR}"
 
 echo "==> Building tiiny-bridge-mips (GOARCH=mips GOMIPS=softfloat)..."
 build_bridge_binary "${WORK_DIR}/files/usr/bin"
+check_binary_size "${WORK_DIR}/files/usr/bin/tiiny-bridge"
 
 if [[ "${USE_UPX}" == "1" ]]; then
   if ! command -v upx >/dev/null 2>&1; then

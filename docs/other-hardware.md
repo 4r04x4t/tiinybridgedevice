@@ -49,8 +49,8 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64          go build -ldflags="-s -w" -o tiin
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64          go build -ldflags="-s -w" -o tiiny-bridge-linux-arm64 .
 CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7    go build -ldflags="-s -w" -o tiiny-bridge-linux-armv7 .
 CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=6    go build -ldflags="-s -w" -o tiiny-bridge-linux-armv6 .
-CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat go build -gcflags=-l -ldflags="-s -w" -o tiiny-bridge-linux-mipsle-softfloat .
-CGO_ENABLED=0 GOOS=linux GOARCH=mips   GOMIPS=softfloat go build -gcflags=-l -ldflags="-s -w" -o tiiny-bridge-linux-mips-softfloat .
+CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat go build -gcflags=-l -tags nethttpomithttp2 -ldflags="-s -w" -o tiiny-bridge-linux-mipsle-softfloat .
+CGO_ENABLED=0 GOOS=linux GOARCH=mips   GOMIPS=softfloat go build -gcflags=-l -tags nethttpomithttp2 -ldflags="-s -w" -o tiiny-bridge-linux-mips-softfloat .
 ```
 
 `-ldflags="-s -w"` strips the symbol tables. `-gcflags=-l` (no inlining) is only used for the MIPS router builds, where it keeps the code smaller ([BUDGET.md](tasks/BUDGET.md)). The MIPS builds leave out the PC-only parts (the `--cli` commands, local mode hook and local PC tools); the amd64 and ARM builds include them.

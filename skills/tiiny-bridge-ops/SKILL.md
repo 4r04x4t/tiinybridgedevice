@@ -11,13 +11,13 @@ An agent writes them down for the owner; it does not run them.
 Full router guide: [go-bridge/wr1043nd-v1-openwrt-22.03.5.md](../../go-bridge/wr1043nd-v1-openwrt-22.03.5.md).
 
 ## 1. Cross-Compile Static Binary for Your Router
-Run from `go-bridge/` (using local `go` or `podman run --rm -v "$PWD:/src:Z" -w /src docker.io/library/golang:1.22-alpine sh -c '...'`):
+Run from `go-bridge/`. For the MIPS router build use Go 1.22 only (a newer Go makes the binary 2 MB larger): `podman run --rm -v "$PWD:/src:Z" -w /src docker.io/library/golang:1.22-alpine sh -c '...'`.
 For x86-64 or Raspberry Pi hosts (systemd or OpenWrt), see [docs/other-hardware.md](../../docs/other-hardware.md).
 
 
 ```sh
 # MIPS big-endian, softfloat: the repo's real target (TL-WR1043ND v1; same flags as scripts/verify.sh)
-CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -ldflags="-s -w" -o tiiny-bridge-mips .
+CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -gcflags=-l -tags nethttpomithttp2 -ldflags="-s -w" -o tiiny-bridge-mips .
 
 # x86_64 Linux
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o tiiny-bridge-amd64 .
@@ -29,7 +29,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o tiiny-bridge-
 CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -ldflags="-s -w" -o tiiny-bridge-armv7 .
 
 # MIPS little-endian OpenWrt (e.g., MT7621 routers)
-CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat go build -ldflags="-s -w" -o tiiny-bridge-mipsle .
+CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat go build -gcflags=-l -tags nethttpomithttp2 -ldflags="-s -w" -o tiiny-bridge-mipsle .
 ```
 
 Firmware image for the TL-WR1043ND v1 (OpenWrt 22.03.5, `ath79/generic`, bash script; run from the repo root):

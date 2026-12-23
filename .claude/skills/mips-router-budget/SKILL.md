@@ -20,7 +20,7 @@ Pitfall catalogue with repo examples: [reference.md](reference.md).
 
 | Setting | Value | Source |
 |---|---|---|
-| Build | `CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -gcflags=-l -ldflags="-s -w"` | `scripts/verify.sh`, `go-bridge/build-openwrt-wr1043nd-v1.sh` (`GO_MIPS_BUILD`) |
+| Build | `CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -gcflags=-l -tags nethttpomithttp2 -ldflags="-s -w"` | `scripts/verify.sh`, `go-bridge/build-openwrt-wr1043nd-v1.sh` (`GO_MIPS_BUILD`) |
 | Toolchain | `docker.io/library/golang:1.22-alpine`, `go 1.22` | `go-bridge/go.mod` (go 1.22); `scripts/verify.sh`, `GO_IMAGE` in the build script (image) |
 | Runtime | `GOMEMLIMIT=14MiB GOGC=400` | `go-bridge/tiiny-bridge.openwrt` (procd env) |
 | Body cap | `--max-body-bytes` / `TIINY_MAX_BODY_BYTES`: 4 MiB by default, 1 MiB in the init script, every route except streamed uploads; route mode `cloud` keeps 4 MiB for bodies streamed to the cloud unread | `go-bridge/body_limit.go` (`requestBodyCap`), `go-bridge/http_dispatch.go` (`isLargeUploadPath`) |
@@ -71,11 +71,11 @@ Stripped MIPS binary size (same command as `docs/tasks/BUDGET.md`):
 podman run --rm --no-hosts \
   -v "$PWD:/src:Z" -w /src/go-bridge docker.io/library/golang:1.22-alpine \
   sh -c 'CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat \
-    go build -ldflags="-s -w" -o /tmp/tiiny-bridge-mips . &&
+    go build -gcflags=-l -tags nethttpomithttp2 -ldflags="-s -w" -o /tmp/tiiny-bridge-mips . &&
     stat -c "mips_bytes=%s" /tmp/tiiny-bridge-mips'
 ```
 
-Compare with the recorded 9,568,439 bytes in `docs/tasks/BUDGET.md`; say the
+Compare with the recorded 9,437,367 bytes (2026-12-23) in `docs/tasks/BUDGET.md`; say the
 difference in the report.
 
 Budget tests (RSS under five streams, bounded SSE lines, token store):

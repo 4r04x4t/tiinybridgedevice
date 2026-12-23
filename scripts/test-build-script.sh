@@ -41,7 +41,7 @@ write_stub() {
 make_stubs() {
     mkdir -p "$TMP/stubs"
     # go: "go version" prints a version, "go build ... -o FILE" writes FILE.
-    write_stub go '[ "$1" = version ] && { echo "go version go0.0-stub linux/amd64"; exit 0; }
+    write_stub go '[ "$1" = version ] && { echo "go version ${STUB_GO_VERSION:-go1.22.0-stub} linux/amd64"; exit 0; }
 out=""; prev=""
 for a in "$@"; do [ "$prev" = "-o" ] && out="$a"; prev="$a"; done
 [ -n "$out" ] && echo stub-binary > "$out"
@@ -202,7 +202,18 @@ test_go_build_host_needs_opt_in() {
     expect_grep "GO_BUILD=host uses the host go" "go build" "$log"
     expect_grep "GO_BUILD=host turns off inlining in the main package" "go build -gcflags=-l " "$log"
     expect_no_grep "GO_BUILD=host starts no container" "podman" "$log"
-    expect_grep "GO_BUILD=host prints the Go version" "go version go0.0-stub linux/amd64" "$TMP/gohost/out"
+    expect_grep "GO_BUILD=host prints the Go version" "go version go1.22.0-stub linux/amd64" "$TMP/gohost/out"
+    T_GO_BUILD=host; export STUB_GO_VERSION=go1.27.5
+    run_build gonew
+    T_GO_BUILD=; unset STUB_GO_VERSION
+    expect_status "GO_BUILD=host refuses a newer Go" gonew nonzero
+    expect_grep "the refusal names Go 1.22" "needs Go 1.22" "$TMP/gonew/out"
+    expect_no_grep "nothing is built with a newer Go" "go build" "$TMP/gonew/stub.log"
+    export MAX_BRIDGE_BYTES=11
+    run_build toobig
+    unset MAX_BRIDGE_BYTES
+    expect_status "a binary over MAX_BRIDGE_BYTES is refused" toobig nonzero
+    expect_grep "the refusal names the limit" "over MAX_BRIDGE_BYTES" "$TMP/toobig/out"
     T_GO_BUILD=bogus
     run_build gobogus
     T_GO_BUILD=

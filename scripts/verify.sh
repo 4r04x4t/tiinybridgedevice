@@ -41,14 +41,18 @@ sh "$ROOT/scripts/test-install-local.sh"
 # local_pc_tools.go). The stripped size is printed for the flash
 # budget; VERIFY_SIZE_BASELINE may name a file holding an earlier size in
 # bytes, and then the delta against it is printed too.
-ROUTER_BUILD_CHECK='CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -gcflags=-l -o /tmp/tb-syms . || exit 1
+ROUTER_BUILD_CHECK='CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -gcflags=-l -tags nethttpomithttp2 -o /tmp/tb-syms . || exit 1
 if go tool nm /tmp/tb-syms | grep -E "[[:space:]]main\.(\(\*runnerServer\)\.[A-Za-z]+|(prepareRunner|readRunnerConfig|runRunnerCommand|killProcessGroup|startInProcessGroup|ttyApprove|newRunnerServer|serveRunner|executePCRunnerCommand)\$)"; then
     echo "FAIL: the PC runner is linked into the router (MIPS) build" >&2; exit 1
 fi
 if go tool nm /tmp/tb-syms | grep -E "[[:space:]]main\.(runLocalHookCommand|postLocalSession|executeLocalPCTool|runCLIStats|cliExtMCPCommands|runCLIExtMCPAdd)\$"; then
     echo "FAIL: the PC-only CLI or local-mode hook is linked into the router (MIPS) build" >&2; exit 1
 fi
+if go tool nm /tmp/tb-syms | grep -E "net/http\.\(\*http2(Framer|serverConn|ClientConn)\)\.[A-Za-z]"; then
+    echo "FAIL: the HTTP/2 stack is linked into the router (MIPS) build" >&2; exit 1
+fi
 size=$(wc -c < /tmp/tb); echo "mips binary size: $size bytes"
+if [ "$size" -gt 10400000 ]; then echo "FAIL: the router (MIPS) binary is over 10400000 bytes" >&2; exit 1; fi
 if [ -n "$TB_SIZE_BASELINE" ]; then echo "mips binary size delta: $((size - TB_SIZE_BASELINE)) bytes against $TB_SIZE_BASELINE"; fi'
 TB_SIZE_BASELINE=""
 if [ -n "${VERIFY_SIZE_BASELINE:-}" ] && [ -r "$VERIFY_SIZE_BASELINE" ]; then
@@ -57,7 +61,7 @@ fi
 
 echo "=== 4. Go fmt, vet, test, coverage, and MIPS build ==="
 podman run --rm --no-hosts -v "$ROOT:/repo:Z" -w /repo/go-bridge -e ROUTER_BUILD_CHECK="$ROUTER_BUILD_CHECK" -e TB_SIZE_BASELINE="$TB_SIZE_BASELINE" docker.io/library/golang:1.22-alpine \
-  sh -c 'unformatted="$(gofmt -l .)"; if [ -n "$unformatted" ]; then echo "FAIL: gofmt needed for:" >&2; echo "$unformatted" >&2; exit 1; fi; go vet ./... && go test -count=1 -cover ./... && CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -gcflags=-l -ldflags="-s -w" -o /tmp/tb . && ls -lh /tmp/tb && sh -c "$ROUTER_BUILD_CHECK"'
+  sh -c 'unformatted="$(gofmt -l .)"; if [ -n "$unformatted" ]; then echo "FAIL: gofmt needed for:" >&2; echo "$unformatted" >&2; exit 1; fi; go vet ./... && go test -count=1 -cover ./... && CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -gcflags=-l -tags nethttpomithttp2 -ldflags="-s -w" -o /tmp/tb . && ls -lh /tmp/tb && sh -c "$ROUTER_BUILD_CHECK"'
 
 
 # The router is 32-bit MIPS, where int has 32 bits; on the amd64 host a
