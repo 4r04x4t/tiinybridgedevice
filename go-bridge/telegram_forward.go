@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"runtime/debug"
@@ -69,11 +70,13 @@ func forwardItemFromMessage(message *tgMessage) tgForwardItem {
 		Text:      strings.TrimSpace(message.Text),
 		ExpiresAt: time.Now().Add(10 * time.Minute),
 	}
+	if item.Text == "" {
+		item.Text = strings.TrimSpace(message.Caption)
+	}
 	switch {
 	case len(message.Photo) > 0:
 		item.Kind = "photo"
 		item.FileID = tgPickPhoto(message.Photo, tgMaxPhotoBytes)
-		item.Text = strings.TrimSpace(message.Caption)
 	case message.Voice != nil:
 		item.Kind = "voice"
 		item.FileID = message.Voice.FileID
@@ -89,7 +92,6 @@ func forwardItemFromMessage(message *tgMessage) tgForwardItem {
 		item.FileID = message.Document.FileID
 		item.FileName = message.Document.FileName
 		item.MimeType = message.Document.MimeType
-		item.Text = strings.TrimSpace(message.Caption)
 	}
 	return item
 }
@@ -183,7 +185,7 @@ func (b *Bridge) tgEndForwardAction(ctx context.Context, client *http.Client, ch
 }
 
 func (b *Bridge) processTGForwardAction(ctx context.Context, client *http.Client, item tgForwardItem, action string) (string, error) {
-	text, err := b.extractTGForwardText(ctx, client, item)
+	text, err := b.tgForwardText(ctx, client, item)
 	if err != nil {
 		return "", err
 	}
@@ -210,6 +212,23 @@ func tgForwardActionPrompt(action, text string) (string, bool) {
 		return "", false
 	}
 	return prefix + limitForwardText(text, tgForwardTextLimit), true
+}
+
+// tgForwardText is the text an action works on: the caption of a media post,
+// which often holds the real message, then the text read from the media. A
+// post without any text is an error, so nothing empty is saved or summarized.
+func (b *Bridge) tgForwardText(ctx context.Context, client *http.Client, item tgForwardItem) (string, error) {
+	text, err := b.extractTGForwardText(ctx, client, item)
+	if err != nil {
+		return "", err
+	}
+	if item.Kind != "text" && item.Text != "" {
+		text = limitForwardText(item.Text+"\n\n"+text, tgForwardTextLimit)
+	}
+	if strings.TrimSpace(text) == "" {
+		return "", errors.New(trCtx(ctx, "telegram.forward.no_text"))
+	}
+	return text, nil
 }
 
 func (b *Bridge) extractTGForwardText(ctx context.Context, client *http.Client, item tgForwardItem) (string, error) {

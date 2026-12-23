@@ -66,6 +66,7 @@
   "telegram.forward.kind.photo": "photo",
   "telegram.forward.kind.text": "text",
   "telegram.forward.kind.voice": "voice",
+  "telegram.forward.no_text": "there is no text in this forwarded message",
   "telegram.forward.reply": "Reply draft",
   "telegram.forward.saved": "Saved forwarded text to Tiiny Vault.",
   "telegram.forward.summarize": "Summarize",

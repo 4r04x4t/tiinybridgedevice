@@ -67,6 +67,7 @@
   "telegram.forward.kind.photo": "fotó",
   "telegram.forward.kind.text": "szöveg",
   "telegram.forward.kind.voice": "hangüzenet",
+  "telegram.forward.no_text": "a továbbított üzenetben nincs szöveg",
   "telegram.forward.reply": "Válaszvázlat",
   "telegram.forward.saved": "A továbbított szöveg elmentve a Tiiny Vaultba.",
   "telegram.forward.summarize": "Összefoglalás",
