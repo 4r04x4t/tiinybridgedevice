@@ -872,7 +872,7 @@ func (b *Bridge) handleTiinyAgentChat(w http.ResponseWriter, r *http.Request, bo
 	}
 	trace, _ := b.runAgent(r.Context(), agentName, request.input, nil)
 	if trace.Status == "failed" {
-		writeAgentRunError(w, trace)
+		writeAgentRunError(w, trace.Error)
 		return
 	}
 	writeJSON(w, http.StatusOK, addToolsUnavailable(map[string]any{
@@ -886,8 +886,8 @@ func (b *Bridge) handleTiinyAgentChat(w http.ResponseWriter, r *http.Request, bo
 	}, trace))
 }
 
-func writeAgentRunError(w http.ResponseWriter, trace *AgentRunTrace) {
-	writeOpenAIError(w, http.StatusBadGateway, "server_error", "agent_run_failed", "agent run failed: "+trace.Error)
+func writeAgentRunError(w http.ResponseWriter, reason string) {
+	writeOpenAIError(w, http.StatusBadGateway, "server_error", "agent_run_failed", "agent run failed: "+reason)
 }
 
 // agentFinishReason maps a run that ran out of steps to "length": the answer
@@ -935,7 +935,7 @@ func (b *Bridge) streamAgentChat(w http.ResponseWriter, r *http.Request, agentNa
 	})
 	switch {
 	case trace.Status == "failed" && !started:
-		writeAgentRunError(w, trace)
+		writeAgentRunError(w, trace.Error)
 		return
 	case trace.Status == "failed":
 		send(map[string]any{"error": map[string]any{"message": "agent run failed: " + trace.Error, "type": "server_error", "code": "agent_run_failed"}})
