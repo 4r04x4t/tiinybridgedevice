@@ -60,6 +60,9 @@ func TestLocalDirectoryWalksSkipNonRegularFiles(t *testing.T) {
 	if _, err := runBounded(t, func() (string, error) { return readProjectFileBounded(root, "blocking.fifo", 64) }); err == nil {
 		t.Fatal("a FIFO was read as a file")
 	}
+	if _, err := runBounded(t, func() (string, error) { return readProjectLogTail(root, "blocking.fifo", 64) }); err == nil {
+		t.Fatal("a FIFO was read as a log")
+	}
 }
 
 func TestLocalDirectoryWalksStopWhenTheContextIsCancelled(t *testing.T) {

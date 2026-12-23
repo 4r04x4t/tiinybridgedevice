@@ -96,7 +96,7 @@ Symbols, not line numbers: line numbers drift. Find a symbol with
 | Constant | Value | Where | Bounds |
 |---|---|---|---|
 | `maxMCPMessageBytes` | 4 MiB | mcp.go | one JSON-RPC message: HTTP body, stdio line, forwarded reply |
-| `maxLocalFileBytes` | 256 KiB | mcp_local_tools.go | one file read by a `local_*` tool |
+| `maxLocalFileBytes` | 256 KiB | mcp_local_tools.go | one file read by a `local_*` tool: the first part, for `local_log_digest` the last part |
 | `maxLocalDirBytes` | 512 KiB | mcp_local_tools.go | directory read and grep output |
 | `maxLocalInlineInputBytes` | 64 KiB | mcp_local_tools.go | `local_llm` prompt, `local_log_digest` `command_output` (keeps the last part) |
 | `maxLocalDraftPaths`, `maxLocalDraftFileBytes`, `maxLocalDraftContextBytes` | 16 paths, 64 KiB per path, 256 KiB in all | mcp_local_tools.go (`readLocalDraftContext`) | `local_draft` `context_paths` (more paths or bytes is refused; a repeated path is read once); `task` is held to `maxLocalInlineInputBytes` |

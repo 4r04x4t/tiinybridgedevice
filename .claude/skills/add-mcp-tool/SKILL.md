@@ -88,7 +88,7 @@ compares the two lists name by name, in order.
   local stdio inherits that. HTTP and other agent runs on the bridge: only
   an explicit `TIINY_MCP_ROOT`; empty means every file access is refused
   (`local file tools are disabled on the bridge host: set TIINY_MCP_ROOT ...`).
-- Read files only through `readProjectFileBounded`,
+- Read files only through `readProjectFileBounded`, `readProjectLogTail`,
   `readProjectDirBounded`, `grepProjectBounded` (or check with
   `safeProjectPath`). They refuse `/` as root, paths that escape the root
   (after symlinks), `.git`/`.ssh`/`.gnupg`, `.env`, `.envrc`, `.env.*`, key

@@ -290,21 +290,27 @@ func safeProjectPath(root, rel string) (string, error) {
 	return absPath, nil
 }
 
-// readProjectFileBounded reads at most limit bytes of a regular file. FIFOs
+// openProjectFile opens a regular file under root and returns its size. FIFOs
 // and device nodes are refused: opening one can block forever or never end.
-func readProjectFileBounded(root, rel string, limit int) (string, error) {
+func openProjectFile(root, rel string) (*os.File, int64, error) {
 	target, err := safeProjectPath(root, rel)
 	if err != nil {
-		return "", err
+		return nil, 0, err
 	}
 	info, err := os.Stat(target)
 	if err != nil {
-		return "", err
+		return nil, 0, err
 	}
 	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("%s is not a regular file", filepath.ToSlash(rel))
+		return nil, 0, fmt.Errorf("%s is not a regular file", filepath.ToSlash(rel))
 	}
 	f, err := os.Open(target)
+	return f, info.Size(), err
+}
+
+// readProjectFileBounded reads at most the first limit bytes of a regular file.
+func readProjectFileBounded(root, rel string, limit int) (string, error) {
+	f, _, err := openProjectFile(root, rel)
 	if err != nil {
 		return "", err
 	}
@@ -314,6 +320,22 @@ func readProjectFileBounded(root, rel string, limit int) (string, error) {
 		return "", err
 	}
 	return string(data), nil
+}
+
+// readProjectLogTail reads the last limit bytes of a log file. It reads one
+// byte more, so that lastLogBytes sees a longer log and marks the cut.
+func readProjectLogTail(root, rel string, limit int) (string, error) {
+	f, size, err := openProjectFile(root, rel)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	window := int64(limit) + 1
+	data, err := io.ReadAll(io.NewSectionReader(f, max(0, size-window), window))
+	if err != nil {
+		return "", err
+	}
+	return lastLogBytes(string(data), limit), nil
 }
 
 // walkProjectFiles calls visit with the root-relative path of every regular,
@@ -568,7 +590,7 @@ func executeLocalMCPTool(ctx context.Context, root, name string, args map[string
 		rel, _ := args["path"].(string)
 		cmdOut, _ := args["command_output"].(string)
 		if strings.TrimSpace(rel) != "" {
-			data, err := readProjectFileBounded(root, rel, maxLocalFileBytes)
+			data, err := readProjectLogTail(root, rel, maxLocalFileBytes)
 			if err != nil {
 				return mcpTextResult(err.Error(), true)
 			}
