@@ -35,8 +35,8 @@ Everything else reaches `dispatchModelProtocolRoute` (:539): `/api/v1/*`,
   (`matchClientTokenInList`, spec parsed by `parseClientTokenLimits`,
   p_features.go:123) and ephemeral tokens (`matchEphemeralToken`).
 - `isAdminRoute` (main.go:514): `/router/*` except `/router/about`,
-  `isDeviceSystemPath` (main.go:529: `/api/v1/sys`, also after the
-  `/manage/auth/` and `/manage/wifi/` rewrite), any path with `/unload_all`.
+  `isDeviceSystemPath` (main.go: `/api/v1/sys` in any spelling, on every
+  route that forwards to the device, and `/webapp/5555`), any path with `/unload_all`.
 - `isLANOrLoopback` (main.go:577): loopback, private, link-local, `100.64.0.0/10`.
   An empty or unparsable peer is not local.
 - `isAdminRequest` (main.go:326) and `callerIsAdmin` (main.go:336).

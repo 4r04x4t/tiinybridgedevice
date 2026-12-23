@@ -80,3 +80,98 @@ func TestIsAdminRouteTable(t *testing.T) {
 		}
 	}
 }
+
+// deviceSystemProbe is a harmless read below the device's system API.
+const deviceSystemProbe = "/api/v1/sys/status"
+
+// deviceSystemRoutes are paths that end at the device's system API through a
+// route that is a client route otherwise, or in a spelling that a server on
+// the device may resolve to it. port is the device's control port.
+func deviceSystemRoutes(port string) []string {
+	var routes []string
+	for _, forwarding := range []string{
+		"/webapp/" + port, "/webapp/0" + port, "/ollama", "/anthropic",
+		"/manage/vault", "/manage/connector", "/manage/agents", "/manage/p8800",
+	} {
+		routes = append(routes, forwarding+deviceSystemProbe)
+	}
+	for _, spelling := range []string{
+		"/" + deviceSystemProbe,
+		"/." + deviceSystemProbe,
+		"/v1/.." + deviceSystemProbe,
+		"/v1/%2e%2e" + deviceSystemProbe,
+		strings.ToUpper(deviceSystemProbe),
+		"/%61pi/v1/sys/status",
+		"/api%2Fv1%2Fsys%2Fstatus",
+		"/api%5Cv1%5Csys%5Cstatus",
+	} {
+		routes = append(routes, spelling, "/webapp/"+port+spelling)
+	}
+	return append(routes, "/webapp/"+port+"/api/v1/x/../sys/status", "/webapp/"+port+"/api/v1/sys")
+}
+
+// The admin decision follows the path the device receives: no route and no
+// spelling gives another token, or a peer outside the LAN, the device's
+// system API.
+func TestDeviceSystemAPINeedsAdminOnEveryRoute(t *testing.T) {
+	m := newSecurityMatrix(t)
+	port := m.bridge.deviceURL.Port()
+	m.device.Take()
+	for _, path := range deviceSystemRoutes(port) {
+		for name, token := range map[string]string{"client": matrixClientToken, "ephemeral": m.ephemeral} {
+			assertRefused(t, name+" token "+path, m.do(http.MethodPost, path, token, m.lanRemote()), http.StatusUnauthorized, "")
+		}
+		assertRefused(t, "public peer "+path, m.do(http.MethodPost, path, matrixAdminToken, publicIPv4Remote), http.StatusForbidden, "admin_lan_only")
+		if reached := m.device.Take(); len(reached) != 0 {
+			t.Errorf("%s: a refused request reached the device: %q", path, reached)
+		}
+	}
+
+	// The passthrough itself stays a client route, and the admin on the LAN
+	// still gets through it to the system API.
+	for path, token := range map[string]string{
+		"/webapp/" + port + "/status":         matrixClientToken,
+		"/webapp/" + port + deviceSystemProbe: matrixAdminToken,
+	} {
+		rec := m.do(http.MethodGet, path, token, m.lanRemote())
+		if reached := m.device.Take(); rec.Code != http.StatusOK || len(reached) != 1 {
+			t.Errorf("GET %s = %d %s, device received %q; want 200 and one request", path, rec.Code, rec.Body.String(), reached)
+		}
+	}
+}
+
+// The device's firmware upgrade service has a port of its own. It is not a
+// web app, so the passthrough opens it to the admin only, however the port is
+// written.
+func TestWebAppPassthroughKeepsTheFirmwarePortAdminOnly(t *testing.T) {
+	m := newSecurityMatrix(t)
+	for _, path := range []string{"/webapp/5555", "/webapp/5555/", "/webapp/5555/status", "/webapp/05555/", "/webapp/+5555/"} {
+		if !isAdminRoute(path) || !isAuditedChange(http.MethodPost, path) {
+			t.Errorf("%s: admin route = %v, audited = %v, want both", path, isAdminRoute(path), isAuditedChange(http.MethodPost, path))
+			continue
+		}
+		assertRefused(t, "client token "+path, m.do(http.MethodPost, path, matrixClientToken, m.lanRemote()), http.StatusUnauthorized, "")
+	}
+	// A port with trailing characters is no port: the check and the proxy
+	// must not read it differently.
+	rec := m.do(http.MethodPost, "/webapp/5555x/", matrixClientToken, m.lanRemote())
+	assertRefused(t, "malformed port", rec, http.StatusBadRequest, "invalid_port")
+}
+
+// The audit trail names the route the admin called, not the shorter path the
+// device received.
+func TestWebAppPassthroughAuditKeepsTheRequestedPath(t *testing.T) {
+	useEmptyAuditTrail(t)
+	captureAuditLog(t)
+	m := newSecurityMatrix(t)
+	path := "/webapp/" + m.bridge.deviceURL.Port() + deviceSystemProbe
+
+	if rec := m.do(http.MethodPost, path, matrixAdminToken, m.lanRemote()); rec.Code != http.StatusOK {
+		t.Fatalf("admin POST = %d %s", rec.Code, rec.Body.String())
+	}
+
+	recs := adminAuditRecords()
+	if len(recs) != 1 || recs[0].Actor != "admin" || recs[0].Path != path {
+		t.Fatalf("audit records = %+v, want one by the admin for %s", recs, path)
+	}
+}

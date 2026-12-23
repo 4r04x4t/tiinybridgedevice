@@ -30,7 +30,7 @@ The reply header `X-Tiiny-Served-By` is always `local:<model>` or `cloud:<provid
 A request without any token still gets `401` but no longer counts toward the per-address throttle. On a bridge without tokens, admin-only MCP tools are available over HTTP, as agent runs already were. The MCP tool `tiiny_health` reports the recorded state, like `/health`.
 
 ### Admin routes only from the local network
-Requests to `/router/*` (except `/router/about`), to the device's system paths (`/api/v1/sys/...`, also through `/manage/auth/` and `/manage/wifi/`) and to `unload_all` are answered with `403` (`admin_lan_only`) unless they come from loopback, a private or link-local address, or the `100.64.0.0/10` range that Tailscale uses. No setting turns this off.
+Requests to `/router/*` (except `/router/about`), to the device's system paths (`/api/v1/sys/...` on every route that forwards to the device, and its firmware upgrade port) and to `unload_all` are answered with `403` (`admin_lan_only`) unless they come from loopback, a private or link-local address, or the `100.64.0.0/10` range that Tailscale uses. No setting turns this off.
 
 - **Do this:** administer the bridge from the LAN or through WireGuard or Tailscale. A port forward from the internet reaches the inference routes only.
 
@@ -84,7 +84,9 @@ External MCP servers are new and off by default (`TIINY_EXT_MCP=off`): nothing i
 - **Do this:** set `BRIDGE_AUTH_TOKEN`, then replace `/etc/init.d/tiiny-bridge` with the shipped `go-bridge/tiiny-bridge.openwrt` before setting `TIINY_EXT_MCP` there; an older init script does not forward it, and the WebUI and Telegram do not save it. On a PC, set it in `/etc/tiiny-bridge.env` for the systemd unit.
 
 ### Device system paths are admin-only on every spelling
-`/manage/auth/sys/...` and `/manage/wifi/sys/...` are treated like `/api/v1/sys/...`, and control-plane paths with empty or dot segments are rejected with `400`.
+The device's system API (`/api/v1/sys/...`) and its firmware upgrade port `5555` need the admin token from the local network on every route that forwards to the device, however the path is spelled. Control-plane paths with empty or dot segments are rejected with `400`.
+
+- **Do this:** use the admin token for a web app on the device that has `/api/v1/sys/...` paths of its own; a client token no longer opens them through `/webapp/<port>/`.
 
 ### Kiosk token reads exact paths only
 `BRIDGE_KIOSK_TOKEN` opens only the exact paths in the `SPEC.md` kiosk column; sub-paths are no longer included. A wall display or script that reads `/router/logs/report`, `/router/logs/stream`, `/router/logs/level`, `/api/v1/models/<id>` or the importer paths with the kiosk token now gets `403 kiosk_read_only`. The WebUI kiosk view (`?kiosk=1`) keeps working.

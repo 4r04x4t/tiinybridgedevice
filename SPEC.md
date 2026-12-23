@@ -42,7 +42,7 @@ Canonical flag and environment-variable names are maintained in one table: [docs
 Authentication classes (decided in `go-bridge/main.go` and `go-bridge/http_dispatch.go`):
 - **public**: answered without a bridge token.
 - **client**: needs a bridge token of any kind (admin, client or ephemeral) once a bridge, client or kiosk token is configured; without any configured token the bridge runs open.
-- **admin**: needs the admin bridge token, and the request must come from loopback, a private or link-local address, or the `100.64.0.0/10` range that Tailscale uses. Client, kiosk and ephemeral tokens are refused. This covers `/router/*` (except `/router/about`), the device's system paths and every path that contains `/unload_all`.
+- **admin**: needs the admin bridge token, and the request must come from loopback, a private or link-local address, or the `100.64.0.0/10` range that Tailscale uses. Client, kiosk and ephemeral tokens are refused. This covers `/router/*` (except `/router/about`), the device's system paths (`/api/v1/sys/*`, on every route that forwards to the device and in every spelling, and its firmware upgrade port `5555`) and every path that contains `/unload_all`.
 - **kiosk read-only**: the kiosk token (`BRIDGE_KIOSK_TOKEN`) is accepted for `GET` and `HEAD` on exactly the paths listed in the Kiosk column (a sub-path is allowed only when it is listed) and refused everywhere else.
 
 | Route | Auth | Kiosk | Target / purpose |
@@ -69,7 +69,7 @@ Authentication classes (decided in `go-bridge/main.go` and `go-bridge/http_dispa
 | `/manage/connector/*` | client | no | `connector.api.tiiny`: connectors and custom MCP configuration |
 | `/manage/agents/*`, `/manage/p8800/*` | client | no | `agents.api.tiiny`, `p8800.api.tiiny` |
 | `/device.json` | client | yes | `<active-ip>:39218` device discovery metadata |
-| `/webapp/<port>/*` | client | no | Web apps running on the device; the OpenWebUI port (`9891`) is refused with `403` |
+| `/webapp/<port>/*` | client; device system paths and port `5555`: admin | no | Web apps running on the device; the OpenWebUI port (`9891`) is refused with `403` |
 | `/router/info`, `/router/selftest`, `/router/time`, `/router/token`, `/router/transport` | admin | `/router/info` | Router information, self-test, clock, device token, active transport |
 | `/router/settings`, `/router/autostart`, `/router/devices`, `/router/devices/select` | admin | `/router/settings`, `/router/devices` | Bridge settings, pinned model, device discovery and selection |
 | `/router/wifi`, `/router/vpn`, `/router/dyndns` | admin | no | Router Wi-Fi radio, WireGuard, DynDNS |

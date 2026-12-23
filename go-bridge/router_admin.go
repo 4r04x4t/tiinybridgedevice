@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1281,11 +1282,26 @@ func (b *Bridge) handleRouterSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"persisted": persisted, "persist_note": note, "restarting": persisted && req.Restart})
 }
 
+// webAppPort returns the device port of a /webapp/<port>/... path, or 0 when
+// there is none. The admin check and the proxy both read the port here, so
+// they cannot disagree about it.
+func webAppPort(p string) int {
+	rest, ok := strings.CutPrefix(p, "/webapp/")
+	if !ok {
+		return 0
+	}
+	portStr, _, _ := strings.Cut(rest, "/")
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return 0
+	}
+	return port
+}
+
 func (b *Bridge) handleWebAppPortProxy(w http.ResponseWriter, r *http.Request) {
-	rest := strings.TrimPrefix(r.URL.Path, "/webapp/")
-	portStr, subPath, hasSlash := strings.Cut(rest, "/")
-	port := 0
-	if _, err := fmt.Sscanf(portStr, "%d", &port); err != nil || port < 1 || port > 65535 {
+	_, subPath, hasSlash := strings.Cut(strings.TrimPrefix(r.URL.Path, "/webapp/"), "/")
+	port := webAppPort(r.URL.Path)
+	if port == 0 {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(`{"error":"invalid_port","message":"Use /webapp/<port>/..."}`)))
@@ -1313,8 +1329,12 @@ func (b *Bridge) handleWebAppPortProxy(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, r.URL.Path+"/", http.StatusFound)
 		return
 	}
-	r.URL.Path = "/" + subPath
-	b.proxyTransparent(w, r, fmt.Sprintf("%s:%d", active.Hostname(), port), "")
+	// The caller keeps its own request: the audit record names its path.
+	upstream := r.WithContext(r.Context())
+	target := *r.URL
+	target.Path = "/" + subPath
+	upstream.URL = &target
+	b.proxyTransparent(w, upstream, fmt.Sprintf("%s:%d", active.Hostname(), port), "")
 }
 
 func (b *Bridge) handleRouterSelfTest(w http.ResponseWriter, r *http.Request) {

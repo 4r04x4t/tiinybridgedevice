@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -556,14 +557,27 @@ func isAdminRoute(path string) bool {
 // the device will actually receive.
 var deviceRewritePrefixes = []string{"/manage/auth/", "/manage/wifi/"}
 
-func isDeviceSystemPath(path string) bool {
+// deviceSystemTree is the device's system API: power, settings, storage.
+const deviceSystemTree = "/api/v1/sys/"
+
+// deviceUpgradePort is the device's firmware upgrade service. It is part of
+// the device's control plane, not a web app.
+const deviceUpgradePort = 5555
+
+// isDeviceSystemPath reports a path that can end at the device's system API
+// or its firmware upgrade service. Several client routes forward the rest of
+// their path to the device, so the tree counts wherever it starts, and in
+// every spelling a server on the device may resolve to it: with empty or dot
+// segments, backslashes or upper-case letters.
+func isDeviceSystemPath(p string) bool {
 	for _, prefix := range deviceRewritePrefixes {
-		if strings.HasPrefix(path, prefix) {
-			path = "/api/v1/" + strings.TrimPrefix(path, prefix)
+		if strings.HasPrefix(p, prefix) {
+			p = "/api/v1/" + strings.TrimPrefix(p, prefix)
 			break
 		}
 	}
-	return path == "/api/v1/sys" || strings.HasPrefix(path, "/api/v1/sys/")
+	canonical := path.Clean("/" + strings.ReplaceAll(strings.ToLower(p), `\`, "/"))
+	return strings.Contains(canonical+"/", deviceSystemTree) || webAppPort(p) == deviceUpgradePort
 }
 
 // controlPlanePrefixes are the path trees guarded by prefix checks.
