@@ -1,11 +1,6 @@
 package main
 
 import (
-	"context"
-	"io"
-	"net/http"
-	"net/url"
-	"strings"
 	"testing"
 	"time"
 )
@@ -120,44 +115,5 @@ func TestModelIsPending(t *testing.T) {
 				t.Fatalf("modelIsPending(%s, %q) = %v, want %v", tc.raw, target, got, tc.want)
 			}
 		})
-	}
-}
-
-func TestWaitPinnedModelUpDropsAfterPending(t *testing.T) {
-	prevPoll, prevMax := modelPollInterval, pinStartVerifyMax
-	modelPollInterval = 2 * time.Millisecond
-	pinStartVerifyMax = 500 * time.Millisecond
-	t.Cleanup(func() {
-		modelPollInterval = prevPoll
-		pinStartVerifyMax = prevMax
-	})
-
-	calls := 0
-	b := newRouteTestBridge(t, Config{})
-	b.httpClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		calls++
-		body := `{"object":"list","running":[],"pending":[],"instances":{"running":[],"pending":[]}}`
-		if calls == 1 {
-			body = `{"running":[],"pending":["orcarouter/Qwen4-35B-A3B-Uncensored"],"instances":{"running":[],"pending":[{"model_id":"orcarouter/Qwen4-35B-A3B-Uncensored","status":"loading"}]}}`
-		}
-		return &http.Response{
-			StatusCode: http.StatusOK,
-			Header:     http.Header{"Content-Type": []string{"application/json"}},
-			Body:       io.NopCloser(strings.NewReader(body)),
-			Request:    req,
-		}, nil
-	})}
-
-	base, _ := url.Parse("http://127.0.0.1:1")
-	start := time.Now()
-	ok, _ := b.waitPinnedModelUp(context.Background(), base, "orcarouter/Qwen4-35B-A3B-Uncensored")
-	if ok {
-		t.Fatalf("expected waitPinnedModelUp to return false when load drops after pending")
-	}
-	if calls != 2 {
-		t.Fatalf("expected 2 polls (pending then empty), got %d", calls)
-	}
-	if elapsed := time.Since(start); elapsed >= 200*time.Millisecond {
-		t.Fatalf("expected early return when load dropped, took %s", elapsed)
 	}
 }

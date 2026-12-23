@@ -364,6 +364,7 @@ func (b *Bridge) getPinnedModel() string {
 func (b *Bridge) SetPinnedModel(model string) {
 	b.state.mu.Lock()
 	b.cfg.PinnedModel = strings.TrimSpace(model)
+	b.state.pinRetry.startID = "" // an unconfirmed start belongs to the old pin
 	b.state.watchdog.PinnedModel = b.cfg.PinnedModel
 	if b.cfg.PinnedModel == "" {
 		b.state.watchdog.IsLoaded = false
@@ -394,6 +395,13 @@ type pinRetryState struct {
 	quickRecoveries int       // consecutive fast recoveries (< pinQuickWindow)
 	lastSuccess     time.Time // timestamp of the last recovery success
 	lastDiagLog     time.Time // rate-limit diagnostic log of /running payload
+
+	// An accepted start is confirmed by the next regular checks, never by
+	// waiting for it: the check holds modelMu, which every request needs.
+	startID     string    // model id of an accepted start not confirmed yet
+	startForced bool      // unload_all was sent for that start
+	sawPending  bool      // the device listed the model as loading
+	verifyUntil time.Time // the start counts as failed after this
 }
 
 // Variables so tests can shorten them.
@@ -410,8 +418,7 @@ var (
 	pinMaxQuickRecoveries = 3
 	pinQuickBackoff       = 10 * time.Minute
 	pinDiagLogInterval    = time.Hour
-	pinStartVerifyMax     = 90 * time.Second
-	pinVerifyMinTime      = 10 * time.Second
+	pinStartVerifyMax     = 90 * time.Second // time an accepted start has to get the model running
 )
 
 // pinRetryDelay is the wait after the given number of consecutive failures:
@@ -475,13 +482,16 @@ func (b *Bridge) checkAndPinModel(ctx context.Context) {
 		b.setWatchdogStatus(false, nowStr, fmt.Sprintf("running check failed: http=%d err=%v", code, err))
 		return
 	}
-	if isModelRunning(raw, running) {
-		b.markPinnedModelRunning(pinned, nowStr)
+	if isModelRunning(raw, running) || b.unconfirmedStartRuns(pinned, raw) {
+		b.notePinnedModelUp(pinned, nowStr, raw)
+		return
+	}
+	if b.pinStartStillLoading(pinned, nowStr, raw, time.Now()) {
 		return
 	}
 	attempt, force := b.pinStartPlan(pinned, time.Now())
 	if attempt {
-		b.recoverPinnedModel(ctx, base, pinned, nowStr, force, raw)
+		b.recoverPinnedModel(ctx, base, pinned, nowStr, force)
 	}
 }
 
@@ -490,7 +500,7 @@ func (b *Bridge) checkAndPinModel(ctx context.Context) {
 // name the device's lists were read without finding is never started and
 // never leads to unload_all. When a list cannot be read the start is still
 // tried, as before.
-func (b *Bridge) recoverPinnedModel(ctx context.Context, base *url.URL, pinned, nowStr string, force bool, runningRaw []byte) {
+func (b *Bridge) recoverPinnedModel(ctx context.Context, base *url.URL, pinned, nowStr string, force bool) {
 	lookup := b.lookupDeviceModel(ctx, base, pinned)
 	if lookup.target == "" && lookup.readable {
 		b.recordPinNotInstalled(pinned, nowStr)
@@ -506,16 +516,88 @@ func (b *Bridge) recoverPinnedModel(ctx context.Context, base *url.URL, pinned, 
 		}
 	}
 	sCode, sRaw, forced, sErr := b.startPinnedModel(ctx, base, startID, force)
-	if sErr == nil && sCode < http.StatusBadRequest && hasTimeForVerify(ctx) {
-		if up, lastRaw := b.waitPinnedModelUp(ctx, base, startID); !up {
-			snippet := strings.TrimSpace(string(lastRaw))
-			if len(snippet) > 200 {
-				snippet = snippet[:200]
-			}
-			sErr = fmt.Errorf("device accepted start but model did not stay loaded (likely insufficient Tiiny RAM); last /running=%s", snippet)
-		}
+	if sErr != nil || sCode >= http.StatusBadRequest {
+		b.recordPinResult(pinned, nowStr, forced, sCode, sRaw, sErr, nil)
+		return
 	}
-	b.recordPinResult(pinned, nowStr, forced, sCode, sRaw, sErr, runningRaw)
+	b.recordPinStartAccepted(pinned, startID, nowStr, forced)
+	// A small model may be up already; a big one is confirmed by later checks.
+	if code, raw, err := b.callDevice(ctx, base, http.MethodGet, "/api/v1/models/running", base.Host, nil); err == nil && code < http.StatusBadRequest && isModelRunning(raw, startID) {
+		b.notePinnedModelUp(pinned, nowStr, raw)
+	}
+}
+
+// recordPinStartAccepted remembers a start the device accepted. Loading a big
+// model takes minutes, and waiting for it here would hold modelMu, so every
+// request that needs a model would wait too, and so would the failover probe
+// that runs in the same loop. The next checks confirm the start instead.
+func (b *Bridge) recordPinStartAccepted(pinned, startID, nowStr string, forced bool) {
+	b.state.mu.Lock()
+	defer b.state.mu.Unlock()
+	stats, retry := &b.state.watchdog, &b.state.pinRetry
+	retry.startID, retry.startForced, retry.sawPending = startID, forced, false
+	retry.verifyUntil = time.Now().Add(pinStartVerifyMax)
+	stats.PinnedModel = pinned
+	stats.LastCheck = nowStr
+	stats.IsLoaded = false
+	stats.LastError = pinLoadingStatus
+}
+
+// pinLoadingStatus is the watchdog status between an accepted start and the
+// check that finds the model running.
+const pinLoadingStatus = "start accepted; the model is still loading"
+
+// unconfirmedStartRuns reports whether raw lists the model of an accepted
+// start that is not confirmed yet.
+func (b *Bridge) unconfirmedStartRuns(pinned string, raw []byte) bool {
+	b.state.mu.RLock()
+	retry := b.state.pinRetry
+	b.state.mu.RUnlock()
+	return retry.target == pinned && retry.startID != "" && isModelRunning(raw, retry.startID)
+}
+
+// notePinnedModelUp records that the pinned model runs: as a recovery when it
+// confirms a start of the watchdog, else as the normal state.
+func (b *Bridge) notePinnedModelUp(pinned, nowStr string, raw []byte) {
+	b.state.mu.RLock()
+	retry := b.state.pinRetry
+	b.state.mu.RUnlock()
+	if retry.target != pinned || retry.startID == "" {
+		b.markPinnedModelRunning(pinned, nowStr)
+		return
+	}
+	b.recordPinResult(pinned, nowStr, retry.startForced, http.StatusOK, nil, nil, raw)
+}
+
+// pinStartStillLoading handles a check that does not find the model of an
+// accepted start running. It returns true while the model may still come up.
+// A model that was loading and is gone, or is not up in time, is recorded as
+// a failed start.
+func (b *Bridge) pinStartStillLoading(pinned, nowStr string, raw []byte, now time.Time) bool {
+	b.state.mu.Lock()
+	retry := &b.state.pinRetry
+	if retry.target != pinned || retry.startID == "" {
+		b.state.mu.Unlock()
+		return false
+	}
+	pending := modelIsPending(raw, retry.startID)
+	dropped := retry.sawPending && !pending
+	retry.sawPending = retry.sawPending || pending
+	forced := retry.startForced
+	if !dropped && now.Before(retry.verifyUntil) {
+		b.state.watchdog.LastCheck = nowStr
+		b.state.mu.Unlock()
+		return true
+	}
+	retry.startID = ""
+	b.state.mu.Unlock()
+	snippet := strings.TrimSpace(string(raw))
+	if len(snippet) > 200 {
+		snippet = snippet[:200]
+	}
+	err := fmt.Errorf("device accepted start but model did not stay loaded (likely insufficient Tiiny RAM); last /running=%s", snippet)
+	b.recordPinResult(pinned, nowStr, forced, http.StatusOK, nil, err, raw)
+	return false
 }
 
 func (b *Bridge) markPinnedModelRunning(pinned, nowStr string) {
@@ -786,37 +868,6 @@ func isSafeDeviceModelName(model string) bool {
 	return true
 }
 
-// waitPinnedModelUp polls /api/v1/models/running after a 2xx start until the
-// model reaches running, drops out after being pending, or pinStartVerifyMax elapses.
-func (b *Bridge) waitPinnedModelUp(ctx context.Context, base *url.URL, model string) (bool, []byte) {
-	deadline := time.Now().Add(pinStartVerifyMax)
-	sawPending := false
-	var lastRaw []byte
-	for time.Now().Before(deadline) {
-		select {
-		case <-ctx.Done():
-			return false, lastRaw
-		case <-time.After(modelPollInterval):
-		}
-		code, raw, err := b.callDevice(ctx, base, http.MethodGet, "/api/v1/models/running", base.Host, nil)
-		if err != nil || code >= http.StatusBadRequest {
-			continue
-		}
-		lastRaw = raw
-		if isModelRunning(raw, model) {
-			return true, raw
-		}
-		if modelIsPending(raw, model) {
-			sawPending = true
-			continue
-		}
-		if sawPending {
-			return false, raw
-		}
-	}
-	return false, lastRaw
-}
-
 func modelIsPending(raw []byte, model string) bool {
 	var parsed map[string]any
 	if json.Unmarshal(raw, &parsed) != nil {
@@ -855,9 +906,4 @@ func pendingArrayHasModel(items []any, target string) bool {
 func hasTimeForSwap(ctx context.Context) bool {
 	deadline, ok := ctx.Deadline()
 	return !ok || time.Until(deadline) >= pinSwapMinTime
-}
-
-func hasTimeForVerify(ctx context.Context) bool {
-	deadline, ok := ctx.Deadline()
-	return !ok || time.Until(deadline) >= pinVerifyMinTime
 }
