@@ -81,7 +81,7 @@ The bridge may run on the router (`http://192.168.1.1:11435`), on this PC (`tiin
 ```sh
 # once: keep the token in a private file (router: read it over ssh)
 mkdir -p ~/.config/tiiny-bridge
-ssh root@192.168.1.1 "sed -n 's/^BRIDGE_AUTH_TOKEN=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p' /etc/tiiny-bridge/secrets.env" > ~/.config/tiiny-bridge/token
+ssh root@192.168.1.1 '. /etc/tiiny-bridge/secrets.env && printf "%s\n" "$BRIDGE_AUTH_TOKEN"' > ~/.config/tiiny-bridge/token
 chmod 600 ~/.config/tiiny-bridge/token
 
 tiiny-bridge cli mcp-sync                 # find the bridge, update Claude Code if needed

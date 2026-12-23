@@ -149,8 +149,9 @@ func validateOpenWebUIAccount(email, password string) (string, string) {
 	return "", ""
 }
 
-// secretsEnvSafe reports whether s survives secrets.env unchanged:
-// sanitizeShellValue would otherwise silently trim or drop characters.
+// secretsEnvSafe reports whether s needs no escaping in secrets.env. The
+// account form accepts nothing else, so a line the owner reads or edits by
+// hand holds the values as typed.
 func secretsEnvSafe(s string) bool {
 	if !utf8.ValidString(s) || s != strings.TrimSpace(s) || strings.ContainsAny(s, "\"$`\\'") {
 		return false

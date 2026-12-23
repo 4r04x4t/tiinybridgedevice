@@ -278,9 +278,12 @@ func reportMCPSyncNone(tried []mcpSyncProbeResult, token string) {
 	}
 }
 
+// mcpSyncTokenHint reads the token as the init script does, by sourcing the
+// file, so an escaped character comes out as typed. docs/pc-setup.md,
+// mcp-setup.md, docs/hf-models-openwebui.md and install-pc.sh do the same.
 func mcpSyncTokenHint() string {
 	return "mcp-sync: no token. For the router, save it once with:\n" +
-		"  mkdir -p ~/.config/tiiny-bridge && ssh root@192.168.1.1 \"sed -n 's/^BRIDGE_AUTH_TOKEN=\\\"\\{0,1\\}\\([^\\\"]*\\)\\\"\\{0,1\\}$/\\1/p' /etc/tiiny-bridge/secrets.env\" > ~/.config/tiiny-bridge/token && chmod 600 ~/.config/tiiny-bridge/token"
+		"  mkdir -p ~/.config/tiiny-bridge && ssh root@192.168.1.1 '. /etc/tiiny-bridge/secrets.env && printf \"%s\\n\" \"$BRIDGE_AUTH_TOKEN\"' > ~/.config/tiiny-bridge/token && chmod 600 ~/.config/tiiny-bridge/token"
 }
 
 // mcpSyncConfigDir is ~/.config/tiiny-bridge (XDG_CONFIG_HOME respected).

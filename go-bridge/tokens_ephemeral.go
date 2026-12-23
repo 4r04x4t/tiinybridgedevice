@@ -121,7 +121,7 @@ func loadUpstreamCloudKey(envName string) string {
 	if v := strings.TrimSpace(os.Getenv(envName)); v != "" {
 		return v
 	}
-	for _, p := range []string{"/etc/tiiny-bridge/secrets.env", "secrets.env"} {
+	for _, p := range []string{secretsEnvPath, "secrets.env"} {
 		data, err := os.ReadFile(p)
 		if err != nil {
 			continue
@@ -134,8 +134,7 @@ func loadUpstreamCloudKey(envName string) string {
 			line = strings.TrimPrefix(line, "export ")
 			kv := strings.SplitN(line, "=", 2)
 			if len(kv) == 2 && strings.TrimSpace(kv[0]) == envName {
-				val := strings.Trim(strings.TrimSpace(kv[1]), `"'`)
-				if val != "" {
+				if val := unquoteEnvValue(kv[1]); val != "" {
 					return val
 				}
 			}

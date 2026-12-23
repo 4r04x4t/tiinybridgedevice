@@ -117,7 +117,7 @@ test_install() {
     expect_mode "install: config dir 0700" 700 "$C"
     [ "$(cat "$C/token")" = "$FAKE_TOKEN" ] && pass "install: token copied" || fail "install: wrong token"
     [ "$(tail -c 1 "$C/token" | od -An -c | tr -d ' ')" != '\n' ] && pass "install: no trailing newline" || fail "install: trailing newline"
-    expect_grep "install: ssh to the router" "ssh root@192.0.2.1 sed -n" "$TMP/a/calls"
+    expect_grep "install: ssh to the router" "ssh root@192.0.2.1 . /etc/tiiny-bridge/secrets.env" "$TMP/a/calls"
     expect_grep "install: mcp-sync ran" "tiiny-bridge --cli mcp-sync" "$TMP/a/calls"
     expect_no_grep "install: no hook by default" "--install-hook" "$TMP/a/calls"
     expect_grep "install: PATH warning" "is not on PATH" "$TMP/a/out"

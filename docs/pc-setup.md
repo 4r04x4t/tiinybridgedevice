@@ -59,7 +59,7 @@ What it does (it is safe to run again):
 cd go-bridge
 CGO_ENABLED=0 go build -ldflags="-s -w" -o ~/.local/bin/tiiny-bridge .
 mkdir -p ~/.config/tiiny-bridge && chmod 700 ~/.config/tiiny-bridge
-ssh root@192.168.1.1 "sed -n 's/^BRIDGE_AUTH_TOKEN=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p' /etc/tiiny-bridge/secrets.env" > ~/.config/tiiny-bridge/token && chmod 600 ~/.config/tiiny-bridge/token
+ssh root@192.168.1.1 '. /etc/tiiny-bridge/secrets.env && printf "%s\n" "$BRIDGE_AUTH_TOKEN"' > ~/.config/tiiny-bridge/token && chmod 600 ~/.config/tiiny-bridge/token
 tiiny-bridge --cli mcp-sync
 tiiny-bridge --cli mcp-sync --install-hook   # optional
 ```

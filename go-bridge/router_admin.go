@@ -187,6 +187,9 @@ var (
 var settingsFileMu sync.Mutex
 
 func persistSecretsEnvFile(updates map[string]string) error {
+	if err := checkEnvValues(updates); err != nil {
+		return err
+	}
 	if localEnvPath != "" {
 		return rewriteLocalEnvFile(updates, nil)
 	}
@@ -219,7 +222,7 @@ func rewriteSecretsEnvFile(updates map[string]string, remove []string) error {
 		}
 	}
 	for k, v := range updates {
-		existing[k] = fmt.Sprintf(`"%s"`, sanitizeShellValue(v))
+		existing[k] = quoteEnvValue(v)
 	}
 	for _, k := range remove {
 		delete(existing, k)
@@ -237,6 +240,9 @@ func rewriteSecretsEnvFile(updates map[string]string, remove []string) error {
 // false with an error when a setting could not be stored, so callers never
 // tell the user "saved" for a value that will be gone after the restart.
 func persistInitEnvVars(updates map[string]string) (bool, error) {
+	if err := checkEnvValues(updates); err != nil {
+		return false, err
+	}
 	if localEnvPath != "" {
 		if err := rewriteLocalEnvFile(updates, nil); err != nil {
 			return false, err
@@ -294,7 +300,7 @@ func applyInitScriptUpdates(script string, updates map[string]string) (string, [
 	lines := strings.Split(script, "\n")
 	pending := make(map[string]string, len(updates))
 	for k, v := range updates {
-		pending[k] = fmt.Sprintf(`%s="%s"`, k, sanitizeShellValue(v))
+		pending[k] = k + "=" + quoteEnvValue(v)
 	}
 	for i, line := range lines {
 		key, _, found := strings.Cut(line, "=")

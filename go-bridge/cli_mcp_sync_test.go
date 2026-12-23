@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -208,6 +209,45 @@ func TestMCPSyncKind(t *testing.T) {
 	for raw, want := range cases {
 		if got := mcpSyncKind(raw, ""); got != want {
 			t.Errorf("%s: %q, want %q", raw, got, want)
+		}
+	}
+}
+
+// The commands that copy the bridge token to the PC must give the token that
+// was saved, also when it holds characters the secrets file escapes.
+func TestTokenCopyCommandsReadTheSavedToken(t *testing.T) {
+	const typed = `Placeholder$ecret-token\with"quotes`
+	bridge := newTelegramSettingsBridge(t)
+	body, _ := json.Marshal(map[string]any{"allowed_users": "7,8", "bridge_token": typed})
+	rec := authTestRequest(bridge, http.MethodPost, "/router/telegram", string(body), "admin-token", lanTestRemoteAddr)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"persisted":true`) {
+		t.Fatalf("save = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// ssh runs the command in the router's shell; the stub uses this one.
+	home, stubs := t.TempDir(), t.TempDir()
+	stub := "#!/bin/sh\nprintf '%s\\n' \"$2\" | sed \"s|/etc/tiiny-bridge/secrets.env|$SECRETS|\" | sh\n"
+	if err := os.WriteFile(filepath.Join(stubs, "ssh"), []byte(stub), 0755); err != nil {
+		t.Fatal(err)
+	}
+	_, command, _ := strings.Cut(mcpSyncTokenHint(), "\n")
+	run := exec.Command("sh", "-c", command)
+	run.Env = append(os.Environ(), "HOME="+home, "SECRETS="+secretsEnvPath, "PATH="+stubs+":"+os.Getenv("PATH"))
+	if out, err := run.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v\n%s", command, err, out)
+	}
+	token, err := os.ReadFile(filepath.Join(home, ".config", "tiiny-bridge", "token"))
+	if err != nil || strings.TrimSpace(string(token)) != typed {
+		t.Fatalf("copied token = %q, %v; want %q", token, err, typed)
+	}
+
+	// The docs and the PC installer give the same command.
+	_, remote, _ := strings.Cut(command, "ssh root@192.168.1.1 ")
+	remote, _, _ = strings.Cut(remote, " > ")
+	remote = strings.Trim(remote, `'"`)
+	for _, file := range []string{"mcp-setup.md", "../docs/pc-setup.md", "../docs/hf-models-openwebui.md", "../scripts/install-pc.sh"} {
+		if raw, err := os.ReadFile(file); err != nil || !strings.Contains(string(raw), remote) {
+			t.Errorf("%s does not read the token with %s (%v)", file, remote, err)
 		}
 	}
 }

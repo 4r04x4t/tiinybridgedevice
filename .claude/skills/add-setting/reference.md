@@ -69,7 +69,8 @@ wrap the error at the call site, so the 400 names the new field.
 1. Splits keys: `secretEnvKeys` -> `persistSecretsEnvFile` (:144) writes
    `KEY="value"` lines, sorted, mode 0600, to `secretsEnvPath`.
 2. Other keys -> `applyInitScriptUpdates` (:210). Values pass through
-   `sanitizeShellValue`, which drops `"`, `$`, backquote, backslash and newlines.
+   `quoteEnvValue` (env_value.go), which escapes `"`, `$`, backquote and backslash;
+   `checkEnvValues` refuses a line break before anything is written.
 3. A key with no `KEY=` line and no `"$KEY"` in the script is returned as missing;
    the caller replies `persisted: false` with the note from :198.
 

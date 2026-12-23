@@ -28,7 +28,7 @@ An account set here wins over a credential the bridge rotated from the bootstrap
 **Over ssh (alternative):** on a router the account goes into `/etc/tiiny-bridge/secrets.env` (mode 0600). Run this in a **real terminal** on your PC (it asks for both values, the password is not shown, and nothing ends up in the shell history):
 
 ```bash
-read -p "OpenWebUI e-mail: " E; read -s -p "OpenWebUI password: " P; echo; printf 'OPENWEBUI_EMAIL="%s"\nOPENWEBUI_PASSWORD="%s"\n' "$E" "$P" | ssh root@192.168.1.1 'cat >> /etc/tiiny-bridge/secrets.env && chmod 600 /etc/tiiny-bridge/secrets.env && /etc/init.d/tiiny-bridge restart'; unset E P
+read -r -p "OpenWebUI e-mail: " E; read -r -s -p "OpenWebUI password: " P; echo; printf 'OPENWEBUI_EMAIL="%s"\nOPENWEBUI_PASSWORD="%s"\n' "$E" "$(printf '%s' "$P" | sed 's/[\\"$`]/\\&/g')" | ssh root@192.168.1.1 'cat >> /etc/tiiny-bridge/secrets.env && chmod 600 /etc/tiiny-bridge/secrets.env && /etc/init.d/tiiny-bridge restart'; unset E P
 ```
 
 For a bridge on a PC, set `OPENWEBUI_EMAIL` and `OPENWEBUI_PASSWORD` in its environment instead (or `--openwebui-email` / `--openwebui-password`).
@@ -38,7 +38,7 @@ For a bridge on a PC, set `OPENWEBUI_EMAIL` and `OPENWEBUI_PASSWORD` in its envi
 ### Check it
 
 ```bash
-TOKEN="$(ssh root@192.168.1.1 'sed -n "s/^BRIDGE_AUTH_TOKEN=\"\(.*\)\"$/\1/p" /etc/tiiny-bridge/secrets.env')"
+TOKEN="$(ssh root@192.168.1.1 '. /etc/tiiny-bridge/secrets.env && printf "%s\n" "$BRIDGE_AUTH_TOKEN"')"
 curl -s -H "Authorization: Bearer $TOKEN" http://192.168.1.1:11435/v1/models | grep -o '"hf.co/[^"]*"'
 ```
 

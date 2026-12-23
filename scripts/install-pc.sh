@@ -182,8 +182,9 @@ install_binary() {
 
 # ---- token -----------------------------------------------------------------
 
-# The sed line from the docs: the value of BRIDGE_AUTH_TOKEN, quotes removed.
-ROUTER_SED="sed -n 's/^BRIDGE_AUTH_TOKEN=\"\\{0,1\\}\\([^\"]*\\)\"\\{0,1\\}\$/\\1/p' /etc/tiiny-bridge/secrets.env"
+# The command from the docs. It sources the file as the router's init script
+# does, so quotes and escaped characters of the token are undone.
+ROUTER_READ='. /etc/tiiny-bridge/secrets.env && printf "%s\n" "$BRIDGE_AUTH_TOKEN"'
 
 # fetch_token <dest>: the token into dest (0600, no trailing newline).
 fetch_token() {
@@ -194,7 +195,7 @@ fetch_token() {
             [ -r "$TOKEN_SRC" ] || exit 3
             tr -d '\r\n' < "$TOKEN_SRC" > "$tmp"
         else
-            ssh "$ROUTER" "$ROUTER_SED" < /dev/null | tr -d '\r\n' > "$tmp"
+            ssh "$ROUTER" "$ROUTER_READ" < /dev/null | tr -d '\r\n' > "$tmp"
         fi
     ) || { rm -f "$tmp"; return 1; }
     [ -s "$tmp" ] || { rm -f "$tmp"; return 1; }
