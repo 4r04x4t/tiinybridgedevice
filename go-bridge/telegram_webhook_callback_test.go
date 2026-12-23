@@ -27,6 +27,11 @@ func TestTelegramWebhookDispatchesCallbackQueries(t *testing.T) {
 		TGAllowedUsers:  "7",
 		Timeout:         2 * time.Second,
 	})
+	// The handler saves the route file in the background; it must be done
+	// before the test's directory is removed.
+	t.Cleanup(func() {
+		waitFor(t, "the update handlers to end", func() bool { return len(tgUpdateSlots)+len(tgControlSlots) == 0 })
+	})
 	tgConfirmMu.Lock()
 	tgConfirmStore["webhook-allowed"] = pendingConfirm{ChatID: 7, Command: "/route codex auto", ExpiresAt: time.Now().Add(time.Minute)}
 	tgConfirmStore["webhook-stranger"] = pendingConfirm{ChatID: 8, Command: "/route other auto", ExpiresAt: time.Now().Add(time.Minute)}
