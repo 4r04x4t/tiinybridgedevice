@@ -25,6 +25,7 @@ func streamedChatBody(body []byte) []byte {
 }
 
 type hfChatStreamChunk struct {
+	Error   json.RawMessage `json:"error"`
 	Choices []struct {
 		Delta struct {
 			Content string `json:"content"`
@@ -35,21 +36,24 @@ type hfChatStreamChunk struct {
 }
 
 // assembleChatStream reads an OpenAI chat stream into one chat.completion
-// body, keeping at most limit bytes of content.
+// body, keeping at most limit bytes of content. A stream that reports an error
+// or stops with neither a finish_reason nor [DONE] is an error: half a reply
+// must not pass for a finished one.
 func assembleChatStream(stream io.Reader, model string, limit int64) ([]byte, error) {
 	var content strings.Builder
-	finish, usage := "stop", json.RawMessage(nil)
+	finish, usage, done := "", json.RawMessage(nil), false
 	scanner := bufio.NewScanner(stream)
 	scanner.Buffer(make([]byte, 0, 4096), 256<<10)
-	for scanner.Scan() {
+	for !done && scanner.Scan() {
 		data, ok := strings.CutPrefix(strings.TrimSpace(scanner.Text()), "data:")
 		data = strings.TrimSpace(data)
-		if !ok || data == "" || data == "[DONE]" {
+		done = ok && data == "[DONE]"
+		var chunk hfChatStreamChunk
+		if !ok || done || json.Unmarshal([]byte(data), &chunk) != nil {
 			continue
 		}
-		var chunk hfChatStreamChunk
-		if json.Unmarshal([]byte(data), &chunk) != nil {
-			continue
+		if message := openAIStreamErrorMessage(chunk.Error); message != "" {
+			return nil, errors.New("upstream error: " + message)
 		}
 		if len(chunk.Usage) > 0 && string(chunk.Usage) != "null" {
 			usage = chunk.Usage
@@ -67,8 +71,18 @@ func assembleChatStream(stream io.Reader, model string, limit int64) ([]byte, er
 	if err := scanner.Err(); err != nil {
 		return nil, err
 	}
+	if finish == "" && !done {
+		return nil, errors.New("upstream stream ended before the reply was complete")
+	}
+	if finish == "" {
+		finish = "stop"
+	}
+	return chatCompletionBody(model, content.String(), finish, usage)
+}
+
+func chatCompletionBody(model, content, finish string, usage json.RawMessage) ([]byte, error) {
 	reply := map[string]any{"object": "chat.completion", "model": model, "choices": []map[string]any{{
-		"index": 0, "message": map[string]any{"role": "assistant", "content": content.String()}, "finish_reason": finish}}}
+		"index": 0, "message": map[string]any{"role": "assistant", "content": content}, "finish_reason": finish}}}
 	if usage != nil {
 		reply["usage"] = usage
 	}
