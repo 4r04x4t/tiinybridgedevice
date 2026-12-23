@@ -667,7 +667,7 @@ func (b *Bridge) probeOpenWebUI(ctx context.Context, owuiBase *url.URL) bool {
 	if err != nil {
 		return false
 	}
-	_ = resp.Body.Close()
+	drainAndClose(resp.Body)
 	return resp.StatusCode < 500
 }
 

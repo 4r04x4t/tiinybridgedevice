@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -94,7 +95,7 @@ func (b *Bridge) probeDeviceURL(ctx context.Context, u *url.URL) bool {
 	if err != nil {
 		return false
 	}
-	_ = resp.Body.Close()
+	drainAndClose(resp.Body)
 	return resp.StatusCode < 500
 }
 
@@ -906,4 +907,12 @@ func pendingArrayHasModel(items []any, target string) bool {
 func hasTimeForSwap(ctx context.Context) bool {
 	deadline, ok := ctx.Deadline()
 	return !ok || time.Until(deadline) >= pinSwapMinTime
+}
+
+// drainAndClose reads the rest of a small reply before closing it, so that the
+// connection can be used again. The size and the request's own deadline bound
+// the read.
+func drainAndClose(body io.ReadCloser) {
+	_, _ = io.Copy(io.Discard, io.LimitReader(body, 64<<10))
+	_ = body.Close()
 }
