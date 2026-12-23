@@ -193,11 +193,14 @@ func mergeCodexConfigFile(path, snippet string) (created bool, kept []string, er
 	if strings.Contains(string(existing), "[profiles.tiiny]") {
 		return false, nil, errCodexConfigUpToDate
 	}
+	snippet, kept, err = withoutDefinedTables(snippet, string(existing))
+	if err != nil {
+		return false, nil, err
+	}
 	// The backup comes first: without it the config is not touched.
 	if err := os.WriteFile(path+".bak", existing, 0600); err != nil {
 		return false, nil, fmt.Errorf("write backup %s.bak: %w", path, err)
 	}
-	snippet, kept = withoutDefinedTables(snippet, string(existing))
 	return false, kept, os.WriteFile(path, []byte(mergeCodexConfig(string(existing), snippet)), 0600)
 }
 

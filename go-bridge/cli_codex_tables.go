@@ -2,7 +2,10 @@
 
 package main
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // tomlTable is one table of a TOML document.
 type tomlTable struct {
@@ -61,19 +64,20 @@ func tomlKeyParts(text string) []string {
 func tomlTableID(name []string) string { return strings.Join(name, "\x00") }
 
 // definedTOMLTables returns the ids of all tables that doc defines: with a
-// header, as an inline table or through a dotted key.
+// header, as an inline table or through a dotted key. The value is true for a
+// key that is set with "=": TOML allows no table below it.
 func definedTOMLTables(doc string) map[string]bool {
 	top, tables := splitTOMLTopLevel(doc)
 	defined := map[string]bool{}
 	for _, table := range append([]tomlTable{{body: top}}, splitTOMLTables(tables)...) {
-		defined[tomlTableID(table.name)] = true
+		defined[tomlTableID(table.name)] = false
 		for _, statement := range table.body {
 			if statement.key == "" {
 				continue
 			}
 			name := append(table.name, tomlKeyParts(statement.key)...)
 			for n := len(table.name) + 1; n <= len(name); n++ {
-				defined[tomlTableID(name[:n])] = true
+				defined[tomlTableID(name[:n])] = n == len(name)
 			}
 		}
 	}
@@ -82,18 +86,24 @@ func definedTOMLTables(doc string) map[string]bool {
 
 // withoutDefinedTables drops the tables of snippet that existing defines
 // already, because TOML forbids to define a table twice. It returns the
-// headers it dropped.
-func withoutDefinedTables(snippet, existing string) (rest string, dropped []string) {
+// headers it dropped. A table that existing leaves no room for is an error.
+func withoutDefinedTables(snippet, existing string) (rest string, dropped []string, err error) {
 	defined := definedTOMLTables(existing)
 	_, tables := splitTOMLTopLevel(snippet)
 	rest = strings.TrimSuffix(snippet, tables)
 	for _, table := range splitTOMLTables(tables) {
-		if !defined[tomlTableID(table.name)] {
+		for n := 1; n < len(table.name); n++ {
+			if parent := table.name[:n]; defined[tomlTableID(parent)] {
+				key := strings.Join(parent, ".")
+				return "", nil, fmt.Errorf("%s is an inline table, so nothing can be added to it; write it as [%s.<name>] tables and run the command again", key, key)
+			}
+		}
+		if _, exists := defined[tomlTableID(table.name)]; !exists {
 			rest += table.text
 			continue
 		}
 		header, _, _ := strings.Cut(table.text, "\n")
 		dropped = append(dropped, strings.TrimSpace(header))
 	}
-	return rest, dropped
+	return rest, dropped, nil
 }

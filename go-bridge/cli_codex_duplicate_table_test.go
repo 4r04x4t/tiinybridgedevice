@@ -112,3 +112,25 @@ func TestCodexSetupMergesAgainAfterTheProfileWasRemoved(t *testing.T) {
 		}
 	}
 }
+
+// TOML allows no table below an inline table, so the snippet cannot be merged
+// into such a config. The command says why and leaves the file as it was.
+func TestCodexSetupRefusesAConfigItCannotExtend(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	const existing = "model_providers = { other = { base_url = \"http://192.0.2.1/v1\" } }\n"
+	if err := os.WriteFile(path, []byte(existing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, stdout, stderr := runCodexSetup(t, "profile", path)
+
+	if code == 0 || !strings.Contains(stderr, "[model_providers.<name>]") {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want an error that names the key", code, stdout, stderr)
+	}
+	if after, _ := os.ReadFile(path); string(after) != existing {
+		t.Errorf("the config was changed:\n%s", after)
+	}
+	if _, err := os.Stat(path + ".bak"); !os.IsNotExist(err) {
+		t.Errorf("a backup was written although nothing changed: %v", err)
+	}
+}
