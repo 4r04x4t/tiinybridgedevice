@@ -318,3 +318,57 @@ func TestClaudeModelJSONRecordsCacheTokens(t *testing.T) {
 		t.Fatalf("cloud tokens = %d, want 100", got)
 	}
 }
+
+// Claude Code sends body fields that the Anthropic API accepts only together
+// with their anthropic-beta header, and reads the rate limits from the reply.
+// Route modes auto and cloud take different code paths to the same API: both
+// must carry these headers.
+func TestAnthropicCloudRoutesKeepProtocolHeaders(t *testing.T) {
+	betas := []string{"claude-code-20250219,context-management-2025-06-27", "prompt-caching-2024-07-31"}
+	for _, mode := range []string{routeModeAuto, routeModeCloud} {
+		t.Run(mode, func(t *testing.T) {
+			sent := make(chan http.Header, 1)
+			cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				sent <- r.Header
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("anthropic-ratelimit-requests-remaining", "7")
+				w.Header().Set("Set-Cookie", "session=cloud")
+				_, _ = w.Write([]byte(`{"type":"message","content":[],"usage":{"input_tokens":1,"output_tokens":1}}`))
+			}))
+			defer cloud.Close()
+			t.Setenv("TIINY_ANTHROPIC_CLOUD_URL", cloud.URL)
+			t.Setenv("ANTHROPIC_UPSTREAM_API_KEY", "upstream-test-key")
+			bridge := newRouteTestBridge(t, Config{
+				ClientTokens:           "claude=tok:cloud=true",
+				CloudAnthropicUpstream: cloud.URL,
+				CloudAnthropicAPIKey:   "upstream-test-key",
+			})
+			setTestRouteMode(t, bridge, "claude", mode)
+			req := lanTestRequest(http.MethodPost, "/anthropic/v1/messages", strings.NewReader(
+				`{"model":"claude-sonnet-4-20250514","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`))
+			req.Header.Set("Authorization", "Bearer tok")
+			for _, beta := range betas {
+				req.Header.Add("anthropic-beta", beta)
+			}
+			rec := httptest.NewRecorder()
+			bridge.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+			}
+			got := <-sent
+			if want := strings.Join(betas, "|"); strings.Join(got.Values("anthropic-beta"), "|") != want {
+				t.Errorf("the cloud got anthropic-beta = %q, want %q", got.Values("anthropic-beta"), betas)
+			}
+			if got.Get("Authorization") != "" || got.Get("x-api-key") != "upstream-test-key" {
+				t.Errorf("the cloud got credentials %q and %q", got.Get("Authorization"), got.Get("x-api-key"))
+			}
+			if remaining := rec.Header().Get("anthropic-ratelimit-requests-remaining"); remaining != "7" {
+				t.Errorf("the client got anthropic-ratelimit-requests-remaining = %q, want 7", remaining)
+			}
+			if cookie := rec.Header().Get("Set-Cookie"); cookie != "" {
+				t.Errorf("the reply passed on Set-Cookie %q", cookie)
+			}
+		})
+	}
+}

@@ -94,8 +94,22 @@ func applyCloudHeaders(dst, src *http.Request, target cloudRouteTarget) {
 			version = "2023-06-01"
 		}
 		dst.Header.Set("anthropic-version", version)
+		// The body passes through unchanged; its beta fields need this header.
+		for _, beta := range src.Header.Values("anthropic-beta") {
+			dst.Header.Add("anthropic-beta", beta)
+		}
 	default:
 		dst.Header.Set("Authorization", "Bearer "+target.apiKey)
+	}
+}
+
+// copyAnthropicHeaders passes on the protocol headers of an Anthropic cloud
+// reply, such as its rate limits.
+func copyAnthropicHeaders(dst, src http.Header) {
+	for name, values := range src {
+		if strings.HasPrefix(strings.ToLower(name), "anthropic-") {
+			dst[name] = append(dst[name], values...)
+		}
 	}
 }
 
@@ -163,6 +177,9 @@ func (b *Bridge) writeCloudResponse(w http.ResponseWriter, r *http.Request, resp
 	}
 	if retryAfter := resp.Header.Get("Retry-After"); retryAfter != "" {
 		w.Header().Set("Retry-After", retryAfter)
+	}
+	if provider == "anthropic" {
+		copyAnthropicHeaders(w.Header(), resp.Header)
 	}
 	if resp.StatusCode >= http.StatusBadRequest {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
@@ -1372,16 +1389,8 @@ func (b *Bridge) handleAnthropicCloudPassthrough(w http.ResponseWriter, r *http.
 		writeAnthropicError(w, http.StatusBadGateway, "api_error", err.Error(), 0)
 		return
 	}
+	applyCloudHeaders(upReq, r, cloudRouteTarget{provider: "anthropic", apiKey: upKey})
 	upReq.Header.Set("Content-Type", "application/json")
-	upReq.Header.Set("x-api-key", upKey)
-	if v := r.Header.Get("anthropic-version"); v != "" {
-		upReq.Header.Set("anthropic-version", v)
-	} else {
-		upReq.Header.Set("anthropic-version", "2023-06-01")
-	}
-	for _, beta := range r.Header.Values("anthropic-beta") {
-		upReq.Header.Add("anthropic-beta", beta)
-	}
 	resp, err := b.cloudHTTPClient(upReq.URL).Do(upReq)
 	releaseBody()
 	sent()
@@ -1391,14 +1400,12 @@ func (b *Bridge) handleAnthropicCloudPassthrough(w http.ResponseWriter, r *http.
 	}
 	defer resp.Body.Close()
 
-	for k, vals := range resp.Header {
-		lk := strings.ToLower(k)
-		if lk == "content-type" || lk == "retry-after" || strings.HasPrefix(lk, "anthropic-") {
-			for _, v := range vals {
-				w.Header().Add(k, v)
-			}
+	for _, name := range []string{"Content-Type", "Retry-After"} {
+		if value := resp.Header.Get(name); value != "" {
+			w.Header().Set(name, value)
 		}
 	}
+	copyAnthropicHeaders(w.Header(), resp.Header)
 	w.WriteHeader(resp.StatusCode)
 	if isStreamingContentType(resp.Header.Get("Content-Type")) {
 		b.copyCloudStream(w, r, resp.Body, time.Now())
