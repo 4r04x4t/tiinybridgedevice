@@ -533,6 +533,7 @@ func (b *Bridge) writeProxyStreamResponse(
 		if err != nil {
 			if err != io.EOF {
 				logDisconnect(r, start, "sse_stream", err)
+				abortCutReply(w)
 			}
 			break
 		}

@@ -413,6 +413,8 @@ func cloudRequestBody(r *http.Request, target cloudRouteTarget) (io.Reader, int6
 	return bytes.NewReader(raw), int64(len(raw)), nil
 }
 
+// copyAndFlush relays src to the client as it arrives. When reading src fails
+// it aborts the reply, so the caller must not write to dst after an error.
 func copyAndFlush(dst http.ResponseWriter, src io.Reader) (int64, error) {
 	flusher, _ := dst.(http.Flusher)
 	buffer := make([]byte, 32*1024)
@@ -433,9 +435,24 @@ func copyAndFlush(dst http.ResponseWriter, src io.Reader) (int64, error) {
 			if err == io.EOF {
 				return total, nil
 			}
+			abortCutReply(dst)
 			return total, err
 		}
 	}
+}
+
+// abortCutReply tells the client that a reply was cut short after its headers
+// were sent. A normal return would end the body like a complete one, so the
+// connection is closed or, on HTTP/2 (which has no Hijack), the stream is reset
+// by a write deadline in the past. In-process writers support neither and keep
+// what they got; panic(http.ErrAbortHandler) would escape into their callers.
+func abortCutReply(w http.ResponseWriter) {
+	control := http.NewResponseController(w)
+	if conn, _, err := control.Hijack(); err == nil {
+		_ = conn.Close()
+		return
+	}
+	_ = control.SetWriteDeadline(time.Unix(1, 0))
 }
 
 func (b *Bridge) handleAnthropicRoute(w http.ResponseWriter, r *http.Request, trimmed string, start time.Time) {
