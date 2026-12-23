@@ -219,7 +219,7 @@ func postLocalSession(ctx context.Context, client *http.Client, baseURL, token, 
 
 func persistLocalHookAnswer(root, answer string) (string, error) {
 	if len(answer) <= 9000 {
-		return withLocalPatchNote(root, answer)
+		return withLocalPatchNote(root, answer, answer)
 	}
 	dir := filepath.Join(root, ".tiiny", "answers")
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -235,17 +235,16 @@ func persistLocalHookAnswer(root, answer string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	preview := answer
-	if len(preview) > 800 {
-		preview = preview[:800] + "..."
-	}
-	return withLocalPatchNote(root, fmt.Sprintf("%s\n\nFull Tiiny answer: %s", preview, filepath.ToSlash(path)))
+	shown := fmt.Sprintf("%s...\n\nFull Tiiny answer: %s", limitForwardText(answer, 800), filepath.ToSlash(path))
+	return withLocalPatchNote(root, answer, shown)
 }
 
-func withLocalPatchNote(root, answer string) (string, error) {
+// withLocalPatchNote saves the patch that the whole answer proposes. It returns
+// shown, the text for the user, with a note where the patch is.
+func withLocalPatchNote(root, answer, shown string) (string, error) {
 	patch := extractUnifiedDiff(answer)
 	if patch == "" {
-		return answer, nil
+		return shown, nil
 	}
 	dir := filepath.Join(root, ".tiiny", "patches")
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -257,17 +256,19 @@ func withLocalPatchNote(root, answer string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return answer + fmt.Sprintf("\n\nProposed patch saved to %s. Review it, then apply explicitly with `git apply %s`.", filepath.ToSlash(path), filepath.ToSlash(path)), nil
+	return shown + fmt.Sprintf("\n\nProposed patch saved to %s. Review it, then apply explicitly with `git apply %s`.", filepath.ToSlash(path), filepath.ToSlash(path)), nil
 }
 
+// extractUnifiedDiff returns the diff in answer, ending with a line break. Blank
+// lines at its end stay: they can be context lines that git counts.
 func extractUnifiedDiff(answer string) string {
 	fenced := regexp.MustCompile("(?s)```diff\\s*(.*?)```")
 	if match := fenced.FindStringSubmatch(answer); len(match) == 2 {
-		return strings.TrimSpace(match[1]) + "\n"
+		return strings.TrimSuffix(match[1], "\n") + "\n"
 	}
 	index := strings.Index(answer, "diff --git ")
 	if index >= 0 {
-		return strings.TrimSpace(answer[index:]) + "\n"
+		return strings.TrimSuffix(answer[index:], "\n") + "\n"
 	}
 	return ""
 }
