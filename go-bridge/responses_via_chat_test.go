@@ -1476,6 +1476,12 @@ func rvcCompleted(model, usage string, items ...string) string {
 		model, strings.Join(items, ","), usage)
 }
 
+// rvcIncomplete is the closing event of a reply cut at the token limit.
+func rvcIncomplete(model, usage string, items ...string) string {
+	return fmt.Sprintf(`{"type":"response.incomplete","response":{"id":"resp_GEN1","object":"response","created_at":0,"status":"incomplete",
+		"incomplete_details":{"reason":"max_output_tokens"},"model":%q,"output":[%s],"usage":%s}}`, model, strings.Join(items, ","), usage)
+}
+
 func rvcMessageItem(text string) string {
 	return fmt.Sprintf(`{"id":"msg_GEN1","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":%q,"annotations":[]}]}`, text)
 }
@@ -1761,6 +1767,48 @@ func TestResponsesViaChatStreaming(t *testing.T) {
 		rvcFinishWithoutDoneStreamCase(),
 		rvcJSONReplyStreamCase(),
 		rvcBrokenJSONReplyStreamCase(),
+	})
+}
+
+// Finish reason "length" means the reply was cut at the token limit, which
+// the Responses API reports as "incomplete", never as a finished answer.
+func TestResponsesViaChatReplyCutAtTheTokenLimitIsIncomplete(t *testing.T) {
+	const (
+		chatReply = `{"choices":[{"message":{"role":"assistant","content":"Once upon a"},"finish_reason":"length"}],
+			"usage":{"prompt_tokens":3,"completion_tokens":4,"total_tokens":7}}`
+		usageJSON = `{"input_tokens":3,"output_tokens":4,"total_tokens":7}`
+	)
+	usage := rvcUsage{requests: 1, prompt: 3, completion: 4, total: 7}
+	events := rvcJoin(
+		rvcOpening("test-model"),
+		rvcMessageOpen(0),
+		[]string{rvcTextDelta(0, "Once upon a")},
+		rvcMessageClose(0, "Once upon a"),
+		[]string{rvcIncomplete("test-model", usageJSON, rvcMessageItem("Once upon a"))},
+	)
+	jsonAsStream := rvcStreamCase("JSON reply to a streaming request", "", usage, events)
+	jsonAsStream.replies = []rvcReply{{body: chatReply}}
+	runRVCCases(t, []rvcCase{
+		{
+			name:     "non-streaming",
+			body:     `{"model":"test-model","input":"Hello","max_output_tokens":4}`,
+			replies:  []rvcReply{{body: chatReply}},
+			upstream: rvcWantUpstream{bodies: []string{`{"model":"test-model","messages":[{"role":"user","content":"Hello"}],"max_tokens":4,"stream":false}`}},
+			want: rvcWant{status: http.StatusOK, header: rvcJSONHeader, json: `{"id":"resp_GEN1","object":"response","created_at":0,
+				"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"model":"test-model",
+				"output":[` + rvcMessageItem("Once upon a") + `],"output_text":"Once upon a","usage":` + usageJSON + `}`},
+			usage: usage,
+		},
+		rvcStreamCase("streaming", rvcSSEBody(
+			`data: {"choices":[{"delta":{"content":"Once upon a"}}]}`,
+			``,
+			`data: {"choices":[{"delta":{},"finish_reason":"length"}]}`,
+			``,
+			`data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":4,"total_tokens":7}}`,
+			``,
+			`data: [DONE]`,
+		), usage, events),
+		jsonAsStream,
 	})
 }
 

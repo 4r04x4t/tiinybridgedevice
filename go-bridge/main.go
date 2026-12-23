@@ -1306,7 +1306,7 @@ func chatToResponsesResponse(chatResp map[string]any, fallbackModel string) map[
 		model = fallbackModel
 	}
 	usage, _ := chatResp["usage"].(map[string]any)
-	return map[string]any{
+	response := map[string]any{
 		"id":          randID("resp"),
 		"object":      "response",
 		"created_at":  time.Now().Unix(),
@@ -1320,6 +1320,10 @@ func chatToResponsesResponse(chatResp map[string]any, fallbackModel string) map[
 			"total_tokens":  usage["total_tokens"],
 		},
 	}
+	if chatReplyTruncated(chatResp) {
+		markResponseIncomplete(response)
+	}
+	return response
 }
 
 func envOr(key, def string) string {

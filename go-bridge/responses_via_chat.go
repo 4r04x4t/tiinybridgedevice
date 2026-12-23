@@ -368,6 +368,7 @@ func (b *Bridge) streamResponsesJSONReply(w http.ResponseWriter, r *http.Request
 	stream := newResponsesStream(w, call.model())
 	stream.sendOpening()
 	stream.handleChatMessage(chatResponseMessage(chatResp))
+	stream.truncated = chatReplyTruncated(chatResp)
 	stream.usage = responsesStreamUsage(mapFromAny(chatResp["usage"]))
 	stream.sendClosing()
 	if b.cfg.Debug {
@@ -435,6 +436,21 @@ func chatResponseMessage(chatResp map[string]any) map[string]any {
 	return mapFromAny(choice["message"])
 }
 
+// chatReplyTruncated reports whether a complete chat reply was cut at the
+// token limit.
+func chatReplyTruncated(chatResp map[string]any) bool {
+	choices, _ := chatResp["choices"].([]any)
+	choice, _ := firstMap(choices)
+	return choice["finish_reason"] == "length"
+}
+
+// markResponseIncomplete gives a response cut at the token limit the status
+// and the reason that the Responses API defines for it.
+func markResponseIncomplete(response map[string]any) {
+	response["status"] = "incomplete"
+	response["incomplete_details"] = map[string]any{"reason": "max_output_tokens"}
+}
+
 // responsesOutputToolCalls converts the tool calls of a complete chat message
 // into function_call items; a call without an id gets a generated one.
 func responsesOutputToolCalls(msg map[string]any) []any {
@@ -465,7 +481,7 @@ func chatToolCallArguments(arguments any) string {
 	return responsesArgumentsString(arguments)
 }
 
-// responsesStreamUsage converts chat usage for response.completed. It returns
+// responsesStreamUsage converts chat usage for the closing event. It returns
 // nil when the upstream reported none; a missing total is the sum.
 func responsesStreamUsage(usage map[string]any) map[string]any {
 	if len(usage) == 0 {
@@ -483,7 +499,7 @@ func responsesStreamUsage(usage map[string]any) map[string]any {
 // --- streaming: chat-completions chunks -> Responses events -------------------
 
 // responsesStreamItem is an output item being streamed. close emits its
-// closing events and returns the completed item for response.completed.
+// closing events and returns the completed item for the response's output.
 type responsesStreamItem interface {
 	close(s *responsesStream) map[string]any
 }
@@ -519,6 +535,7 @@ type responsesStream struct {
 	items     []responsesStreamItem            // by output_index
 	usage     map[string]any
 	finished  bool   // the upstream sent a finish reason or [DONE]
+	truncated bool   // the finish reason was "length": cut at the token limit
 	failure   string // the error the upstream reported inside the stream
 	out       []byte // reused event buffer
 }
@@ -688,8 +705,9 @@ func (s *responsesStream) handleLine(line []byte) bool {
 	if len(chunk.Choices) == 0 {
 		return true
 	}
-	if rawJSONString(chunk.Choices[0].FinishReason) != "" {
+	if reason := rawJSONString(chunk.Choices[0].FinishReason); reason != "" {
 		s.finished = true
+		s.truncated = reason == "length"
 	}
 	s.handleDelta(chunk.Choices[0].Delta)
 	return true
@@ -842,8 +860,9 @@ func (s *responsesStream) sendFailed(message string) {
 	s.send("response.failed", map[string]any{"response": response})
 }
 
-// sendClosing closes every open item in output order and completes the
-// response with the full output list and, when reported, the usage.
+// sendClosing closes every open item in output order and ends the response with
+// the full output list and, when reported, the usage. A reply cut at the token
+// limit ends as incomplete, so the client does not take it for a full answer.
 func (s *responsesStream) sendClosing() {
 	output := []any{}
 	for _, item := range s.items {
@@ -853,7 +872,12 @@ func (s *responsesStream) sendClosing() {
 	if s.usage != nil {
 		response["usage"] = s.usage
 	}
-	s.send("response.completed", map[string]any{"response": response})
+	event := "response.completed"
+	if s.truncated {
+		event = "response.incomplete"
+		markResponseIncomplete(response)
+	}
+	s.send(event, map[string]any{"response": response})
 }
 
 // --- Responses input -> chat messages ---------------------------------------
