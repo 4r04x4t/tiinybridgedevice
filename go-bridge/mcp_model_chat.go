@@ -18,11 +18,12 @@ type hfToolError struct{ problem hfProblem }
 
 func (e *hfToolError) Error() string { return e.problem.code + ": " + e.problem.message }
 
-// mcpModelChat sends an OpenAI chat body for model, as tiiny_chat and the
-// local_* tools do. An hf.co/ model is served by the OpenWebUI backend: it
-// is signed with the OpenWebUI session (never the device token) and is not
-// started on the native runtime. Other models go to the Tiiny runtime,
-// started first. The reply is the status and body, as tgCallTiinyLimit gives.
+// mcpModelChat sends an OpenAI chat body for model, as tiiny_chat, the
+// local_* tools and detached Telegram jobs do. The caller holds the inference
+// slot. An hf.co/ model is served by the OpenWebUI backend: it is signed with
+// the OpenWebUI session (never the device token) and is not started on the
+// native runtime. Other models go to the Tiiny runtime, started first. The
+// reply is the status and body, as tgCallTiinyLimit gives.
 func (b *Bridge) mcpModelChat(ctx context.Context, model string, body []byte) (int, []byte, error) {
 	target, host, authKind := b.resolveInferenceTarget(model, "/v1/chat/completions")
 	if authKind != "openwebui" {

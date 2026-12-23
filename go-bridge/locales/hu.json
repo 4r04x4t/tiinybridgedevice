@@ -7,8 +7,6 @@
   "telegram.async.device_error": "Tiiny hiba: {error}",
   "telegram.async.empty_response": "(Üres modellválasz)",
   "telegram.async.internal_error": "Belső hiba: {error}",
-  "telegram.async.read_error": "Olvasási hiba: {error}",
-  "telegram.async.request_error": "Kéréshiba: {error}",
   "telegram.chat_model_set": "A csevegés modellje: {model}",
   "telegram.chat_temperature_set": "Beszélgetés hőmérséklete: {value}. Az előzményes üzenetekre érvényes.",
   "telegram.chat_thinking_set": "Beszélgetés gondolkodása: {value}. Az előzményes üzenetekre érvényes.",

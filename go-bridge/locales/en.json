@@ -7,8 +7,6 @@
   "telegram.async.device_error": "Tiiny error: {error}",
   "telegram.async.empty_response": "(Empty model response)",
   "telegram.async.internal_error": "Internal error: {error}",
-  "telegram.async.read_error": "Read error: {error}",
-  "telegram.async.request_error": "Request error: {error}",
   "telegram.chat_model_set": "Chat model set to: {model}",
   "telegram.chat_temperature_set": "Conversation temperature: {value}. Applies to messages with history.",
   "telegram.chat_thinking_set": "Conversation thinking: {value}. Applies to messages with history.",

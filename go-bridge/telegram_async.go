@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,13 +11,12 @@ import (
 	"strings"
 )
 
-// Detached Telegram jobs hold their whole request and the model's whole reply
-// in memory, so both are small and only a few jobs may run at once.
+// Detached Telegram jobs hold their whole request in memory while they wait for
+// the inference slot, so it is small and only a few jobs may run at once.
 const (
-	tgMaxAsyncJobs       = 2
-	tgMaxAsyncBodyBytes  = 512 << 10
-	tgMaxAsyncReplyBytes = 512 << 10
-	tgAsyncRetryAfter    = "5" // seconds, sent with the 429 when all slots are taken
+	tgMaxAsyncJobs      = 2
+	tgMaxAsyncBodyBytes = 512 << 10
+	tgAsyncRetryAfter   = "5" // seconds, sent with the 429 when all slots are taken
 )
 
 var tgAsyncSlots = make(chan struct{}, tgMaxAsyncJobs)
@@ -151,38 +149,14 @@ func (b *Bridge) runDetachedTelegramJob(jobID string, chatID int64, chatReq map[
 	ctx, cancel := context.WithTimeout(context.Background(), b.tgUpdateTimeout())
 	defer cancel()
 
-	if m, _ := chatReq["model"].(string); m == "" {
-		chatReq["model"] = b.tgPickModel(ctx)
-	}
-
-	payload, _ := json.Marshal(chatReq)
-	targetURL, hostHeader := b.effectiveTarget(b.openaiURL, "/v1/chat/completions", "")
-	upReq, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(payload))
 	tgClient := newTelegramHTTPClient()
-	if err != nil {
-		b.tgAsyncReply(ctx, tgClient, chatID, jobID, trCtx(ctx, "telegram.async.request_error", "error", tgErrText(err)))
-		return
-	}
-	upReq.Host = hostHeader
-	upReq.Header.Set("Content-Type", "application/json")
-	if tok := b.auth.Get(); tok != "" {
-		upReq.Header.Set("Authorization", "Bearer "+tok)
-	}
-
-	resp, err := b.httpClient.Do(upReq)
+	code, raw, err := b.tgAsyncModelChat(ctx, chatReq)
 	if err != nil {
 		b.tgAsyncReply(ctx, tgClient, chatID, jobID, trCtx(ctx, "telegram.async.device_error", "error", tgErrText(err)))
 		return
 	}
-	defer resp.Body.Close()
-
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, tgMaxAsyncReplyBytes))
-	if err != nil {
-		b.tgAsyncReply(ctx, tgClient, chatID, jobID, trCtx(ctx, "telegram.async.read_error", "error", tgErrText(err)))
-		return
-	}
-	if resp.StatusCode >= 400 {
-		b.tgAsyncReply(ctx, tgClient, chatID, jobID, fmt.Sprintf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw))))
+	if code >= http.StatusBadRequest {
+		b.tgAsyncReply(ctx, tgClient, chatID, jobID, fmt.Sprintf("HTTP %d: %s", code, strings.TrimSpace(string(raw))))
 		return
 	}
 
@@ -192,6 +166,27 @@ func (b *Bridge) runDetachedTelegramJob(jobID string, chatID int64, chatReq map[
 		reply = trCtx(ctx, "telegram.async.empty_response")
 	}
 	b.tgAsyncReply(ctx, tgClient, chatID, jobID, reply)
+}
+
+// tgAsyncModelChat sends the chat of a detached job to its model and starts
+// the model when needed. It holds the inference slot only for that, not for
+// the send to Telegram, so just one job at a time reads a model reply.
+func (b *Bridge) tgAsyncModelChat(ctx context.Context, chatReq map[string]any) (int, []byte, error) {
+	model, _ := chatReq["model"].(string)
+	if model == "" {
+		model = b.tgPickModel(ctx)
+		chatReq["model"] = model
+	}
+	payload, err := json.Marshal(chatReq)
+	if err != nil {
+		return 0, nil, err
+	}
+	release, ok := b.acquireInferenceSlot(ctx)
+	if !ok {
+		return 0, nil, ctx.Err()
+	}
+	defer release()
+	return b.mcpModelChat(ctx, model, payload)
 }
 
 func extractChatContent(raw []byte) string {

@@ -26,7 +26,7 @@ const (
 	tgMaxForwardDocBytes  = 128 << 10 // forwarded text document (read into memory, cut here)
 	tgForwardTextLimit    = 32 << 10  // forwarded text handed to the model or the Vault
 	tgMaxDeviceReplyBytes = 256 << 10 // device JSON reply kept in memory by the bot
-	tgMaxChatReplyBytes   = 1 << 20   // chat completion kept in memory by the MCP chat tools
+	tgMaxChatReplyBytes   = 1 << 20   // chat completion kept in memory (mcpModelChat)
 	tgMaxFileInfoBytes    = 16 << 10  // Telegram getFile reply
 	tgMaxErrorDetailBytes = 2 << 10   // error body quoted in a chat message
 	tgMaxCaptionUnits     = 1024      // Telegram caption limit, in UTF-16 units

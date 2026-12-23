@@ -619,10 +619,11 @@ func TestAsyncTelegramJobsAreCapped(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	// The jobs take turns in the inference slot, so count them once all ended.
+	waitTelegramAsyncIdle(t)
 	if int(started.Load()) < tgMaxAsyncJobs {
 		t.Fatalf("only %d jobs reached the device", started.Load())
 	}
-	waitTelegramAsyncIdle(t)
 }
 
 func TestAsyncTelegramJobBodyIsBounded(t *testing.T) {
