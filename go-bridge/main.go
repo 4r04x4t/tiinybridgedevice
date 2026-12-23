@@ -112,6 +112,7 @@ type Bridge struct {
 	wifiURL          *url.URL
 	state            *TransportState
 	npuSem           chan struct{}
+	heap             *heapReleaser // nil without a memory limit
 	bodyBudget       *bodyBudget
 	adminSem         chan struct{}
 	longSlots        map[string]chan struct{} // per-path limits of the long-running admin routes
@@ -219,6 +220,7 @@ func newBridge(cfg Config) (*Bridge, error) {
 		routes:       routes,
 		authFailures: NewAuthFailureLimiter(),
 		npuSem:       make(chan struct{}, 1),
+		heap:         newHeapReleaser(),
 		bodyBudget:   newBodyBudget(effectiveMaxBodyBytes(cfg)),
 		adminSem:     make(chan struct{}, 2),
 		longSlots:    newLongRunningSlots(),

@@ -1334,6 +1334,7 @@ func (b *Bridge) handleAnthropicCountTokens(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	defer releaseBudget()
+	defer b.heap.afterRequest() // this route never takes the inference slot
 	body, ok := readLimitedJSONBody(w, r)
 	if !ok {
 		return

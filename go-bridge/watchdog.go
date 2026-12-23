@@ -73,6 +73,7 @@ func (b *Bridge) acquireInferenceSlot(ctx context.Context) (func(), bool) {
 		b.state.npuBusy = false
 		b.state.lastInferenceAt = time.Now()
 		b.state.mu.Unlock()
+		b.heap.afterRequest() // before the next request adds to it
 		<-b.npuSem
 	}, true
 }
