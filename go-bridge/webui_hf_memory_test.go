@@ -14,11 +14,24 @@ func TestWebUIHasTheHFMemoryControls(t *testing.T) {
 		"hfState('ollama/' + btn.dataset.ollamaAction, { model })",
 		`data-action="showHFMemory"`, `data-action="freeHFMemory"`,
 		"hfState('memory')", "hfState('ollama/unload', { all: true })",
-		`<select id="setHFRoom">`, "hf_make_room: byId('setHFRoom').value",
+		`<select id="setHFRoom">`,
 	} {
 		if !strings.Contains(page, marker) {
 			t.Errorf("WebUI lacks %q", marker)
 		}
+	}
+	// Anywhere else on the page the field would be text, not a setting that is posted.
+	if !strings.Contains(webuiFunction(t, page, "saveSettings"), "hf_make_room: byId('setHFRoom').value,") {
+		t.Error("saveSettings does not post hf_make_room")
+	}
+}
+
+// Text before the doctype is shown above the header and puts browsers into
+// quirks mode.
+func TestWebUIStartsWithItsDoctype(t *testing.T) {
+	page := servedWebUI(t)
+	if !strings.HasPrefix(page, "<!doctype html>\n") {
+		t.Errorf("the page starts with %q", page[:min(len(page), 60)])
 	}
 }
 
