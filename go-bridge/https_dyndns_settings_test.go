@@ -7,6 +7,11 @@ import (
 	"testing"
 )
 
+// setDynDNSSettings sets the provider and the domain, and the token if given.
+func (b *Bridge) setDynDNSSettings(provider, domain, token string) {
+	b.changeDynDNSSettings(&provider, &domain, token)
+}
+
 // newDynDNSSettingsBridge has DuckDNS set up in the running bridge and in the
 // init script. The last recorded update is the given one; offline, or until
 // the clock is set, no newer one follows.

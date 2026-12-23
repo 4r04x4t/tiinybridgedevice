@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strconv"
 	"sync"
 	"testing"
 )
@@ -46,5 +47,37 @@ func TestDynDNSSettingsChangeWhileTheyAreRead(t *testing.T) {
 	}
 	if got := bridge.scrubOwnSecrets("token dyndns-placeholder-19"); got != "token [redacted]" {
 		t.Fatalf("the new token is not scrubbed: %q", got)
+	}
+}
+
+// A request that does not name the domain keeps it, also when another one
+// changes it at the same moment: the running bridge must not go back to the
+// old domain while the saved settings hold the new one.
+func TestDynDNSPartialSaveDoesNotUndoAnotherOne(t *testing.T) {
+	bridge := newRouteTestBridge(t, Config{DynDNSProvider: "duckdns"})
+	enabled := true
+	stop, wg := make(chan struct{}), sync.WaitGroup{}
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					bridge.applyDynDNSSettings(dynDNSSettingsRequest{TLSAuto: &enabled})
+				}
+			}
+		}()
+	}
+	defer wg.Wait()
+	defer close(stop)
+	for i := 0; i < 2000; i++ {
+		domain := "home" + strconv.Itoa(i) + ".example.invalid"
+		bridge.applyDynDNSSettings(dynDNSSettingsRequest{Domain: &domain})
+		if got := bridge.dynDNSSettings().domain; got != domain {
+			t.Fatalf("domain in force = %q, saved %q", got, domain)
+		}
 	}
 }

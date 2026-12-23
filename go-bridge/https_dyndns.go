@@ -61,14 +61,20 @@ func (b *Bridge) dynDNSSettings() dynDNSSettings {
 	}
 }
 
-// setDynDNSSettings stores new settings; an empty token keeps the old one.
-func (b *Bridge) setDynDNSSettings(provider, domain, token string) {
+// changeDynDNSSettings changes the settings that are given; nil, or an empty
+// token, keeps the old one. It is one step under the lock, so that requests
+// that name different settings do not undo each other.
+func (b *Bridge) changeDynDNSSettings(provider, domain *string, token string) {
 	b.state.mu.Lock()
 	defer b.state.mu.Unlock()
 	dynDNSCfgMu.Lock()
 	defer dynDNSCfgMu.Unlock()
-	b.cfg.DynDNSProvider = strings.TrimSpace(provider)
-	b.cfg.DynDNSDomain = strings.TrimSpace(domain)
+	if provider != nil {
+		b.cfg.DynDNSProvider = strings.TrimSpace(*provider)
+	}
+	if domain != nil {
+		b.cfg.DynDNSDomain = strings.TrimSpace(*domain)
+	}
 	if token = strings.TrimSpace(token); token != "" {
 		b.cfg.DynDNSToken = token
 	}
@@ -401,12 +407,13 @@ func (req *dynDNSSettingsRequest) normalize() bool {
 // applyDynDNSSettings changes the runtime settings and returns the environment
 // variables to persist for them.
 func (b *Bridge) applyDynDNSSettings(req dynDNSSettingsRequest) map[string]string {
-	settings, updates := b.dynDNSSettings(), map[string]string{}
+	b.changeDynDNSSettings(req.Provider, req.Domain, req.Token)
+	updates := map[string]string{}
 	if req.Provider != nil {
-		settings.provider, updates["DYNDNS_PROVIDER"] = *req.Provider, *req.Provider
+		updates["DYNDNS_PROVIDER"] = *req.Provider
 	}
 	if req.Domain != nil {
-		settings.domain, updates["DYNDNS_DOMAIN"] = *req.Domain, *req.Domain
+		updates["DYNDNS_DOMAIN"] = *req.Domain
 	}
 	if strings.TrimSpace(req.Token) != "" {
 		updates["DYNDNS_TOKEN"] = req.Token
@@ -414,7 +421,6 @@ func (b *Bridge) applyDynDNSSettings(req dynDNSSettingsRequest) map[string]strin
 	if req.TLSAuto != nil {
 		updates["BRIDGE_TLS_AUTO"] = strconv.FormatBool(*req.TLSAuto)
 	}
-	b.setDynDNSSettings(settings.provider, settings.domain, req.Token)
 	return updates
 }
 
