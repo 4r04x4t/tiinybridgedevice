@@ -787,10 +787,10 @@ func (b *Bridge) handleTGAdminCommand(ctx context.Context, text string) (string,
 		return b.tgTiinyGet(ctx, "/api/v1/apps", "") + "\n" + b.tgTiinyGet(ctx, "/api/v1/webapp/running", ""), true
 	case strings.HasPrefix(text, "/webapp_start "):
 		name := strings.TrimSpace(strings.TrimPrefix(text, "/webapp_start "))
-		return b.tgTiinyPost(ctx, "/api/v1/webapp/start", "", map[string]string{"name": name}), true
+		return b.tgTiinyPost(ctx, "/api/v1/webapp/start", "", map[string]string{"app_container_name": name}), true
 	case strings.HasPrefix(text, "/webapp_stop "):
 		name := strings.TrimSpace(strings.TrimPrefix(text, "/webapp_stop "))
-		return b.tgTiinyPost(ctx, "/api/v1/webapp/stop", "", map[string]string{"name": name}), true
+		return b.tgTiinyPost(ctx, "/api/v1/webapp/stop", "", map[string]string{"app_container_name": name}), true
 	case text == "/tiiny_reboot":
 		return b.tgTiinyPost(ctx, "/api/v1/sys/reboot/", "", map[string]any{}), true
 	case text == "/tiiny_shutdown":

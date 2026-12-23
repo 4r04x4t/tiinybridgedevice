@@ -233,6 +233,15 @@ func TestWebUIACPowerOnSendsItsBody(t *testing.T) {
 	}
 }
 
+// The device's WebAppStartRequest and WebAppStopRequest take app_container_name;
+// the bridge passes the body on unchanged.
+func TestWebUIWebAppButtonsSendTheContainerName(t *testing.T) {
+	control := webuiFunction(t, servedWebUI(t), "controlWebApp")
+	if !strings.Contains(control, "api(`/api/v1/webapp/${action}`, post({ app_container_name: name }))") {
+		t.Errorf("Start and Stop of a web app do not name the container:\n%s", control)
+	}
+}
+
 // Finding 6: the hidden attribute must win over component display rules, so
 // the kiosk badge only shows in kiosk mode.
 func TestWebUIHiddenAttributeHidesTheKioskBadge(t *testing.T) {

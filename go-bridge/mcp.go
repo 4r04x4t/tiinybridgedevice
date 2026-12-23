@@ -138,7 +138,7 @@ func mcpToolList() []map[string]any {
 				"type": "object",
 				"properties": map[string]any{
 					"action": map[string]any{"type": "string", "enum": []string{"list", "running", "start", "stop"}},
-					"name":   map[string]any{"type": "string", "description": "WebApp name (required for start/stop)"},
+					"name":   map[string]any{"type": "string", "description": "WebApp container name as shown by list (required for start/stop)"},
 				},
 				"required": []string{"action"},
 			},

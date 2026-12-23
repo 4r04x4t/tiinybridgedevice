@@ -224,7 +224,7 @@ func (b *Bridge) executeMCPWebAppControl(ctx context.Context, args map[string]an
 		if name == "" {
 			return mcpTextResult("Missing required argument: name", true)
 		}
-		body, _ := json.Marshal(map[string]string{"name": name})
+		body, _ := json.Marshal(map[string]string{"app_container_name": name})
 		code, raw, err := b.callDevice(ctx, base, http.MethodPost, "/api/v1/webapp/"+action, base.Host, body)
 		if err != nil || code >= 400 {
 			return mcpTextResult(fmt.Sprintf("HTTP %d err=%v: %s", code, err, string(raw)), true)

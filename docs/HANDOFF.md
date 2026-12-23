@@ -82,7 +82,7 @@ From AGENTS.md, IMPLEMENTATION-PROMPT.md and the owner's instructions in the ses
 - `go-bridge/main_test.go` is excluded from the MIPS test run because it also holds CLI tests; split the CLI tests out so its router tests run under qemu again.
 - The `/router/hf/ollama/load` route and `tiiny_hf_load` do not pass Ollama `options` (e.g. `num_ctx`); Qwen3-30B-A3B only fits with a smaller context. Add an optional `options`/`num_ctx` and use it in make-room retries.
 - Telegram chat may call the native OpenAI URL rather than the hf.co path for `hf.co/` models (unverified); the `X-Tiiny-Freed` information may be lost on `/anthropic` replies.
-- Web-app stop sends `app_container_name` in the make-room path while Telegram/MCP webapp control send `name`; unify after checking the Tiiny API.
+- Web-app start and stop send `app_container_name` everywhere (WebUI, Telegram, MCP, CLI, make-room), as the device's recorded OpenAPI schema asks (`go-bridge/tiiny-discovery.md`); a live start and stop from the WebUI, Telegram and MCP is still to be checked.
 - The Tiiny's `/api/v1/sys/status` memory fields are read loosely; confirm the field names and tighten.
 - Teredo (2001::/32) is not unwrapped by the SSRF check (NAT64, 6to4 and IPv4-compatible are).
 - The external-MCP PC runner listens on a LAN port; an outbound (polling) runner without a listening port is phase 2.

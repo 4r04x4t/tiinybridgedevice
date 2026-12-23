@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -182,4 +183,27 @@ func TestMCPVaultQuerySendsARealQueryString(t *testing.T) {
 		}
 	}
 	t.Fatalf("the device was asked %q, want %q", device.paths, want)
+}
+
+// The tool argument is called "name", but the device's WebAppStartRequest and
+// WebAppStopRequest only know app_container_name.
+func TestMCPWebAppControlSendsTheContainerName(t *testing.T) {
+	asked := make(chan string, 2)
+	device := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		asked <- r.Method + " " + r.URL.Path + " " + string(body)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	t.Cleanup(device.Close)
+	bridge := newRouteTestBridge(t, Config{DeviceIP: strings.TrimPrefix(device.URL, "http://")})
+	for _, action := range []string{"start", "stop"} {
+		args := map[string]any{"action": action, "name": " wa-demo "}
+		if result := bridge.executeMCPTool(withAgentAdmin(context.Background()), "tiiny_webapp_control", args); result["isError"] != false {
+			t.Fatalf("%s failed: %v", action, result)
+		}
+		want := "POST /api/v1/webapp/" + action + ` {"app_container_name":"wa-demo"}`
+		if got := <-asked; got != want {
+			t.Errorf("%s: the device was asked %q, want %q", action, got, want)
+		}
+	}
 }

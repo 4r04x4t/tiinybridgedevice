@@ -2588,7 +2588,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
     async function controlWebApp(action) {
       const name = byId('webappName').value.trim();
       if (!name) { setPre('tiinySysOut', 'Enter an App/WebApp name first.'); return; }
-      setPre('tiinySysOut', (await api(`/api/v1/webapp/${action}`, post({name}))).data);
+      setPre('tiinySysOut', (await api(`/api/v1/webapp/${action}`, post({ app_container_name: name }))).data);
       loadWebApps();
     }
     async function loadWebApps() {
