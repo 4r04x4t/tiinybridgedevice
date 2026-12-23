@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -862,6 +863,9 @@ func (b *Bridge) tgRestartSelf() error {
 	return execCommandRestart()
 }
 
+// tgHFPullLimit ends a pull that takes too long; the bridge runs only one.
+const tgHFPullLimit = 30 * time.Minute
+
 // tgPullHFOllamaAsync outlives the triggering update, so it keeps only the
 // sender's language from ctx and sends its progress on a detached context.
 func (b *Bridge) tgPullHFOllamaAsync(ctx context.Context, tgClient *http.Client, chatID int64, model string) {
@@ -872,7 +876,7 @@ func (b *Bridge) tgPullHFOllamaAsync(ctx context.Context, tgClient *http.Client,
 	}
 	b.tgSendMessage(sendCtx, tgClient, chatID, trCtx(sendCtx, "telegram.hf_pull_started", "model", model))
 	b.goSafe("telegram-hf-pull", func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), tgHFPullLimit)
 		defer cancel()
 		body, _ := json.Marshal(map[string]any{"model": model, "stream": true})
 		req := newInternalRequest(http.MethodPost, "/router/hf/ollama/pull", bytes.NewReader(body)).WithContext(ctx)
@@ -881,6 +885,9 @@ func (b *Bridge) tgPullHFOllamaAsync(ctx context.Context, tgClient *http.Client,
 			req.Header.Set("Authorization", "Bearer "+b.cfg.BridgeToken)
 		}
 		pr, pw := io.Pipe()
+		// Reading stops at an error line. Closing the pipe ends the proxy then;
+		// it would otherwise block on its next write and keep the pull slot.
+		defer pr.Close()
 		rw := &tgPipeResponseWriter{header: make(http.Header), pw: pw}
 		b.goSafe("telegram-hf-pull-proxy", func() {
 			b.ServeHTTP(rw, req)
@@ -888,36 +895,70 @@ func (b *Bridge) tgPullHFOllamaAsync(ctx context.Context, tgClient *http.Client,
 		}, GoSafeOptions{OnPanic: func(recovered any) {
 			_ = pw.CloseWithError(fmt.Errorf("HF pull bridge panic: %v", recovered))
 		}})
-		sc := bufio.NewScanner(pr)
-		sc.Buffer(make([]byte, 1024), 256*1024)
-		lastStatus := ""
-		lastUpdate := time.Now()
-		for sc.Scan() {
-			line := strings.TrimSpace(sc.Text())
-			if line == "" {
-				continue
-			}
-			var ev map[string]any
-			if json.Unmarshal([]byte(line), &ev) == nil {
-				if errMsg, _ := ev["error"].(string); errMsg != "" {
-					b.tgSendMessage(sendCtx, tgClient, chatID, trCtx(sendCtx, "telegram.hf_pull_failed", "model", model, "error", errMsg))
-					return
-				}
-				if st, _ := ev["status"].(string); st != "" && st != lastStatus && time.Since(lastUpdate) >= 8*time.Second {
-					lastStatus = st
-					lastUpdate = time.Now()
-					b.tgSendMessage(sendCtx, tgClient, chatID, fmt.Sprintf("[%s] %s", model, st))
-				}
-			}
-		}
-		if rw.status >= 400 {
-			b.tgSendMessage(sendCtx, tgClient, chatID, trCtx(sendCtx, "telegram.hf_pull_failed_http", "model", model, "code", strconv.Itoa(rw.status)))
-			return
-		}
-		b.tgSendMessage(sendCtx, tgClient, chatID, trCtx(sendCtx, "telegram.hf_pull_finished", "model", model, "status", lastStatus))
+		status, err := b.tgFollowHFPull(sendCtx, tgClient, chatID, model, pr)
+		end := tgHFPullEnd{status: status, code: rw.status, err: err, expired: ctx.Err() != nil}
+		b.tgSendMessage(sendCtx, tgClient, chatID, end.text(sendCtx, model))
 	}, GoSafeOptions{OnPanic: func(recovered any) {
 		b.tgSendMessage(sendCtx, tgClient, chatID, trCtx(sendCtx, "telegram.hf_pull_internal_error", "error", fmt.Sprint(recovered)))
 	}})
+}
+
+// tgFollowHFPull reads the progress lines of a pull and sends a new status to
+// the chat at most every 8 seconds. It returns the status of the last line,
+// and an error for an error line or a failed read.
+func (b *Bridge) tgFollowHFPull(ctx context.Context, tgClient *http.Client, chatID int64, model string, progress io.Reader) (string, error) {
+	sc := bufio.NewScanner(progress)
+	sc.Buffer(make([]byte, 1024), 256*1024)
+	last, sent, sentAt := "", "", time.Now()
+	for sc.Scan() {
+		var line struct {
+			Status string `json:"status"`
+			Error  string `json:"error"`
+		}
+		if json.Unmarshal(sc.Bytes(), &line) != nil {
+			continue
+		}
+		if line.Error != "" {
+			return last, errors.New(line.Error)
+		}
+		if line.Status == "" {
+			continue
+		}
+		last = line.Status
+		if last != sent && time.Since(sentAt) >= 8*time.Second {
+			sent, sentAt = last, time.Now()
+			b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf("[%s] %s", model, last))
+		}
+	}
+	return last, sc.Err()
+}
+
+// tgHFPullEnd is what is known once the progress stream of a pull has ended.
+type tgHFPullEnd struct {
+	status  string // of the last progress line
+	code    int    // HTTP status of the pull route
+	err     error  // an error line of Ollama, or a failed read
+	expired bool   // tgHFPullLimit has passed
+}
+
+// text is the final message for the chat. Only {"status":"success"} as the
+// last line proves that the model is complete: the relay ends a stream that
+// broke off like one that finished.
+func (e tgHFPullEnd) text(ctx context.Context, model string) string {
+	reason := ""
+	switch {
+	case e.err != nil:
+		reason = e.err.Error()
+	case e.status == "success":
+		return trCtx(ctx, "telegram.hf_pull_finished", "model", model, "status", e.status)
+	case e.expired:
+		reason = trCtx(ctx, "telegram.hf_pull_time_limit", "minutes", strconv.Itoa(int(tgHFPullLimit/time.Minute)))
+	case e.code >= http.StatusBadRequest:
+		return trCtx(ctx, "telegram.hf_pull_failed_http", "model", model, "code", strconv.Itoa(e.code))
+	default:
+		reason = trCtx(ctx, "telegram.hf_pull_incomplete")
+	}
+	return trCtx(ctx, "telegram.hf_pull_failed", "model", model, "error", reason)
 }
 
 type tgPipeResponseWriter struct {
