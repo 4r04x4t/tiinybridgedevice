@@ -37,7 +37,9 @@ Line numbers were read at commit `fd018f7` and drift; grep the symbol
 | `tgMenuLayout`, `tgMenuRows`, `tgSendMenu` | telegram_ext.go:97, 105, 123 | Menu buttons, admin buttons only for admins |
 | `tgRequestConfirm` | telegram_ext.go:131 | Stores the pending action, sends `cfm:` / `cxl:` |
 | `handleTGCallbackQuery` | telegram_ext.go:149 | Admin button gate 156, `proc:` 161, switch 167 |
-| `tgExecuteConfirmed` | telegram_ext.go:198 | Own cases, else `handleTGAdminCommand` (242-247) |
+| `tgExecuteConfirmed` | telegram_ext.go:198 | `/route` and `/restart`, else `tgConfirmedReply` |
+| `tgConfirmedReply` | telegram_text_command.go:72 | Own cases, else `handleTGAdminCommand`; also used by the HTTP command API |
+| `tgCommandReply`, `tgTextCommand` | telegram_text_command.go:14, 24 | Commands that return one text, shared by the bot and the HTTP command API |
 | `handleTGExtendedCommand`, `tgExtendedCommandMatchers` | telegram_ext.go:311, 349 | Exact/prefix table of extended commands |
 | `handleTGAgentCommand` | telegram_ext.go:423 | `/agent`, runs with `withAgentAdmin` |
 | `handleTGRouteCommand` | telegram_ext.go:495 | `/route`, validates, then `tgRequestConfirm` |
@@ -64,10 +66,12 @@ Line numbers were read at commit `fd018f7` and drift; grep the symbol
 
 - `POST /router/telegram/command` (`handleRouterTelegramCommand`) is an admin
   route (`isAdminRoute`, main.go:514: every `/router/` path except
-  `/router/about`). It answers the bare usage, then `handleTGExtendedCommand`,
-  then `handleTGAdminCommand`, else a chat reply. It does not pass through the
-  `handleTGMessage` switch and does not ask for a confirmation: the admin token
-  holder is trusted. Its context has no Telegram sender, so
+  `/router/about`). It answers the bare usage, runs a command of the confirm
+  tables through `tgConfirmedReply` without asking (the admin token holder is
+  trusted), then `tgCommandReply`. Any other text that starts with `/` answers
+  `telegram.unknown_command`, also the ones that only the `handleTGMessage`
+  switch runs (`/img`, `/tts`, `/hf_pull`, `/route`); the rest is a chat
+  reply. Its context has no Telegram sender, so
   `tgSenderIsNonAdmin` is false, and the language comes from `Accept-Language`.
 - `GET /router/telegram/approvals` lists pending confirmations;
   `POST /router/telegram/approvals/<id>` with `{"action":"approve"}` runs

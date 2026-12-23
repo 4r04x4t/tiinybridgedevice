@@ -277,32 +277,10 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 	case text == "/menu":
 		b.tgSendMenu(ctx, tgClient, chatID, "")
 
-	case text == "/help":
-		b.tgSendMessage(ctx, tgClient, chatID, tgHelpText(ctx))
-
-	case text == "/status":
-		b.tgReply(ctx, tgClient, chatID, b.tgFetchStatus(ctx))
-
-	case text == "/models":
-		b.tgReply(ctx, tgClient, chatID, b.tgFetchModels(ctx))
-
-	case text == "/usage":
-		snap := b.tokens.Snapshot()
-		b.tgSendMessage(ctx, tgClient, chatID, fmt.Sprintf(
-			trCtx(ctx, "telegram.usage_stats_title")+"\n- requests: %d\n- prompt_tokens: %d\n- completion_tokens: %d\n- total_tokens: %d\n- trimmed_requests: %d",
-			snap["requests_total"], snap["prompt_tokens"], snap["completion_tokens"], snap["total_tokens"], snap["trimmed_requests"],
-		))
-
-	case tgIsUsageWeek(text):
-		b.tgSendMessage(ctx, tgClient, chatID, b.tgUsageWeekText(ctx))
-
-	case strings.HasPrefix(text, "/load "):
-		modelID := strings.TrimSpace(strings.TrimPrefix(text, "/load "))
-		b.tgReply(ctx, tgClient, chatID, b.tgLoadModel(ctx, modelID))
-
-	case strings.HasPrefix(text, "/unload "):
-		modelID := strings.TrimSpace(strings.TrimPrefix(text, "/unload "))
-		b.tgReply(ctx, tgClient, chatID, b.tgControlModel(ctx, modelID, "stop"))
+	// These wait for no device, so their send stays under the handler deadline.
+	case text == "/help" || text == "/usage" || tgIsUsageWeek(text):
+		reply, _ := b.tgTextCommand(ctx, text)
+		b.tgSendMessage(ctx, tgClient, chatID, reply)
 
 	case strings.HasPrefix(text, "/wifi_connect "):
 		b.tgHandleWifiConnect(ctx, tgClient, chatID, msg.MessageID, strings.TrimSpace(strings.TrimPrefix(text, "/wifi_connect ")))
@@ -316,13 +294,6 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 	case tgNeedsConfirmation(text):
 		canonical, _ := tgConfirmationFor(text)
 		b.tgRequestConfirm(ctx, tgClient, chatID, canonical)
-
-	case text == "/interrupt":
-		b.tgReply(ctx, tgClient, chatID, b.tgInterruptAll(ctx))
-
-	case strings.HasPrefix(text, "/vault "):
-		q := strings.TrimSpace(strings.TrimPrefix(text, "/vault "))
-		b.tgReply(ctx, tgClient, chatID, b.tgVaultQuery(ctx, q))
 
 	case strings.HasPrefix(text, "/img "):
 		p := strings.TrimSpace(strings.TrimPrefix(text, "/img "))
@@ -344,21 +315,9 @@ func (b *Bridge) handleTGMessage(ctx context.Context, tgClient *http.Client, msg
 		b.tgSendMessage(ctx, tgClient, chatID, trCtx(ctx, "telegram.hf_import_started"))
 		b.tgReply(ctx, tgClient, chatID, b.tgNativeHFImport(ctx, text))
 
-	case strings.HasPrefix(text, "/web "):
-		query := strings.TrimSpace(strings.TrimPrefix(text, "/web "))
-		b.tgReply(ctx, tgClient, chatID, b.tgWebChat(ctx, query))
-
-	case strings.HasPrefix(text, "/ask "):
-		prompt := strings.TrimSpace(strings.TrimPrefix(text, "/ask "))
-		b.tgReply(ctx, tgClient, chatID, b.tgChat(ctx, prompt))
-
 	default:
 		if strings.HasPrefix(text, "/") {
-			if reply, handled := b.handleTGExtendedCommand(ctx, tgClient, chatID, text); handled {
-				b.tgReply(ctx, tgClient, chatID, reply)
-				return
-			}
-			if reply, handled := b.handleTGAdminCommand(ctx, text); handled {
+			if reply, handled := b.tgCommandReply(ctx, tgClient, chatID, text); handled {
 				b.tgReply(ctx, tgClient, chatID, reply)
 				return
 			}

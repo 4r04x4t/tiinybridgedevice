@@ -223,35 +223,17 @@ func (b *Bridge) tgExecuteConfirmed(ctx context.Context, tgClient *http.Client, 
 		b.tgReply(ctx, tgClient, chatID, trCtx(ctx, "telegram.route_set", "mode", route.Mode))
 		return
 	}
-	switch cmd {
-	case "/unload_all":
-		base := b.activeDeviceURL()
-		if base == nil {
-			b.tgReply(ctx, tgClient, chatID, trCtx(ctx, "telegram.no_device"))
-			return
-		}
-		c, raw, err := b.callDevice(ctx, base, http.MethodPost, "/api/v1/models/unload_all", base.Host, []byte("{}"))
-		b.tgReply(ctx, tgClient, chatID, fmt.Sprintf("unload_all -> http=%d err=%v %s", c, err, strings.TrimSpace(string(raw))))
-	case "/tiiny_reboot":
-		b.tgReply(ctx, tgClient, chatID, b.tgTiinyPost(ctx, "/api/v1/sys/reboot/", "", map[string]any{}))
-	case "/tiiny_shutdown":
-		b.tgReply(ctx, tgClient, chatID, b.tgTiinyPost(ctx, "/api/v1/sys/shutdown/", "", map[string]any{}))
-	case "/power off":
-		b.tgReply(ctx, tgClient, chatID, b.tgTiinyPost(ctx, "/api/v1/sys/ac_power/", "", map[string]bool{"ac_power": false, "enabled": false}))
-	case "/router_wifi off":
-		b.tgReply(ctx, tgClient, chatID, b.tgLocalJSON(ctx, http.MethodPost, "/router/wifi", map[string]any{"enabled": false, "confirm": wifiOffConfirmation}))
-	case "/restart":
+	if cmd == "/restart" {
+		// The reply goes out before the timer of the restart starts.
 		b.tgReply(ctx, tgClient, chatID, trCtx(ctx, "telegram.restarting"))
 		b.goSafe("telegram-confirmed-restart", func() {
 			time.Sleep(500 * time.Millisecond)
 			_ = b.tgRestartSelf()
 		})
-	default:
-		// Confirmed commands without a dedicated case (for example /hf_del)
-		// run through the normal admin command table.
-		if reply, handled := b.handleTGAdminCommand(ctx, cmd); handled {
-			b.tgReply(ctx, tgClient, chatID, reply)
-		}
+		return
+	}
+	if reply, handled := b.tgConfirmedReply(ctx, cmd); handled {
+		b.tgReply(ctx, tgClient, chatID, reply)
 	}
 }
 
@@ -704,16 +686,21 @@ func tgNonAdminCommandContext(ctx context.Context) context.Context {
 }
 
 // tgRunCommandText runs one command or chat message for the HTTP command API
-// and returns the reply text.
+// and returns the reply text. A command never reaches the chat model as a
+// prompt: its answer would read as if the command had run.
 func (b *Bridge) tgRunCommandText(ctx context.Context, chatID int64, text string) string {
 	if usage, bare := tgCommandUsage[text]; bare {
 		return tgUsage(ctx, usage)
 	}
-	if reply, handled := b.handleTGExtendedCommand(ctx, b.httpClient, chatID, text); handled {
+	if canonical, dangerous := tgConfirmationFor(text); dangerous {
+		reply, _ := b.tgConfirmedReply(ctx, canonical)
 		return reply
 	}
-	if reply, handled := b.handleTGAdminCommand(ctx, text); handled {
+	if reply, handled := b.tgCommandReply(ctx, b.httpClient, chatID, text); handled {
 		return reply
+	}
+	if strings.HasPrefix(text, "/") {
+		return trCtx(ctx, "telegram.unknown_command")
 	}
 	return b.tgChatWithMemory(ctx, chatID, text)
 }

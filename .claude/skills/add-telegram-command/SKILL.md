@@ -26,9 +26,9 @@ functions). Symbol map with `file:line`, the test list and the HTTP side:
 
 Inside `handleTGMessage`, in order: `tgNormalizeCommand` (lower case, no
 `@botname`); admin gate; attachments; bare command with a `tgCommandUsage`
-entry answers the usage; then the `switch`; its `default` tries
-`handleTGExtendedCommand`, then `handleTGAdminCommand`, then
-`telegram.unknown_command`; plain text goes to `tgChatWithMemory`.
+entry answers the usage; then the `switch`; its `default` runs `tgCommandReply`
+(`tgTextCommand`, then `handleTGExtendedCommand`, then `handleTGAdminCommand`),
+then `telegram.unknown_command`; plain text goes to `tgChatWithMemory`.
 
 ## 2. Pick the role
 
@@ -51,6 +51,7 @@ entry answers the usage; then the `switch`; its `default` tries
 |---|---|---|
 | `handleTGAdminCommand` (telegram.go) | `case text == "/x"` returns `(string, true)` | Admin commands that return one text. Also reached by `POST /router/telegram/command` and by confirmed commands without their own case. |
 | `tgExtendedCommandMatchers` + `handleTGExtendedCommand` (telegram_ext.go) | `{exact:}` or `{prefix:}` row, kind constant | Families of commands with an argument (chat state, local API). Also reached by the HTTP command API. Not for a confirmed command (section 5). |
+| `tgTextCommand` (telegram_text_command.go) | `case "/x"` returns `(string, true)` | User-level or model commands that return one text (`/status`, `/load`, `/ask`). Also reached by the HTTP command API. Not for a confirmed command (section 5). |
 | `switch` in `handleTGMessage` | calls `b.tgReply(...)` itself | Needs `tgClient` or `msg` (keyboard, photo, message id, async). Not reachable over HTTP. Not for a confirmed command (section 5). |
 | `switch` in `handleTGCallbackQuery` | `case data == "menu:x"` | A button. Add it to `tgMenuLayout`, its label key `telegram.menu.<name>`, and the name to the `telegram.menu.` dynamic list in `TestCatalogKeysMatchGoSources`. |
 
@@ -81,15 +82,16 @@ be bounded ([mips-router-budget](../mips-router-budget/SKILL.md)).
 - Add the canonical text to `tgConfirmCommands` (`"/power off"`) or a prefix to
   `tgConfirmPrefixes` (`"/hf_del "`). `tgConfirmationFor` joins fields with single
   spaces, so `/power   off` still needs a confirmation.
-- The `case tgNeedsConfirmation(text)` sits after `/load `, `/unload `,
-  `/wifi_connect `, `/login `, `/dyndns ` and `/route`. A command that an earlier
+- The `case tgNeedsConfirmation(text)` sits after `/wifi_connect `, `/login `,
+  `/dyndns ` and `/route`. A command that an earlier
   case matches never asks: keep the words distinct.
 - `tgRequestConfirm` stores `pendingConfirm{ChatID, UserID: tgSenderID(ctx), Command}`
   for 2 minutes (store reset when over 32) and sends Confirm (`cfm:<token>`) and
   Cancel (`cxl:<token>`). Admins may also approve over HTTP ([reference.md](reference.md)).
 - `cfm:` calls `takeConfirmation(token, chatID, sender)`: only the same chat and
-  user consume it. Then `tgExecuteConfirmed` runs its own case (as `/unload_all`
-  and `/restart` have), else it falls back to `handleTGAdminCommand` only. Put a
+  user consume it. Then `tgExecuteConfirmed` runs `/restart` itself and the others
+  through `tgConfirmedReply` (own cases for `/unload_all` and `/router_wifi off`),
+  which falls back to `handleTGAdminCommand` only. Put a
   confirmed command there or give it its own case: one handled in
   `handleTGExtendedCommand` or the `handleTGMessage` switch does nothing after
   Confirm and sends no reply. Test that Confirm sends the result (like
@@ -128,7 +130,7 @@ be bounded ([mips-router-budget](../mips-router-budget/SKILL.md)).
 2. `tgCommandUsage["/hf_del"]`: a bare `/hf_del` answers `Usage: /hf_del <id>`.
 3. `tgConfirmPrefixes` holds `"/hf_del "`: `handleTGMessage` calls
    `tgRequestConfirm` with the canonical text. Nothing is deleted yet.
-4. The same user presses Confirm: `takeConfirmation`, then `tgExecuteConfirmed`
+4. The same user presses Confirm: `takeConfirmation`, then `tgConfirmedReply`
    has no `/hf_del` case and calls `handleTGAdminCommand`.
 5. `case strings.HasPrefix(text, "/hf_del ")` calls `tgLocalJSON(ctx, DELETE,
    "/router/hf/ollama/delete", {"model": id})`; `tgReply` sends the result.
