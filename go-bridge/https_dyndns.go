@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -362,10 +363,65 @@ func getDynDNSStatus() DynDNSStatus {
 	return dynDNSState.status
 }
 
+// dynDNSStatus shows the settings in force, which the last update only
+// recorded if it ran with them: offline or without a set clock it did not.
+// The WebUI fills its form from this and posts it back.
+func (b *Bridge) dynDNSStatus() DynDNSStatus {
+	settings, status := b.dynDNSSettings(), getDynDNSStatus()
+	if status.Provider != settings.provider || status.Domain != settings.domain {
+		status = DynDNSStatus{Provider: settings.provider, Domain: settings.domain}
+	}
+	status.TokenSet = settings.token != ""
+	return status
+}
+
+// dynDNSSettingsRequest uses pointers so that a field the client did not send
+// stays as it is; an empty value clears it. An empty token keeps the old one.
+type dynDNSSettingsRequest struct {
+	Provider *string `json:"provider"`
+	Domain   *string `json:"domain"`
+	Token    string  `json:"token"`
+	TLSAuto  *bool   `json:"tls_auto"`
+	Restart  bool    `json:"restart"`
+}
+
+// normalize checks the fields that were sent. The domain ends up in the init
+// script, in update URLs, in the TLS certificate and, as the WireGuard
+// endpoint, in client configs.
+func (req *dynDNSSettingsRequest) normalize() bool {
+	if req.Domain != nil {
+		*req.Domain = strings.TrimSuffix(strings.TrimSpace(*req.Domain), ".")
+		if *req.Domain != "" && !isASCIIHostName(*req.Domain) {
+			return false
+		}
+	}
+	return req.Provider == nil || !hasControlChars(*req.Provider)
+}
+
+// applyDynDNSSettings changes the runtime settings and returns the environment
+// variables to persist for them.
+func (b *Bridge) applyDynDNSSettings(req dynDNSSettingsRequest) map[string]string {
+	settings, updates := b.dynDNSSettings(), map[string]string{}
+	if req.Provider != nil {
+		settings.provider, updates["DYNDNS_PROVIDER"] = *req.Provider, *req.Provider
+	}
+	if req.Domain != nil {
+		settings.domain, updates["DYNDNS_DOMAIN"] = *req.Domain, *req.Domain
+	}
+	if strings.TrimSpace(req.Token) != "" {
+		updates["DYNDNS_TOKEN"] = req.Token
+	}
+	if req.TLSAuto != nil {
+		updates["BRIDGE_TLS_AUTO"] = strconv.FormatBool(*req.TLSAuto)
+	}
+	b.setDynDNSSettings(settings.provider, settings.domain, req.Token)
+	return updates
+}
+
 func (b *Bridge) handleRouterDynDNS(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"dyndns":       getDynDNSStatus(),
+			"dyndns":       b.dynDNSStatus(),
 			"tls_auto":     b.cfg.TLSAuto,
 			"tls_enabled":  b.cfg.TLSAuto || (b.cfg.TLSCert != "" && b.cfg.TLSKey != ""),
 			"offline_mode": b.cfg.OfflineMode,
@@ -376,43 +432,19 @@ func (b *Bridge) handleRouterDynDNS(w http.ResponseWriter, r *http.Request) {
 		writeMethodNotAllowed(w, "GET, POST")
 		return
 	}
-	var req struct {
-		Provider string `json:"provider"`
-		Domain   string `json:"domain"`
-		Token    string `json:"token"`
-		TLSAuto  *bool  `json:"tls_auto"`
-		Restart  bool   `json:"restart"`
-	}
+	var req dynDNSSettingsRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(`{"error":"invalid_request","message":"Invalid JSON body"}`)))
 		return
 	}
-	// The domain ends up in the init script, in update URLs, in the TLS
-	// certificate and, as the WireGuard endpoint, in client configs.
-	req.Domain = strings.TrimSuffix(strings.TrimSpace(req.Domain), ".")
-	if hasControlChars(req.Provider) || (req.Domain != "" && !isASCIIHostName(req.Domain)) {
+	if !req.normalize() {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_dyndns_domain",
 			"domain must be an ASCII host name (an international name in its xn-- form) and provider must not contain control characters")
 		return
 	}
-	updates := map[string]string{
-		"DYNDNS_PROVIDER": req.Provider,
-		"DYNDNS_DOMAIN":   req.Domain,
-	}
-	if strings.TrimSpace(req.Token) != "" {
-		updates["DYNDNS_TOKEN"] = req.Token
-	}
-	b.setDynDNSSettings(req.Provider, req.Domain, req.Token)
-	if req.TLSAuto != nil {
-		if *req.TLSAuto {
-			updates["BRIDGE_TLS_AUTO"] = "true"
-		} else {
-			updates["BRIDGE_TLS_AUTO"] = "false"
-		}
-	}
-	persisted, pErr := persistInitEnvVars(updates)
+	persisted, pErr := persistInitEnvVars(b.applyDynDNSSettings(req))
 	note := ""
 	if pErr != nil {
 		note = pErr.Error()
@@ -429,7 +461,7 @@ func (b *Bridge) handleRouterDynDNS(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"persisted":    persisted,
 		"persist_note": note,
-		"dyndns":       getDynDNSStatus(),
+		"dyndns":       b.dynDNSStatus(),
 		"restarting":   persisted && req.Restart,
 	})
 }

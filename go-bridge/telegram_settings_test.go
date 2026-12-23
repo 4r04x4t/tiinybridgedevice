@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,6 +70,40 @@ func TestTelegramSettingsSaveTheAdminList(t *testing.T) {
 	if rec.Code != http.StatusOK || savedInitLine(t, "TELEGRAM_ADMIN_USERS") != `TELEGRAM_ADMIN_USERS=""` {
 		t.Fatalf("clearing the admin list failed: %d %q", rec.Code, savedInitLine(t, "TELEGRAM_ADMIN_USERS"))
 	}
+}
+
+// An empty allow-list blocks every user, so a client that only switches the
+// mode must not clear it.
+func TestTelegramSettingsKeepTheFieldsNotSent(t *testing.T) {
+	bridge := newTelegramSettingsBridge(t)
+	post := func(body string) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := authTestRequest(bridge, http.MethodPost, "/router/telegram", body, "admin-token", lanTestRemoteAddr)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"persisted":true`) {
+			t.Fatalf("POST %s = %d %s", body, rec.Code, rec.Body.String())
+		}
+		return rec
+	}
+	assertSaved := func(users, model string) {
+		t.Helper()
+		if got := savedInitLine(t, "TELEGRAM_ALLOWED_USERS"); got != `TELEGRAM_ALLOWED_USERS="`+users+`"` {
+			t.Errorf("saved allow-list line = %q, want %q", got, users)
+		}
+		if got := savedInitLine(t, "TELEGRAM_MODEL"); got != `TELEGRAM_MODEL="`+model+`"` {
+			t.Errorf("saved model line = %q, want %q", got, model)
+		}
+	}
+	post(`{"allowed_users":"7,8","model":"model-a"}`)
+	assertSaved("7,8", "model-a")
+	post(`{"mode":"polling"}`)
+	assertSaved("7,8", "model-a")
+	// The admins are checked against the list that stays in force.
+	if rec := post(`{"admin_users":"7,9"}`); !strings.Contains(rec.Body.String(), `"admin_users_not_allowed":["9"]`) {
+		t.Errorf("admins missing from the allow-list = %s, want only 9", rec.Body.String())
+	}
+	assertSaved("7,8", "model-a")
+	post(`{"allowed_users":"","model":""}`)
+	assertSaved("", "")
 }
 
 func TestTelegramSettingsRejectAMalformedAdminList(t *testing.T) {

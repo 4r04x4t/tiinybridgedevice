@@ -459,11 +459,13 @@ func (b *Bridge) handleRouterTelegram(w http.ResponseWriter, r *http.Request) {
 		writeMethodNotAllowed(w, "GET, POST")
 		return
 	}
+	// Pointers mark the fields where an empty value clears the setting; one
+	// that was not sent stays as it is.
 	var req struct {
 		BotToken      string  `json:"bot_token"`
-		AllowedUsers  string  `json:"allowed_users"`
+		AllowedUsers  *string `json:"allowed_users"`
 		AdminUsers    *string `json:"admin_users"`
-		Model         string  `json:"model"`
+		Model         *string `json:"model"`
 		Mode          string  `json:"mode"`
 		WebhookSecret string  `json:"webhook_secret"`
 		BridgeToken   string  `json:"bridge_token"`
@@ -476,9 +478,13 @@ func (b *Bridge) handleRouterTelegram(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(normalizeErrorBytes(http.StatusBadRequest, []byte(`{"error":"invalid_request","message":"Invalid JSON body"}`)))
 		return
 	}
-	updates := map[string]string{
-		"TELEGRAM_ALLOWED_USERS": req.AllowedUsers,
-		"TELEGRAM_MODEL":         req.Model,
+	updates := map[string]string{}
+	allowedUsers := b.cfg.TGAllowedUsers
+	if req.AllowedUsers != nil {
+		allowedUsers, updates["TELEGRAM_ALLOWED_USERS"] = *req.AllowedUsers, *req.AllowedUsers
+	}
+	if req.Model != nil {
+		updates["TELEGRAM_MODEL"] = *req.Model
 	}
 	var adminsNotAllowed []string
 	if req.AdminUsers != nil {
@@ -488,7 +494,7 @@ func (b *Bridge) handleRouterTelegram(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		updates["TELEGRAM_ADMIN_USERS"] = admins
-		adminsNotAllowed = telegramUsersMissingFrom(admins, req.AllowedUsers)
+		adminsNotAllowed = telegramUsersMissingFrom(admins, allowedUsers)
 	}
 	if strings.TrimSpace(req.BotToken) != "" {
 		updates["TELEGRAM_BOT_TOKEN"] = req.BotToken
