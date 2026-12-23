@@ -516,6 +516,7 @@
   "webui.status.no_telemetry": "No telemetry available.",
   "webui.status.recording": "Recording. Press the button again to stop and transcribe.",
   "webui.status.device_unavailable": "Device unavailable",
+  "webui.status.no_app_selected": "No web app was selected; nothing was stopped.",
   "webui.status.request_failed": "Request failed (HTTP {status}): {error}",
   "webui.status.unreachable": "The bridge could not be reached: {error}",
   "webui.summary.export_compare": "Export and compare",

@@ -515,6 +515,7 @@
   "webui.status.no_telemetry": "Nincs elérhető telemetria.",
   "webui.status.recording": "Felvétel folyamatban. A leállításhoz és az átíráshoz nyomd meg újra a gombot.",
   "webui.status.device_unavailable": "Az eszköz nem elérhető",
+  "webui.status.no_app_selected": "Nincs kiválasztott webalkalmazás; semmi sem állt le.",
   "webui.status.request_failed": "A kérés sikertelen (HTTP {status}): {error}",
   "webui.status.unreachable": "A bridge nem érhető el: {error}",
   "webui.summary.export_compare": "Exportálás és összehasonlítás",

@@ -21,3 +21,18 @@ func TestWebUIHasTheHFMemoryControls(t *testing.T) {
 		}
 	}
 }
+
+// "Stop web apps" with every box unticked says that nothing was stopped and
+// sends no request: a bridge older than the page reads an empty list as "all".
+func TestWebUIStopWebAppsNeedsATickedApp(t *testing.T) {
+	stop := webuiFunction(t, servedWebUI(t), "stopWebAppsMemory")
+	ticked := strings.Index(stop, "const apps = cs.filter(x => x.c.checked)")
+	guard := strings.Index(stop, "if (!apps.length) { setPre('hfOllamaOut', t('webui.status.no_app_selected', ")
+	request := strings.Index(stop, "api('/router/memory/stop-webapps', post(")
+	if ticked < 0 || request < 0 {
+		t.Fatalf("stopWebAppsMemory no longer posts the ticked apps:\n%s", stop)
+	}
+	if guard < ticked || guard > request {
+		t.Error("stopWebAppsMemory posts an empty selection instead of saying that nothing was stopped")
+	}
+}

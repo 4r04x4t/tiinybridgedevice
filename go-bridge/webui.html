@@ -2045,6 +2045,7 @@ Header: X-Tiiny-Telegram-Chat-ID: &lt;chat_id&gt;</pre>
       });
       confirmDestructive('memStopApps', null, async () => {
         const apps = cs.filter(x => x.c.checked).map(x => x.c.value);
+        if (!apps.length) { setPre('hfOllamaOut', t('webui.status.no_app_selected', null, 'No web app was selected; nothing was stopped.')); return; }
         setPre('hfOllamaOut', '...');
         setPre('hfOllamaOut', (await api('/router/memory/stop-webapps', post({ apps, include_openwebui: cs.some(x => x.c.checked && x.ow), confirm: true }))).data);
       }, box);
