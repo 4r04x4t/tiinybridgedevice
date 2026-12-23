@@ -63,8 +63,8 @@ was written on; grep first.
   `client_tokens_set` in `writeRouterSettings` (router_admin.go:975) or `token_set`
   in `handleRouterTelegram` (:354). Config export (`handleRouterConfigExport`,
   go-bridge/p_features.go:302) also exports only `*_set` bools.
-- Never add a secret to the Telegram `/set` envMap: its reply `telegram.setting_saved`
-  echoes the value into the chat (go-bridge/telegram.go:808). Save secrets only
+- Never add a secret to `tgSettings` (Telegram `/set`): its reply `telegram.setting_saved`
+  echoes the value into the chat (go-bridge/telegram_set.go). Save secrets only
   through `POST /router/telegram`, `POST /router/settings` or the CLI.
 - A new token checked against requests uses `subtle.ConstantTimeCompare`
   (e.g. `isAdminRequest`, go-bridge/main.go:329).
@@ -90,9 +90,10 @@ the docs, or add the env fallback.
   `updates` map (:390). A list setting uses `*string` (`AdminUsers`, :376), is
   validated by `normalizeTelegramUserList` (go-bridge/telegram_admin.go:91) and is
   checked against the allow-list by `telegramUsersMissingFrom` (:107).
-- Telegram `/set key value`: add the key to the `tgApplySetting` envMap
-  (go-bridge/telegram.go:792-802) **and** to the `/set` usage string in
-  `tgCommandUsage` (go-bridge/telegram_commands.go:55). No test pins this pair.
+- Telegram `/set key value`: add the key with its parser (`tgSettingNumber`,
+  `tgSettingSwitch` or `tgSettingText`) to `tgSettings` (go-bridge/telegram_set.go)
+  **and** to the `/set` usage string in `tgCommandUsage` (go-bridge/telegram_commands.go);
+  `TestTelegramSetUsageNamesEverySetting` pins this pair.
   Reply texts and the command menu: [add-telegram-command](../add-telegram-command/SKILL.md).
 - Other callers of `persistInitEnvVars`: go-bridge/auth.go:164,
   go-bridge/https_dyndns.go:255, `persistPinnedModelInit` (router_admin.go:257).
@@ -128,8 +129,8 @@ Writing rules: [go-bridge-tests](../go-bridge-tests/SKILL.md). Update these:
 - go-bridge/service_unit_test.go:12 pins `ExecStart` (:21); run it if you edit the
   unit. go-bridge/main_test.go:1645 `TestExampleConfigsContainNoLiveSecrets` scans
   the init script and the unit for live secrets.
-- Telegram `/set`: only an unknown key is tested (go-bridge/telegram_coverage_test.go:317);
-  check the envMap and the usage string by hand, or add a test.
+- Telegram `/set`: a case in `TestTelegramSetStoresOnlyValuesTheServiceCanRead`
+  (go-bridge/telegram_settings_test.go).
 - Run the gate with [verify-gate](../verify-gate/SKILL.md).
 
 ## 8. Docs

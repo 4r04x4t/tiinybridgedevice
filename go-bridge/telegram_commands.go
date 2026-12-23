@@ -67,7 +67,7 @@ var tgCommandUsage = map[string]string{
 	"/wifi_connect":      "/wifi_connect <ssid>|<password>",
 	"/router_wifi":       "/router_wifi <on|off|status>",
 	"/dyndns":            "/dyndns <duckdns|dynv6|off> <domain> <token>",
-	"/set":               "/set <idle_unload_minutes|max_output_tokens|max_context_chars|default_model|web_tools|tiinyos_compat|lan_passthrough|offline_mode|tls_auto> <value>",
+	"/set":               "/set <idle_unload_minutes|max_output_tokens|max_context_chars> <number> | /set <web_tools|tiinyos_compat|lan_passthrough|offline_mode|tls_auto> <on|off> | /set default_model <id>",
 }
 
 // tgUsageFor renders the usage hint of a command from tgCommandUsage.

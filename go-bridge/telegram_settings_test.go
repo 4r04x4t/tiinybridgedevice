@@ -136,3 +136,50 @@ func TestWebUIHasTheTelegramAdminField(t *testing.T) {
 		}
 	}
 }
+
+// /set stores what the service reads at its next start. The init script passes
+// the numbers as flags, and a flag that is no number ends the service at once;
+// a switch is on only as "true", so "on" stored as typed would turn it off.
+func TestTelegramSetStoresOnlyValuesTheServiceCanRead(t *testing.T) {
+	const refused = "Usage: /set"
+	cases := []struct{ text, line, reply string }{
+		{"/set max_output_tokens 2048", `TIINY_MAX_OUTPUT_TOKENS="2048"`, "max_output_tokens=2048"},
+		{"/set max_output_tokens 4k", `TIINY_MAX_OUTPUT_TOKENS="4096"`, refused},
+		{"/set max_output_tokens 4 000", `TIINY_MAX_OUTPUT_TOKENS="4096"`, refused},
+		{"/set max_context_chars unlimited", `TIINY_MAX_CONTEXT_CHARS="48000"`, refused},
+		{"/set max_context_chars -1", `TIINY_MAX_CONTEXT_CHARS="48000"`, refused},
+		{"/set max_context_chars 99999999999999999999", `TIINY_MAX_CONTEXT_CHARS="48000"`, refused},
+		{"/set idle_unload_minutes 0", `TIINY_IDLE_UNLOAD_MINUTES="0"`, "idle_unload_minutes=0"},
+		{"/set idle_unload_minutes never", `TIINY_IDLE_UNLOAD_MINUTES="15"`, refused},
+		{"/set web_tools on", `TIINY_WEB_TOOLS="true"`, "web_tools=true"},
+		{"/set web_tools OFF", `TIINY_WEB_TOOLS="false"`, "web_tools=false"},
+		{"/set web_tools maybe", `TIINY_WEB_TOOLS="true"`, refused},
+		{"/set offline_mode 1", `BRIDGE_OFFLINE="true"`, "offline_mode=true"},
+		{"/set default_model org/model-a", `TIINY_DEFAULT_MODEL="org/model-a"`, "default_model=org/model-a"},
+	}
+	for _, tc := range cases {
+		t.Run(strings.TrimPrefix(tc.text, "/set "), func(t *testing.T) {
+			useShippedInitScript(t)
+			bridge, capture, _ := newTelegramAdminBridge(t, "7")
+
+			sendTelegramText(bridge, capture, 7, 7, tc.text)
+
+			name, _, _ := strings.Cut(tc.line, "=")
+			if saved := savedInitLine(t, name); !strings.HasPrefix(saved, tc.line) {
+				t.Errorf("saved line = %q, want %q", saved, tc.line)
+			}
+			if reply := capture.texts(); !strings.Contains(reply, tc.reply) {
+				t.Errorf("reply = %q, want %q", reply, tc.reply)
+			}
+		})
+	}
+}
+
+// The usage hint is the only place that lists the settings of the bot.
+func TestTelegramSetUsageNamesEverySetting(t *testing.T) {
+	for name := range tgSettings {
+		if !strings.Contains(tgCommandUsage["/set"], name) {
+			t.Errorf("the usage of /set does not name %s", name)
+		}
+	}
+}

@@ -13,7 +13,7 @@ Line numbers were read at commit `fd018f7` and drift; grep the symbol
 | `handleTGMessage` | telegram.go:255 | Message dispatch: gate 261, bare usage 268, switch 272, confirm case 312, default 343 |
 | `handleTGAdminCommand` | telegram.go:613 | Admin command table; `/hf_del` case at 650 |
 | `tgTiinyGet`, `tgTiinyPost` | telegram.go:769, 777 | Device call, reply `HTTP <code>\n<body>` |
-| `tgApplySetting` | telegram.go:786 | `/set` keys to env names (new setting: [add-setting](../add-setting/SKILL.md)) |
+| `tgApplySetting`, `tgSettings` | telegram_set.go:48, 17 | `/set` keys to env names and value parsers (new setting: [add-setting](../add-setting/SKILL.md)) |
 | `redactTelegramSecrets`, `redactWireGuardPeerSecrets` | telegram.go:893, 907 | Strip secrets from `/client_config` and `/wg_peer` replies |
 | `tgUserCommands` | telegram_admin.go:14 | User-level commands; all others are admin |
 | `tgAdminCallbacks` | telegram_admin.go:23 | Admin-only button data (`menu:logs`, `menu:bench`) |

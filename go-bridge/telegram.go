@@ -847,31 +847,6 @@ func (b *Bridge) tgTiinyPost(ctx context.Context, path, host string, payload any
 	return fmt.Sprintf("HTTP %d\n%s", c, strings.TrimSpace(string(raw)))
 }
 
-func (b *Bridge) tgApplySetting(ctx context.Context, text string) string {
-	f := strings.Fields(strings.TrimPrefix(text, "/set "))
-	if len(f) < 2 {
-		return tgUsageFor(ctx, "/set")
-	}
-	k, v := f[0], f[1]
-	envMap := map[string]string{
-		"idle_unload_minutes": "TIINY_IDLE_UNLOAD_MINUTES",
-		"max_output_tokens":   "TIINY_MAX_OUTPUT_TOKENS",
-		"max_context_chars":   "TIINY_MAX_CONTEXT_CHARS",
-		"default_model":       "TIINY_DEFAULT_MODEL",
-		"web_tools":           "TIINY_WEB_TOOLS",
-		"tiinyos_compat":      "TIINYOS_COMPAT",
-		"lan_passthrough":     "BRIDGE_LAN_PASSTHROUGH",
-		"offline_mode":        "BRIDGE_OFFLINE",
-		"tls_auto":            "BRIDGE_TLS_AUTO",
-	}
-	envKey, ok := envMap[k]
-	if !ok {
-		return trCtx(ctx, "telegram.unknown_setting", "key", k)
-	}
-	persisted, err := persistInitEnvVars(map[string]string{envKey: v})
-	return trCtx(ctx, "telegram.setting_saved", "key", k, "value", v, "persisted", strconv.FormatBool(persisted), "error", tgErrText(err))
-}
-
 func (b *Bridge) tgLoadHFModel(ctx context.Context, args []string) string {
 	if len(args) < 1 || len(args) > 2 {
 		return tgUsageFor(ctx, "/hf_load")
