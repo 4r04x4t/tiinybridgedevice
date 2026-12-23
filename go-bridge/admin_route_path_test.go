@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -140,6 +141,38 @@ func TestDeviceSystemAPINeedsAdminOnEveryRoute(t *testing.T) {
 		if reached := m.device.Take(); rec.Code != http.StatusOK || len(reached) != 1 {
 			t.Errorf("GET %s = %d %s, device received %q; want 200 and one request", path, rec.Code, rec.Body.String(), reached)
 		}
+	}
+}
+
+// The access checks read the path of a request. A target without a path never
+// passes on what else it holds: the device gets the path that was checked.
+func TestDeviceReceivesOnlyThePathThatWasChecked(t *testing.T) {
+	m := newSecurityMatrix(t)
+	upgrade := map[string]string{"Connection": "Upgrade", "Upgrade": "websocket"}
+	for _, tc := range []struct {
+		name           string
+		lanPassthrough bool
+		handler        http.Handler
+		headers        map[string]string
+	}{
+		{"protocol upgrade", false, m.bridge, upgrade},
+		{"LAN passthrough", true, m.bridge, nil},
+		{"TiinyOS relay", false, m.bridge.newTiinyOSVHostHandler(""), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m.bridge.cfg.LanPassthrough = tc.lanPassthrough
+			m.device.Take()
+			req := lanTestRequest(http.MethodGet, "/", nil)
+			req.URL = &url.URL{Opaque: "http://device" + deviceSystemProbe}
+			req.Header.Set("Authorization", "Bearer "+matrixClientToken)
+			for name, value := range tc.headers {
+				req.Header.Set(name, value)
+			}
+			tc.handler.ServeHTTP(httptest.NewRecorder(), req)
+			if reached := m.device.Take(); !equalStrings(reached, []string{"GET /"}) {
+				t.Errorf("device received %q, want only the empty path", reached)
+			}
+		})
 	}
 }
 

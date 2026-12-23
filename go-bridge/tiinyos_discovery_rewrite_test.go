@@ -33,6 +33,29 @@ func TestTiinyOSDiscoveryRewritesOnlyWholeAddresses(t *testing.T) {
 	}
 }
 
+// The relay asks the box and nobody else: only the path and the query of a
+// request go into the address it calls. A target without a path still ends at
+// the box.
+func TestTiinyOSDiscoveryAlwaysAsksTheBox(t *testing.T) {
+	box := &requestLog{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		box.Add(r.URL.RequestURI())
+	}))
+	t.Cleanup(server.Close)
+	u, _ := url.Parse(server.URL)
+	b := newRouteTestBridge(t, Config{DeviceIP: u.Host, Timeout: 2 * time.Second})
+
+	for _, target := range []*url.URL{{Path: "/device.json", RawQuery: "v=1"}, {Opaque: "0"}} {
+		req := lanTestRequest(http.MethodGet, "/", nil)
+		req.URL = target
+		b.newTiinyOSDiscoveryHandler(u.Port()).ServeHTTP(httptest.NewRecorder(), req)
+	}
+
+	if got := box.Take(); !equalStrings(got, []string{"/device.json?v=1", "/"}) {
+		t.Fatalf("box received %q, want both requests", got)
+	}
+}
+
 func TestReplaceWholeAddress(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"127.0.0.1", "R"},

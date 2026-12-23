@@ -173,7 +173,12 @@ func (b *Bridge) serveReverseProxy(w http.ResponseWriter, r *http.Request, rewri
 	rp := &httputil.ReverseProxy{
 		Transport:     b.httpClient.Transport,
 		FlushInterval: -1,
-		Rewrite:       rewrite,
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			rewrite(pr)
+			// The access checks read the path. An opaque request target has
+			// none, and would be sent on in place of it, unchecked.
+			pr.Out.URL.Opaque = ""
+		},
 		ErrorHandler: func(rw http.ResponseWriter, req *http.Request, err error) {
 			rw.Header().Set("Content-Type", "application/json")
 			rw.WriteHeader(http.StatusBadGateway)
@@ -248,8 +253,10 @@ func (b *Bridge) newTiinyOSDiscoveryHandler(upstreamDiscoveryPort string) http.H
 			_, _ = w.Write(normalizeErrorBytes(http.StatusServiceUnavailable, []byte(`{"error":"device_unconfigured","message":"Discovery requires --device-ip or --wifi-ip"}`)))
 			return
 		}
-		targetHostPort := net.JoinHostPort(active.Hostname(), upstreamDiscoveryPort)
-		targetURL := "http://" + targetHostPort + r.URL.RequestURI()
+		// Only the path and the query come from the caller: the text of its
+		// request target could also change the host.
+		box := &url.URL{Scheme: "http", Host: net.JoinHostPort(active.Hostname(), upstreamDiscoveryPort)}
+		targetURL := joinUpstreamURL(box, r.URL.Path, r.URL.RawQuery)
 
 		upReq, err := http.NewRequestWithContext(r.Context(), r.Method, targetURL, r.Body)
 		if err != nil {
