@@ -53,7 +53,7 @@ BRIDGE_AUTH_TOKEN="$TOKEN" tiiny-bridge --cli --url http://192.168.1.1:11435 hf-
 ```
 
 - A pasted `https://huggingface.co/<owner>/<repo>/...` link works too; the bridge turns it into `hf.co/<owner>/<repo>[:quant]`.
-- When the router has internet, the bridge first checks the file size on HuggingFace and refuses a model that does not fit (`model_too_large`) or a sharded GGUF. Without router internet the check is skipped and the reply says `"preflight":"skipped_router_offline"`. `--skip-preflight` always skips it.
+- When the router has internet, the bridge first checks the file size on HuggingFace and refuses a model that does not fit (`model_too_large`) or a sharded GGUF. Without router internet the check is skipped and the reply says `"preflight":"skipped_router_offline"` (`hf-pull` prints this as a sentence on stderr). `--skip-preflight` always skips it.
 - HuggingFace **search** (`/router/hf/search`) runs on the bridge and needs router internet; without it the answer is `503 router_offline`.
 
 ## 3. Use it
