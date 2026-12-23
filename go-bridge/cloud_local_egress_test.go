@@ -122,6 +122,7 @@ func TestLocalEgressHeaderHoldsForInProcessModelCalls(t *testing.T) {
 		{"model test over MCP", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tiiny_model_test","arguments":{"models":["model-a"],"suite":"smoke"}}}`},
 		{"Telegram chat command", "/router/telegram/command", `{"chat_id":7001,"text":"private"}`},
 		{"fill in the middle", "/v1/fim/completions", `{"model":"model-a","prefix":"private","suffix":""}`},
+		{"batch item", "/v1/batch", `{"model":"model-a","messages":[{"role":"user","content":"private"}]}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -143,12 +144,17 @@ func TestLocalEgressHeaderHoldsForInProcessModelCalls(t *testing.T) {
 				})
 				return rec
 			}
-			if rec := post(""); fakes.cloud.Load() == 0 {
-				t.Fatalf("control: without the header the cloud got nothing: %d %s", rec.Code, rec.Body.String())
+			// A batch answers before its items run.
+			modelCalled := func() bool { return fakes.local.Load()+fakes.cloud.Load() > 0 }
+			control := post("")
+			waitFor(t, "a model call without the header", modelCalled)
+			if fakes.cloud.Load() == 0 {
+				t.Fatalf("control: without the header the cloud got nothing: %d %s", control.Code, control.Body.String())
 			}
 			fakes.cloud.Store(0)
 			fakes.local.Store(0)
 			rec := post("local")
+			waitFor(t, "a model call with the header", modelCalled)
 			if hits := fakes.cloud.Load(); hits != 0 {
 				t.Fatalf("X-EGRESS: local reached the cloud %d time(s): %d %s", hits, rec.Code, rec.Body.String())
 			}
