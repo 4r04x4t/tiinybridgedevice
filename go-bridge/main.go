@@ -1578,6 +1578,7 @@ func main() {
 
 	botCtx, botCancel := context.WithCancel(context.Background())
 	defer botCancel()
+	b.startHeapRelease(botCtx)
 	b.startTokenStatsPersistence(botCtx)
 	b.startAuditPersistence(botCtx)
 	b.goSafe("boot-init", func() {
