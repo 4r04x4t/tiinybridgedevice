@@ -114,6 +114,22 @@ func (b *Bridge) requestWantsLocalEgress(r *http.Request) bool {
 	return b.routes != nil && b.routes.Get(b.clientTokenName(r)).Mode == routeModeLocal
 }
 
+// routesToCloud reports whether route mode "cloud" sends r to a cloud
+// provider: a request pinned to the local route never goes there, whatever
+// the client's route mode says.
+func (b *Bridge) routesToCloud(r *http.Request) bool {
+	return !b.requestWantsLocalEgress(r) && b.routes.Get(b.clientTokenName(r)).Mode == routeModeCloud
+}
+
+// carryLocalEgress pins an in-process request made for ctx to the local route
+// when ctx is. Such a request may act as another client than the outer one,
+// whose own route mode may be cloud.
+func carryLocalEgress(ctx context.Context, req *http.Request) {
+	if hasLocalEgress(ctx) {
+		req.Header.Set("X-EGRESS", "local")
+	}
+}
+
 // agentEgressTools are the agent tools that reach the network.
 var agentEgressTools = map[string]bool{"web_search": true, "web_fetch": true, "http_request": true}
 

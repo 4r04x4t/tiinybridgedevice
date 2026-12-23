@@ -189,7 +189,7 @@ func (b *Bridge) startModelTestRun(w http.ResponseWriter, r *http.Request) {
 		req.TimeoutPerSec = 45
 	}
 
-	run, err := b.beginModelTestRun(req.Models, suite, prompts, time.Duration(req.TimeoutPerSec)*time.Second)
+	run, err := b.beginModelTestRun(r.Context(), req.Models, suite, prompts, time.Duration(req.TimeoutPerSec)*time.Second)
 	if err != nil {
 		writeOpenAIError(w, http.StatusConflict, "invalid_request_error", "modeltest_busy", err.Error())
 		return
@@ -197,7 +197,9 @@ func (b *Bridge) startModelTestRun(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]any{"run_id": run.ID, "status": "running"})
 }
 
-func (b *Bridge) beginModelTestRun(models []string, suite string, prompts []ModelTestPrompt, timeout time.Duration) (*ModelTestRun, error) {
+// beginModelTestRun starts a run that outlives the request behind requestCtx;
+// it keeps only that request's limit to the local route.
+func (b *Bridge) beginModelTestRun(requestCtx context.Context, models []string, suite string, prompts []ModelTestPrompt, timeout time.Duration) (*ModelTestRun, error) {
 	modelTestMu.Lock()
 	defer modelTestMu.Unlock()
 	if modelTestActive {
@@ -205,6 +207,9 @@ func (b *Bridge) beginModelTestRun(models []string, suite string, prompts []Mode
 	}
 	modelTestActive = true
 	runCtx, cancel := context.WithCancel(context.Background())
+	if hasLocalEgress(requestCtx) {
+		runCtx = withLocalEgress(runCtx)
+	}
 	run := &ModelTestRun{
 		ID:        randID("mtest"),
 		Suite:     suite,
@@ -285,6 +290,7 @@ func (b *Bridge) executeModelTestRun(ctx context.Context, run *ModelTestRun, pro
 				"stream":     false,
 			})
 			req := newInternalRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body)).WithContext(pCtx)
+			carryLocalEgress(pCtx, req)
 			req.Header.Set("Content-Type", "application/json")
 			if b.cfg.BridgeToken != "" {
 				req.Header.Set("Authorization", "Bearer "+b.cfg.BridgeToken)

@@ -120,6 +120,7 @@ func (b *Bridge) executePipeline(ctx context.Context, steps []PipelineStep, inpu
 				"stream":   false,
 			})
 			req := newInternalRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body)).WithContext(ctx)
+			carryLocalEgress(ctx, req)
 			req.Header.Set("Content-Type", "application/json")
 			if b.cfg.BridgeToken != "" {
 				req.Header.Set("Authorization", "Bearer "+b.cfg.BridgeToken)

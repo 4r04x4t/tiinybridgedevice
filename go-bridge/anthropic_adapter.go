@@ -114,11 +114,7 @@ func copyAnthropicHeaders(dst, src http.Header) {
 }
 
 func (b *Bridge) applyLocalRouteAndCloudPassthrough(w http.ResponseWriter, r *http.Request, start time.Time) bool {
-	mode := b.routes.Get(b.clientTokenName(r)).Mode
-	if mode != routeModeCloud {
-		return false
-	}
-	if !cloudAllowedPaths[r.URL.Path] {
+	if !cloudAllowedPaths[r.URL.Path] || !b.routesToCloud(r) {
 		return false
 	}
 	if !b.clientAllowsCloud(r) {
@@ -889,14 +885,8 @@ func (b *Bridge) handleAnthropicMessages(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if isCloudClaudeModel(model) {
-		// Local route mode means nothing leaves the bridge. A claude-* model has
-		// no local counterpart unless an alias maps it to one, so refuse rather
-		// than send the prompt to the cloud or answer with a different model.
-		if b.routes.Get(client).Mode == routeModeLocal {
-			recordAudit(r, "cloud_route", "denied", "local_mode:"+client)
-			writeAnthropicError(w, http.StatusForbidden, "permission_error", fmt.Sprintf(
-				"client %q is in local route mode, so claude-* models are not sent to the cloud; set the route of %q to auto or cloud, or add an alias that maps the model to a local one",
-				client, client), 0)
+		if b.requestWantsLocalEgress(r) {
+			b.refuseClaudeModelLocally(w, r, client)
 			return
 		}
 		b.handleAnthropicCloudPassthrough(w, r, body, model, releaseBudget)
@@ -971,6 +961,21 @@ func (b *Bridge) handleAnthropicMessages(w http.ResponseWriter, r *http.Request,
 	b.tokens.RecordClientUsageFromBytes(detectClientName(r), rawResp)
 	w.Header().Set("X-Tiiny-Served-By", "local:"+model)
 	writeJSON(w, http.StatusOK, openAIRespToAnthropic(rawResp, model, inTokens))
+}
+
+// refuseClaudeModelLocally answers a claude-* request that must not leave the
+// bridge. Such a model has no local counterpart unless an alias maps it to
+// one, so refuse rather than send the prompt to the cloud or answer with a
+// different model.
+func (b *Bridge) refuseClaudeModelLocally(w http.ResponseWriter, r *http.Request, client string) {
+	reason, message := "local_mode:", fmt.Sprintf(
+		"client %q is in local route mode, so claude-* models are not sent to the cloud; set the route of %q to auto or cloud, or add an alias that maps the model to a local one",
+		client, client)
+	if !b.routeModeIsLocal(r) {
+		reason, message = "local_egress:", "the request sent X-EGRESS: local, so claude-* models are not sent to the cloud; send it without that header, or add an alias that maps the model to a local one"
+	}
+	recordAudit(r, "cloud_route", "denied", reason+client)
+	writeAnthropicError(w, http.StatusForbidden, "permission_error", message, 0)
 }
 
 func mapStopReason(finish string) string {
@@ -1526,7 +1531,7 @@ func cloudBuffersRequestBody(r *http.Request, target cloudRouteTarget) bool {
 // cloudStreamsRequestBody reports whether route mode "cloud" will pass the
 // body of r to the cloud as it arrives, without holding it in memory.
 func (b *Bridge) cloudStreamsRequestBody(r *http.Request) bool {
-	if !cloudAllowedPaths[r.URL.Path] || b.routes.Get(b.clientTokenName(r)).Mode != routeModeCloud {
+	if !cloudAllowedPaths[r.URL.Path] || !b.routesToCloud(r) {
 		return false
 	}
 	target, err := b.cloudTarget(r)

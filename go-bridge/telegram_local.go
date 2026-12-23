@@ -113,6 +113,11 @@ func (b *Bridge) tgChatCompletion(ctx context.Context, payload map[string]any) *
 	req := newInternalRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(raw)).WithContext(ctx)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Tiiny-Client", "telegram")
+	// Only the header pins the chat: the outer caller's own local route mode
+	// does not, the chat follows the telegram client's.
+	if explicit, _ := ctx.Value(tgCallerEgressKey{}).(bool); explicit {
+		req.Header.Set("X-EGRESS", "local")
+	}
 	if b.cfg.BridgeToken != "" {
 		req.Header.Set("Authorization", "Bearer "+b.cfg.BridgeToken)
 	}

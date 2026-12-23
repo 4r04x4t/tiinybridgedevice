@@ -56,7 +56,7 @@ func (b *Bridge) rerunModelTestRun(w http.ResponseWriter, r *http.Request, previ
 	if timeout <= 0 {
 		timeout = 45 * time.Second
 	}
-	run, err := b.beginModelTestRun(snapshot.Models, snapshot.Suite, prompts, timeout)
+	run, err := b.beginModelTestRun(r.Context(), snapshot.Models, snapshot.Suite, prompts, timeout)
 	if err != nil {
 		writeOpenAIError(w, http.StatusConflict, "invalid_request_error", "modeltest_busy", err.Error())
 		return

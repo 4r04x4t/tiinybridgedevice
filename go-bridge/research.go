@@ -215,8 +215,9 @@ func (b *Bridge) routeModeIsLocal(r *http.Request) bool {
 }
 
 // researchCloudRefusal is the error of a job that is limited to the local
-// route by X-EGRESS: local while the calling client's route mode is cloud:
-// the model call would leave the bridge. Route mode local cannot cause it.
+// route by X-EGRESS: local while the calling client's route mode is cloud.
+// The model call would now stay local (routesToCloud), but SPEC.md promises a
+// failed job here. Route mode local cannot cause it.
 func researchCloudRefusal(client string) string {
 	return fmt.Sprintf("egress: the request sent X-EGRESS: local, but the route mode of client %q is cloud; the model was not called", client)
 }
@@ -274,9 +275,7 @@ func (b *Bridge) researchModelRequest(ctx context.Context, model, prompt string)
 	if caller, _ := ctx.Value(researchCallerKey{}).(string); caller != "" {
 		req.Header.Set("X-Tiiny-Client", caller)
 	}
-	if hasLocalEgress(ctx) {
-		req.Header.Set("X-EGRESS", "local")
-	}
+	carryLocalEgress(ctx, req)
 	return req
 }
 

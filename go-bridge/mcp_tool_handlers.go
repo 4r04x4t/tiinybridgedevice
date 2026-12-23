@@ -286,7 +286,7 @@ func (b *Bridge) executeMCPTTS(ctx context.Context, args map[string]any) map[str
 	return mcpTextResult(fmt.Sprintf("Synthesized %d audio bytes with model %s", audioBytes, model), false)
 }
 
-func (b *Bridge) executeMCPModelTest(_ context.Context, args map[string]any) map[string]any {
+func (b *Bridge) executeMCPModelTest(ctx context.Context, args map[string]any) map[string]any {
 	suite, _ := args["suite"].(string)
 	if suite == "" {
 		suite = "smoke"
@@ -303,6 +303,7 @@ func (b *Bridge) executeMCPModelTest(_ context.Context, args map[string]any) map
 	}
 	body, _ := json.Marshal(map[string]any{"suite": suite, "models": models})
 	req := newInternalRequest(http.MethodPost, "/router/modeltest", bytes.NewReader(body))
+	carryLocalEgress(ctx, req)
 	req.Header.Set("Content-Type", "application/json")
 	if b.cfg.BridgeToken != "" {
 		req.Header.Set("Authorization", "Bearer "+b.cfg.BridgeToken)
