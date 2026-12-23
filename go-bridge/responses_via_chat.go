@@ -19,7 +19,7 @@ import (
 const responsesChatMaxAttempts = 3
 
 // responsesChatCall is the translated chat-completions request plus the
-// upstream it is currently aimed at; a degraded fallback re-aims it.
+// upstream it is currently aimed at; a model fallback re-aims it.
 type responsesChatCall struct {
 	chatReq        map[string]any
 	chatBytes      []byte
@@ -29,10 +29,10 @@ type responsesChatCall struct {
 	baseHostHeader string
 	authKind       string
 	authRefreshed  bool
-	degraded       bool
+	degraded       bool // fell back because the circuit of its first target was open
 }
 
-// model is the model the call currently targets; a degraded fallback changes it.
+// model is the model the call currently targets; a model fallback changes it.
 func (call *responsesChatCall) model() string {
 	model, _ := call.chatReq["model"].(string)
 	return model
@@ -138,7 +138,7 @@ func (b *Bridge) sendResponsesChatCall(w http.ResponseWriter, r *http.Request, c
 			continue
 		}
 		if resp.StatusCode != 529 || attempt >= responsesChatMaxAttempts {
-			return resp, true
+			return b.fallbackResponsesChatReply(w, r, call, resp, start)
 		}
 		if !waitResponsesChatRetry(r, resp) {
 			logDisconnect(r, start, "retry_backoff", r.Context().Err())
@@ -150,11 +150,27 @@ func (b *Bridge) sendResponsesChatCall(w http.ResponseWriter, r *http.Request, c
 	return nil, false // unreachable: the last attempt always returns above
 }
 
+// fallbackResponsesChatReply asks the next model of the fallback chain, once,
+// when the final reply says that the model is overloaded, unloading or out of
+// memory, as applyProxyModelFallback does for chat. Any other reply is
+// returned unchanged, as is one from a model already reached by a fallback.
+func (b *Bridge) fallbackResponsesChatReply(w http.ResponseWriter, r *http.Request, call *responsesChatCall, resp *http.Response, start time.Time) (*http.Response, bool) {
+	if _, hasNext := nextFallbackModel(b.cfg.FallbackChain, call.model()); !hasNext || call.degraded {
+		return resp, true
+	}
+	// isFallbackResponse closes the body and leaves a buffered copy in resp.
+	if fallback, err := isFallbackResponse(resp); err != nil || !fallback || !b.switchResponsesChatModel(r, call) {
+		return resp, true
+	}
+	return b.doResponsesChatAttempt(w, r, call, start)
+}
+
 // allowResponsesChatTarget checks the circuit breaker and, once per request,
 // moves to the next fallback model when the target's circuit is open.
 func (b *Bridge) allowResponsesChatTarget(w http.ResponseWriter, r *http.Request, call *responsesChatCall) bool {
 	allowed, circuitName := b.circuits.Allow(call.targetURL)
-	if !allowed && !call.degraded && b.degradeResponsesChatCall(w, r, call) {
+	if !allowed && !call.degraded && b.switchResponsesChatModel(r, call) {
+		call.degraded = true
 		allowed, circuitName = b.circuits.Allow(call.targetURL)
 	}
 	if !allowed {
@@ -164,14 +180,15 @@ func (b *Bridge) allowResponsesChatTarget(w http.ResponseWriter, r *http.Request
 	return true
 }
 
-func (b *Bridge) degradeResponsesChatCall(w http.ResponseWriter, r *http.Request, call *responsesChatCall) bool {
+// switchResponsesChatModel re-aims the call at the next model of the fallback
+// chain. It returns false when there is none.
+func (b *Bridge) switchResponsesChatModel(r *http.Request, call *responsesChatCall) bool {
 	targetURL, hostHeader, authKind, _, chatBytes, ok :=
 		b.switchToDegradedModel(r.Context(), r, call.chatReq, call.baseTargetURL, call.baseHostHeader)
 	if !ok {
 		return false
 	}
 	call.targetURL, call.hostHeader, call.authKind, call.chatBytes = targetURL, hostHeader, authKind, chatBytes
-	call.degraded = true
 	return true
 }
 
